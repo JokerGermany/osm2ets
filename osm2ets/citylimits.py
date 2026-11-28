@@ -29,6 +29,26 @@ class _Residential(osmium.SimpleHandler):
             return
 
 
+def _relation_outers(input_path: str) -> list:
+    """Geschlossene Außen-Wege von Multipolygonen landuse=residential, auch wenn Glieder fehlen (Ausschnitt am
+    Rand: osmium setzt solche Flächen nicht zusammen, die Innenringe sind dann egal; fehlende Knoten des
+    Außenrings werden übersprungen, wenn mindestens 60 % vorhanden sind)."""
+    outers = set()
+    for r in osmium.FileProcessor(input_path, osmium.osm.RELATION):
+        if r.tags.get("landuse") == "residential" and r.tags.get("type") == "multipolygon":
+            outers.update(m.ref for m in r.members if m.type == "w" and m.role in ("outer", ""))
+    rings = []
+    if not outers:
+        return rings
+    for w in osmium.FileProcessor(input_path, osmium.osm.NODE | osmium.osm.WAY).with_locations():
+        if w.is_way() and w.id in outers and len(w.nodes) >= 4 and w.nodes[0].ref == w.nodes[-1].ref:
+            # Knoten außerhalb des Ausschnitts fehlen: Ring aus den vorhandenen, wenn das die meisten sind
+            ring = [(n.lon, n.lat) for n in w.nodes if n.location.valid()]
+            if len(ring) >= 4 and len(ring) >= 0.6 * len(w.nodes):
+                rings.append(ring)
+    return rings
+
+
 def is_city_limit(value) -> bool:
     parts = [p.strip() for p in str(value or "").replace(",", ";").split(";")]
     return any(p in ("city_limit", "DE:310", "DE:311") or p.endswith(":city_limit") for p in parts)
@@ -77,6 +97,7 @@ def city_limit_entries(input_path: str, profile, projector) -> tuple[list, dict]
             rd.apply_file(input_path, locations=True)
         except RuntimeError:
             rd.rings = []
+        rd.rings.extend(_relation_outers(input_path))
         for ring in rd.rings:
             arr = np.array(ring, float)
             rings_xy.append(projector.forward(arr[:, 0], arr[:, 1]))
