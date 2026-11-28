@@ -664,10 +664,11 @@ Kreuzungen zurücksetzt); Ende-Schild („no limits de“) nur, wenn davor eine 
 rechts, 0,8 m außerhalb des Modellrands, Drehung = Fahrtrichtung; Richtungsfahrbahnen ab 2 Spuren auch links.
 Nicht auf Brücken, Fahrbahnen oder in Prefabs (dann bis 40 m weiter). 110 km/h: kein deutsches Modell.
 Ortstafeln: OSM-Knoten mit `traffic_sign=city_limit` (auch `DE:310`) werden auf die nächste Straße der Karte
-(bis 25 m) gelegt; die Richtung ergibt sich aus den Tempolimits davor/dahinter (dahinter 50 = Ortsanfang,
-Gegenrichtung = Ortsende; sonst „unklar“, dann keine Tafel). Modelle „city 90x60 de enter/exit“ mit
-`traffic_rule.city_start`/`city_end`. Sie ersetzen das 50er-Schild hinter dem Ortsanfang und das 100er- bzw.
-Ende-Schild hinter dem Ortsende (bis 60 m). Der Ortsname wird noch nicht auf die Tafel geschrieben.
+(bis 25 m) gelegt. Ortsanfang ist die einzige am Punkt beginnende Fahrt in einen 50er-Abschnitt (an
+Kreuzungen die richtige Straße), Ortsende die Fahrten in Gegenrichtung; sonst „unklar“, dann keine Tafel.
+Modelle „city 90x60 de enter/exit“ mit `traffic_rule.city_start`/`city_end`. Ein Tempolimit-Schild entfällt
+nur, wenn sein Abschnitt genau an der Tafel beginnt (Ortsanfang: 50, Ortsende: 100 bzw. keine Begrenzung) –
+ist in OSM dort anderes gemappt, bleibt das Schild. Der Ortsname wird noch nicht auf die Tafel geschrieben.
 
 ## Wasser
 

@@ -116,8 +116,12 @@ public static class SpeedLimits
 
         string? Model(int v) => spec.Signs.TryGetValue(v == 0 ? "end" : v.ToString(), out var m) ? m : null;
 
-        // Ortstafeln: Richtung aus den Tempolimits davor/dahinter (dahinter 50 = Ortseingang)
-        var cities = new List<(Vector2 C, Vector2 D, bool Start)>();
+        // Ortstafeln. Am OSM-Punkt beginnende Fahrten (Straßen-Item und Richtung, die dort losgehen – an
+        // Kreuzungen mehrere): führt eine in 50 hinein, ist sie der Ortsanfang; die Fahrten in die
+        // Gegenrichtung sind das Ortsende. Ersetzt wird ein Tempolimit-Schild nur, wenn sein Abschnitt genau
+        // an der Tafel beginnt (Ortsanfang: 50, Ortsende: 100 bzw. keine Begrenzung) – sonst bleibt es.
+        var cityStarts = new HashSet<(Road, bool)>();
+        var cityEnds = new HashSet<(Road, bool)>();
         if (cityLimits is { Count: > 0 } && (spec.CityStart is not null || spec.CityEnd is not null))
         {
             var all = info.Keys.Where(r => HasTraffic(info, r, true) || HasTraffic(info, r, false))
@@ -125,45 +129,42 @@ public static class SpeedLimits
             foreach (var cl in cityLimits)
             {
                 var pt = new Vector2((float)cl.Position[0], (float)cl.Position[1]);
-                Road? best = null; int bi = -1; float bd = float.MaxValue; List<(float S, Vector3 P, Vector2 D, Road R)>? bs = null;
+                float Dist((float S, Vector3 P, Vector2 D, Road R) x) => Vector2.Distance(new Vector2(x.P.X, x.P.Z), pt);
+                float bd = all.Count == 0 ? float.MaxValue : all.Min(a => a.S.Min(Dist));
+                if (bd > spec.CitySnap) { res.CityFar++; continue; }
+                // Fahrten, die am Punkt beginnen: (Item, Richtung, Abstand ab Item-Anfang in Fahrtrichtung)
+                var leave = new List<(Road R, bool Fwd, bool AtStart, Vector3 P, Vector2 D)>();
                 foreach (var (r, sm) in all)
-                    for (int k = 0; k < sm.Count; k++)
+                {
+                    int k = Enumerable.Range(0, sm.Count).MinBy(q => Dist(sm[q]));
+                    if (Dist(sm[k]) > bd + 1.5f) continue;
+                    float len = sm[^1].S, at = sm[k].S;
+                    foreach (bool f in new[] { true, false })
                     {
-                        float d = Vector2.Distance(new Vector2(sm[k].P.X, sm[k].P.Z), pt);
-                        if (d < bd) { bd = d; best = r; bi = k; bs = sm; }
+                        if (!HasTraffic(info, r, f)) continue;
+                        float t = f ? at : len - at;
+                        if (t > len - 1.5f) continue;   // Fahrt endet hier
+                        leave.Add((r, f, t < 1.5f, sm[k].P, f ? sm[k].D : -sm[k].D));
                     }
-                if (best is null || bd > spec.CitySnap) { res.CityFar++; continue; }
-                float len = bs![^1].S, at = bs[bi].S;
-                int Score(bool fwd)
-                {
-                    if (!HasTraffic(info, best, fwd)) return 0;
-                    float t = fwd ? at : len - at;
-                    int? Val((Road? R, bool F, Prefab? P) n) => n.R is not null ? Speed(info, n.R, n.F) : null;
-                    int? before = t > 3 ? Speed(info, best, fwd) : Val(Next(best, fwd, pred: true));
-                    int? after = t < len - 3 ? Speed(info, best, fwd) : Val(Next(best, fwd, pred: false));
-                    bool Rural(int? v) => v is 0 or >= 70;
-                    return (after == 50 ? 1 : 0) + (Rural(before) ? 1 : 0) - (before == 50 ? 1 : 0) - (Rural(after) ? 1 : 0);
                 }
-                int score = Score(true) - Score(false);
-                if (score == 0) { res.CityUnclear++; continue; }
-                foreach (bool fwd in new[] { true, false })
+                var starts = leave.Where(x => Speed(info, x.R, x.Fwd) == 50).ToList();
+                if (starts.Count != 1) { res.CityUnclear++; continue; }
+                var st0 = starts[0];
+                var ends = leave.Where(x => x.R != st0.R || x.Fwd != st0.Fwd).Where(x => Vector2.Dot(x.D, st0.D) < -0.5f).ToList();
+                foreach (var (x, start) in ends.Select(e => (e, false)).Prepend((st0, true)))
                 {
-                    if (!HasTraffic(info, best, fwd)) continue;
-                    bool start = (score > 0) == fwd;
                     var model = start ? spec.CityStart : spec.CityEnd;
                     if (model is null) continue;
-                    var sm = fwd ? bs : Samples(best, false, 0);
-                    int k0 = fwd ? bi : sm.FindIndex(x => x.S >= len - at - 0.01f);
-                    if (k0 < 0) k0 = sm.Count - 1;
-                    var (el, er) = TerrainClearance.Edges(info[best].Style);
+                    var sm = Samples(x.R, x.Fwd, 0);
+                    int k0 = Enumerable.Range(0, sm.Count).MinBy(q => Dist(sm[q]));
+                    var (el, er) = TerrainClearance.Edges(info[x.R].Style);
                     for (int k = k0; k < sm.Count && sm[k].S <= sm[k0].S + 20; k++)
                     {
                         var (_, pos, dir, _) = sm[k];
-                        var c = new Vector2(pos.X, pos.Z);
-                        var pr = c + new Vector2(-dir.Y, dir.X) * ((fwd ? er : el) + spec.Clearance);
+                        var pr = new Vector2(pos.X, pos.Z) + new Vector2(-dir.Y, dir.X) * ((ItemForward(x.R, pos, dir) ? er : el) + spec.Clearance);
                         if (!Free(pr)) continue;
                         Add(map, spec, model, new Vector3(pr.X, pos.Y, pr.Y), dir);
-                        cities.Add((c, dir, start));
+                        if (x.AtStart) (start ? cityStarts : cityEnds).Add((x.R, x.Fwd));
                         if (start) res.CityStart++; else res.CityEnd++;
                         res.Signs++;
                         break;
@@ -171,13 +172,8 @@ public static class SpeedLimits
                 }
             }
         }
-        bool ReplacedByCity(Vector2 c, Vector2 dir, int v)
-        {
-            foreach (var (cc, cd, start) in cities)
-                if (Vector2.Dot(dir, cd) > 0.7f && Vector2.Distance(c, cc) < 60 && Vector2.Dot(dir, c - cc) > -5
-                    && (start ? v == 50 : v is 0 or 100)) return true;
-            return false;
-        }
+        bool ReplacedByCity(Road r, bool fwd, int v)
+            => (v == 50 && cityStarts.Contains((r, fwd))) || (v is 0 or 100 && cityEnds.Contains((r, fwd)));
 
         foreach (var r in info.Keys.ToList())
             foreach (bool fwd in new[] { true, false })
@@ -206,6 +202,7 @@ public static class SpeedLimits
                     }
                     at = spec.AfterJunction; res.Repeats++;
                 }
+                if (ReplacedByCity(r, fwd, v.Value)) { res.Replaced++; continue; }
                 if (Model(v.Value) is not { } model) { res.NoModel++; res.MissingValues.Add(v.Value); continue; }
 
                 // Strecke gleichen Werts in Fahrtrichtung abtasten
@@ -233,7 +230,7 @@ public static class SpeedLimits
                     bool itemFwd = ItemForward(item, pos, dir);
                     float edgeR = itemFwd ? er : el, edgeL = itemFwd ? el : er;
                     var c = new Vector2(pos.X, pos.Z);
-                    if (ReplacedByCity(c, dir, v.Value)) { res.Replaced++; placed = true; break; }
+                    
                     var pr = c + right * (edgeR + spec.Clearance);
                     if (!Free(pr)) continue;
                     Add(map, spec, model, new Vector3(pr.X, pos.Y, pr.Y), dir);
@@ -248,7 +245,7 @@ public static class SpeedLimits
                     if (Environment.GetEnvironmentVariable("OSM2ETS_DEBUG") is not null)
                         Console.Error.WriteLine($"SPEED {v} at ({pr.X:0.0},{pr.Y:0.0}) dir ({dir.X:0.00},{dir.Y:0.00}) {(at > 1 ? "repeat" : "change")}");
                 }
-                if (!placed && pts.Count > 0 && !ReplacedByCity(new Vector2(pts[0].P.X, pts[0].P.Z), pts[0].D, v.Value) && pts[^1].S >= at) res.NoSpace++;
+                if (!placed && pts.Count > 0 && pts[^1].S >= at) res.NoSpace++;
             }
         return res;
     }
