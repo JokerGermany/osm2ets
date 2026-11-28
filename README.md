@@ -40,7 +40,7 @@ v1–v46 (see commits).
 | Railways: tracks near the route with AI trains (no level crossings, switches, overhead wires) | implemented, not yet checked in game |
 | Buildings: OSM `building=*` near the route as SCS models (base game, German models preferred) | implemented, not yet checked in game |
 | Forests as tree walls (edges up to 300 m from the route, roads through forests), tree rows | implemented, not yet checked in game |
-| Single trees (`natural=tree`) as base-game tree models | implemented, not yet checked in game |
+| Single trees (`natural=tree`) and apple trees in orchards as base-game tree models | implemented, not yet checked in game |
 | Terrain material: grass everywhere, grass kinds/dirt/field materials by OSM land use and land cover | implemented, not yet checked in game |
 | Water areas (ponds, basins, lakes, pools, river areas): lowered bed, flat transparent water | implemented, not yet checked in game |
 | Levels that build on each other (load L1, add L2 …) | planned, not yet implemented |
@@ -395,7 +395,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 89 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 52 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 53 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -572,7 +572,17 @@ best, scaled to the height (0.6–1.4); without data beech or oak by OSM ID, ±1
 ID. The trunk stands at least 1.5 m from the carriageway and the crown overhangs a carriageway by at
 most 2 m (paths excepted); not on prefab lanes (6 m) and not in buildings. A tree in the way is moved
 as little as possible (up to 10 m), at equal distance keeping its model rather than a smaller crown (beech
-instead of oak); if that is not enough it is dropped. `OSM2ETS_NO_FORESTS=1` turns forests, tree rows and single trees off.
+instead of oak); if that is not enough it is dropped. `OSM2ETS_NO_FORESTS=1` turns forests, tree rows, single trees and
+orchard trees off.
+
+**Orchards** (`landuse=orchard`, from `landcover[]`, up to 300 m from the route like the forests): apple
+trees of the base game (`model.dlc_fr_314`/`315`, vegetation models "appletree 01/02 fr" – the files are in
+`base.scs` despite the name; 5.9 and 6.4 m high, crowns about 8.5 × 6.8 and 5.0 × 4.5 m) in rows along the
+long side of the area, 10 m apart within a row and 12 m between rows (the SCS building scheme
+"apple trees 01 fr" uses 12 m), shifted by up to ±1.5 m, trunk at least 2 m inside the area, size
+0.85–1.1, random rotation. Where the crown does not fit (road, building) the smaller tree is tried, else
+the tree is left out. Single trees with `genus=Malus/Pyrus` also become apple trees; apple trees never
+stand in for other broadleaved trees.
 
 Limits: whether the trees of a curve stand on the terrain in game or follow the curve line is
 unverified. Forests farther than 300 m from the route are missing (no far tree walls; the base-game far
@@ -589,7 +599,7 @@ under 100 m² dropped – `landcover` in the profile) paint the quads inside the
 |---|---|---|
 | `lawn` | `landuse=grass/village_green/greenery/recreation_ground`, `landcover=grass`, `leisure=park/garden/golf_course`, `leisure=pitch` (grass/no `surface`) | "grass green main" (82) |
 | `meadow` | `landuse=meadow`, `natural=grassland` | "grass flowers main" (77) |
-| `orchard` | `landuse=orchard` | "grass flowers main" (77) – no fruit trees yet |
+| `orchard` | `landuse=orchard` | "grass flowers main" (77), apple trees see "Forests and trees" |
 | `farmland` | `landuse=farmland` | field materials, see below |
 | `farmyard` | `landuse=farmyard` | "generic dirt gravel 01" (`share_516`) |
 | `vineyard` | `landuse=vineyard` | "grassland grass rows 01 01" (`share_288`) |

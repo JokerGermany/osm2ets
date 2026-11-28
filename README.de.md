@@ -40,7 +40,7 @@ v1–v46 (siehe Commits).
 | Eisenbahn: Gleise nahe der Strecke mit KI-Zügen (ohne Bahnübergänge, Weichen, Oberleitung) | umgesetzt, im Spiel noch nicht geprüft |
 | Gebäude: OSM-`building=*` nahe der Strecke als SCS-Modelle (Grundspiel, deutsche bevorzugt) | umgesetzt, im Spiel noch nicht geprüft |
 | Wälder als Waldwände (Ränder bis 300 m neben der Strecke, Straßen durch Wald), Baumreihen | umgesetzt, im Spiel noch nicht geprüft |
-| Einzelbäume (`natural=tree`) als Baummodelle des Grundspiels | umgesetzt, im Spiel noch nicht geprüft |
+| Einzelbäume (`natural=tree`) und Apfelbäume in Obstwiesen als Baummodelle des Grundspiels | umgesetzt, im Spiel noch nicht geprüft |
 | Geländematerial: überall Gras, Grasarten/Erde/Feldmaterial nach OSM-Landnutzung und -Bodenbedeckung | umgesetzt, im Spiel noch nicht geprüft |
 | Wasserflächen (Teiche, Becken, Seen, Schwimmbecken, Flussflächen): abgesenkter Grund, ebenes durchsichtiges Wasser | umgesetzt, im Spiel noch nicht geprüft |
 | Stufen, die aufeinander aufbauen (L1 laden, L2 dazupacken …) | geplant, noch nicht umgesetzt |
@@ -398,7 +398,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ```sh
 python3 -m pytest                                   # 89 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 52 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 53 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -580,8 +580,17 @@ auf die Höhe skaliert (0,6–1,4); ohne Angaben Buche oder Eiche nach OSM-ID, �
 OSM-ID. Der Stamm steht mindestens 1,5 m neben der Fahrbahn, und die Krone ragt höchstens 2 m über eine
 Fahrbahn (Wege ausgenommen); nicht auf Prefab-Spuren (6 m) und nicht in Gebäuden. Steht ein Baum im Weg,
 wird er so wenig wie möglich verschoben (bis 10 m), bei gleichem Weg lieber mit seinem Modell als mit
-kleinerer Krone (Buche statt Eiche); reicht das nicht, fällt er weg. `OSM2ETS_NO_FORESTS=1` schaltet Wälder, Baumreihen und
-Einzelbäume ab.
+kleinerer Krone (Buche statt Eiche); reicht das nicht, fällt er weg. `OSM2ETS_NO_FORESTS=1` schaltet Wälder, Baumreihen,
+Einzelbäume und Obstbäume ab.
+
+**Obstwiesen** (`landuse=orchard`, aus `landcover[]`, wie die Wälder bis 300 m neben der Strecke):
+Apfelbäume des Grundspiels (`model.dlc_fr_314`/`315`, Vegetationsmodelle „appletree 01/02 fr“ – die
+Dateien liegen trotz des Namens in `base.scs`; 5,9 und 6,4 m hoch, Kronen etwa 8,5 × 6,8 und 5,0 × 4,5 m) in
+Reihen entlang der Längsseite der Fläche, 10 m Abstand in der Reihe und 12 m zwischen den Reihen (das
+SCS-Gebäudeschema „apple trees 01 fr“ nimmt 12 m), bis ±1,5 m versetzt, Stamm mindestens 2 m innerhalb der
+Fläche, Größe 0,85–1,1, zufällig gedreht. Passt die Krone nicht (Straße, Gebäude), wird der kleinere Baum
+versucht, sonst fällt er weg. Einzelbäume mit `genus=Malus/Pyrus` werden ebenfalls Apfelbäume; andere
+Laubbäume vertreten Apfelbäume nie.
 
 Grenzen: Ob die Bäume einer Kurve im Spiel auf dem Gelände stehen oder der Kurvenlinie folgen, ist
 ungeprüft. Wälder weiter als 300 m von der Strecke fehlen (keine Fern-Waldwände; die Fernwand-Modelle
@@ -598,7 +607,7 @@ Spiels (Grasbüschel, Blumen). Flächen der Bodenbedeckung aus OSM (`landcover[]
 |---|---|---|
 | `lawn` | `landuse=grass/village_green/greenery/recreation_ground`, `landcover=grass`, `leisure=park/garden/golf_course`, `leisure=pitch` (Rasen/ohne `surface`) | „grass green main“ (82) |
 | `meadow` | `landuse=meadow`, `natural=grassland` | „grass flowers main“ (77) |
-| `orchard` | `landuse=orchard` | „grass flowers main“ (77) – noch ohne Obstbäume |
+| `orchard` | `landuse=orchard` | „grass flowers main“ (77), Apfelbäume siehe „Wälder und Bäume“ |
 | `farmland` | `landuse=farmland` | Feldmaterial, siehe unten |
 | `farmyard` | `landuse=farmyard` | „generic dirt gravel 01“ (`share_516`) |
 | `vineyard` | `landuse=vineyard` | „grassland grass rows 01 01“ (`share_288`) |

@@ -58,6 +58,7 @@ var tests = new List<(string Name, Action Body)>
     ("Baumreihe: eine Reihe Bäume, an der Fahrbahn unterbrochen", TreeRowAsCurve),
     ("Einzelbaum: Modell nach Gattung/Blattwerk/Höhe, skaliert; aus der Fahrbahn geschoben", SingleTrees),
     ("Geländematerial: überall Gras, Quads in OSM-Flächen nach Art (kleinere Fläche gewinnt)", LandcoverPaint),
+    ("Obstwiesen: Apfelbäume in Reihen entlang der Längsseite, nur nahe der Strecke; Obstbäume nur über die Gattung", OrchardTrees),
     ("Wasser: Abstandsraster, Nachbarbecken schmal, gemeinsame Kante kein Ufer, Becken-Profil, Projektion", WaterIndexRules),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
 };
@@ -387,6 +388,33 @@ static void SingleTrees()
     float edge = MathF.Abs(oak.Node.Position.X - 1000) - half;
     Check(edge >= tm.Crown * oak.Scale.X - Forests.MaxOverhang - 0.01f, $"Krone ragt zu weit: {tm.Name} {edge:0.0} m");
     Check(Vector2.Distance(new Vector2(oak.Node.Position.X, oak.Node.Position.Z), new Vector2(1000 + half + 4, 1700)) <= Forests.MaxShift + 0.01f, "zu weit verschoben");
+}
+
+static void OrchardTrees()
+{
+    // Obstwiese x 1020…1120, z 1520…1580 neben der Autobahn (x = 1000), Längsseite 0°: Reihen in x-Richtung,
+    // 100 m / 10 m = 10 Bäume je Reihe, 60 m / 12 m = 5 Reihen (Mitten z 1526 … 1574). Zweite Obstwiese 1,5 km
+    // weit weg: keine Bäume.
+    var input = Sample();
+    input.Landcover.AddRange([
+        new LandcoverEntry { Osm = "w1", Kind = "orchard", Outer = [[1020, 1520], [1120, 1520], [1120, 1580], [1020, 1580]], Angle = 0 },
+        new LandcoverEntry { Osm = "w2", Kind = "orchard", Outer = [[2500, 1500], [2600, 1500], [2600, 1560], [2500, 1560]], Angle = 0 },
+    ]);
+    var (map, result) = MapWriter.Build(input, MappingConfig.Load(ShippedMapping()));
+    var apples = map.MapItems.Values.OfType<Model>().Where(m => m.Name.ToString() is "dlc_fr_314" or "dlc_fr_315").ToList();
+    Check(apples.Count is >= 45 and <= 50, $"{apples.Count} Apfelbäume");
+    Check(apples.All(m => m.Node.Position.X is >= 1022 and <= 1118 && m.Node.Position.Z is >= 1522 and <= 1578), "außerhalb der Obstwiese oder am Rand");
+    Check(apples.Select(m => m.Name.ToString()).Distinct().Count() == 2, "nicht beide Apfelbäume");
+    Check(apples.All(m =>
+    {
+        float r = ((m.Node.Position.Z - 1526) % Forests.OrchardRowGap + Forests.OrchardRowGap) % Forests.OrchardRowGap;
+        return r <= Forests.OrchardJitter + 0.01f || r >= Forests.OrchardRowGap - Forests.OrchardJitter - 0.01f;
+    }), "nicht in Reihen");
+    Check(apples.All(m => m.Scale.X is >= 0.85f and <= 1.1f && m.Look.ToString() == "default" && m.Variant.ToString() == "default"), "Maßstab/Look");
+    Check(result.Warnings.Any(w => w.Contains("Obstwiesen: 1 von 2 mit")), "Info-Zeile");
+    // Obstbäume vertreten keine anderen Laubbäume; Gattung Malus → Apfelbaum
+    Check(Forests.PickTree(new TreeEntry { Osm = "n1", Leaf = "broadleaved", Height = 6 }).Model.Token is "1036" or "122", "6-m-Laubbaum ohne Gattung als Apfelbaum");
+    Check(Forests.PickTree(new TreeEntry { Osm = "n2", Leaf = "broadleaved", Genus = "Malus" }).Model.Token is "dlc_fr_314" or "dlc_fr_315", "Malus kein Apfelbaum");
 }
 
 static void LandcoverPaint()
