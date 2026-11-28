@@ -18,7 +18,9 @@ namespace Osm2Ets.Writer;
 /// forest undergrowth“), dahinter Bäume nach leaf_type. Jede Reihe ist eine Kette kurzer Kurven, deren Knoten
 /// auf dem Gelände liegen (die Bäume einer Kurve stehen auf deren Linie). Frei bleiben Fahrbahnen samt Rand,
 /// Prefab-Spuren und Gebäude. Baumreihen (natural=tree_row) werden als eine Reihe gesetzt, Einzelbäume
-/// (natural=tree) als Baummodelle des Grundspiels (<see cref="TreeModels"/>, <see cref="PickTree"/>).
+/// (natural=tree) als Baummodelle des Grundspiels (<see cref="TreeModels"/>, <see cref="PickTree"/>), Obstwiesen
+/// (landuse=orchard, Zwischenformat: landcover) mit Apfelbäumen in Reihen entlang der Längsseite
+/// (<see cref="OrchardGap"/>, <see cref="OrchardRowGap"/>).
 /// Aus: OSM2ETS_NO_FORESTS=1.
 /// </summary>
 public static class Forests
@@ -72,13 +74,18 @@ public static class Forests
     static Kind[] RowsFor(string leaf) => Rows.GetValueOrDefault(leaf) ?? Rows["mixed"];
 
     public sealed record Result(int Forests, double EdgeKm, double RoadKm, int Rows, int Items, int TreeRows, double TreeRowKm,
-                                int Trees = 0, int TreesBlocked = 0, Dictionary<string, int>? TreesByModel = null, int TreesShifted = 0);
+                                int Trees = 0, int TreesBlocked = 0, Dictionary<string, int>? TreesByModel = null, int TreesShifted = 0,
+                                int Orchards = 0, int OrchardTrees = 0, int OrchardBlocked = 0);
+    /// <summary>Obstwiesen: Abstand der Bäume in der Reihe und der Reihen (m, wie das SCS-Gebäudeschema „apple trees 01 fr“
+    /// mit 12 m), zufälliger Versatz (±m), Abstand des Stamms vom Rand der Fläche.</summary>
+    public const float OrchardGap = 10f, OrchardRowGap = 12f, OrchardJitter = 1.5f, OrchardEdge = 2f;
     /// <summary>So weit darf ein Einzelbaum aus dem Weg geschoben werden.</summary>
     public const float MaxShift = 10f;
 
     /// <summary>Einzelbaum-Modell des Grundspiels: Kürzel (model.sii), Höhe der Krone über dem Ursprung (Bounding-Box
-    /// der .pmg, Meter), Blattwerk, Gattungen (genus), für die es gilt.</summary>
-    public sealed record TreeModel(string Token, string Name, float Top, float Crown, string Leaf, string[] Genera);
+    /// der .pmg, Meter), Blattwerk, Gattungen (genus), für die es gilt; GenusOnly: nur über die Gattung und in
+    /// Obstwiesen (Obstbäume sollen keine anderen Laubbäume vertreten).</summary>
+    public sealed record TreeModel(string Token, string Name, float Top, float Crown, string Leaf, string[] Genera, bool GenusOnly = false);
     /// <summary>Vermessen aus den Spieldateien (ETS2 1.61, Look und Variante je „default“).</summary>
     public static readonly TreeModel[] TreeModels =
     [
@@ -89,7 +96,12 @@ public static class Forests
         new("ibe_1u25", "fir_tall1", 28.0f, 4.8f, "needleleaved", []),                                   // Tanne
         new("shr_1z870", "tree_dry_generic_trunk_tall02_model", 7.84f, 0.96f, "leafless", []),           // toter Stamm
         new("shr_1z869", "tree_dry_generic_trunk_tall01_model", 4.53f, 0.34f, "leafless", []),
+        // Apfelbäume (model_def mit vegetation_model, Dateien in base.scs; Kronen −4,46…4,00 × −3,73…3,03 bzw.
+        // −2,33…2,71 × −2,07…2,45 m)
+        new("dlc_fr_314", "apple_tree01_fr", 5.93f, 4.46f, "broadleaved", ["Malus", "Pyrus"], GenusOnly: true),
+        new("dlc_fr_315", "apple_tree02_fr", 6.43f, 2.71f, "broadleaved", ["Malus", "Pyrus"], GenusOnly: true),
     ];
+    static TreeModel[] Apples => TreeModels.Where(m => m.Genera.Contains("Malus")).ToArray();
     public const float TreeMinScale = 0.6f, TreeMaxScale = 1.4f;
 
     /// <summary>Modell und Maßstab für einen Einzelbaum: Gattung, sonst Blattwerk; mit Höhe das Modell, dessen Höhe am
@@ -99,8 +111,9 @@ public static class Forests
     {
         uint hsh = Hash(t.Osm);
         var leaf = t.Leaf is "needleleaved" or "leafless" ? t.Leaf : "broadleaved";
-        var cands = TreeModels.Where(m => m.Leaf == leaf).ToList();
-        var byGenus = t.Genus is { } g ? TreeModels.FirstOrDefault(m => m.Genera.Contains(g)) : null;
+        var cands = TreeModels.Where(m => m.Leaf == leaf && !m.GenusOnly).ToList();
+        var genusModels = t.Genus is { } g ? TreeModels.Where(m => m.Genera.Contains(g)).ToList() : [];
+        var byGenus = genusModels.Count > 0 ? genusModels[(int)(hsh % (uint)genusModels.Count)] : null;
         TreeModel model;
         if (byGenus is not null) model = byGenus;
         else if (t.Height is { } h0 && h0 > 0)
@@ -473,7 +486,8 @@ public static class Forests
             var (m, scale) = PickTree(t);
             // Steht der Stamm im Weg oder ragt die Krone zu weit über die Fahrbahn: den Baum so wenig wie möglich
             // verschieben (bis MaxShift); bei gleicher Verschiebung lieber das gewählte Modell als eine kleinere Krone
-            var models = TreeModels.Where(x => x.Leaf == m.Leaf && x.Crown <= m.Crown).OrderByDescending(x => x.Crown == m.Crown).ThenByDescending(x => x.Crown).ToList();
+            var models = TreeModels.Where(x => x.Leaf == m.Leaf && x.Crown <= m.Crown && x.GenusOnly == m.GenusOnly)
+                                   .OrderByDescending(x => x.Crown == m.Crown).ThenByDescending(x => x.Crown).ToList();
             Vector2? found = null;
             for (float r = 0; r <= MaxShift && found is null; r += 1f)
             {
@@ -500,7 +514,69 @@ public static class Forests
             trees++;
             byModel[m.Name] = byModel.GetValueOrDefault(m.Name) + 1;
         }
-        return new Result(ix.Count, edgeM / 1000, roadM / 1000, rowsN, items, treeRows, treeRowM / 1000, trees, blocked, byModel, shifted);
+        // 5) Obstwiesen: Apfelbäume im Raster entlang der Längsseite (Reihen OrchardRowGap, Bäume OrchardGap),
+        // leicht versetzt; nur nahe der Strecke, Stamm OrchardEdge innerhalb der Fläche, nicht im Weg
+        int orchards = 0, orchardTrees = 0, orchardBlocked = 0;
+        foreach (var o in input.Landcover.Where(e => e.Kind == "orchard" && e.Outer.Count >= 3))
+        {
+            var outer = o.Outer.Select(p => new Vector2((float)p[0], (float)p[1])).ToArray();
+            var holes = o.Inner.Where(r => r.Count >= 3).Select(r => r.Select(p => new Vector2((float)p[0], (float)p[1])).ToArray()).ToList();
+            float a = (float)(o.Angle ?? 0) * MathF.PI / 180f;
+            var u = new Vector2(MathF.Cos(a), MathF.Sin(a)); var v = new Vector2(-u.Y, u.X);
+            float u0 = outer.Min(p => Vector2.Dot(p, u)), u1 = outer.Max(p => Vector2.Dot(p, u));
+            float v0 = outer.Min(p => Vector2.Dot(p, v)), v1 = outer.Max(p => Vector2.Dot(p, v));
+            // Raster mittig in der Fläche: Rest gleichmäßig auf beide Ränder
+            float su = u0 + ((u1 - u0) % OrchardGap) / 2 + OrchardGap / 2, sv = v0 + ((v1 - v0) % OrchardRowGap) / 2 + OrchardRowGap / 2;
+            int placed = 0, k = 0;
+            for (float pv = sv; pv <= v1; pv += OrchardRowGap)
+                for (float pu = su; pu <= u1; pu += OrchardGap, k++)
+                {
+                    uint h = Hash($"{o.Osm}/{k}");
+                    float ju = ((h & 0xFFFF) / 65535f * 2 - 1) * OrchardJitter, jv = ((h >> 16 & 0xFFFF) / 65535f * 2 - 1) * OrchardJitter;
+                    var p = u * (pu + ju) + v * (pv + jv);
+                    if (!InRing(outer, p) || holes.Any(r => InRing(r, p)) || RingDistance(outer, holes, p) < OrchardEdge || !ix.Near(p)) continue;
+                    var m = Apples[(int)(h >> 3) % Apples.Length];
+                    float scale = 0.85f + 0.25f * ((h >> 8) & 0xFF) / 255f;
+                    // Krone zu groß für den Platz (Straße, Gebäude): die kleinere versuchen, sonst weglassen
+                    if (ix.Blocked(p, trunk: true, crown: m.Crown * scale))
+                    {
+                        m = Apples.MinBy(x => x.Crown)!;
+                        if (ix.Blocked(p, trunk: true, crown: m.Crown * scale)) { orchardBlocked++; continue; }
+                    }
+                    float y = heightAt is null ? 0f : heightAt(p.X, p.Y);
+                    if (!float.IsFinite(y)) { orchardBlocked++; continue; }
+                    var item = Model.Add(map, new Vector3(p.X, y, p.Y), m.Token, "default", "default");
+                    item.Node.Rotation = Quaternion.CreateFromYawPitchRoll((h % 3600) / 3600f * MathF.Tau, 0, 0);
+                    item.Scale = new Vector3(scale);
+                    item.ViewDistance = 400;
+                    placed++;
+                }
+            if (placed > 0) { orchards++; orchardTrees += placed; }
+        }
+        return new Result(ix.Count, edgeM / 1000, roadM / 1000, rowsN, items, treeRows, treeRowM / 1000, trees, blocked, byModel, shifted,
+                          orchards, orchardTrees, orchardBlocked);
+    }
+
+    static bool InRing(Vector2[] r, Vector2 p)
+    {
+        bool inside = false;
+        for (int i = 0, j = r.Length - 1; i < r.Length; j = i++)
+            if ((r[i].Y > p.Y) != (r[j].Y > p.Y) && p.X < (r[j].X - r[i].X) * (p.Y - r[i].Y) / (r[j].Y - r[i].Y) + r[i].X)
+                inside = !inside;
+        return inside;
+    }
+
+    static float RingDistance(Vector2[] outer, List<Vector2[]> holes, Vector2 p)
+    {
+        float best = float.MaxValue;
+        foreach (var r in holes.Prepend(outer))
+            for (int i = 0, j = r.Length - 1; i < r.Length; j = i++)
+            {
+                var ab = r[i] - r[j];
+                float t = Math.Clamp(Vector2.Dot(p - r[j], ab) / MathF.Max(ab.LengthSquared(), 1e-9f), 0, 1);
+                best = MathF.Min(best, Vector2.Distance(p, r[j] + t * ab));
+            }
+        return best;
     }
 
     /// <summary>Punkte näher als 2 m am Vorgänger und Spitzen (Richtungswechsel über 100°, z. B. an spitzen Ecken nach
