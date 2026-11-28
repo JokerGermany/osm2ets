@@ -142,11 +142,14 @@ public static class SpeedLimits
             {
                 var pt = new Vector2((float)cl.Position[0], (float)cl.Position[1]);
                 float Dist((float S, Vector3 P, Vector2 D, Road R) x) => Vector2.Distance(new Vector2(x.P.X, x.P.Z), pt);
-                float bd = all.Count == 0 ? float.MaxValue : all.Min(a => a.S.Min(Dist));
+                // Liegt der Tafel-Knoten in OSM auf Straßen, kommen nur deren Stücke in Frage (sonst fängt eine
+                // nahe Landstraße die Tafel einer Nebenstraße, die nicht in der Karte ist)
+                var on = cl.Ways.Count == 0 ? all : all.Where(a => info[a.R].Run.OsmWays.Any(cl.Ways.Contains)).ToList();
+                float bd = on.Count == 0 ? float.MaxValue : on.Min(a => a.S.Min(Dist));
                 if (bd > spec.CitySnap) { res.CityFar++; continue; }
                 // Fahrten, die am Punkt beginnen: (Item, Richtung, beginnt am Item-Anfang, Lage, Richtung, Bogenlänge)
                 var leave = new List<(Road R, bool Fwd, bool AtStart, Vector3 P, Vector2 D, float At)>();
-                foreach (var (r, sm) in all)
+                foreach (var (r, sm) in on)
                 {
                     int k = Enumerable.Range(0, sm.Count).MinBy(q => Dist(sm[q]));
                     if (Dist(sm[k]) > bd + 1.5f) continue;

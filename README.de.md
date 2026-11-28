@@ -396,7 +396,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 115 Tests, synthetische Netze
+python3 -m pytest                                   # 116 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
 dotnet run --project writer/Osm2Ets.Writer.Tests    # 56 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser
 ```
@@ -664,7 +664,8 @@ Kreuzungen zurücksetzt); Ende-Schild („no limits de“) nur, wenn davor eine 
 rechts, 0,8 m außerhalb des Modellrands, Drehung = Fahrtrichtung; Richtungsfahrbahnen ab 2 Spuren auch links.
 Nicht auf Brücken, Fahrbahnen oder in Prefabs (dann bis 40 m weiter). 110 km/h: kein deutsches Modell.
 Ortstafeln: OSM-Knoten mit `traffic_sign=city_limit` (auch `DE:310`) werden auf die nächste Straße der Karte
-(bis 25 m) gelegt. Ortsanfang ist die einzige am Punkt beginnende Fahrt mit einer Begrenzung bis 50 km/h (an
+(bis 25 m) gelegt – liegt der Knoten in OSM auf Straßen, nur auf deren Stücke (sonst fing eine nahe
+Landstraße die Tafel einer Nebenstraße, die nicht in der Karte ist). Ortsanfang ist die einzige am Punkt beginnende Fahrt mit einer Begrenzung bis 50 km/h (an
 Kreuzungen die richtige Straße), sonst die Gegenrichtung der einzigen mit außerorts-Wert, sonst die ins Wohngebiet
 führende (`landuse=residential` – Punkte 30–120 m voraus im Gebiet oder bis 40 m daneben, Gegenrichtung
 deutlich weniger), sonst die zum Ort (`place`-Knoten gleichen Namens) weisende; Ortsende die Gegenrichtung; sonst „unklar“, dann keine Tafel.

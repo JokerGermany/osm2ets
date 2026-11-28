@@ -24,10 +24,21 @@ def test_city_limits_with_place(tmp_path, profile):
     cl = {e["osm"]: e for e in model["city_limits"]}
     assert set(cl) == {901, 903}
     a = cl[901]
-    assert a["name"] == "Testdorf" and a["place"] == "village" and a["population"] is None
+    assert a["name"] == "Testdorf" and a["place"] == "village" and a["population"] is None and a["ways"] == []
     # Lage: x nach Osten, z nach Süden (place 400 m östlich, 400 m nördlich vom Schild)
     dx = a["place_position"][0] - a["position"][0]
     dz = a["place_position"][1] - a["position"][1]
     assert 250 < dx < 450 and -450 < dz < -250, (dx, dz)
     assert cl[903]["place"] is None and cl[903]["place_position"] is None
     assert model["stats"]["city_limits"] == {"read": 2, "with_place": 1}
+
+
+def test_city_limit_on_way(tmp_path, profile):
+    nodes, ways = {}, []
+    _motorway(nodes, ways)
+    nodes[901] = (*_pt(100, 200), {"traffic_sign": "city_limit"})
+    nodes[910] = _pt(0, 200)
+    nodes[911] = _pt(300, 200)
+    ways.append((77, [910, 901, 911], {"highway": "unclassified"}))
+    model = build(str(write_osm(tmp_path / "c.osm", nodes, ways)), profile, "L1")
+    assert model["city_limits"][0]["ways"] == [77]

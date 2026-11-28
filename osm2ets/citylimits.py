@@ -44,12 +44,20 @@ def _population(v):
 def city_limit_entries(input_path: str, profile, projector) -> tuple[list, dict]:
     """[{osm, name, position [x, z], direction, place, population, place_position}] – direction: OSM
     direction=* bzw. traffic_sign:direction (forward/backward, sonst None); place, population,
+    ways: OSM-Straßen, auf denen der Tafel-Knoten liegt (leer = Knoten neben der Straße);
     residential: Außenringe von landuse=residential bis 300 m um die Tafel [[x, z], …];
     place_position: der nächste Ort gleichen Namens (place=city/town/village/…, höchstens 10 km entfernt),
     sonst None."""
     raw, places = [], []
-    fp = osmium.FileProcessor(input_path, osmium.osm.NODE)
+    ways_of: dict[int, list[int]] = {}
+    fp = osmium.FileProcessor(input_path, osmium.osm.NODE | osmium.osm.WAY)
     for n in fp:
+        if n.is_way():
+            if "highway" in n.tags and ways_of:
+                for nd in n.nodes:
+                    if nd.ref in ways_of:
+                        ways_of[nd.ref].append(n.id)
+            continue
         if not n.location.valid():
             continue
         t = n.tags
@@ -57,6 +65,7 @@ def city_limit_entries(input_path: str, profile, projector) -> tuple[list, dict]
             d = t.get("traffic_sign:direction") or t.get("direction")
             raw.append((n.id, t.get("name"), n.location.lon, n.location.lat,
                         d if d in ("forward", "backward") else None))
+            ways_of[n.id] = []
         if t.get("place") in PLACE_KINDS and t.get("name"):
             places.append((t.get("name"), t.get("place"), _population(t.get("population")),
                            n.location.lon, n.location.lat))
@@ -91,5 +100,5 @@ def city_limit_entries(input_path: str, profile, projector) -> tuple[list, dict]
                     res.append([[round(float(px / s), 1), round(float(-py / s), 1)] for px, py in rxy])
             out.append({"osm": r[0], "name": r[1], "position": [round(float(x / s), 2), round(float(-y / s), 2)],
                         "direction": r[4], "place": kind, "population": pop, "place_position": at,
-                        "residential": res})
+                        "residential": res, "ways": sorted(set(ways_of.get(r[0], [])))})
     return out, {"read": len(out), "with_place": sum(1 for e in out if e["place"])}

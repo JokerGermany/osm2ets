@@ -82,6 +82,8 @@ public sealed class CityLimitEntry
     public double[]? PlacePosition { get; set; }
     /// <summary>Außenringe von landuse=residential bis 300 m um die Tafel ([x, z]-Punkte).</summary>
     public List<List<double[]>> Residential { get; set; } = [];
+    /// <summary>OSM-Wege (highway), auf denen der Tafel-Knoten liegt; leer = Knoten neben der Straße.</summary>
+    public List<long> Ways { get; set; } = [];
 }
 
 public sealed class EndInfo
