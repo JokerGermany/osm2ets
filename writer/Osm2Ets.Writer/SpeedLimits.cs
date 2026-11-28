@@ -25,6 +25,7 @@ public static class SpeedLimits
     {
         public int Signs, End, Left, Changes, Repeats;
         public int NoModel, NoSpace, Short;
+        public int CityStart, CityEnd, CityUnclear, CityFar, Replaced;
         public SortedDictionary<int, int> ByValue = [];
         public SortedSet<int> MissingValues = [];
     }
@@ -79,7 +80,8 @@ public static class SpeedLimits
     }
 
     public static Result Apply(Map map, Dictionary<Road, Info> info, SpeedLimitSpec spec,
-                               List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles)
+                               List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles,
+                               List<CityLimitEntry>? cityLimits = null)
     {
         var res = new Result();
         var live = info.Keys.Where(r => map.MapItems.ContainsKey(r.Uid)).ToHashSet();
@@ -113,6 +115,69 @@ public static class SpeedLimits
         }
 
         string? Model(int v) => spec.Signs.TryGetValue(v == 0 ? "end" : v.ToString(), out var m) ? m : null;
+
+        // Ortstafeln: Richtung aus den Tempolimits davor/dahinter (dahinter 50 = Ortseingang)
+        var cities = new List<(Vector2 C, Vector2 D, bool Start)>();
+        if (cityLimits is { Count: > 0 } && (spec.CityStart is not null || spec.CityEnd is not null))
+        {
+            var all = info.Keys.Where(r => HasTraffic(info, r, true) || HasTraffic(info, r, false))
+                          .Select(r => (R: r, S: Samples(r, true, 0))).ToList();
+            foreach (var cl in cityLimits)
+            {
+                var pt = new Vector2((float)cl.Position[0], (float)cl.Position[1]);
+                Road? best = null; int bi = -1; float bd = float.MaxValue; List<(float S, Vector3 P, Vector2 D, Road R)>? bs = null;
+                foreach (var (r, sm) in all)
+                    for (int k = 0; k < sm.Count; k++)
+                    {
+                        float d = Vector2.Distance(new Vector2(sm[k].P.X, sm[k].P.Z), pt);
+                        if (d < bd) { bd = d; best = r; bi = k; bs = sm; }
+                    }
+                if (best is null || bd > spec.CitySnap) { res.CityFar++; continue; }
+                float len = bs![^1].S, at = bs[bi].S;
+                int Score(bool fwd)
+                {
+                    if (!HasTraffic(info, best, fwd)) return 0;
+                    float t = fwd ? at : len - at;
+                    int? Val((Road? R, bool F, Prefab? P) n) => n.R is not null ? Speed(info, n.R, n.F) : null;
+                    int? before = t > 3 ? Speed(info, best, fwd) : Val(Next(best, fwd, pred: true));
+                    int? after = t < len - 3 ? Speed(info, best, fwd) : Val(Next(best, fwd, pred: false));
+                    bool Rural(int? v) => v is 0 or >= 70;
+                    return (after == 50 ? 1 : 0) + (Rural(before) ? 1 : 0) - (before == 50 ? 1 : 0) - (Rural(after) ? 1 : 0);
+                }
+                int score = Score(true) - Score(false);
+                if (score == 0) { res.CityUnclear++; continue; }
+                foreach (bool fwd in new[] { true, false })
+                {
+                    if (!HasTraffic(info, best, fwd)) continue;
+                    bool start = (score > 0) == fwd;
+                    var model = start ? spec.CityStart : spec.CityEnd;
+                    if (model is null) continue;
+                    var sm = fwd ? bs : Samples(best, false, 0);
+                    int k0 = fwd ? bi : sm.FindIndex(x => x.S >= len - at - 0.01f);
+                    if (k0 < 0) k0 = sm.Count - 1;
+                    var (el, er) = TerrainClearance.Edges(info[best].Style);
+                    for (int k = k0; k < sm.Count && sm[k].S <= sm[k0].S + 20; k++)
+                    {
+                        var (_, pos, dir, _) = sm[k];
+                        var c = new Vector2(pos.X, pos.Z);
+                        var pr = c + new Vector2(-dir.Y, dir.X) * ((fwd ? er : el) + spec.Clearance);
+                        if (!Free(pr)) continue;
+                        Add(map, spec, model, new Vector3(pr.X, pos.Y, pr.Y), dir);
+                        cities.Add((c, dir, start));
+                        if (start) res.CityStart++; else res.CityEnd++;
+                        res.Signs++;
+                        break;
+                    }
+                }
+            }
+        }
+        bool ReplacedByCity(Vector2 c, Vector2 dir, int v)
+        {
+            foreach (var (cc, cd, start) in cities)
+                if (Vector2.Dot(dir, cd) > 0.7f && Vector2.Distance(c, cc) < 60 && Vector2.Dot(dir, c - cc) > -5
+                    && (start ? v == 50 : v is 0 or 100)) return true;
+            return false;
+        }
 
         foreach (var r in info.Keys.ToList())
             foreach (bool fwd in new[] { true, false })
@@ -168,6 +233,7 @@ public static class SpeedLimits
                     bool itemFwd = ItemForward(item, pos, dir);
                     float edgeR = itemFwd ? er : el, edgeL = itemFwd ? el : er;
                     var c = new Vector2(pos.X, pos.Z);
+                    if (ReplacedByCity(c, dir, v.Value)) { res.Replaced++; placed = true; break; }
                     var pr = c + right * (edgeR + spec.Clearance);
                     if (!Free(pr)) continue;
                     Add(map, spec, model, new Vector3(pr.X, pos.Y, pr.Y), dir);
@@ -182,7 +248,7 @@ public static class SpeedLimits
                     if (Environment.GetEnvironmentVariable("OSM2ETS_DEBUG") is not null)
                         Console.Error.WriteLine($"SPEED {v} at ({pr.X:0.0},{pr.Y:0.0}) dir ({dir.X:0.00},{dir.Y:0.00}) {(at > 1 ? "repeat" : "change")}");
                 }
-                if (!placed && pts.Count > 0 && pts[^1].S >= at) res.NoSpace++;
+                if (!placed && pts.Count > 0 && !ReplacedByCity(new Vector2(pts[0].P.X, pts[0].P.Z), pts[0].D, v.Value) && pts[^1].S >= at) res.NoSpace++;
             }
         return res;
     }

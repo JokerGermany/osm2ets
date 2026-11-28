@@ -62,3 +62,9 @@ def test_oneway_against_way_direction_uses_backward_value():
 def test_railway_has_no_road_speed():
     r = _run(_part({"maxspeed": "120"}, highway="railway"))
     assert (r["speed_forward"], r["speed_backward"]) == (None, None)
+
+
+def test_city_limit_values():
+    from osm2ets.citylimits import is_city_limit
+    assert is_city_limit("city_limit") and is_city_limit("DE:310;DE:274:30") and is_city_limit("city_limit;DE:274:30")
+    assert not is_city_limit("DE:274:30") and not is_city_limit(None)

@@ -61,6 +61,7 @@ var tests = new List<(string Name, Action Body)>
     ("Obstwiesen: Apfelbäume in Reihen entlang der Längsseite, nur nahe der Strecke; Obstbäume nur über die Gattung", OrchardTrees),
     ("Wasser: Abstandsraster, Nachbarbecken schmal, gemeinsame Kante kein Ufer, Becken-Profil, Projektion", WaterIndexRules),
     ("Tempolimits: Schild am Wechsel und am Straßenanfang, rechts in Fahrtrichtung, je Richtung", SpeedLimitSigns),
+    ("Ortstafeln: Anfang/Ende nach den Tempolimits, ersetzen 50er und 100er dahinter", CityLimitSigns),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
 };
 
@@ -1765,4 +1766,24 @@ static void SpeedLimitSigns()
     var back = signs.Where(x => x.Model.ToString() == cfg.SpeedLimits!.Signs["50"]).OrderBy(x => x.Node.Position.X).ToList();
     Check(back.Count == 2 && back[1].Node.Position.Z < -4f && MathF.Abs(back[1].Node.Position.X - 185) < 1.5f,
           $"50er: {string.Join(" ", back.Select(x => x.Node.Position))} (erwartet x≈15 rechts, x≈185 links)");
+}
+
+
+static void CityLimitSigns()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    var sp = cfg.SpeedLimits!;
+    var map = new Map();
+    RunEntry Run(int? f, int? b) => new() { Highway = "secondary", SpeedForward = f, SpeedBackward = b };
+    var style = cfg.Resolve(Run(100, 100));
+    var a = Road.Add(map, new Vector3(0, 0, 0), new Vector3(100, 0, 0), style.RoadType, 5, 5);
+    var b = a.Append(new Vector3(200, 0, 0));
+    var info = new Dictionary<Road, SpeedLimits.Info> { [a] = new(Run(100, 100), style), [b] = new(Run(50, 50), style) };
+    var r = SpeedLimits.Apply(map, info, sp, [], [], [new CityLimitEntry { Position = [100, 1] }]);
+    var signs = map.MapItems.Values.OfType<Sign>().ToList();
+    var start = signs.Single(x => x.Model.ToString() == sp.CityStart);
+    var end = signs.Single(x => x.Model.ToString() == sp.CityEnd);
+    Check(start.Node.Position.Z > 4 && Vector3.Transform(new Vector3(0, 0, -1), start.Node.Rotation).X > 0.99f, $"Ortsanfang bei {start.Node.Position}");
+    Check(end.Node.Position.Z < -4 && Vector3.Transform(new Vector3(0, 0, -1), end.Node.Rotation).X < -0.99f, $"Ortsende bei {end.Node.Position}");
+    Check(r.Replaced == 2 && signs.Count == 4, $"ersetzt {r.Replaced}, Schilder {signs.Count} (erwartet 2/4)");
 }

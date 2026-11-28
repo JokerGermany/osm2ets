@@ -30,6 +30,8 @@ public sealed class IntermediateFile
     public List<LandcoverEntry> Landcover { get; set; } = [];
     /// <summary>Wasserflächen (Teiche, Becken, Seen, Schwimm- und Kneippbecken, Flussflächen).</summary>
     public List<WaterEntry> Water { get; set; } = [];
+    /// <summary>Ortstafeln (traffic_sign=city_limit) als Punkte.</summary>
+    public List<CityLimitEntry> CityLimits { get; set; } = [];
     /// <summary>Waldwände nur so weit (Spielmeter) neben den Straßen der Karte (Profil: forests.near_m).</summary>
     public double ForestNearM { get; set; } = 300;
 
@@ -64,6 +66,15 @@ public sealed class ProjectionInfo
     public string Crs { get; set; } = "";
     public double Scale { get; set; } = 1;
     public double VerticalScale { get; set; } = 1;
+}
+
+/// <summary>Ortstafel aus OSM: Punkt [x, z], Ortsname, OSM direction (forward/backward, meist null).</summary>
+public sealed class CityLimitEntry
+{
+    public long Osm { get; set; }
+    public string? Name { get; set; }
+    public double[] Position { get; set; } = [0, 0];
+    public string? Direction { get; set; }
 }
 
 public sealed class EndInfo

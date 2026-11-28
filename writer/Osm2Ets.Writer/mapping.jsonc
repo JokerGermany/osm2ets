@@ -191,7 +191,11 @@
     "signs": { "10": "ch_2y075", "20": "2i07h", "30": "482", "40": "de_15", "50": "1841", "60": "de_16",
                "70": "de_17", "80": "1823", "90": "93", "100": "1824", "120": "de_20", "130": "ch_2y076",
                "end": "90" },
-    "clearance": 0.8, "after_junction": 15, "repeat_after_junctions": true, "left_min_lanes": 2
+    "clearance": 0.8, "after_junction": 15, "repeat_after_junctions": true, "left_min_lanes": 2,
+    // Ortstafeln (OSM traffic_sign=city_limit/DE:310): "city 90x60 de enter/exit" mit traffic_rule.city_start
+    // (Ortschaft, Regelgeschwindigkeit innerorts) bzw. city_end. Sie ersetzen dahinter das 50er- bzw.
+    // 100er-/Ende-Schild. Ortsname auf der Tafel wird (noch) nicht gesetzt.
+    "city_start": "2i07a", "city_end": "2i07b", "city_snap": 25
   },
   "map": { "normal_scale": null, "city_scale": null }
 }

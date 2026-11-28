@@ -396,9 +396,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 112 Tests, synthetische Netze
+python3 -m pytest                                   # 113 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 54 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 55 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -663,7 +663,11 @@ und nach jedem Prefab bzw. am Straßenanfang erneut (Annahme: ungeprüft, ob das
 Kreuzungen zurücksetzt); Ende-Schild („no limits de“) nur, wenn davor eine Zahl galt. Lage wie in der SCS-Karte:
 rechts, 0,8 m außerhalb des Modellrands, Drehung = Fahrtrichtung; Richtungsfahrbahnen ab 2 Spuren auch links.
 Nicht auf Brücken, Fahrbahnen oder in Prefabs (dann bis 40 m weiter). 110 km/h: kein deutsches Modell.
-Ortsschilder gibt es noch nicht – innerorts stehen daher 50er-Schilder.
+Ortstafeln: OSM-Knoten mit `traffic_sign=city_limit` (auch `DE:310`) werden auf die nächste Straße der Karte
+(bis 25 m) gelegt; die Richtung ergibt sich aus den Tempolimits davor/dahinter (dahinter 50 = Ortsanfang,
+Gegenrichtung = Ortsende; sonst „unklar“, dann keine Tafel). Modelle „city 90x60 de enter/exit“ mit
+`traffic_rule.city_start`/`city_end`. Sie ersetzen das 50er-Schild hinter dem Ortsanfang und das 100er- bzw.
+Ende-Schild hinter dem Ortsende (bis 60 m). Der Ortsname wird noch nicht auf die Tafel geschrieben.
 
 ## Wasser
 

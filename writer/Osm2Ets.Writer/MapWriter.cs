@@ -711,11 +711,14 @@ public static class MapWriter
         if (DeadEndsPlaced.Count > 0) warnings.Add($"Info: {DeadEndsPlaced.Count} Sperrbaken an Straßenenden, die ins Nichts führen (davon {DeadEnds.Networks} vor Sackgassen-Netzen)");
         if (mapping.SpeedLimits is { } sls)
         {
-            var sl = SpeedLimits.Apply(map, speedInfo, sls, valid, styles);
+            var sl = SpeedLimits.Apply(map, speedInfo, sls, valid, styles, input.CityLimits);
             warnings.Add($"Info: Tempolimits: {sl.Signs} Schilder ({sl.Changes} Wechsel, {sl.Repeats} nach Prefab/Straßenanfang, {sl.End} Ende, {sl.Left} zusätzlich links)" +
                          (sl.ByValue.Count > 0 ? ": " + string.Join(", ", sl.ByValue.Select(kv => $"{(kv.Key == 0 ? "Ende" : kv.Key.ToString())} {kv.Value}")) : "") +
                          $"; ohne Schildmodell: {sl.NoModel}" + (sl.MissingValues.Count > 0 ? $" ({string.Join(", ", sl.MissingValues)} km/h)" : "") +
                          $", kein Platz/Brücke: {sl.NoSpace}, Strecke zu kurz: {sl.Short}");
+            if (input.CityLimits.Count > 0)
+                warnings.Add($"Info: Ortstafeln: {sl.CityStart} Anfang, {sl.CityEnd} Ende von {input.CityLimits.Count} OSM-Punkten " +
+                             $"({sl.CityFar} ohne Straße der Karte in {sls.CitySnap:0} m, {sl.CityUnclear} Richtung unklar); {sl.Replaced} Tempolimit-Schilder dadurch ersetzt");
         }
         // ohne Geländeraster: Waldwände auf Höhe 0 (Tests)
         if (forestResult is null && Forests.Enabled && input.TerrainGrid is null &&

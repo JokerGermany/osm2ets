@@ -146,9 +146,16 @@ public sealed class SpeedLimitSpec
     /// <summary>Einbahn-Fahrbahnen ab so vielen Spuren: zweites Schild links.</summary>
     public int LeftMinLanes { get; set; } = 2;
     public ushort ViewDistance { get; set; } = 400;
+    /// <summary>Ortstafel Anfang/Ende (traffic_rule city_start/city_end); null = keine Ortstafeln.</summary>
+    public string? CityStart { get; set; }
+    public string? CityEnd { get; set; }
+    /// <summary>So weit (m) darf die Ortstafel neben der Straßenlinie liegen.</summary>
+    public float CitySnap { get; set; } = 25f;
 
     internal void Validate(string name, List<string> errors)
     {
+        StyleSpec.CheckToken(CityStart, $"{name}.city_start", errors);
+        StyleSpec.CheckToken(CityEnd, $"{name}.city_end", errors);
         foreach (var (k, v) in Signs)
         {
             if (k != "end" && !int.TryParse(k, out _)) errors.Add($"{name}.signs: Schlüssel '{k}' (km/h oder end) erwartet");

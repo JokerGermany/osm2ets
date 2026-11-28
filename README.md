@@ -393,9 +393,9 @@ This is an approximation from OSM tags, not a survey.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 112 tests, synthetic networks
+python3 -m pytest                                   # 113 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 54 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 55 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -647,7 +647,9 @@ OSM `maxspeed`, `maxspeed:forward`, `maxspeed:backward` are read per direction (
 The writer places German signs whose sign model carries a traffic rule (table `speed_limits` in `mapping.jsonc`)
 at every change and again after each prefab/road start (assumption: unverified whether the game resets limits at
 junctions); end sign only after a numeric limit. Right side, 0.8 m outside the model edge, rotation = travel
-direction (as in the SCS map); dual carriageways with 2+ lanes also on the left. No town signs yet.
+direction (as in the SCS map); dual carriageways with 2+ lanes also on the left. Town signs: OSM nodes `traffic_sign=city_limit` (or `DE:310`) are snapped to the nearest map road (25 m); the
+direction follows from the limits before/after (50 after = town start). They replace the 50 sign after the town
+start and the 100/end sign after the town end. The town name is not written on the sign yet.
 
 ## Water
 
