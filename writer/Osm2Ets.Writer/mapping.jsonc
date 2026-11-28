@@ -181,5 +181,17 @@
   // Sperrfläche (lane_offsets 2,25 m → Spuren 4,5 m neben der Mittellinie, wie Knoten 2 des Prefabs).
   // Gelände, Navi usw. wie nach der Regel des Stücks. Breite wie 2+1 angenommen, nicht vermessen.
   "hatched": { "road_type": "ger26", "width": 14.25 },
+  // Tempolimits nach OSM maxspeed / maxspeed:forward|backward: Schilder mit Verkehrsregel (sign.sii,
+  // traffic_rule.limit_NN bzw. limit_end) – das Spiel setzt Tempolimits über solche Schilder. Deutsche
+  // Modelle mit Pfosten (signs/de); 110 gibt es nicht. "end" = „no limits de“ (Zeichen 282).
+  // Schild rechts in Fahrtrichtung, clearance m außerhalb des Modellrands (SCS-Karte: 0,75–0,9 m),
+  // Drehung = Fahrtrichtung (so in der SCS-Karte). Gesetzt an jedem Wechsel und – Annahme, ungeprüft,
+  // ob das Spiel Tempolimits an Kreuzungen zurücksetzt – nach jedem Prefab wiederholt.
+  "speed_limits": {
+    "signs": { "10": "ch_2y075", "20": "2i07h", "30": "482", "40": "de_15", "50": "1841", "60": "de_16",
+               "70": "de_17", "80": "1823", "90": "93", "100": "1824", "120": "de_20", "130": "ch_2y076",
+               "end": "90" },
+    "clearance": 0.8, "after_junction": 15, "repeat_after_junctions": true, "left_min_lanes": 2
+  },
   "map": { "normal_scale": null, "city_scale": null }
 }

@@ -396,9 +396,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 92 Tests, synthetische Netze
+python3 -m pytest                                   # 112 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 53 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 54 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -648,6 +648,22 @@ die Richtung der Materialdrehung (`OSM2ETS_FIELD_ROT_SIGN=-1` dreht andersherum,
 legt die Reihen quer) und die Reihenfolge der Quads (Spalte für Spalte, je Spalte die Reihen nach außen –
 aus der SCS-Karte abgeleitet wie für das Steinmaterial unter Brücken). Die erste Reihe des Straßengeländes
 am Fahrbahnrand bleibt beim Grundmaterial.
+
+## Tempolimits
+
+OSM `maxspeed`, `maxspeed:forward`, `maxspeed:backward` (Richtungswerte gehen vor) werden je Fahrtrichtung
+gelesen (Zwischenformat: `speed_forward`/`speed_backward` je Lauf). `none` sowie die Regelgeschwindigkeit
+außerorts/Autobahn (`DE:rural`, `DE:motorway`, auch als `source:maxspeed`/`maxspeed:type`) zählen als „keine
+Begrenzung“ (im Spiel gilt dann die Regelgeschwindigkeit des Landes); `DE:urban` = 50, `DE:zone30` = 30;
+`walk`, `signals`, mehrere Werte = unbekannt. Gleise bekommen keine Werte.
+
+Das Spiel setzt Tempolimits über Schilder, deren Modell eine Verkehrsregel trägt (`traffic_rule.limit_NN`,
+`limit_end`). Der Writer setzt deutsche Schilder (Tabelle `speed_limits` in `mapping.jsonc`) an jedem Wechsel
+und nach jedem Prefab bzw. am Straßenanfang erneut (Annahme: ungeprüft, ob das Spiel Begrenzungen an
+Kreuzungen zurücksetzt); Ende-Schild („no limits de“) nur, wenn davor eine Zahl galt. Lage wie in der SCS-Karte:
+rechts, 0,8 m außerhalb des Modellrands, Drehung = Fahrtrichtung; Richtungsfahrbahnen ab 2 Spuren auch links.
+Nicht auf Brücken, Fahrbahnen oder in Prefabs (dann bis 40 m weiter). 110 km/h: kein deutsches Modell.
+Ortsschilder gibt es noch nicht – innerorts stehen daher 50er-Schilder.
 
 ## Wasser
 

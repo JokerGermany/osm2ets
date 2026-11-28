@@ -156,6 +156,11 @@ public sealed class RunEntry
     [System.Text.Json.Serialization.JsonPropertyName("lanes_forward")] public int? LanesForward { get; set; }
     /// <summary>OSM lanes:backward (gegen die Richtung der Straßenlinie).</summary>
     [System.Text.Json.Serialization.JsonPropertyName("lanes_backward")] public int? LanesBackward { get; set; }
+    /// <summary>Tempolimit in Richtung der Straßenlinie (km/h) nach OSM maxspeed / maxspeed:forward|backward;
+    /// 0 = keine ausgeschilderte Begrenzung (none, Regelgeschwindigkeit außerorts/Autobahn), null = unbekannt.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("speed_forward")] public int? SpeedForward { get; set; }
+    /// <summary>Tempolimit gegen die Richtung der Straßenlinie (wie <see cref="SpeedForward"/>).</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("speed_backward")] public int? SpeedBackward { get; set; }
     public List<long> OsmWays { get; set; } = [];
 
     /// <summary>Kopie mit anderen Grenzen (gleiche Attribute).</summary>
@@ -164,6 +169,13 @@ public sealed class RunEntry
         var c = (RunEntry)MemberwiseClone();
         c.From = from; c.To = to;
         return c;
+    }
+
+    /// <summary>Richtungsabhängige Angaben tauschen (Straßenlinie umgedreht): Spuren und Tempolimit je Richtung.</summary>
+    public void SwapDirections()
+    {
+        (LanesForward, LanesBackward) = (LanesBackward, LanesForward);
+        (SpeedForward, SpeedBackward) = (SpeedBackward, SpeedForward);
     }
 }
 

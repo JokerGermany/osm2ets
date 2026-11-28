@@ -60,6 +60,7 @@ var tests = new List<(string Name, Action Body)>
     ("Geländematerial: überall Gras, Quads in OSM-Flächen nach Art (kleinere Fläche gewinnt)", LandcoverPaint),
     ("Obstwiesen: Apfelbäume in Reihen entlang der Längsseite, nur nahe der Strecke; Obstbäume nur über die Gattung", OrchardTrees),
     ("Wasser: Abstandsraster, Nachbarbecken schmal, gemeinsame Kante kein Ufer, Becken-Profil, Projektion", WaterIndexRules),
+    ("Tempolimits: Schild am Wechsel und am Straßenanfang, rechts in Fahrtrichtung, je Richtung", SpeedLimitSigns),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
 };
 
@@ -1740,4 +1741,28 @@ static void MinorWaysDoNotBlockJunction()
     var n2 = R("n", [[0, 0, 0], [0, 0, -200]], "service", 1, 7); var f2 = R("fw", [[0, 0, 0], [0, 0, 7], [-60, 0, 8]], "footway", 1, 8);
     Junctions.Reset();
     Check(!Junctions.Find([w2, e2, n2, f2], (_, _) => "ger1", []).Any(p => p.OsmNode == 1), "Prüfaufbau: mit Fußweg am Knoten sollte es kein Prefab geben");
+}
+
+
+static void SpeedLimitSigns()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    var map = new Map();
+    RunEntry Run(int? f, int? b) => new() { Highway = "secondary", SpeedForward = f, SpeedBackward = b };
+    var style = cfg.Resolve(Run(50, 50));
+    var a = Road.Add(map, new Vector3(0, 0, 0), new Vector3(100, 0, 0), style.RoadType, 5, 5);
+    var b = a.Append(new Vector3(200, 0, 0));
+    var info = new Dictionary<Road, SpeedLimits.Info> { [a] = new(Run(50, 50), style), [b] = new(Run(70, 50), style) };
+    var r = SpeedLimits.Apply(map, info, cfg.SpeedLimits!, [], []);
+    var signs = map.MapItems.Values.OfType<Sign>().ToList();
+    Check(signs.Count == 3 && r.Signs == 3, $"{signs.Count} Schilder (erwartet 3)");
+    var s70 = signs.Single(x => x.Model.ToString() == cfg.SpeedLimits!.Signs["70"]);
+    var p = s70.Node.Position;
+    Check(MathF.Abs(p.X - 100.5f) < 1.5f && p.Z > 4f, $"70er bei {p} (erwartet x≈100, rechts = +z)");
+    var f = Vector3.Transform(new Vector3(0, 0, -1), s70.Node.Rotation);
+    Check(f.X > 0.99f, $"70er Drehung {f} (erwartet Fahrtrichtung +x)");
+    Check(s70.ItemFile == ItemFile.Base, "Schild mit Verkehrsregel nicht in Base");
+    var back = signs.Where(x => x.Model.ToString() == cfg.SpeedLimits!.Signs["50"]).OrderBy(x => x.Node.Position.X).ToList();
+    Check(back.Count == 2 && back[1].Node.Position.Z < -4f && MathF.Abs(back[1].Node.Position.X - 185) < 1.5f,
+          $"50er: {string.Join(" ", back.Select(x => x.Node.Position))} (erwartet x≈15 rechts, x≈185 links)");
 }

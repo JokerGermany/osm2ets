@@ -23,6 +23,8 @@ KEPT_TAGS = (
     "highway", "ref", "name", "oneway", "junction", "lanes", "lanes:forward",
     "lanes:backward", "maxspeed", "bridge", "tunnel", "layer", "service", "shoulder", "width",
     "sidewalk", "sidewalk:both", "sidewalk:left", "sidewalk:right",
+    "maxspeed:forward", "maxspeed:backward", "source:maxspeed", "maxspeed:type",
+    "source:maxspeed:forward", "source:maxspeed:backward",
 )
 
 _ALLOWED_VEHICLE_VALUES = frozenset({"yes", "designated", "permissive", "destination"})

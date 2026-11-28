@@ -113,7 +113,7 @@ internal static class Triangles
             // Richtung von o umdrehen geht nur ohne Einbahn
             if (o.Runs.Any(x => x.Oneway)) return;
             op.Reverse();
-            oruns = oruns.Select(x => x.Span(on - x.To, on - x.From)).Reverse().ToList();
+            oruns = oruns.Select(x => { var c = x.Span(on - x.To, on - x.From); c.SwapDirections(); return c; }).Reverse().ToList();
         }
         if (rStart)
         {

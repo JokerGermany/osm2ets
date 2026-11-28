@@ -37,6 +37,8 @@ public sealed class MappingConfig
     /// <summary>Brückenkörper je Straßentyp für alle übrigen Brücken ("*" = alle anderen Typen).</summary>
     public Dictionary<string, BridgeBodyType>? BridgeBodies { get; set; }
     public MapSpec Map { get; set; } = new();
+    /// <summary>Tempolimit-Schilder nach OSM maxspeed (siehe <see cref="SpeedLimits"/>); null = keine.</summary>
+    public SpeedLimitSpec? SpeedLimits { get; set; }
 
     // Strenger als beim Zwischenformat: unbekannte Felder (Tippfehler) sind Fehler.
     private static readonly JsonSerializerOptions StrictOptions = new(IntermediateFile.JsonOptions)
@@ -82,6 +84,7 @@ public sealed class MappingConfig
         BridgeBody?.Validate("bridge_body", errors);
         foreach (var (type, b) in BridgeBodies ?? [])
             b.Validate($"bridge_bodies.{type}", errors);
+        SpeedLimits?.Validate("speed_limits", errors);
         if (errors.Count > 0)
             throw new InvalidDataException($"{source}:\n  " + string.Join("\n  ", errors));
     }
@@ -127,6 +130,32 @@ public sealed class MappingConfig
         if (run.Role == VisibleRole && Visible is not null)
             style = Visible.ToResolved(style);
         return style;
+    }
+}
+
+/// <summary>Tempolimit-Schilder: Schildmodell (sign.sii, mit traffic_rule) je km/h, "end" = Ende der Begrenzung.</summary>
+public sealed class SpeedLimitSpec
+{
+    public Dictionary<string, string> Signs { get; set; } = [];
+    /// <summary>Abstand des Schilds vom Modellrand der Straße (m).</summary>
+    public float Clearance { get; set; } = 0.8f;
+    /// <summary>Abstand hinter einem Prefab bzw. Straßenanfang (m).</summary>
+    public float AfterJunction { get; set; } = 15f;
+    /// <summary>Nach jedem Prefab wiederholen (sonst nur an Wechseln).</summary>
+    public bool RepeatAfterJunctions { get; set; } = true;
+    /// <summary>Einbahn-Fahrbahnen ab so vielen Spuren: zweites Schild links.</summary>
+    public int LeftMinLanes { get; set; } = 2;
+    public ushort ViewDistance { get; set; } = 400;
+
+    internal void Validate(string name, List<string> errors)
+    {
+        foreach (var (k, v) in Signs)
+        {
+            if (k != "end" && !int.TryParse(k, out _)) errors.Add($"{name}.signs: Schlüssel '{k}' (km/h oder end) erwartet");
+            StyleSpec.CheckToken(v, $"{name}.signs.{k}", errors);
+        }
+        if (Clearance is < 0 or > 10) errors.Add($"{name}.clearance: 0–10 erwartet");
+        if (AfterJunction is < 0 or > 200) errors.Add($"{name}.after_junction: 0–200 erwartet");
     }
 }
 

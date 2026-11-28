@@ -43,6 +43,8 @@ def write_geojson(model: dict, path: Path) -> None:
                     "tunnel": run["tunnel"],
                     "layer": run["layer"],
                     "maxspeed": run["maxspeed"] or "",
+                    "speed_forward": run.get("speed_forward"),
+                    "speed_backward": run.get("speed_backward"),
                     "items": run["to"] - run["from"],
                     "osm_ways": ",".join(str(w) for w in run["osm_ways"]),
                 },

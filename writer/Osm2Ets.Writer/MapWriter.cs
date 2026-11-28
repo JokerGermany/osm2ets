@@ -361,6 +361,7 @@ public static class MapWriter
         }
         var overlaps = Overlaps.Report(valid, styles, pairs, obstacles);
 
+        var speedInfo = new Dictionary<Road, SpeedLimits.Info>();
         foreach (var entry in valid)
         {
             Validate(entry, out var points, out var runOfSegment);
@@ -391,6 +392,7 @@ public static class MapWriter
                     styleChanges++;
                 }
                 RegisterSector(map, road);
+                speedInfo[road] = new SpeedLimits.Info(entry.Runs[runOfSegment[i]], style);
                 if (i == 0) firstItem[entry] = road;
                 previous = style;
                 items++;
@@ -707,6 +709,14 @@ public static class MapWriter
         foreach (var m in sigMissing) warnings.Add($"Ampel in OSM, aber Prefab ohne Ampelplätze: {m}");
         DeadEndsPlaced = DeadEnds.Apply(map, valid, styles, firstItem, lastItem);
         if (DeadEndsPlaced.Count > 0) warnings.Add($"Info: {DeadEndsPlaced.Count} Sperrbaken an Straßenenden, die ins Nichts führen (davon {DeadEnds.Networks} vor Sackgassen-Netzen)");
+        if (mapping.SpeedLimits is { } sls)
+        {
+            var sl = SpeedLimits.Apply(map, speedInfo, sls, valid, styles);
+            warnings.Add($"Info: Tempolimits: {sl.Signs} Schilder ({sl.Changes} Wechsel, {sl.Repeats} nach Prefab/Straßenanfang, {sl.End} Ende, {sl.Left} zusätzlich links)" +
+                         (sl.ByValue.Count > 0 ? ": " + string.Join(", ", sl.ByValue.Select(kv => $"{(kv.Key == 0 ? "Ende" : kv.Key.ToString())} {kv.Value}")) : "") +
+                         $"; ohne Schildmodell: {sl.NoModel}" + (sl.MissingValues.Count > 0 ? $" ({string.Join(", ", sl.MissingValues)} km/h)" : "") +
+                         $", kein Platz/Brücke: {sl.NoSpace}, Strecke zu kurz: {sl.Short}");
+        }
         // ohne Geländeraster: Waldwände auf Höhe 0 (Tests)
         if (forestResult is null && Forests.Enabled && input.TerrainGrid is null &&
             (input.Forests.Count > 0 || input.TreeRows.Count > 0 || input.Trees.Count > 0 || input.Landcover.Any(e => e.Kind == "orchard")))

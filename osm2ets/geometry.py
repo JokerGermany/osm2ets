@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -67,12 +68,67 @@ def parse_sidewalk(tags, reverse: bool = False):
     return "both" if left and right else "left" if left else "right" if right else None
 
 
+# Quelle der Begrenzung (source:maxspeed, maxspeed:type) „Regelgeschwindigkeit außerorts / auf Autobahnen“,
+# z. B. DE:rural, DE:motorway: kein Schild, im Spiel gilt die Regelgeschwindigkeit des Landes
+_SPEED_DEFAULT = re.compile(r"^[A-Za-z]{2}:(rural|motorway|trunk)$")
+_SPEED_URBAN = re.compile(r"^[A-Za-z]{2}:urban$")
+_SPEED_ZONE = re.compile(r"^[A-Za-z]{2}:zone:?(\d+)$")
+_SPEED_NUMBER = re.compile(r"^(\d+(?:[.,]\d+)?)\s*(km/h|kmh|kph|mph)?$")
+
+
+def speed_value(raw, source=None):
+    """Tempolimit in km/h aus maxspeed=* (oder maxspeed:forward/backward).
+
+    Rückgabe: Zahl (km/h), 0 = keine ausgeschilderte Begrenzung (maxspeed=none oder Regelgeschwindigkeit
+    außerorts/Autobahn, auch als Quelle: source:maxspeed bzw. maxspeed:type = DE:rural …), None = unbekannt
+    (fehlt, walk, signals, mehrere Werte). Innerorts (DE:urban) gilt 50."""
+    if raw is None:
+        return None
+    v = str(raw).strip()
+    if not v or ";" in v:
+        return None
+    low = v.lower()
+    if low == "none" or _SPEED_DEFAULT.match(v):
+        return 0
+    if _SPEED_URBAN.match(v):
+        n = 50
+    elif m := _SPEED_ZONE.match(v):
+        n = int(m.group(1))
+    elif m := _SPEED_NUMBER.match(low):
+        x = float(m.group(1).replace(",", "."))
+        n = round(x * 1.609344) if m.group(2) == "mph" else round(x)
+    else:
+        return None
+    if n <= 0:
+        return None
+    if source is not None and _SPEED_DEFAULT.match(str(source).strip()):
+        return 0
+    return n
+
+
+def parse_speed_dir(tags: dict):
+    """Tempolimit je Richtung (bezogen auf die Wegrichtung): maxspeed:forward/backward, sonst maxspeed.
+    Die Quelle (source:maxspeed, maxspeed:type) gilt für maxspeed; für die Richtungswerte nur
+    source:maxspeed:forward/backward."""
+    source = tags.get("source:maxspeed") or tags.get("maxspeed:type")
+    base = speed_value(tags.get("maxspeed"), source)
+    out = []
+    for d in ("forward", "backward"):
+        raw = tags.get(f"maxspeed:{d}")
+        out.append(base if raw is None else speed_value(raw, tags.get(f"source:maxspeed:{d}")))
+    return tuple(out)
+
+
 def run_key(part, role: str) -> tuple:
     """Attribute, nach denen ein Straßenstück im Writer unterschieden wird."""
     tags = part.edge.way.tags
     fw, bw = parse_lanes_dir(tags)
     if part.reverse:
         fw, bw = bw, fw
+    # Gleise: maxspeed ist die Streckengeschwindigkeit der Züge – keine Straßenschilder
+    sf, sb = (None, None) if part.edge.highway == "railway" else parse_speed_dir(tags)
+    if part.reverse:
+        sf, sb = sb, sf
     lanes = parse_lanes(tags)
     if part.direction != 0:
         # Einbahnstraße: Spuren in Fahrrichtung (lanes:forward/backward, falls lanes fehlt)
@@ -98,11 +154,14 @@ def run_key(part, role: str) -> tuple:
         fw,
         bw,
         parse_sidewalk(tags, part.reverse),
+        sf,
+        sb,
     )
 
 
 RUN_FIELDS = ("highway", "role", "oneway", "lanes", "bridge", "tunnel", "layer", "ref", "maxspeed", "service",
-              "access", "shoulder", "width", "lanes_forward", "lanes_backward", "sidewalk")
+              "access", "shoulder", "width", "lanes_forward", "lanes_backward", "sidewalk",
+              "speed_forward", "speed_backward")
 
 
 def _lane_count(raw):
