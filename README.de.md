@@ -396,7 +396,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 113 Tests, synthetische Netze
+python3 -m pytest                                   # 115 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
 dotnet run --project writer/Osm2Ets.Writer.Tests    # 55 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser
 ```
@@ -664,11 +664,21 @@ Kreuzungen zurücksetzt); Ende-Schild („no limits de“) nur, wenn davor eine 
 rechts, 0,8 m außerhalb des Modellrands, Drehung = Fahrtrichtung; Richtungsfahrbahnen ab 2 Spuren auch links.
 Nicht auf Brücken, Fahrbahnen oder in Prefabs (dann bis 40 m weiter). 110 km/h: kein deutsches Modell.
 Ortstafeln: OSM-Knoten mit `traffic_sign=city_limit` (auch `DE:310`) werden auf die nächste Straße der Karte
-(bis 25 m) gelegt. Ortsanfang ist die einzige am Punkt beginnende Fahrt in einen 50er-Abschnitt (an
-Kreuzungen die richtige Straße), Ortsende die Fahrten in Gegenrichtung; sonst „unklar“, dann keine Tafel.
+(bis 25 m) gelegt. Ortsanfang ist die einzige am Punkt beginnende Fahrt mit einer Begrenzung bis 50 km/h (an
+Kreuzungen die richtige Straße), sonst die Gegenrichtung der einzigen mit außerorts-Wert, sonst die zum Ort
+(`place`-Knoten gleichen Namens) weisende; Ortsende die Gegenrichtung; sonst „unklar“, dann keine Tafel.
 Modelle „city 90x60 de enter/exit“ mit `traffic_rule.city_start`/`city_end`. Ein Tempolimit-Schild entfällt
-nur, wenn sein Abschnitt genau an der Tafel beginnt (Ortsanfang: 50, Ortsende: 100 bzw. keine Begrenzung) –
-ist in OSM dort anderes gemappt, bleibt das Schild. Der Ortsname wird noch nicht auf die Tafel geschrieben.
+nur, wenn sein Abschnitt an der Tafel beginnt (bis 10 m: OSM teilt den Weg oft am Kreuzungsknoten neben dem
+Tafel-Knoten) und dort 50 (Ortsanfang) bzw. 100/keine Begrenzung (Ortsende) gemappt ist – sonst bleibt es.
+
+Innerorts: Die Ortstafel allein schaltet das Spiel nicht auf „innerorts“ (getestet: dahinter weiter 60 für
+Lkw). Wie in der SCS-Karte legt osm2ets deshalb Verkehrsflächen mit einer Regel `[context][urban]`
+(`village_area`, für `place=town/city` `city_area`, ab 500 000 Einwohnern `city_xl_area`) über die Straßen
+zwischen den Ortstafeln: vom Ortsanfang über das Straßennetz (auch durch Prefabs) bis zu den nächsten
+Ortstafeln, nicht auf Autobahnen/Kraftfahrstraßen, Wege ohne Kfz-Verkehr und Straßen mit außerorts-Werten
+(0 oder ab 70 km/h), höchstens 8 km weit. Flächen: Streifen um die Straßenmodelle, Hülle um die Prefabs. Dort
+gilt die Regelgeschwindigkeit innerorts des Spiels; 50er-Schilder entfallen, außer nach einer anderen
+Begrenzung (z. B. Ende einer 30-Zone). Der Ortsname wird noch nicht auf die Tafel geschrieben.
 
 ## Wasser
 

@@ -718,7 +718,11 @@ public static class MapWriter
                          $", kein Platz/Brücke: {sl.NoSpace}, Strecke zu kurz: {sl.Short}");
             if (input.CityLimits.Count > 0)
                 warnings.Add($"Info: Ortstafeln: {sl.CityStart} Anfang, {sl.CityEnd} Ende von {input.CityLimits.Count} OSM-Punkten " +
-                             $"({sl.CityFar} ohne Straße der Karte in {sls.CitySnap:0} m, {sl.CityUnclear} Richtung unklar); {sl.Replaced} Tempolimit-Schilder dadurch ersetzt");
+                             $"({sl.CityFar} ohne Straße der Karte in {sls.CitySnap:0} m, {sl.CityUnclear} Richtung unklar" + (sl.UnclearOsm.Count > 0 ? " – OSM-Knoten " + string.Join(", ", sl.UnclearOsm.Take(12)) : "") + $", {sl.CityByPlace} Richtung nach dem Ortsmittelpunkt); " +
+                             $"{sl.Replaced} Tempolimit-Schilder direkt dahinter ersetzt; innerorts: {sl.Urban.Seeds} Ortsanfänge, {sl.Urban.Items} Straßen-Items ({sl.Urban.Km:0.0} km) " +
+                             $"und {sl.Urban.Prefabs} Prefabs in {sl.Urban.Areas} Verkehrsflächen" +
+                             (sl.Urban.ByRule.Count > 0 ? " (" + string.Join(", ", sl.Urban.ByRule.Select(kv => $"{kv.Key} {kv.Value}")) + ")" : "") +
+                             $", {sl.Urban.Capped}× Ausbreitung nach {UrbanAreas.MaxFlood / 1000:0} km gestoppt, {sl.UrbanSkipped} 50er-Schilder innerorts entbehrlich");
         }
         // ohne Geländeraster: Waldwände auf Höhe 0 (Tests)
         if (forestResult is null && Forests.Enabled && input.TerrainGrid is null &&

@@ -151,11 +151,21 @@ public sealed class SpeedLimitSpec
     public string? CityEnd { get; set; }
     /// <summary>So weit (m) darf die Ortstafel neben der Straßenlinie liegen.</summary>
     public float CitySnap { get; set; } = 25f;
+    /// <summary>Gebiet „innerorts“ als Verkehrsfläche ([context][urban]) zwischen den Ortstafeln, Regel je
+    /// Ortsart (OSM place): Dorf bzw. ohne Angabe, Stadt (town/city), Großstadt (ab urban_xl_population Einw.).
+    /// Leer = keine Flächen.</summary>
+    public string? UrbanVillage { get; set; }
+    public string? UrbanCity { get; set; }
+    public string? UrbanXl { get; set; }
+    public int UrbanXlPopulation { get; set; } = 500000;
 
     internal void Validate(string name, List<string> errors)
     {
         StyleSpec.CheckToken(CityStart, $"{name}.city_start", errors);
         StyleSpec.CheckToken(CityEnd, $"{name}.city_end", errors);
+        StyleSpec.CheckToken(UrbanVillage, $"{name}.urban_village", errors);
+        StyleSpec.CheckToken(UrbanCity, $"{name}.urban_city", errors);
+        StyleSpec.CheckToken(UrbanXl, $"{name}.urban_xl", errors);
         foreach (var (k, v) in Signs)
         {
             if (k != "end" && !int.TryParse(k, out _)) errors.Add($"{name}.signs: Schlüssel '{k}' (km/h oder end) erwartet");

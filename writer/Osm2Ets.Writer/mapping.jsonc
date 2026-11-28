@@ -193,9 +193,14 @@
                "end": "90" },
     "clearance": 0.8, "after_junction": 15, "repeat_after_junctions": true, "left_min_lanes": 2,
     // Ortstafeln (OSM traffic_sign=city_limit/DE:310): "city 90x60 de enter/exit" mit traffic_rule.city_start
-    // (Ortschaft, Regelgeschwindigkeit innerorts) bzw. city_end. Sie ersetzen dahinter das 50er- bzw.
-    // 100er-/Ende-Schild. Ortsname auf der Tafel wird (noch) nicht gesetzt.
-    "city_start": "2i07a", "city_end": "2i07b", "city_snap": 25
+    // bzw. city_end. Ortsname auf der Tafel wird (noch) nicht gesetzt. Die Tafel allein schaltet im Spiel nicht
+    // auf „innerorts“ (v267 getestet: dahinter weiter 60 für Lkw) – das tut wie in der SCS-Karte eine
+    // Verkehrsfläche [context][urban] (traffic_rules.sii: village_area, city_area, city_xl_area) über dem Ort.
+    // osm2ets legt sie über die Straßen zwischen den Ortstafeln. Innerorts entfallen dann 50er-Schilder, außer
+    // nach einer anderen Begrenzung (z. B. Ende einer 30-Zone); direkt hinter der Ortstafel entfällt nur ein
+    // 50er (Ortsanfang) bzw. 100er/Ende-Schild (Ortsende), wenn das dort so gemappt ist.
+    "city_start": "2i07a", "city_end": "2i07b", "city_snap": 25,
+    "urban_village": "village_area", "urban_city": "city_area", "urban_xl": "city_xl_area", "urban_xl_population": 500000
   },
   "map": { "normal_scale": null, "city_scale": null }
 }

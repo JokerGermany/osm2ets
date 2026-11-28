@@ -75,6 +75,11 @@ public sealed class CityLimitEntry
     public string? Name { get; set; }
     public double[] Position { get; set; } = [0, 0];
     public string? Direction { get; set; }
+    /// <summary>Art des Orts gleichen Namens (OSM place=city/town/village/…), sonst null.</summary>
+    public string? Place { get; set; }
+    public int? Population { get; set; }
+    /// <summary>Lage dieses Orts [x, z] (place-Knoten), sonst null.</summary>
+    public double[]? PlacePosition { get; set; }
 }
 
 public sealed class EndInfo

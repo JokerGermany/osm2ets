@@ -61,7 +61,7 @@ var tests = new List<(string Name, Action Body)>
     ("Obstwiesen: Apfelbäume in Reihen entlang der Längsseite, nur nahe der Strecke; Obstbäume nur über die Gattung", OrchardTrees),
     ("Wasser: Abstandsraster, Nachbarbecken schmal, gemeinsame Kante kein Ufer, Becken-Profil, Projektion", WaterIndexRules),
     ("Tempolimits: Schild am Wechsel und am Straßenanfang, rechts in Fahrtrichtung, je Richtung", SpeedLimitSigns),
-    ("Ortstafeln: Anfang/Ende nach den Tempolimits, ersetzen 50er und 100er dahinter", CityLimitSigns),
+    ("Ortstafeln: Anfang/Ende nach den Tempolimits, ersetzen 50er und 100er dahinter, Verkehrsfläche innerorts", CityLimitSigns),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
 };
 
@@ -1785,5 +1785,18 @@ static void CityLimitSigns()
     var end = signs.Single(x => x.Model.ToString() == sp.CityEnd);
     Check(start.Node.Position.Z > 4 && Vector3.Transform(new Vector3(0, 0, -1), start.Node.Rotation).X > 0.99f, $"Ortsanfang bei {start.Node.Position}");
     Check(end.Node.Position.Z < -4 && Vector3.Transform(new Vector3(0, 0, -1), end.Node.Rotation).X < -0.99f, $"Ortsende bei {end.Node.Position}");
-    Check(r.Replaced == 2 && signs.Count == 4, $"ersetzt {r.Replaced}, Schilder {signs.Count} (erwartet 2/4)");
+    // 50er am anderen Ende (x≈185, Richtung −x) liegt innerorts: entbehrlich; 100er bei x≈15 bleibt
+    Check(r.Replaced == 2 && r.UrbanSkipped == 1 && signs.Count == 3, $"ersetzt {r.Replaced}, innerorts entbehrlich {r.UrbanSkipped}, Schilder {signs.Count} (erwartet 2/1/3)");
+    // Gebiet innerorts: Verkehrsfläche über b (x 100…200), nicht über a
+    var areas = map.MapItems.Values.OfType<TrafficArea>().ToList();
+    bool Inside(TrafficArea ta, float x, float z)
+    {
+        var p = ta.Nodes.Select(n => n.Position).ToList(); bool c = false;
+        for (int i = 0, j = p.Count - 1; i < p.Count; j = i++)
+            if ((p[i].Z > z) != (p[j].Z > z) && x < (p[j].X - p[i].X) * (z - p[i].Z) / (p[j].Z - p[i].Z) + p[i].X) c = !c;
+        return c;
+    }
+    Check(areas.Count == 1 && areas[0].Rule.ToString() == sp.UrbanVillage, $"Verkehrsflächen: {areas.Count} ({string.Join(",", areas.Select(a => a.Rule))})");
+    Check(Inside(areas[0], 150, 0) && Inside(areas[0], 101, 3) && !Inside(areas[0], 98, 0) && !Inside(areas[0], 50, 0),
+          "Verkehrsfläche deckt nicht genau b ab");
 }

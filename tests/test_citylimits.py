@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Ortstafeln (citylimits.city_limit_entries): Punkte, Ort gleichen Namens."""
+from osm2ets.citylimits import is_city_limit
+from osm2ets.pipeline import build
+
+from .conftest import write_osm
+from .test_visible import _motorway, _pt
+
+
+def test_city_limit_values():
+    assert is_city_limit("city_limit") and is_city_limit("DE:310;DE:274:30") and is_city_limit("city_limit;DE:274:30")
+    assert not is_city_limit("DE:274:30") and not is_city_limit(None)
+
+
+def test_city_limits_with_place(tmp_path, profile):
+    nodes, ways = {}, []
+    _motorway(nodes, ways)
+    nodes[901] = (*_pt(100, 200), {"traffic_sign": "city_limit", "name": "Testdorf"})
+    nodes[902] = (*_pt(400, 600), {"place": "village", "name": "Testdorf"})
+    nodes[903] = (*_pt(-300, 200), {"traffic_sign": "DE:310", "name": "Anderswo"})
+    nodes[904] = (*_pt(0, 12000), {"place": "town", "name": "Anderswo"})        # über 10 km weg: nicht zugeordnet
+    nodes[905] = (*_pt(500, 200), {"traffic_sign": "DE:274:30"})                 # kein Ortsschild
+    model = build(str(write_osm(tmp_path / "c.osm", nodes, ways)), profile, "L1")
+    cl = {e["osm"]: e for e in model["city_limits"]}
+    assert set(cl) == {901, 903}
+    a = cl[901]
+    assert a["name"] == "Testdorf" and a["place"] == "village" and a["population"] is None
+    # Lage: x nach Osten, z nach Süden (place 400 m östlich, 400 m nördlich vom Schild)
+    dx = a["place_position"][0] - a["position"][0]
+    dz = a["place_position"][1] - a["position"][1]
+    assert 250 < dx < 450 and -450 < dz < -250, (dx, dz)
+    assert cl[903]["place"] is None and cl[903]["place_position"] is None
+    assert model["stats"]["city_limits"] == {"read": 2, "with_place": 1}
