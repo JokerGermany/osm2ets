@@ -10,6 +10,23 @@ import osmium
 
 PLACE_KINDS = ("city", "town", "village", "hamlet", "suburb", "quarter", "neighbourhood", "isolated_dwelling")
 PLACE_REACH_M = 10000.0
+RESIDENTIAL_REACH_M = 300.0
+
+
+class _Residential(osmium.SimpleHandler):
+    """Außenringe von landuse=residential (lon/lat)."""
+    def __init__(self):
+        super().__init__()
+        self.rings = []
+
+    def area(self, a):
+        if a.tags.get("landuse") != "residential":
+            return
+        try:
+            for outer in a.outer_rings():
+                self.rings.append([(n.lon, n.lat) for n in outer])
+        except Exception:
+            return
 
 
 def is_city_limit(value) -> bool:
@@ -27,6 +44,7 @@ def _population(v):
 def city_limit_entries(input_path: str, profile, projector) -> tuple[list, dict]:
     """[{osm, name, position [x, z], direction, place, population, place_position}] – direction: OSM
     direction=* bzw. traffic_sign:direction (forward/backward, sonst None); place, population,
+    residential: Außenringe von landuse=residential bis 300 m um die Tafel [[x, z], …];
     place_position: der nächste Ort gleichen Namens (place=city/town/village/…, höchstens 10 km entfernt),
     sonst None."""
     raw, places = [], []
@@ -43,6 +61,16 @@ def city_limit_entries(input_path: str, profile, projector) -> tuple[list, dict]
             places.append((t.get("name"), t.get("place"), _population(t.get("population")),
                            n.location.lon, n.location.lat))
     out = []
+    rings_xy = []
+    if raw:
+        rd = _Residential()
+        try:
+            rd.apply_file(input_path, locations=True)
+        except RuntimeError:
+            rd.rings = []
+        for ring in rd.rings:
+            arr = np.array(ring, float)
+            rings_xy.append(projector.forward(arr[:, 0], arr[:, 1]))
     if raw:
         arr = np.array([[r[2], r[3]] for r in raw], float)
         xy = projector.forward(arr[:, 0], arr[:, 1])
@@ -56,6 +84,12 @@ def city_limit_entries(input_path: str, profile, projector) -> tuple[list, dict]
                     d = math.hypot(px - x, py - y)
                     if d < best:
                         best, kind, pop, at = d, p[1], p[2], [round(float(px / s), 1), round(float(-py / s), 1)]
+            res = []
+            for rxy in rings_xy:
+                if (rxy[:, 0].min() - RESIDENTIAL_REACH_M <= x <= rxy[:, 0].max() + RESIDENTIAL_REACH_M and
+                        rxy[:, 1].min() - RESIDENTIAL_REACH_M <= y <= rxy[:, 1].max() + RESIDENTIAL_REACH_M):
+                    res.append([[round(float(px / s), 1), round(float(-py / s), 1)] for px, py in rxy])
             out.append({"osm": r[0], "name": r[1], "position": [round(float(x / s), 2), round(float(-y / s), 2)],
-                        "direction": r[4], "place": kind, "population": pop, "place_position": at})
+                        "direction": r[4], "place": kind, "population": pop, "place_position": at,
+                        "residential": res})
     return out, {"read": len(out), "with_place": sum(1 for e in out if e["place"])}

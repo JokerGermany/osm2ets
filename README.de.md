@@ -398,7 +398,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ```sh
 python3 -m pytest                                   # 115 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 55 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 56 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -665,8 +665,9 @@ rechts, 0,8 m außerhalb des Modellrands, Drehung = Fahrtrichtung; Richtungsfahr
 Nicht auf Brücken, Fahrbahnen oder in Prefabs (dann bis 40 m weiter). 110 km/h: kein deutsches Modell.
 Ortstafeln: OSM-Knoten mit `traffic_sign=city_limit` (auch `DE:310`) werden auf die nächste Straße der Karte
 (bis 25 m) gelegt. Ortsanfang ist die einzige am Punkt beginnende Fahrt mit einer Begrenzung bis 50 km/h (an
-Kreuzungen die richtige Straße), sonst die Gegenrichtung der einzigen mit außerorts-Wert, sonst die zum Ort
-(`place`-Knoten gleichen Namens) weisende; Ortsende die Gegenrichtung; sonst „unklar“, dann keine Tafel.
+Kreuzungen die richtige Straße), sonst die Gegenrichtung der einzigen mit außerorts-Wert, sonst die ins Wohngebiet
+führende (`landuse=residential` – Punkte 30–120 m voraus im Gebiet oder bis 40 m daneben, Gegenrichtung
+deutlich weniger), sonst die zum Ort (`place`-Knoten gleichen Namens) weisende; Ortsende die Gegenrichtung; sonst „unklar“, dann keine Tafel.
 Modelle „city 90x60 de enter/exit“ mit `traffic_rule.city_start`/`city_end`. Ein Tempolimit-Schild entfällt
 nur, wenn sein Abschnitt an der Tafel beginnt (bis 10 m: OSM teilt den Weg oft am Kreuzungsknoten neben dem
 Tafel-Knoten) und dort 50 (Ortsanfang) bzw. 100/keine Begrenzung (Ortsende) gemappt ist – sonst bleibt es.

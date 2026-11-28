@@ -62,6 +62,7 @@ var tests = new List<(string Name, Action Body)>
     ("Wasser: Abstandsraster, Nachbarbecken schmal, gemeinsame Kante kein Ufer, Becken-Profil, Projektion", WaterIndexRules),
     ("Tempolimits: Schild am Wechsel und am Straßenanfang, rechts in Fahrtrichtung, je Richtung", SpeedLimitSigns),
     ("Ortstafeln: Anfang/Ende nach den Tempolimits, ersetzen 50er und 100er dahinter, Verkehrsfläche innerorts", CityLimitSigns),
+    ("Ortstafeln: Richtung nach landuse=residential, wenn die Tempolimits nichts sagen", CityLimitResidential),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
 };
 
@@ -1799,4 +1800,23 @@ static void CityLimitSigns()
     Check(areas.Count == 1 && areas[0].Rule.ToString() == sp.UrbanVillage, $"Verkehrsflächen: {areas.Count} ({string.Join(",", areas.Select(a => a.Rule))})");
     Check(Inside(areas[0], 150, 0) && Inside(areas[0], 101, 3) && !Inside(areas[0], 98, 0) && !Inside(areas[0], 50, 0),
           "Verkehrsfläche deckt nicht genau b ab");
+}
+
+
+static void CityLimitResidential()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    var sp = cfg.SpeedLimits!;
+    var map = new Map();
+    RunEntry Run() => new() { Highway = "secondary", SpeedForward = 50, SpeedBackward = 50 };
+    var style = cfg.Resolve(Run());
+    var a = Road.Add(map, new Vector3(0, 0, 0), new Vector3(100, 0, 0), style.RoadType, 5, 5);
+    var b = a.Append(new Vector3(300, 0, 0));
+    var info = new Dictionary<Road, SpeedLimits.Info> { [a] = new(Run(), style), [b] = new(Run(), style) };
+    // Wohngebiet nördlich neben der Straße ab x = 110 (Straße selbst draußen)
+    var ring = new List<double[]> { new double[] { 110, -10 }, new double[] { 300, -10 }, new double[] { 300, -80 }, new double[] { 110, -80 } };
+    var r = SpeedLimits.Apply(map, info, sp, [], [], [new CityLimitEntry { Position = [100, 0], Residential = [ring] }]);
+    var start = map.MapItems.Values.OfType<Sign>().Single(x => x.Model.ToString() == sp.CityStart);
+    var f = Vector3.Transform(new Vector3(0, 0, -1), start.Node.Rotation);
+    Check(r.CityByResidential == 1 && f.X > 0.99f, $"nach Wohngebiet {r.CityByResidential}, Ortsanfang Richtung {f} (erwartet +x)");
 }

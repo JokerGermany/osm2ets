@@ -27,7 +27,7 @@ public static class SpeedLimits
     {
         public int Signs, End, Left, Changes, Repeats;
         public int NoModel, NoSpace, Short;
-        public int CityStart, CityEnd, CityUnclear, CityFar, Replaced, UrbanSkipped, CityByPlace;
+        public int CityStart, CityEnd, CityUnclear, CityFar, Replaced, UrbanSkipped, CityByPlace, CityByResidential;
         public UrbanAreas.Result Urban = new();
         public List<long> UnclearOsm = [];
         public SortedDictionary<int, int> ByValue = [];
@@ -167,6 +167,7 @@ public static class SpeedLimits
                 (Road R, bool Fwd, bool AtStart, Vector3 P, Vector2 D, float At)? st = null;
                 if (inner.Count == 1) st = inner[0];
                 else if (outer.Count == 1 && leave.Where(x => Vector2.Dot(x.D, outer[0].D) < -0.5f).ToList() is { Count: 1 } opp) st = opp[0];
+                else if (Residential(cl, leave.Select(x => (x.P, x.D)).ToList()) is int ri and >= 0) { st = leave[ri]; res.CityByResidential++; }
                 else if (cl.PlacePosition is { Length: 2 } pp && leave.Count > 0)
                 {
                     // zum Ort hin: Fahrt, deren Richtung am meisten auf den place-Knoten zeigt
@@ -302,6 +303,37 @@ public static class SpeedLimits
                 if (!placed && pts.Count > 0 && pts[^1].S >= at) res.NoSpace++;
             }
         return res;
+    }
+
+    /// <summary>Ortsanfang nach landuse=residential (Ortsausgang = vom Wohngebiet weg): Punkte 30/60/90/120 m voraus,
+    /// die im Wohngebiet oder höchstens 40 m daneben liegen (OSM-Wohngebiete lassen die Straße oft aus). Gewählt
+    /// wird die Fahrt mit den meisten (mindestens 2), wenn jede Fahrt in Gegenrichtung mindestens 2 weniger hat
+    /// und keine andere gleich viele. −1 = unklar.</summary>
+    static int Residential(CityLimitEntry cl, List<(Vector3 P, Vector2 D)> trips)
+    {
+        if (cl.Residential.Count == 0 || trips.Count == 0) return -1;
+        const float Near = 40f;
+        bool Town(Vector2 q) => cl.Residential.Any(ring =>
+        {
+            bool c = false;
+            for (int i = 0, j = ring.Count - 1; i < ring.Count; j = i++)
+            {
+                var a = new Vector2((float)ring[j][0], (float)ring[j][1]); var b = new Vector2((float)ring[i][0], (float)ring[i][1]);
+                if ((b.Y > q.Y) != (a.Y > q.Y) && q.X < (a.X - b.X) * (q.Y - b.Y) / (a.Y - b.Y) + b.X) c = !c;
+                var ab = b - a; float l2 = ab.LengthSquared();
+                float t = l2 > 1e-9f ? Math.Clamp(Vector2.Dot(q - a, ab) / l2, 0, 1) : 0;
+                if (Vector2.Distance(q, a + ab * t) <= Near) return true;
+            }
+            return c;
+        });
+        var score = trips.Select(t => new[] { 30f, 60f, 90f, 120f }.Count(d => Town(new Vector2(t.P.X, t.P.Z) + t.D * d))).ToList();
+        int max = score.Max();
+        if (max < 2) return -1;
+        var top = Enumerable.Range(0, trips.Count).Where(i => score[i] == max).ToList();
+        if (top.Count != 1) return -1;
+        int k = top[0];
+        bool oppLower = Enumerable.Range(0, trips.Count).Where(j => Vector2.Dot(trips[j].D, trips[k].D) < -0.5f).All(j => score[j] <= max - 2);
+        return oppLower ? k : -1;
     }
 
     /// <summary>Fährt man in Richtung <paramref name="dir"/> mit der Linienrichtung des Items?</summary>

@@ -80,6 +80,8 @@ public sealed class CityLimitEntry
     public int? Population { get; set; }
     /// <summary>Lage dieses Orts [x, z] (place-Knoten), sonst null.</summary>
     public double[]? PlacePosition { get; set; }
+    /// <summary>Außenringe von landuse=residential bis 300 m um die Tafel ([x, z]-Punkte).</summary>
+    public List<List<double[]>> Residential { get; set; } = [];
 }
 
 public sealed class EndInfo

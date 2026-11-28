@@ -395,7 +395,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 115 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 55 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 56 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -648,8 +648,8 @@ The writer places German signs whose sign model carries a traffic rule (table `s
 at every change and again after each prefab/road start (assumption: unverified whether the game resets limits at
 junctions); end sign only after a numeric limit. Right side, 0.8 m outside the model edge, rotation = travel
 direction (as in the SCS map); dual carriageways with 2+ lanes also on the left. Town signs: OSM nodes `traffic_sign=city_limit` (or `DE:310`) are snapped to the nearest map road (25 m); the
-town start is the single trip leaving the point with a limit up to 50 (else derived from rural values or the
-direction to the `place` node of the same name). A limit sign is dropped only if its stretch starts at the town
+town start is the single trip leaving the point with a limit up to 50 (else derived from rural values, from
+`landuse=residential` ahead, or the direction to the `place` node of the same name). A limit sign is dropped only if its stretch starts at the town
 sign (within 10 m) with 50 (start) or 100/none (end). The town sign alone does not switch the game to "urban"
 (tested), so – as in the SCS map – traffic areas with a `[context][urban]` rule (`village_area`, `city_area`,
 `city_xl_area`) cover the roads between the town signs (flood over the road network up to the next town
