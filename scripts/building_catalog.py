@@ -25,6 +25,8 @@ Auswahl (nur Grundspiel, deutsche Modelle bevorzugt):
   und Länder aus DLCs (fr, it, balt, ibe, gr, blkw, blke, rus, poc, sc …) bleiben weg.
 * Art aus Ordner und Name (Wohnhaus, Wohnblock, Garage, Schuppen, Halle, Büro, Laden, Hof, Kirche,
   Silo). Sprites, Ruinen, Baustellen, Schilder, Wahrzeichen, Eckhäuser usw. bleiben weg.
+* Gewächshäuser (``greenhouse…_10m/_20m`` der gemeinsamen Bibliothek, unter /asset/props/farm/) als eigene
+  Art – trotz „props“ und obwohl aus base_share.
 """
 import glob
 import json
@@ -52,6 +54,8 @@ ROW_VARIANT = re.compile(r"left|right|center|corner|crnr|^row|_row|connect|^con_
                          r"slope|^empty")
 # Looks für andere Gegenden
 SKIP_LOOK = re.compile(r"(^|_)(fr|south|reference)(_|$)")
+# Gewächshaus-Module (vollständige Häuser, 10 bzw. 20 m lang)
+GREENHOUSE = re.compile(r"/greenhouse\d*_\d+m\.pmd$")
 # Dateinamen mit US-Bundesstaat vorn (tx_cardealer1, mt_warehouse_brick_1 …: mit dem Amerikanischen Truck
 # Simulator geteilt) – ohne „de“, das in ETS2 Deutschland heißt
 US_FILE = re.compile(r"^(al|ak|az|ar|ca|co|ct|fl|ga|hi|id|il|in|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|"
@@ -183,7 +187,8 @@ def main():
         if (tok, model) in seen:
             continue
         seen.add((tok, model))
-        if DLC_TOKEN.match(tok) or SKIP.search(model) or "/village_far/" in model:
+        gh = bool(GREENHOUSE.search(model))
+        if DLC_TOKEN.match(tok) or (SKIP.search(model) and not gh) or "/village_far/" in model:
             continue
         c = country(model)
         if c in DLC_COUNTRIES or (c == "" and src not in BASE_SOURCES) or src.startswith("dlc_"):
@@ -210,7 +215,7 @@ def main():
                 continue
             if lo[1] > 0.5:          # schwebt: Aufsatz für ein anderes Modell (z. B. nur Obergeschosse)
                 continue
-            k = kind(model, size)
+            k = "greenhouse" if gh else kind(model, size)
             if k is None:
                 continue
             # Hochhäuser sind keine Einfamilienhäuser, Getreidehochhäuser keine Hallen
@@ -221,7 +226,7 @@ def main():
             # Modelle aus base_share und amerikanische (mit dem Amerikanischen Truck Simulator geteilt: ne_,
             # ok_, tx_ …) nur für Hallen, Silos und Tanks
             american = src == "base_share" or re.match(r"^[a-z]{2,3}_", tok) or US_FILE.match(os.path.basename(model))
-            if c == "" and american and k not in ("industrial", "silo"):
+            if c == "" and american and k not in ("industrial", "silo", "greenhouse"):
                 continue
             rows.append({"token": tok, "variant": var, "looks": looks, "kind": k, "country": c or "-",
                          "min": [round(v, 2) for v in lo], "max": [round(v, 2) for v in hi], "model": model})

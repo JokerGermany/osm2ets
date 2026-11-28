@@ -81,7 +81,14 @@ internal static class OsmBuildings
     public const float MaxBuried = 3f;       // so tief darf die Bergseite im Gelände stecken
     public const int MaxTiles = 8;
     public const int MaxRows = 4;
-    static readonly HashSet<string> WideTileable = ["industrial", "retail", "commercial", "farm"];
+    /// <summary>Gewächshäuser: Module 9,3 m breit, 10 bzw. 21,7 m lang – Spannweiten und Längen echter Häuser
+    /// schwanken stärker, und große Anlagen bestehen aus vielen Modulen. Der Bereich 0,7…1,45 ist mindestens
+    /// ein Faktor 2: jede Breite/Länge lässt sich mit n Modulen treffen.</summary>
+    public const float GreenhouseMinScale = 0.7f, GreenhouseMaxScale = 1.45f;
+    public const int GreenhouseMaxTiles = 30, GreenhouseMaxRows = 16;
+    static (float Min, float Max) ScaleRange(string kind) =>
+        kind == "greenhouse" ? (GreenhouseMinScale, GreenhouseMaxScale) : (1 / MaxScale, MaxScale);
+    static readonly HashSet<string> WideTileable = ["industrial", "retail", "commercial", "farm", "greenhouse"];
     static readonly HashSet<string> PathLike = ["footway", "path", "cycleway", "steps", "bridleway", "pedestrian", "track"];
 
     static readonly Dictionary<string, string[]> Related = new()
@@ -91,7 +98,7 @@ internal static class OsmBuildings
         ["commercial"] = ["apartments", "industrial"], ["industrial"] = ["commercial"], ["church"] = ["commercial"],
         ["silo"] = ["industrial"],
     };
-    static readonly HashSet<string> Tileable = ["industrial", "farm", "retail", "garage", "house", "apartments", "commercial"];
+    static readonly HashSet<string> Tileable = ["industrial", "farm", "retail", "garage", "house", "apartments", "commercial", "greenhouse"];
 
     public sealed record Result(int Placed, int Items, int Tiled, int NoModel, int OnRoad, int OnPrefab, int Steep,
                                 Dictionary<string, int> ByKind, Dictionary<string, int> ByCountry, List<Pad> Pads);
@@ -148,20 +155,24 @@ internal static class OsmBuildings
         var all = new List<Choice>();
         foreach (var (k, extra) in new[] { (kind, 0f) }.Concat((Related.GetValueOrDefault(kind) ?? []).Select(r => (r, OtherKindCost))))
         {
+            var (smin, smax) = ScaleRange(k);
+            bool gh = k == "greenhouse";
             foreach (var m in cat.Models.Where(m => m.Kind == k))
             {
                 int n = 1;
-                if (length > m.Long * MaxScale && Tileable.Contains(k))
-                    n = (int)Math.Ceiling(length / (m.Long * MaxScale));
-                if (n > MaxTiles) continue;
+                if (length > m.Long * smax && Tileable.Contains(k))
+                    n = (int)Math.Ceiling(length / (m.Long * smax));
+                if (n > (gh ? GreenhouseMaxTiles : MaxTiles)) continue;
                 int w = 1;
-                if (width > m.Short * MaxScale && WideTileable.Contains(k) && WideTileable.Contains(kind))
-                    w = (int)Math.Ceiling(width / (m.Short * MaxScale));
-                if (w > MaxRows) continue;
+                if (width > m.Short * smax && WideTileable.Contains(k) && WideTileable.Contains(kind))
+                    w = (int)Math.Ceiling(width / (m.Short * smax));
+                if (w > (gh ? GreenhouseMaxRows : MaxRows)) continue;
                 float sl = (float)(length / n / m.Long), sw = (float)(width / w / m.Short);
-                if (!In(sl) || !In(sw)) continue;
-                float sy = height is double h ? Math.Clamp((float)(h / m.SizeY), 1 / MaxScale, MaxScale) : MathF.Sqrt(sl * sw);
-                float cost = MathF.Abs(MathF.Log(sl)) + MathF.Abs(MathF.Log(sw)) + extra + (n * w - 1) * 0.05f
+                if (!In(sl, smin, smax) || !In(sw, smin, smax)) continue;
+                // Höhe: aus OSM, sonst mit der Grundfläche – höchstens ±15 % (auch bei Gewächshäusern)
+                float sy = height is double h ? Math.Clamp((float)(h / m.SizeY), 1 / MaxScale, MaxScale)
+                                              : Math.Clamp(MathF.Sqrt(sl * sw), 1 / MaxScale, MaxScale);
+                float cost = MathF.Abs(MathF.Log(sl)) + MathF.Abs(MathF.Log(sw)) + extra + (n * w - 1) * (gh ? 0.005f : 0.05f)
                            + CountryCost(m.Country)
                            + (height is double h2 ? 0.5f * MathF.Abs(MathF.Log((float)(h2 / m.SizeY))) : 0);
                 all.Add(new Choice(m, n, sl, sw, sy, cost, w));
@@ -181,7 +192,7 @@ internal static class OsmBuildings
     public static string LookFor(BuildingModel m, string seed) =>
         m.Looks.Count == 0 ? m.Look : m.Looks[(int)(StableHash(seed + "/look") % (uint)m.Looks.Count)];
 
-    static bool In(float s) => s >= 1 / MaxScale - 1e-4f && s <= MaxScale + 1e-4f;
+    static bool In(float s, float min, float max) => s >= min - 1e-4f && s <= max + 1e-4f;
 
     static uint StableHash(string s)
     {

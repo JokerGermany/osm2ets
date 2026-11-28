@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from osm2ets.buildings import kind_of, min_rect, parse_height
+from osm2ets.buildings import greenhouse_rows, kind_of, min_rect, parse_height
 from osm2ets.pipeline import build
 
 from .conftest import write_osm
@@ -41,6 +41,9 @@ def test_kind_of_rules():
     assert kind_of({"building": "yes"}, "farmyard", 400) == "farm"
     assert kind_of({"building": "yes", "shop": "supermarket"}, "retail", 1500) == "retail"
     assert kind_of({"building": "yes", "amenity": "place_of_worship"}, "religious", 300) == "church"
+    assert kind_of({"building": "greenhouse"}, None, 300) == "greenhouse"
+    assert kind_of({"building": "greenhouse"}, "residential", 12) == "shed"            # Gartengewächshaus
+    assert kind_of({"building": "yes"}, "greenhouse_horticulture", 800) == "greenhouse"
 
 
 def test_parse_height():
@@ -99,6 +102,35 @@ def test_buildings_near_route(tmp_path, profile):
     assert hall["kind"] == "industrial" and hall["angle"] - east == pytest.approx(-15, abs=0.1)
     assert by_id["w106"]["street"] is None                             # Autobahn zählt nicht als Straße
     assert model["stats"]["buildings"]["nested"] == 1
+
+
+def test_greenhouse_rows_fill_area():
+    """Reihen entlang der Längsseite, 9,4 m breit, 2,5 m Weg, 1,5 m Rand, mittig; zu schmale Fläche: keine."""
+    a = math.radians(30)
+    u, v = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
+    g = np.array([u * su * 30 + v * sv * 20 for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+    rows = greenhouse_rows(g)
+    assert len(rows) == 3
+    assert [r[2] for r in rows] == pytest.approx([57] * 3) and [r[3] for r in rows] == pytest.approx([9.4] * 3)
+    assert all(math.degrees(r[4]) == pytest.approx(30, abs=0.01) for r in rows)
+    offs = sorted(float(np.dot([r[0], r[1]], v)) for r in rows)
+    assert offs == pytest.approx([-11.9, 0, 11.9], abs=1e-3)
+    assert greenhouse_rows(np.array([(0, 0), (40, 0), (40, 11), (0, 11)], float)) == []
+
+
+def test_greenhouse_area_without_buildings_gets_rows(tmp_path, profile):
+    """Gewächshausfläche nahe der Strecke ohne Gebäude: Reihen (kind greenhouse); mit Gebäude darin: keine."""
+    nodes, ways = {}, []
+    _motorway(nodes, ways)
+    _box(nodes, ways, 401, 0, 120, 60, 40, tags={"landuse": "greenhouse_horticulture"})
+    _box(nodes, ways, 402, 200, 120, 60, 40, tags={"landuse": "greenhouse_horticulture"})
+    _box(nodes, ways, 403, 200, 120, 20, 10, tags={"building": "greenhouse"})
+    model = build(str(write_osm(tmp_path / "g.osm", nodes, ways)), profile, "L1")
+    rows = [b for b in model["buildings"] if b["osm"].startswith("w401/")]
+    assert len(rows) == 3 and all(b["kind"] == "greenhouse" and b["length"] == pytest.approx(57, abs=0.5) for b in rows)
+    assert not any(b["osm"].startswith("w402/") for b in model["buildings"])
+    assert next(b for b in model["buildings"] if b["osm"] == "w403")["kind"] == "greenhouse"
+    assert model["stats"]["buildings"]["greenhouse_rows"] == 3
 
 
 def test_unsorted_file_falls_back_to_closed_ways(tmp_path, profile, caplog):

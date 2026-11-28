@@ -205,7 +205,7 @@ static void RailWrittenAsTrack()
 static void BuildingCatalogShipped()
 {
     var cat = BuildingCatalog.Load(ShippedBuildings());
-    var kinds = new HashSet<string> { "house", "apartments", "garage", "shed", "industrial", "commercial", "retail", "farm", "church", "silo" };
+    var kinds = new HashSet<string> { "house", "apartments", "garage", "shed", "industrial", "commercial", "retail", "farm", "church", "silo", "greenhouse" };
     Check(cat.Models.Count > 100, $"nur {cat.Models.Count} Modelle");
     Check(cat.Models.All(m => kinds.Contains(m.Kind)), "unbekannte Art");
     Check(cat.Models.Select(m => (m.Token, m.Variant)).Distinct().Count() == cat.Models.Count, "doppelte Modell/Variante");
@@ -226,6 +226,16 @@ static void BuildingCatalogShipped()
     Check(looks.Select((l, i) => picks[i].Looks.Contains(l)).All(x => x) && looks.Distinct().Count() > 1, "Looks nicht aus dem Modell oder ohne Abwechslung");
     // Winzige Hütte (2 × 1,5 m): kein Modell passt
     Check(OsmBuildings.Choose(cat, "shed", 2, 1.5, null, "w2") is null, "Hütte 2 × 1,5 m bekam ein Modell");
+    // Gewächshäuser: Module 9,3 m breit; jede Breite ab 6,5 m lässt sich treffen (0,7…1,45), große Anlagen
+    // aus vielen Modulen, Höhe höchstens ±15 %
+    foreach (var (l, w, rmin, rmax) in new[] { (57.0, 9.4, 1, 1), (30.0, 13.0, 1, 1), (30.0, 14.0, 2, 2), (120.0, 50.0, 4, 4), (200.0, 140.0, 10, 11) })
+    {
+        var g = OsmBuildings.Choose(cat, "greenhouse", l, w, null, $"g{l}x{w}");
+        Check(g is not null && g.Model.Kind == "greenhouse" && g.Rows >= rmin && g.Rows <= rmax && g.Tiles <= OsmBuildings.GreenhouseMaxTiles
+              && MathF.Abs(g.Rows * g.Model.Short * g.ScaleShort - (float)w) < 0.01f && MathF.Abs(g.Tiles * g.Model.Long * g.ScaleLong - (float)l) < 0.01f
+              && g.ScaleY is >= 0.86f and <= 1.16f, $"Gewächshaus {l} × {w}: {g?.Model.Token} {g?.Tiles}×{g?.Rows}, Höhe {g?.ScaleY}");
+    }
+    Check(OsmBuildings.Choose(cat, "greenhouse", 5, 3, null, "g1") is null, "Gartengewächshaus bekam ein Modul");
 }
 
 static void BuildingPlacedFacingStreet()

@@ -393,7 +393,7 @@ This is an approximation from OSM tags, not a survey.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 89 tests, synthetic networks
+python3 -m pytest                                   # 92 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
 dotnet run --project writer/Osm2Ets.Writer.Tests    # 53 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water
 ```
@@ -494,7 +494,7 @@ For each building the Python part writes to the intermediate format (`buildings[
 
 - the smallest enclosing rectangle (centre, length, width, direction of the long side),
 - the kind `kind`: house, apartments, garage, shed, industrial, commercial, retail, farm, church,
-  silo – from `building=*`; for `building=yes` (most buildings in Germany) from `shop`/`amenity`/
+  silo, greenhouse – from `building=*` (`building=greenhouse` under 60 m² is a garden greenhouse → shed); for `building=yes` (most buildings in Germany) from `shop`/`amenity`/
   `office`, the surrounding `landuse` area and the footprint (e.g. in a residential area under
   15 m² shed, under 40 m² or narrow and long (row of garages) garage, under 300 m² house,
   otherwise apartments),
@@ -505,13 +505,24 @@ For each building the Python part writes to the intermediate format (`buildings[
 Left out: `building=roof`, `carport`, `construction`, `ruins`, `no` and others (`buildings.exclude`),
 `building:part`, and a building whose centre lies inside a larger one (mapped twice).
 
+**Greenhouses**: the base game has four greenhouse modules in the shared library (`greenhouse1/2_10m/20m`,
+`/asset/props/farm/`, tokens 4024, 5428–5430): 9.3–9.7 m wide, 10.2 or 21.7 m long, type 1 5.9 m high,
+type 2 3.1 m, each with the variants full, open, roof_full, roof_win. They get their own scale range
+0.7–1.45 (spans and lengths of real greenhouses vary more; the factor 2 between the limits means every
+size can be met with n modules) and up to 30 modules along and 16 across; the height stays within ±15 %.
+`landuse=greenhouse_horticulture` areas without any mapped building get rows of greenhouses
+(`osm` = area/row): along the long side of the area, 9.4 m wide, 2.5 m path between rows, 1.5 m margin,
+each row as long as the area reaches over its full width (at least 10 m); `building=yes` inside such an
+area counts as greenhouse.
+
 For each building the writer picks from the catalogue `writer/Osm2Ets.Writer/buildings.jsonc` the
 model of its kind (otherwise of a related kind) and variant whose footprint fits best – scaled by at
 most ±15 % per axis, height included. German models come first, then Austria, Switzerland, without
 country, Benelux; a different kind weighs more than a different country. Among almost equally good
 models the choice is spread by OSM ID (first the model, then the variant), and so is the look
 (colour, material) – all pieces of one building get the same. Long halls and terraces are assembled from up to 8 identical models
-along the long side, wide halls, stores, offices and farms also from up to 4 rows across.
+along the long side, wide halls, stores, offices and farms also from up to 4 rows across (greenhouses:
+see above).
 The long axis follows the OSM rectangle, the front faces the street. Height:
 lowest terrain point under the building; on slopes the model is raised as far as its plinth
 reaches; where that is not enough (up to 12 m height difference) the terrain under it is levelled
@@ -531,8 +542,8 @@ without `.pmd` are left out, as are variants for rows, corners and slopes (`left
 regions (`fr`, `south`). The repository only contains tokens, names of variants and looks, kind,
 country and dimensions, no game files. Only base-game countries (de, at, ch, be/lux, nl, uk, cz)
 and base-game models without country (American ones, shared with ATS, only as halls, silos and
-tanks); DLC models, sprites, ruins, signs, landmarks, lighthouses, corner houses and the like are
-left out.
+tanks; the greenhouse modules from the shared library as greenhouses); DLC models, sprites, ruins, signs,
+landmarks, lighthouses, corner houses and the like are left out.
 
 Limits:
 - For small garages and sheds (typically 6 × 3 m) and small houses the base game has hardly any
@@ -604,7 +615,7 @@ under 100 m² dropped – `landcover` in the profile) paint the quads inside the
 | `farmyard` | `landuse=farmyard` | "generic dirt gravel 01" (`share_516`) |
 | `vineyard` | `landuse=vineyard` | "grassland grass rows 01 01" (`share_288`) |
 | `nursery` | `landuse=plant_nursery` | "agricultural soil grass rows 01" (`share_331`) |
-| `greenhouse` | `landuse=greenhouse_horticulture` | "generic gravel 01 01" (`share_37`) – no greenhouse models yet |
+| `greenhouse` | `landuse=greenhouse_horticulture` | "generic gravel 01 01" (`share_37`); greenhouses see "Buildings" |
 | `heath` | `natural=heath` | "grass droughty main" (80) |
 | `scrub` | `natural=scrub` | "dirty grass" (24) |
 | `bare` | `landuse=quarry/landfill/construction/brownfield`, `natural=bare_rock/scree/sand` | "dirt" (0) |

@@ -90,3 +90,23 @@ def test_variant_filters():
         assert not bc.ROW_VARIANT.search(v), v
     assert bc.SKIP_LOOK.search("crs_fr") and bc.SKIP_LOOK.search("blk_south") and bc.SKIP_LOOK.search("reference")
     assert not bc.SKIP_LOOK.search("red_brick") and not bc.SKIP_LOOK.search("default")
+
+
+def test_greenhouse_modules_from_shared_library(tmp_path, monkeypatch, capsys):
+    """Gewächshaus-Module der gemeinsamen Bibliothek kommen als eigene Art in den Katalog – trotz „props“ im
+    Pfad und obwohl aus base_share; andere Requisiten nicht."""
+    defdir = tmp_path / "def" / "world"
+    defdir.mkdir(parents=True)
+    (defdir / "model.base_share.sii").write_text(
+        'SiiNunit\n{\nmodel_def : model.5428\n{\n\tmodel_desc: "/asset/props/farm/greenhouse1_10m.pmd"\n}\n'
+        'model_def : model.9999\n{\n\tmodel_desc: "/asset/props/farm/hay_bale.pmd"\n}\n}\n')
+    root = tmp_path / "x"
+    (root / "asset" / "props" / "farm").mkdir(parents=True)
+    for name in ("greenhouse1_10m", "hay_bale"):
+        write_pmg(root / "asset" / "props" / "farm" / f"{name}.pmg", [("part1", [((-4.7, -1, -4.8), (4.7, 5.9, 5.4))])])
+        write_pmd(root / "asset" / "props" / "farm" / f"{name}.pmd", ["default"], ["full", "open"], [[1], [1]])
+    monkeypatch.setattr("sys.argv", ["building_catalog.py", str(defdir), str(root)])
+    bc.main()
+    out = capsys.readouterr().out
+    rows = [ln for ln in out.splitlines() if '"token"' in ln]
+    assert len(rows) == 2 and all('"kind": "greenhouse"' in r and '"token": "5428"' in r for r in rows)

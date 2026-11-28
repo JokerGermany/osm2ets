@@ -11,6 +11,11 @@ Wie die Gleise nur Gebäude, die man von den Straßen der Stufe (Kern und Rampen
 * Höhe aus ``height`` oder ``building:levels`` (sonst nichts – dann gilt die Modellhöhe);
 * die Richtung zur nächsten Straße (``street``, Einheitsvektor in x/z) – aus allen OSM-Straßen bis
   ``STREET_SEARCH_M``, nicht nur denen der Karte; der Writer dreht die Vorderseite des Modells dorthin.
+
+Gewächshausflächen (``landuse=greenhouse_horticulture``) ohne erfasste Gebäude bekommen Reihen von
+Gewächshäusern (``kind`` greenhouse, ``osm`` = Fläche/Reihe): entlang der Längsseite, ``GREENHOUSE_SPAN``
+breit, ``GREENHOUSE_PATH`` Weg dazwischen und ``GREENHOUSE_MARGIN`` zum Rand; jede Reihe so lang, wie die
+Fläche über ihre ganze Breite reicht.
 """
 from __future__ import annotations
 
@@ -38,8 +43,8 @@ KIND_BY_BUILDING = {
                      "transportation", "museum", "sports_hall", "sports_centre", "riding_hall",
                      "pavilion", "military", "gatehouse"), "commercial"),
     **dict.fromkeys(("retail", "supermarket"), "retail"),
-    **dict.fromkeys(("barn", "farm_auxiliary", "cowshed", "stable", "sty", "livestock", "greenhouse",
-                     "conservatory"), "farm"),
+    **dict.fromkeys(("barn", "farm_auxiliary", "cowshed", "stable", "sty", "livestock", "conservatory"), "farm"),
+    "greenhouse": "greenhouse",
     **dict.fromkeys(("church", "chapel", "cathedral", "religious", "monastery", "mosque", "synagogue",
                      "temple", "shrine", "kingdom_hall"), "church"),
     **dict.fromkeys(("silo", "storage_tank", "slurry_tank", "water_tower", "digester"), "silo"),
@@ -52,7 +57,11 @@ STREET_KEYS = frozenset({"residential", "living_street", "unclassified", "tertia
 STREET_SKIP_SERVICE = frozenset({"driveway", "parking_aisle", "alley", "drive-through"})
 STREET_SEARCH_M = 60.0     # Spielmeter um die Gebäudemitte
 LANDUSE_KEYS = frozenset({"residential", "industrial", "commercial", "retail", "farmyard", "garages",
-                          "religious", "military", "railway"})
+                          "religious", "military", "railway", "greenhouse_horticulture"})
+# Gewächshausreihen in Gewächshausflächen ohne Gebäude (Echtmeter; Spannweite der SCS-Module 9,3 m)
+GREENHOUSE_SPAN, GREENHOUSE_PATH, GREENHOUSE_MARGIN, GREENHOUSE_MIN_LENGTH = 9.4, 2.5, 1.5, 10.0
+# kleiner: Gartengewächshaus – als Schuppen
+GREENHOUSE_MIN_AREA = 60.0
 
 
 def kind_of(tags: dict, landuse: str | None, area: float, length: float = 0.0, width: float = 0.0) -> str:
@@ -64,7 +73,11 @@ def kind_of(tags: dict, landuse: str | None, area: float, length: float = 0.0, w
         k = KIND_BY_BUILDING[b]
         if k == "house" and b != "terrace" and area > 400:
             return "apartments"
+        if k == "greenhouse" and area < GREENHOUSE_MIN_AREA:
+            return "shed"
         return k
+    if landuse == "greenhouse_horticulture":
+        return "greenhouse" if area >= GREENHOUSE_MIN_AREA else "shed"
     if tags.get("shop") or tags.get("amenity") in ("marketplace", "fuel"):
         return "retail" if area >= 40 else "shed"
     if tags.get("amenity") == "place_of_worship":
@@ -149,6 +162,58 @@ def _hull(p: np.ndarray) -> np.ndarray:
     return np.array(lower[:-1] + upper[:-1])
 
 
+def greenhouse_rows(g: np.ndarray, scale: float = 1.0) -> list[tuple[float, float, float, float, float]]:
+    """Reihen von Gewächshäusern in einer Fläche (Ring in Spielkoordinaten): Rechtecke (Mitte x, Mitte z,
+    Länge, Breite, Winkel) entlang der Längsseite des kleinsten umschließenden Rechtecks. Je Reihe der
+    Abschnitt, in dem die Fläche über die ganze Reihenbreite reicht (Schnitt der beiden Reihenkanten und der
+    Mitte), abzüglich Rand; kürzer als ``GREENHOUSE_MIN_LENGTH`` entfällt."""
+    _, _, _, _, ang = min_rect(g)
+    u = np.array([math.cos(ang), math.sin(ang)])
+    v = np.array([-u[1], u[0]])
+    pu, pv = g @ u, g @ v
+    span, path, margin = GREENHOUSE_SPAN / scale, GREENHOUSE_PATH / scale, GREENHOUSE_MARGIN / scale
+    min_len = GREENHOUSE_MIN_LENGTH / scale
+
+    def scan(t):
+        xs = []
+        n = len(g)
+        for i in range(n):
+            a_u, a_v, b_u, b_v = pu[i - 1], pv[i - 1], pu[i], pv[i]
+            if (a_v > t) != (b_v > t):
+                xs.append(a_u + (t - a_v) / (b_v - a_v) * (b_u - a_u))
+        xs.sort()
+        return [(xs[i], xs[i + 1]) for i in range(0, len(xs) - 1, 2)]
+
+    def intersect(a, b):
+        out, i, j = [], 0, 0
+        while i < len(a) and j < len(b):
+            lo, hi = max(a[i][0], b[j][0]), min(a[i][1], b[j][1])
+            if hi > lo:
+                out.append((lo, hi))
+            if a[i][1] < b[j][1]:
+                i += 1
+            else:
+                j += 1
+        return out
+
+    rows = []
+    v0, v1 = pv.min() + margin, pv.max() - margin
+    if v1 - v0 < span:
+        return rows
+    n = int((v1 - v0 + path) // (span + path))
+    start = v0 + ((v1 - v0) - (n * span + (n - 1) * path)) / 2        # Reihen mittig in der Fläche
+    for k in range(n):
+        a = start + k * (span + path)
+        iv = intersect(intersect(scan(a + 1e-3), scan(a + span / 2)), scan(a + span - 1e-3))
+        for lo, hi in iv:
+            lo, hi = lo + margin, hi - margin
+            if hi - lo < min_len:
+                continue
+            c = u * (lo + hi) / 2 + v * (a + span / 2)
+            rows.append((float(c[0]), float(c[1]), float(hi - lo), float(span), float(ang)))
+    return rows
+
+
 def _polygon_area(xy: np.ndarray) -> float:
     x, y = xy[:, 0], xy[:, 1]
     return float(abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2)
@@ -172,7 +237,7 @@ class _Reader(osmium.SimpleHandler):
         self.exclude = exclude
         self.closed_ways = closed_ways
         self.buildings: list[tuple[str, dict, list]] = []
-        self.landuse: list[tuple[str, list]] = []
+        self.landuse: list[tuple[str, list, str]] = []
         self.streets: list[list] = []
 
     def way(self, w):
@@ -202,7 +267,7 @@ class _Reader(osmium.SimpleHandler):
             self.buildings.append((oid, {k: t.get(k) for k in ("building", "height", "building:levels", "shop",
                                                                 "amenity", "office", "name")}, ll))
         else:
-            self.landuse.append((lu, ll))
+            self.landuse.append((lu, ll, oid))
 
 
 class _AreaReader(_Reader):
@@ -292,7 +357,7 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
         return [round((bp[0] - px) / best, 4), round((bp[1] - pz) / best, 4)]
 
     landuse = []
-    for lu, ll in rd.landuse:
+    for lu, ll, _oid in rd.landuse:
         g = to_game(ll)
         landuse.append((lu, g, g.min(axis=0), g.max(axis=0), _polygon_area(g)))
     out = []
@@ -322,6 +387,28 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
                     "height": h / profile.scale_v if h else None, "levels": levels,
                     "street": street_dir(cx, cz)})
         by_kind[kind] = by_kind.get(kind, 0) + 1
+    # Gewächshausflächen ohne erfasste Gebäude: Reihen von Gewächshäusern
+    centers = [to_game(ll).mean(axis=0) for _oid, _tags, ll in rd.buildings]
+    synthetic = 0
+    for lu, ll, oid in rd.landuse:
+        if lu != "greenhouse_horticulture":
+            continue
+        g = to_game(ll)
+        if bbox is not None and not any(bbox[0] <= lon <= bbox[2] and bbox[1] <= lat <= bbox[3] for lon, lat in ll):
+            continue
+        lo, hi = g.min(axis=0), g.max(axis=0)
+        if any(lo[0] <= c[0] <= hi[0] and lo[1] <= c[1] <= hi[1] and _inside(c[0], c[1], g) for c in centers):
+            continue
+        for k, (cx, cz, length, width, ang) in enumerate(greenhouse_rows(g, scale)):
+            if dist(cx, cz) - length / 2 > near:
+                continue
+            out.append({"osm": f"{oid}/{k}", "building": "greenhouse", "kind": "greenhouse", "landuse": lu,
+                        "center": [round(cx, 2), round(cz, 2)], "length": round(length, 2),
+                        "width": round(width, 2), "angle": round(math.degrees(ang), 2),
+                        "area": round(length * width, 1), "fill": 1.0, "height": None, "levels": None,
+                        "street": None})
+            by_kind["greenhouse"] = by_kind.get("greenhouse", 0) + 1
+            synthetic += 1
     # Gebäude, deren Mitte in einem größeren liegt (überlappend erfasst), weglassen – sonst stünden zwei
     # Modelle ineinander
     out.sort(key=lambda e: -e["length"] * e["width"])
@@ -345,7 +432,7 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
             continue
         kept.append(e)
     out = sorted(kept, key=lambda e: e["osm"])
-    stats.update(near=len(out), nested=nested,
+    stats.update(near=len(out), nested=nested, greenhouse_rows=synthetic,
                  by_kind=dict(sorted(((k, v) for k, v in by_kind.items() if v), key=lambda kv: -kv[1])))
     log.info("Gebäude: %d gelesen, %d bis %.0f m neben der Strecke (%s)", stats["read"], len(out), near,
              ", ".join(f"{k} {v}" for k, v in stats["by_kind"].items()))

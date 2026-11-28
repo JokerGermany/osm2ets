@@ -396,7 +396,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 89 Tests, synthetische Netze
+python3 -m pytest                                   # 92 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
 dotnet run --project writer/Osm2Ets.Writer.Tests    # 53 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser
 ```
@@ -501,7 +501,8 @@ ETS2 kennt keine frei geformten Gebäude; osm2ets setzt auf jedes OSM-Gebäude (
 
 - das kleinste umschließende Rechteck (Mitte, Länge, Breite, Richtung der Längsseite),
 - die Art `kind`: house, apartments, garage, shed, industrial, commercial, retail, farm, church,
-  silo – aus `building=*`; bei `building=yes` (in Deutschland die meisten) aus `shop`/`amenity`/
+  silo, greenhouse – aus `building=*` (`building=greenhouse` unter 60 m² ist ein Gartengewächshaus →
+  shed); bei `building=yes` (in Deutschland die meisten) aus `shop`/`amenity`/
   `office`, der umgebenden `landuse`-Fläche und der Grundfläche (z. B. im Wohngebiet unter 15 m²
   Schuppen, unter 40 m² oder schmal und lang (Garagenzeile) Garage, unter 300 m² Haus, sonst
   Mehrfamilienhaus),
@@ -512,13 +513,24 @@ ETS2 kennt keine frei geformten Gebäude; osm2ets setzt auf jedes OSM-Gebäude (
 Nicht übernommen: `building=roof`, `carport`, `construction`, `ruins`, `no` u. a. (`buildings.exclude`),
 `building:part` und Gebäude, deren Mitte in einem größeren liegt (doppelt erfasst).
 
+**Gewächshäuser**: Das Grundspiel hat in der gemeinsamen Bibliothek vier Gewächshaus-Module
+(`greenhouse1/2_10m/20m`, `/asset/props/farm/`, Kürzel 4024, 5428–5430): 9,3–9,7 m breit, 10,2 bzw. 21,7 m
+lang, Typ 1 5,9 m hoch, Typ 2 3,1 m, je mit den Varianten full, open, roof_full, roof_win. Sie bekommen einen
+eigenen Maßstabsbereich 0,7–1,45 (Spannweiten und Längen echter Gewächshäuser schwanken stärker; mit dem
+Faktor 2 zwischen den Grenzen lässt sich jede Größe mit n Modulen treffen) und bis zu 30 Module längs und 16
+quer; die Höhe bleibt bei ±15 %. Gewächshausflächen (`landuse=greenhouse_horticulture`) ohne jedes erfasste
+Gebäude bekommen Reihen von Gewächshäusern (`osm` = Fläche/Reihe): entlang der Längsseite der Fläche, 9,4 m
+breit, 2,5 m Weg dazwischen, 1,5 m Rand, jede Reihe so lang, wie die Fläche über ihre ganze Breite reicht
+(mindestens 10 m); `building=yes` in einer solchen Fläche zählt als Gewächshaus.
+
 Der Writer wählt aus dem Katalog `writer/Osm2Ets.Writer/buildings.jsonc` je Gebäude das Modell
 seiner Art (sonst einer verwandten) samt Variante, dessen Grundfläche am besten passt – je Achse
 höchstens ±15 % skaliert, auch in der Höhe. Deutsche Modelle haben Vorrang, danach Österreich, Schweiz,
 ohne Land, Benelux; eine andere Art wiegt schwerer als ein anderes Land. Unter fast gleich guten
 Modellen wird nach OSM-ID gestreut (erst das Modell, dann die Variante), ebenso beim Look (Farbe,
 Material) – alle Stücke eines Gebäudes bekommen denselben. Lange Hallen und Reihenhäuser werden aus bis zu 8 gleichen Modellen längs
-zusammengesetzt, breite Hallen, Märkte, Büros und Höfe zusätzlich aus bis zu 4 Reihen quer.
+zusammengesetzt, breite Hallen, Märkte, Büros und Höfe zusätzlich aus bis zu 4 Reihen quer
+(Gewächshäuser: siehe oben).
 Die Längsachse folgt dem OSM-Rechteck, die Vorderseite zeigt zur Straße. Höhe:
 tiefster Geländepunkt unter dem Gebäude; am Hang wird das Modell angehoben, soweit sein Sockel
 reicht; reicht das nicht (bis 12 m Höhenunterschied), wird das Gelände darunter eingeebnet (2 m Rand,
@@ -537,7 +549,8 @@ sichtbaren Teile – Varianten unterscheiden sich oft deutlich (Anbauten, Stockw
 `slope` …), leere und solche, die nicht bis zum Boden reichen, und Looks für andere Gegenden (`fr`,
 `south`). Im Repository stehen nur Kürzel, Namen von Variante und Looks, Art, Land und Maße, keine
 Spieldateien. Nur Grundspiel-Länder (de, at, ch, be/lux, nl, uk, cz) und Grundspielmodelle ohne Land
-(amerikanische, mit ATS geteilte nur als Hallen, Silos und Tanks); DLC-Modelle, Sprites, Ruinen,
+(amerikanische, mit ATS geteilte nur als Hallen, Silos und Tanks; die Gewächshaus-Module der gemeinsamen
+Bibliothek als Gewächshäuser); DLC-Modelle, Sprites, Ruinen,
 Schilder, Wahrzeichen, Leuchttürme, Eckhäuser u. Ä. bleiben weg.
 
 Grenzen:
@@ -612,7 +625,7 @@ Spiels (Grasbüschel, Blumen). Flächen der Bodenbedeckung aus OSM (`landcover[]
 | `farmyard` | `landuse=farmyard` | „generic dirt gravel 01“ (`share_516`) |
 | `vineyard` | `landuse=vineyard` | „grassland grass rows 01 01“ (`share_288`) |
 | `nursery` | `landuse=plant_nursery` | „agricultural soil grass rows 01“ (`share_331`) |
-| `greenhouse` | `landuse=greenhouse_horticulture` | „generic gravel 01 01“ (`share_37`) – noch ohne Gewächshausmodelle |
+| `greenhouse` | `landuse=greenhouse_horticulture` | „generic gravel 01 01“ (`share_37`); Gewächshäuser siehe „Gebäude“ |
 | `heath` | `natural=heath` | „grass droughty main“ (80) |
 | `scrub` | `natural=scrub` | „dirty grass“ (24) |
 | `bare` | `landuse=quarry/landfill/construction/brownfield`, `natural=bare_rock/scree/sand` | „dirt“ (0) |
