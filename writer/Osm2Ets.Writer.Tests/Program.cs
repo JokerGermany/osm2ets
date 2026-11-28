@@ -63,6 +63,7 @@ var tests = new List<(string Name, Action Body)>
     ("Tempolimits: Schild am Wechsel und am Straßenanfang, rechts in Fahrtrichtung, je Richtung", SpeedLimitSigns),
     ("Ortstafeln: Anfang/Ende nach den Tempolimits, ersetzen 50er und 100er dahinter, Verkehrsfläche innerorts", CityLimitSigns),
     ("Ortstafeln: Richtung nach landuse=residential, wenn die Tempolimits nichts sagen", CityLimitResidential),
+    ("Ortstafeln: in bebauter Fläche – kürzerer Weg hinaus ist der Ortsausgang", CityLimitShorterExit),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
 };
 
@@ -1819,4 +1820,23 @@ static void CityLimitResidential()
     var start = map.MapItems.Values.OfType<Sign>().Single(x => x.Model.ToString() == sp.CityStart);
     var f = Vector3.Transform(new Vector3(0, 0, -1), start.Node.Rotation);
     Check(r.CityByResidential == 1 && f.X > 0.99f, $"nach Wohngebiet {r.CityByResidential}, Ortsanfang Richtung {f} (erwartet +x)");
+}
+
+
+static void CityLimitShorterExit()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    var sp = cfg.SpeedLimits!;
+    var map = new Map();
+    RunEntry Run() => new() { Highway = "secondary", SpeedForward = 50, SpeedBackward = 50 };
+    var style = cfg.Resolve(Run());
+    var a = Road.Add(map, new Vector3(0, 0, 0), new Vector3(100, 0, 0), style.RoadType, 5, 5);
+    var b = a.Append(new Vector3(400, 0, 0));
+    var info = new Dictionary<Road, SpeedLimits.Info> { [a] = new(Run(), style), [b] = new(Run(), style) };
+    // Gewerbegebiet über der Straße von x = 60 bis 400: Tafel bei 100, nach −x nur 40 m bis zum Rand
+    var ring = new List<double[]> { new double[] { 60, -50 }, new double[] { 400, -50 }, new double[] { 400, 50 }, new double[] { 60, 50 } };
+    var r = SpeedLimits.Apply(map, info, sp, [], [], [new CityLimitEntry { Position = [100, 0], BuiltUp = [ring] }]);
+    var start = map.MapItems.Values.OfType<Sign>().Single(x => x.Model.ToString() == sp.CityStart);
+    var f = Vector3.Transform(new Vector3(0, 0, -1), start.Node.Rotation);
+    Check(r.CityByBuiltUp == 1 && f.X > 0.99f, $"nach bebauter Fläche {r.CityByBuiltUp}, Ortsanfang Richtung {f} (erwartet +x)");
 }

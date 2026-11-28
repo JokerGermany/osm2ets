@@ -13,18 +13,26 @@ PLACE_REACH_M = 10000.0
 RESIDENTIAL_REACH_M = 300.0
 
 
+BUILT_UP = frozenset({"residential", "commercial", "retail", "industrial"})
+
+
 class _Residential(osmium.SimpleHandler):
-    """Außenringe von landuse=residential (lon/lat)."""
+    """Außenringe von landuse=residential (rings) und aller bebauten Flächen (built, lon/lat)."""
     def __init__(self):
         super().__init__()
         self.rings = []
+        self.built = []
 
     def area(self, a):
-        if a.tags.get("landuse") != "residential":
+        lu = a.tags.get("landuse")
+        if lu not in BUILT_UP:
             return
         try:
             for outer in a.outer_rings():
-                self.rings.append([(n.lon, n.lat) for n in outer])
+                ring = [(n.lon, n.lat) for n in outer]
+                self.built.append(ring)
+                if lu == "residential":
+                    self.rings.append(ring)
         except Exception:
             return
 
@@ -49,6 +57,17 @@ def _relation_outers(input_path: str) -> list:
     return rings
 
 
+def _contains(ring, x, y) -> bool:
+    c = False
+    n = len(ring)
+    for i in range(n):
+        x1, y1 = ring[i - 1]
+        x2, y2 = ring[i]
+        if (y2 > y) != (y1 > y) and x < (x1 - x2) * (y - y2) / (y1 - y2) + x2:
+            c = not c
+    return c
+
+
 def is_city_limit(value) -> bool:
     parts = [p.strip() for p in str(value or "").replace(",", ";").split(";")]
     return any(p in ("city_limit", "DE:310", "DE:311") or p.endswith(":city_limit") for p in parts)
@@ -64,6 +83,7 @@ def _population(v):
 def city_limit_entries(input_path: str, profile, projector) -> tuple[list, dict]:
     """[{osm, name, position [x, z], direction, place, population, place_position}] – direction: OSM
     direction=* bzw. traffic_sign:direction (forward/backward, sonst None); place, population,
+    built_up: Außenringe bebauter Flächen (landuse=residential/commercial/retail/industrial), in denen die Tafel steht;
     ways: OSM-Straßen, auf denen der Tafel-Knoten liegt (leer = Knoten neben der Straße);
     residential: Außenringe von landuse=residential bis 300 m um die Tafel [[x, z], …];
     place_position: der nächste Ort gleichen Namens (place=city/town/village/…, höchstens 10 km entfernt),
@@ -90,17 +110,23 @@ def city_limit_entries(input_path: str, profile, projector) -> tuple[list, dict]
             places.append((t.get("name"), t.get("place"), _population(t.get("population")),
                            n.location.lon, n.location.lat))
     out = []
-    rings_xy = []
+    rings_xy, built_xy = [], []
     if raw:
         rd = _Residential()
         try:
             rd.apply_file(input_path, locations=True)
         except RuntimeError:
             rd.rings = []
-        rd.rings.extend(_relation_outers(input_path))
+        extra = _relation_outers(input_path)
+        rd.rings.extend(extra)
+        rd.built.extend(extra)
         for ring in rd.rings:
             arr = np.array(ring, float)
             rings_xy.append(projector.forward(arr[:, 0], arr[:, 1]))
+        built_xy = []
+        for ring in rd.built:
+            arr = np.array(ring, float)
+            built_xy.append(projector.forward(arr[:, 0], arr[:, 1]))
     if raw:
         arr = np.array([[r[2], r[3]] for r in raw], float)
         xy = projector.forward(arr[:, 0], arr[:, 1])
@@ -119,7 +145,10 @@ def city_limit_entries(input_path: str, profile, projector) -> tuple[list, dict]
                 if (rxy[:, 0].min() - RESIDENTIAL_REACH_M <= x <= rxy[:, 0].max() + RESIDENTIAL_REACH_M and
                         rxy[:, 1].min() - RESIDENTIAL_REACH_M <= y <= rxy[:, 1].max() + RESIDENTIAL_REACH_M):
                     res.append([[round(float(px / s), 1), round(float(-py / s), 1)] for px, py in rxy])
+            inside = [[[round(float(qx / s), 1), round(float(-qy / s), 1)] for qx, qy in b] for b in built_xy
+                      if _contains(b, x, y)]
             out.append({"osm": r[0], "name": r[1], "position": [round(float(x / s), 2), round(float(-y / s), 2)],
                         "direction": r[4], "place": kind, "population": pop, "place_position": at,
-                        "residential": res, "ways": sorted(set(ways_of.get(r[0], [])))})
+                        "residential": res, "ways": sorted(set(ways_of.get(r[0], []))),
+                        "built_up": inside})
     return out, {"read": len(out), "with_place": sum(1 for e in out if e["place"])}

@@ -42,3 +42,14 @@ def test_city_limit_on_way(tmp_path, profile):
     ways.append((77, [910, 901, 911], {"highway": "unclassified"}))
     model = build(str(write_osm(tmp_path / "c.osm", nodes, ways)), profile, "L1")
     assert model["city_limits"][0]["ways"] == [77]
+
+
+def test_city_limit_inside_built_up(tmp_path, profile):
+    nodes, ways = {}, []
+    _motorway(nodes, ways)
+    nodes[901] = (*_pt(100, 200), {"traffic_sign": "city_limit"})
+    for k, (x, y) in enumerate([(0, 100), (400, 100), (400, 300), (0, 300), (0, 100)]):
+        nodes[920 + k] = _pt(x, y)
+    ways.append((78, [920, 921, 922, 923, 920], {"landuse": "industrial"}))
+    model = build(str(write_osm(tmp_path / "c.osm", nodes, ways)), profile, "L1")
+    assert len(model["city_limits"][0]["built_up"]) == 1

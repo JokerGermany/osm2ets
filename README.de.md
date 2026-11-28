@@ -396,9 +396,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 116 Tests, synthetische Netze
+python3 -m pytest                                   # 117 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 56 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 57 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -668,7 +668,9 @@ Ortstafeln: OSM-Knoten mit `traffic_sign=city_limit` (auch `DE:310`) werden auf 
 Landstraße die Tafel einer Nebenstraße, die nicht in der Karte ist). Ortsanfang ist die einzige am Punkt beginnende Fahrt mit einer Begrenzung bis 50 km/h (an
 Kreuzungen die richtige Straße), sonst die Gegenrichtung der einzigen mit außerorts-Wert, sonst die ins Wohngebiet
 führende (`landuse=residential`, auch aus unvollständigen Multipolygonen am Ausschnittsrand – kleinster
-mittlerer Abstand der Punkte 30–120 m voraus zum Wohngebiet, höchstens 20 m, Gegenrichtung mindestens 10 m mehr), sonst die zum Ort (`place`-Knoten gleichen Namens) weisende; Ortsende die Gegenrichtung; sonst „unklar“, dann keine Tafel.
+mittlerer Abstand der Punkte 30–120 m voraus zum Wohngebiet, höchstens 20 m, Gegenrichtung mindestens 10 m mehr), sonst – steht die Tafel in einer bebauten Fläche (`landuse=residential/commercial/retail/industrial`) –
+die Fahrt mit dem längeren Weg bis zu deren Rand (kürzerer Weg = Ortsausgang, mindestens 30 m Unterschied).
+Steht die Tafel in einem Kreuzungs-Prefab, zählen die Fahrten, die das Prefab verlassen, sonst die zum Ort (`place`-Knoten gleichen Namens) weisende; Ortsende die Gegenrichtung; sonst „unklar“, dann keine Tafel.
 Modelle „city 90x60 de enter/exit“ mit `traffic_rule.city_start`/`city_end`. Ein Tempolimit-Schild entfällt
 nur, wenn sein Abschnitt an der Tafel beginnt (bis 10 m: OSM teilt den Weg oft am Kreuzungsknoten neben dem
 Tafel-Knoten) und dort 50 (Ortsanfang) bzw. 100/keine Begrenzung (Ortsende) gemappt ist – sonst bleibt es.

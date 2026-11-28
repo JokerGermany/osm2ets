@@ -84,6 +84,8 @@ public sealed class CityLimitEntry
     public List<List<double[]>> Residential { get; set; } = [];
     /// <summary>OSM-Wege (highway), auf denen der Tafel-Knoten liegt; leer = Knoten neben der Straße.</summary>
     public List<long> Ways { get; set; } = [];
+    /// <summary>Außenringe bebauter Flächen (landuse=residential/commercial/retail/industrial), in denen die Tafel steht.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("built_up")] public List<List<double[]>> BuiltUp { get; set; } = [];
 }
 
 public sealed class EndInfo

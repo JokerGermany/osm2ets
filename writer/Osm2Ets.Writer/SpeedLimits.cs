@@ -27,7 +27,7 @@ public static class SpeedLimits
     {
         public int Signs, End, Left, Changes, Repeats;
         public int NoModel, NoSpace, Short;
-        public int CityStart, CityEnd, CityUnclear, CityFar, Replaced, UrbanSkipped, CityByPlace, CityByResidential;
+        public int CityStart, CityEnd, CityUnclear, CityFar, Replaced, UrbanSkipped, CityByPlace, CityByResidential, CityByBuiltUp, CityInPrefab;
         public UrbanAreas.Result Urban = new();
         public List<long> UnclearOsm = [];
         public SortedDictionary<int, int> ByValue = [];
@@ -165,12 +165,36 @@ public static class SpeedLimits
                     }
                 }
                 static int Kind(int? v) => v is > 0 and <= 50 ? 1 : v is 0 or >= 70 ? -1 : 0;
+                // Tafel im Kreuzungs-Prefab (nächste Straße endet dort): die Fahrten, die das Prefab verlassen
+                if (leave.Count == 0)
+                {
+                    var pfs = new HashSet<Prefab>();
+                    foreach (var (r, sm) in on)
+                        if (Vector2.Distance(new Vector2(sm[0].P.X, sm[0].P.Z), pt) <= bd + 25 || Vector2.Distance(new Vector2(sm[^1].P.X, sm[^1].P.Z), pt) <= bd + 25)
+                            foreach (var n in new[] { r.Node, r.ForwardNode })
+                                if (Other(n, r) is Prefab pf && Vector2.Distance(new Vector2(n.Position.X, n.Position.Z), pt) <= spec.CitySnap + 15) pfs.Add(pf);
+                    foreach (var pf in pfs)
+                        foreach (var n in pf.Nodes)
+                            if (Other(n, pf) is Road a && info.ContainsKey(a))
+                            {
+                                bool f = ReferenceEquals(a.Node, n);
+                                if (!HasTraffic(info, a, f)) continue;
+                                var sm = Samples(a, f, 0);
+                                if (sm.Count == 0) continue;
+                                var full = Samples(a, true, 0);
+                                leave.Add((a, f, true, sm[0].P, sm[0].D, f ? 0 : full[^1].S));
+                                if (!bounds.TryGetValue(a, out var bl2)) bounds[a] = bl2 = [];
+                                bl2.Add(f ? 0 : full[^1].S);
+                            }
+                    if (leave.Count > 0) res.CityInPrefab++;
+                }
                 var inner = leave.Where(x => Kind(Speed(info, x.R, x.Fwd)) == 1).ToList();
                 var outer = leave.Where(x => Kind(Speed(info, x.R, x.Fwd)) == -1).ToList();
                 (Road R, bool Fwd, bool AtStart, Vector3 P, Vector2 D, float At)? st = null;
                 if (inner.Count == 1) st = inner[0];
                 else if (outer.Count == 1 && leave.Where(x => Vector2.Dot(x.D, outer[0].D) < -0.5f).ToList() is { Count: 1 } opp) st = opp[0];
                 else if (Residential(cl, leave.Select(x => (x.P, x.D)).ToList()) is int ri and >= 0) { st = leave[ri]; res.CityByResidential++; }
+                else if (ShorterExit(cl, leave.Select(x => (x.P, x.D)).ToList()) is int bi and >= 0) { st = leave[bi]; res.CityByBuiltUp++; }
                 else if (cl.PlacePosition is { Length: 2 } pp && leave.Count > 0)
                 {
                     // zum Ort hin: Fahrt, deren Richtung am meisten auf den place-Knoten zeigt
@@ -340,6 +364,36 @@ public static class SpeedLimits
         // andere Fahrten in dieselbe Richtung (Kreuzung) dürfen nicht ebenso nah sein
         if (Enumerable.Range(0, trips.Count).Any(i => i != k && mean[i] < mean[k] + Gap && Vector2.Dot(trips[i].D, trips[k].D) <= -0.5f)) return -1;
         if (Enumerable.Range(0, trips.Count).Any(i => i != k && mean[i] <= mean[k] + 1e-3f)) return -1;
+        return k;
+    }
+
+    /// <summary>Steht die Tafel in einer bebauten Fläche (landuse=residential/commercial/retail/industrial): Wo es kürzer
+    /// bis zu ihrem Rand ist, ist der Ortsausgang. Gerade voraus in 5-m-Schritten bis 1000 m; Ortsanfang ist die Fahrt
+    /// mit dem längsten Weg, wenn die Gegenrichtung mindestens 30 m kürzer ist. −1 = unklar.</summary>
+    static int ShorterExit(CityLimitEntry cl, List<(Vector3 P, Vector2 D)> trips)
+    {
+        if (cl.BuiltUp.Count == 0 || trips.Count < 2) return -1;
+        bool In(Vector2 q) => cl.BuiltUp.Any(ring =>
+        {
+            bool c = false;
+            for (int i = 0, j = ring.Count - 1; i < ring.Count; j = i++)
+            {
+                double xi = ring[i][0], zi = ring[i][1], xj = ring[j][0], zj = ring[j][1];
+                if ((zi > q.Y) != (zj > q.Y) && q.X < (xj - xi) * (q.Y - zi) / (zj - zi) + xi) c = !c;
+            }
+            return c;
+        });
+        float Exit((Vector3 P, Vector2 D) t)
+        {
+            var p = new Vector2(t.P.X, t.P.Z);
+            for (float d = 5; d <= 1000; d += 5) if (!In(p + t.D * d)) return d;
+            return 1000;
+        }
+        var dist = trips.Select(Exit).ToList();
+        int k = Enumerable.Range(0, trips.Count).MaxBy(i => dist[i]);
+        var opp = Enumerable.Range(0, trips.Count).Where(i => Vector2.Dot(trips[i].D, trips[k].D) < -0.5f).ToList();
+        if (opp.Count == 0 || opp.Any(i => dist[i] > dist[k] - 30)) return -1;
+        if (Enumerable.Range(0, trips.Count).Any(i => i != k && !opp.Contains(i) && dist[i] > dist[k] - 30)) return -1;
         return k;
     }
 
