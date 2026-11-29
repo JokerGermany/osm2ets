@@ -398,7 +398,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 123 Tests, synthetische Netze
+python3 -m pytest                                   # 124 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
 dotnet run --project writer/Osm2Ets.Writer.Tests    # 62 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe
 ```

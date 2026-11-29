@@ -395,7 +395,7 @@ This is an approximation from OSM tags, not a survey.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 123 tests, synthetic networks
+python3 -m pytest                                   # 124 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
 dotnet run --project writer/Osm2Ets.Writer.Tests    # 62 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses
 ```

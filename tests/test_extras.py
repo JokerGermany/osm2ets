@@ -188,3 +188,31 @@ def test_road_ends_are_extended_50_m(tmp_path, profile):
     profile.extras["end_extension_m"] = 0
     model0 = build(str(write_osm(tmp_path / "y.osm", nodes, ways)), profile, "L1")
     assert not [r for r in model0["roads"] if r["runs"][0]["role"] == "connector"]
+
+
+def test_short_gap_after_cut_end_is_closed(profile):
+    """Angeschnittenes Ende 30 m vor einem Knoten, an dem ein anderes Stück der Karte endet: ganz aufnehmen."""
+    from array import array
+
+    from osm2ets.extras import close_end_gaps, extend_ends, local_xy
+    from osm2ets.network import Network
+    from osm2ets.osmread import Way
+
+    def ll(x, y):
+        return (11.5 + x / 71500.0, 50.0 + y / 111320.0)
+
+    loc = {1: ll(0, 0), 2: ll(100, 0), 3: ll(180, 0), 4: ll(400, 0)}
+    net = Network([Way(1, array("q", [1, 2]), {"highway": "primary"}),
+                   Way(2, array("q", [2, 3]), {"highway": "unclassified"}),
+                   Way(3, array("q", [3, 4]), {"highway": "unclassified"})], profile)
+    for e in net.edges:
+        if e.way.id == 1:
+            e.role = "main"
+    xy = local_xy(loc)
+    ends = extend_ends(net, xy, loc, frozenset({"unclassified"}), 50.0)
+    assert len(ends["partial"]) == 1                  # 50 von 80 m
+    far = {e.way.id: e for e in net.edges}
+    xy = local_xy({**loc, **ends["locations"]})
+    assert close_end_gaps(net, dict(ends), {4}, xy) == 0          # an Knoten 3 endet nichts
+    assert close_end_gaps(net, ends, {3}, xy) == 1                # Sichtstück ab Knoten 3: Lücke 30 m
+    assert far[2].role == "connector" and not ends["partial"]

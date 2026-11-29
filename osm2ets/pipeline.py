@@ -223,6 +223,17 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
             vis_stats = visible_roads(net2, local_xy(vis_loc), vis_loc, vis_classes, vis_cross, vis_near,
                                       height=height, extra_edges=end_parts,
                                       blocked=frozenset(ends_stats["partial_src"]) if ends_stats else frozenset())
+            if ends_stats and ends_stats["partial"]:
+                from .extras import close_end_gaps
+                goal = set()
+                for e in selected:
+                    goal.update(e.node_ids())
+                for e in net2.edges:
+                    if e.role not in (None, "taken") and e.idx not in ends_stats["partial_src"]:
+                        goal.update(e.node_ids())
+                for e in vis_stats.get("partial", []):
+                    goal.update(e.node_ids())
+                vis_stats["closed_gaps"] = close_end_gaps(net2, ends_stats, goal, local_xy(vis_loc))
         # 3b. gesperrte Zufahrten direkt an Autobahn/Rampe (zuletzt: keine Verlängerung danach)
         if use_stubs:
             from .extras import restricted_stubs

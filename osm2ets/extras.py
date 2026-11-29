@@ -414,6 +414,42 @@ def extend_ends(net, xy: dict, loc: dict, classes: frozenset, length_m: float,
     return stats
 
 
+def close_end_gaps(net, ends: dict, goal_nodes: set, xy: dict, gap_m: float = 40.0) -> int:
+    """Angeschnittene Straßenenden (``extend_ends``), deren Rest bis zum nächsten Knoten höchstens ``gap_m``
+    (Echtmeter) lang ist, ganz aufnehmen, wenn an diesem Knoten ein anderes Stück der Karte endet (etwa ein
+    Sichtstück desselben Wegs) – sonst bliebe dort eine Lücke. Die ganze Kante bekommt die Rolle
+    'connector', das angeschnittene Stück entfällt. Rückgabe: Anzahl geschlossener Lücken."""
+    from .network import ROLE_CONNECTOR
+    n = 0
+    keep, keep_src = [], []
+    for part, src in zip(ends.get("partial", []), ends.get("partial_src", [])):
+        e = net.edges[src]
+        pnodes = set(part.node_ids())
+        far = e.v if e.u in pnodes else e.u
+        ids = e.node_ids(reverse=(far == e.u))          # vom Anfang des Stücks zum fernen Knoten
+        cut = next((i for i in part.node_ids() if i < 0), None)
+        if far in pnodes or far not in goal_nodes or cut is None or cut not in xy:
+            keep.append(part); keep_src.append(src)
+            continue
+        # Rest: vom Schnittpunkt über die restlichen Knoten der Kante bis zum fernen Knoten
+        last_real = [i for i in part.node_ids() if i > 0]
+        k = max(ids.index(i) for i in last_real if i in ids)
+        rest = [cut] + ids[k + 1:]
+        if any(i not in xy for i in rest):
+            keep.append(part); keep_src.append(src)
+            continue
+        length = sum(math.dist(xy[a], xy[b]) for a, b in zip(rest, rest[1:]))
+        if length > gap_m:
+            keep.append(part); keep_src.append(src)
+            continue
+        e.role = ROLE_CONNECTOR
+        n += 1
+    ends["partial"], ends["partial_src"] = keep, keep_src
+    if n:
+        log.info("Lücken zwischen angeschnittenen Enden und anderen Stücken geschlossen: %d", n)
+    return n
+
+
 # --------------------------------------------------------------------------- 5. Sichtstücke
 
 def _structure(tags: dict) -> tuple[bool, bool, int]:
