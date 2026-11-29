@@ -111,6 +111,7 @@ public static class TerrainFill
         placedFill.Clear();
         // Zellen mit Prefab-Spuren: Füllstücke dort mit feinem Raster (siehe Emit)
         PrefabCells.Clear(); FinePieces = 0; ZonePieces = 0;
+        DebugCount?.Clear();
         FineWaterCells.Clear();
         if (FinePrefabLanes is not null)
             foreach (var c in FinePrefabLanes) PrefabCells.Add(((int)MathF.Floor(c.X / PrefabCell), (int)MathF.Floor(c.Y / PrefabCell)));
@@ -401,6 +402,7 @@ public static class TerrainFill
         // unabhängig von der Bedeckung (die 1-m-Restreihen ließen dort alle paar Meter 1 m frei)
         foreach (float offset in new[] { 0f, RowSpacing / 2, RowSpacing / 4, 3 * RowSpacing / 4, -2f, -3f, -1f })
         {
+        DebugPass = offset;
         bool waterPass = offset == -3f;
         bool zonePass = offset == -2f || waterPass;
         if (offset == -2f && !prefabZone || waterPass && !waterZone) continue;
@@ -519,7 +521,11 @@ public static class TerrainFill
         for (int k = 0; k < mask.Length; k++) if (!mask[k]) { free++; if (!full[k]) open++; }
         Uncovered = free > 0 ? open / (double)free : 0;
         if (Environment.GetEnvironmentVariable("OSM2ETS_DEBUG") is not null)
+        {
             Console.Error.WriteLine("FILLPASS " + string.Join(" ", perPass.Select(kv => $"{kv.Key}:{kv.Value}")));
+            if (DebugCount is not null)
+                Console.Error.WriteLine("FILLVERT " + string.Join(" ", DebugCount.Select(kv => $"{kv.Key}:{kv.Value.Offsets / 1000}k/{kv.Value.Quads / 1000}k")));
+        }
         return new Result(items, rows, area / 1e6);
     }
 
@@ -557,6 +563,15 @@ public static class TerrainFill
     /// <summary>Zonen-Stück am Wasser: 4-m-Raster (die Reihen quer liegen 1 m auseinander; 2 m längs brachten
     /// am Ufer kaum etwas, kosteten aber doppelt so viele Höhenpunkte).</summary>
     private static bool WaterZonePiece;
+    /// <summary>Zonen-Stücke am Wasser ohne die Höhenprüfung (±0,4 m linear) beim Zusammenfassen: ihre Form geben die
+    /// Höhenpunkte aller Zeilen vor (auch Zeile 0, <see cref="Row0"/>). Mit der Prüfung zerfiel jede Zonen-Reihe an
+    /// jeder Rinne in mehrere Stücke (Testkarte, Teiche und Bäche: 30 775 statt 5 962 Zonen-Stücke).
+    /// Aus: OSM2ETS_FILL_WATERLINEAR=1.</summary>
+    public static bool WaterZoneFree = Environment.GetEnvironmentVariable("OSM2ETS_FILL_WATERLINEAR") != "1";
+    /// <summary>Mit OSM2ETS_DEBUG: Höhenpunkte und Quads je Durchgang (FILLVERT).</summary>
+    private static readonly Dictionary<float, (long Offsets, long Quads)>? DebugCount =
+        Environment.GetEnvironmentVariable("OSM2ETS_DEBUG") is not null ? [] : null;
+    private static float DebugPass;
     /// <summary>Stückenden verlängern (nur mit Zone; aus: OSM2ETS_FILL_NOPAD=1).</summary>
     public static bool PadEnds = Environment.GetEnvironmentVariable("OSM2ETS_FILL_NOPAD") != "1";
     /// <summary>Restreihen nach feinem Bedeckungsraster statt nach den 2-m-Zellen (aus: OSM2ETS_FILL_FINECOV=0).</summary>
@@ -610,7 +625,7 @@ public static class TerrainFill
                 for (int i = start; i <= end && ok; i++)
                 {
                     float u = (run[i].X - run[start].X) / (run[end].X - run[start].X);
-                    if (MathF.Abs(H(start) + (H(end) - H(start)) * u - H(i)) > 0.4f) ok = false;
+                    if (!(WaterZonePiece && WaterZoneFree && Shape && Row0) && MathF.Abs(H(start) + (H(end) - H(start)) * u - H(i)) > 0.4f) ok = false;
                     lmin = MathF.Min(lmin, run[i].L); lmax = MathF.Max(lmax, run[i].L);
                     rmin = MathF.Min(rmin, run[i].R); rmax = MathF.Max(rmax, run[i].R);
                 }
@@ -660,6 +675,12 @@ public static class TerrainFill
             {
                 if (ShapeSide(t.Left.Terrain, grid, pa, pb, l, -1, fine ? 4 : 16) < 0) Mismatch++;
                 if (ShapeSide(t.Right.Terrain, grid, pa, pb, r, +1, fine ? 4 : 16) < 0) Mismatch++;
+            }
+            if (DebugCount is not null)
+            {
+                var (o0, q0) = DebugCount.GetValueOrDefault(DebugPass);
+                DebugCount[DebugPass] = (o0 + t.Left.Terrain.QuadData.Offsets.Count + t.Right.Terrain.QuadData.Offsets.Count,
+                                         q0 + t.Left.Terrain.QuadData.Quads.Count + t.Right.Terrain.QuadData.Quads.Count);
             }
             map.AddSector(Map.GetSectorOfCoordinate((pa + pb) / 2));
             area += (pb.X - pa.X) * (l + r);
