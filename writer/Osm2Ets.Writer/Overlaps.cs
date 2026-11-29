@@ -105,6 +105,54 @@ public static class Overlaps
         return trimmed;
     }
 
+    /// <summary>Vor der Planung der Kreuzungen: gesperrte bzw. abgeschnittene Stichwege, die frei auf einer
+    /// Autobahn/Rampe enden und zum Kürzen bis an den Fahrbahnrand zu kurz sind (wie in <see cref="TrimStubs"/>,
+    /// mit <see cref="PreDropMargin"/> m Spielraum für das spätere Auseinanderrücken), weglassen – sonst
+    /// bekäme die Kreuzung an ihrem anderen Ende einen Arm, der in die Autobahn ragt.</summary>
+    public static int PreDropStubs(List<RoadEntry> roads, Func<RunEntry, float> halfWidth, List<string> warnings)
+    {
+        var ends = new Dictionary<long, int>();
+        foreach (var r0 in roads)
+            foreach (var e0 in new[] { r0.Start, r0.End })
+                if (e0?.Kind == "node" && e0.OsmNode is long id) ends[id] = ends.GetValueOrDefault(id) + 1;
+        var major = roads.Where(r => r.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link")).ToList();
+        var drop = new List<RoadEntry>();
+        foreach (var r in roads)
+        {
+            if (major.Contains(r)) continue;
+            foreach (var atStart in new[] { true, false })
+            {
+                var end = atStart ? r.Start : r.End;
+                var run = atStart ? r.Runs[0] : r.Runs[^1];
+                if (run.Access is null && end?.Kind != "cut") continue;
+                if (end?.Kind == "node" && end.OsmNode is long en && ends.GetValueOrDefault(en) > 1) continue;
+                var pt = atStart ? r.Points[0] : r.Points[^1];
+                var p = P(pt);
+                float hw = halfWidth(run);
+                var near = major.Where(o => Touches(p, hw + 2f, o, halfWidth) && SameLevelNear(p, (float)pt[1], o)).ToList();
+                if (near.Count == 0) continue;
+                float need = near.Max(o => NeededTrim(r, atStart, o, -(o.Runs.All(x => x.Highway is "motorway_link" or "trunk_link") ? SteepOverlapLink : SteepOverlap), halfWidth, step: 0.1f));
+                if (Environment.GetEnvironmentVariable("OSM2ETS_STUBDBG") is not null)
+                    Console.Error.WriteLine($"STUB {r.Id} at ({p.X:0},{p.Y:0}) need {need:0.0} arc {ArcLength(r):0}");
+                // am anderen Ende eine Kreuzung (≥ 3 Wegenden): ihr Prefab-Arm braucht selbst Platz
+                var other = atStart ? r.End : r.Start;
+                bool junction = other?.Kind == "node" && other.OsmNode is long on && ends.GetValueOrDefault(on) >= 3;
+                if (need > MaxTrim || ArcLength(r) < need + 3 + (junction ? PreDropArm : PreDropMargin))
+                {
+                    drop.Add(r);
+                    warnings.Add($"Info: Stichweg {r.Id} weggelassen bei ({p.X:0},{p.Y:0}) – endet auf der Autobahn, zu kurz zum Kürzen");
+                    break;
+                }
+            }
+        }
+        roads.RemoveAll(drop.Contains);
+        return drop.Count;
+    }
+
+    /// <summary>Spielraum (m) beim Weglassen vor der Kreuzungsplanung; mit einer Kreuzung am anderen Ende
+    /// (Prefab-Arm) mehr.</summary>
+    public const float PreDropMargin = 2f, PreDropArm = 17f;
+
     /// <summary>Gesperrte Zufahrten an Autobahn/Rampe kürzen bzw. mit Übergangsspur versehen. Läuft erst
     /// nach dem Auseinanderrücken der Richtungsfahrbahnen (CarriagewaySeparation), damit die Lage der
     /// Autobahn stimmt (vorher verschob sich die Autobahn danach noch um bis zu ~2 m zur Zufahrt hin).</summary>
@@ -123,8 +171,8 @@ public static class Overlaps
                     l.Add((r0, st));
                 }
             }
-        // Gesperrte Zufahrten (access=no|private), die frei an einer Autobahn/Rampe enden (keine
-        // Kreuzung, Fahrbahn bleibt ungeteilt): bis an den Fahrbahnrand zurücknehmen
+        // Gesperrte Zufahrten (access=no|private) und abgeschnittene Wege, die frei an einer Autobahn/Rampe
+        // enden (keine Kreuzung, Fahrbahn bleibt ungeteilt): bis an den Fahrbahnrand zurücknehmen
         var major = roads.Where(r => r.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link")).ToList();
         var drop = new HashSet<RoadEntry>();
         foreach (var r in roads)
@@ -132,7 +180,9 @@ public static class Overlaps
             {
                 var end = atStart ? r.Start : r.End;
                 var run = atStart ? r.Runs[0] : r.Runs[^1];
-                if (run.Access is null || major.Contains(r)) continue;
+                // auch Wege, die in OSM weiterführen, in der Karte aber hier abgeschnitten sind ("cut"): sie
+                // haben keine Einmündung und dürfen höchstens bis an den Rand (Standstreifen) reichen
+                if (major.Contains(r) || run.Access is null && end?.Kind != "cut") continue;
                 // an einem Knoten, an dem auch eine andere Straße endet: echte Einmündung, bleibt
                 if (end?.Kind == "node" && end.OsmNode is long en && byNode.TryGetValue(en, out var at) && at.Count > 1) continue;
                 var p = P(atStart ? r.Points[0] : r.Points[^1]);

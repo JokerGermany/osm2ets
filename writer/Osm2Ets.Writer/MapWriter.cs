@@ -130,6 +130,8 @@ public static class MapWriter
             foreach (var p in interchangePlans) Console.Error.WriteLine($"SEP {p.OsmNode} {p.Kind} anchor {p.Anchor}");
         if (icSep > 0) warnings.Add($"Info: {icSep} gegenüberliegende Anschlussstellen-Prefabs seitlich auseinandergerückt");
 
+        // Stichwege, die auf der Autobahn enden und zu kurz zum Kürzen sind: vor den Kreuzungen weglassen
+        Overlaps.PreDropStubs(valid, run => mapping.Resolve(run).Width / 2, warnings);
         // ebenerdige Kreuzungen normaler Straßen (T/X-Prefabs)
         var junctionPlans = new List<Junctions.Plan>();
         Junctions.Reset();
