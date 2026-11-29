@@ -6,7 +6,7 @@ namespace Osm2Ets.Writer;
 /// <summary>
 /// Nebenstraßen, die dicht neben einer anderen Straße herlaufen (in OSM oft nur wenige Meter Abstand, im Spiel
 /// sind die Modelle breiter), in größerem Bogen führen (<see cref="Bend"/>), bis zwischen den Fahrbahnrändern
-/// (Breite laut Zuordnung) <see cref="Gap"/> m frei sind – mit 1 m berührten sich im Spiel noch die Ränder.
+/// (Reichweite des Modells, <see cref="Reach"/>) <see cref="Gap"/> m frei sind – mit 1 m berührten sich im Spiel noch die Ränder.
 /// Gilt für alle Rollen (auch Sichtstücke): auf höheren Stufen werden sie befahrbar.
 /// Verschoben wird die Straße der niedrigeren Klasse (bei gleicher Klasse keine), nur wo beide fast parallel laufen
 /// (≤ <see cref="MaxAngleDeg"/>°) und auf gleicher Höhe liegen (≤ <see cref="MaxDy"/> m); Brücken und Tunnel bleiben.
@@ -146,6 +146,12 @@ public static class ParallelClearance
     }
 
     public const float Step = 4f;
+
+    /// <summary>Wie weit das Modell höchstens seitlich von der OSM-Linie reicht (beide Seiten gleich angenommen):
+    /// breitere Seite ab Linie plus Versatz und Modellmitte. Mit der halben Breite allein lag z. B. die
+    /// Autobahnrampe (ger2: Versatz 2,2 m, Modellmitte −1,5 m) noch am Wirtschaftsweg an.</summary>
+    public static float Reach(ResolvedStyle st) =>
+        MathF.Max(st.EdgeLeft, st.Width - st.EdgeLeft) + MathF.Abs(st.Offset) + MathF.Abs(st.ModelCenter);
 
     static Vector2 P(double[] p) => new((float)p[0], (float)p[2]);
 }
