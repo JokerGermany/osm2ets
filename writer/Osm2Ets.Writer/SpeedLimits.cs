@@ -325,7 +325,6 @@ public static class SpeedLimits
                     bool itemFwd = ItemForward(item, pos, dir);
                     float edgeR = itemFwd ? er : el, edgeL = itemFwd ? el : er;
                     var c = new Vector2(pos.X, pos.Z);
-                    
                     var pr = c + right * (edgeR + spec.Clearance);
                     if (!Free(pr)) continue;
                     Add(map, spec, model, new Vector3(pr.X, pos.Y, pr.Y), dir);
