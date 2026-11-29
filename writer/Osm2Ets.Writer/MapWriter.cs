@@ -144,6 +144,7 @@ public static class MapWriter
             // Tankstellen-Einmündungen zuerst: ihre Lage ist auf die Tankstelle abgestimmt, eine Kreuzung
             // daneben schließt direkt an sie an (stabile Sortierung, sonst Reihenfolge wie gefunden)
             var pending = Junctions.Find(valid, TypeAt, warnings).OrderBy(p => Junctions.FuelTees.Contains(p.OsmNode) ? 0 : 1).ToList();
+            pending.RemoveAll(p => Overlaps.NoPrefabNodes.Contains(p.OsmNode));
             valid.RemoveAll(Junctions.BypassDrops.Contains);
             var lastReason = new Dictionary<Junctions.Plan, string>();
             foreach (var jp in pending) Junctions.PendingNodes.Add(jp.OsmNode);

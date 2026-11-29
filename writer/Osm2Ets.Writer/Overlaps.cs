@@ -111,6 +111,7 @@ public static class Overlaps
     /// bekäme die Kreuzung an ihrem anderen Ende einen Arm, der in die Autobahn ragt.</summary>
     public static int PreDropStubs(List<RoadEntry> roads, Func<RunEntry, float> halfWidth, List<string> warnings)
     {
+        NoPrefabNodes.Clear();
         var ends = new Dictionary<long, int>();
         foreach (var r0 in roads)
             foreach (var e0 in new[] { r0.Start, r0.End })
@@ -137,6 +138,13 @@ public static class Overlaps
                 // am anderen Ende eine Kreuzung (≥ 3 Wegenden): ihr Prefab-Arm braucht selbst Platz
                 var other = atStart ? r.End : r.Start;
                 bool junction = other?.Kind == "node" && other.OsmNode is long on && ends.GetValueOrDefault(on) >= 3;
+                if (junction && need <= MaxTrim && ArcLength(r) >= need + 3 + PreDropMargin && ArcLength(r) < need + 3 + PreDropArm)
+                {
+                    // reicht für den Weg, nicht für einen Prefab-Arm: Kreuzung ohne Prefab, Weg bleibt
+                    NoPrefabNodes.Add(((atStart ? r.End : r.Start)!.OsmNode)!.Value);
+                    warnings.Add($"Info: Stichweg {r.Id} bei ({p.X:0},{p.Y:0}) zu kurz für einen Kreuzungsarm – Kreuzung ohne Prefab");
+                    break;
+                }
                 if (need > MaxTrim || ArcLength(r) < need + 3 + (junction ? PreDropArm : PreDropMargin))
                 {
                     drop.Add(r);
@@ -149,8 +157,10 @@ public static class Overlaps
         return drop.Count;
     }
 
+    /// <summary>Kreuzungen, die kein Prefab bekommen (Stichweg zu kurz für einen Arm, aber lang genug für sich).</summary>
+    public static readonly HashSet<long> NoPrefabNodes = [];
     /// <summary>Spielraum (m) beim Weglassen vor der Kreuzungsplanung; mit einer Kreuzung am anderen Ende
-    /// (Prefab-Arm) mehr.</summary>
+    /// (Prefab-Arm) mehr – reicht nur der kleinere, bleibt der Weg und die Kreuzung bekommt kein Prefab.</summary>
     public const float PreDropMargin = 2f, PreDropArm = 17f;
 
     /// <summary>Gesperrte Zufahrten an Autobahn/Rampe kürzen bzw. mit Übergangsspur versehen. Läuft erst
