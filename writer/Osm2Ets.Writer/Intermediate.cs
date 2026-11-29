@@ -32,6 +32,8 @@ public sealed class IntermediateFile
     public List<WaterEntry> Water { get; set; } = [];
     /// <summary>Ortstafeln (traffic_sign=city_limit) als Punkte.</summary>
     public List<CityLimitEntry> CityLimits { get; set; } = [];
+    /// <summary>Orte (place=city/town/village mit Namen) für die Städtenamen der Weltkarte.</summary>
+    public List<PlaceEntry> Places { get; set; } = [];
     /// <summary>Waldwände nur so weit (Spielmeter) neben den Straßen der Karte (Profil: forests.near_m).</summary>
     public double ForestNearM { get; set; } = 300;
 
@@ -88,6 +90,16 @@ public sealed class CityLimitEntry
     [System.Text.Json.Serialization.JsonPropertyName("built_up")] public List<List<double[]>> BuiltUp { get; set; } = [];
     /// <summary>Nur bei Tafeln ohne Namen: die nächsten Orte (bis 3 km).</summary>
     public List<NearPlace> NearPlaces { get; set; } = [];
+}
+
+/// <summary>Ort aus OSM (place=city/town/village) mit Namen, Punkt [x, z].</summary>
+public sealed class PlaceEntry
+{
+    public long Osm { get; set; }
+    public string Name { get; set; } = "";
+    public string? Place { get; set; }
+    public int? Population { get; set; }
+    public double[] Position { get; set; } = [0, 0];
 }
 
 /// <summary>Ort (OSM place=*) in der Nähe einer Ortstafel.</summary>

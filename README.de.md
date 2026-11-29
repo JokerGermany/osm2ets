@@ -396,9 +396,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 119 Tests, synthetische Netze
+python3 -m pytest                                   # 120 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 57 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 58 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -692,6 +692,16 @@ Tafel). Ortsname über die Schildvorlagen der SCS-Karte (`sign_templ.694` „de_
 (geschätzt), lange Namen in der schmalen Schrift. Name aus `name` der Tafel, ohne Namen (oder mit Ziffern, z. B.
 „U 47 (A 70)“) der nächste Ort (`place`, bis 3 km) auf der Ortsseite. Ist direkt hinter dem Ortsanfang 50
 gemappt, trägt die Tafel wie in der SCS-Karte (Kassel) die Verkehrsregel `traffic_rule.limit_50`. Der Ortsname wird noch nicht auf die Tafel geschrieben.
+
+## Städtenamen (Weltkarte)
+
+Je Ort (OSM `place=city/town/village` mit Namen, höchstens 400 m neben einer Straße der Karte) setzt der Writer
+eine Stadtfläche (CityArea, „auf der Karte anzeigen“) und schreibt eine eigene Stadt-Definition nach
+`def/city.<kartenname>.sii` (Standard: `../def` neben dem `--out`-Ordner, sonst `--def-out`). Orte, die nur über
+ihre Ortstafeln bekannt sind (`place`-Knoten außerhalb des Ausschnitts), bekommen die Mitte ihres Gebiets
+„innerorts“. Aufbau der Definition wie die kleinsten SCS-Städte (`/def/city/*.sui`, z. B. almaraz.sui): Name,
+Land, Einwohner, Beschriftungsversatz; Token `o2_…` (Umlaute umschrieben), damit keine SCS-Stadt überschrieben
+wird. Weiler (`hamlet`) bekommen keinen Namen. Der Ordner `def/` gehört in den Mod-Ordner neben `map/`.
 
 ## Wasser
 

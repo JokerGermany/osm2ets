@@ -209,5 +209,13 @@
     // "city_start_template": "sign_templ.694", "city_end_template": "sign_templ.695",
     "urban_village": "village_area", "urban_city": "city_area", "urban_xl": "city_xl_area", "urban_xl_population": 500000
   },
+  // Städtenamen auf der Weltkarte: je Ort (OSM place=city/town/village mit Namen, höchstens near_road m neben einer
+  // Straße der Karte; Orte mit Ortstafel, aber ohne place-Knoten im Ausschnitt: Mitte ihres Gebiets „innerorts“)
+  // eine Stadtfläche (CityArea, „auf der Karte anzeigen“) und eine eigene Stadt-Definition in def/city.<karte>.sii
+  // (Aufbau wie /def/city/*.sui der SCS-Daten, z. B. kassel.sui; Stadt-Token mit Vorsilbe prefix, damit sie keine
+  // SCS-Stadt überschreiben). Seitenlänge der Fläche (m) und Einwohner ohne OSM-Angabe je Ortsart.
+  "cities": { "country": "germany", "prefix": "o2_", "near_road": 400,
+              "size": { "city": 2000, "town": 1000, "village": 400 },
+              "population": { "city": 50000, "town": 10000, "village": 800 } },
   "map": { "normal_scale": null, "city_scale": null }
 }

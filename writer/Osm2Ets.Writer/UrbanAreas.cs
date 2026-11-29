@@ -22,11 +22,13 @@ namespace Osm2Ets.Writer;
 public static class UrbanAreas
 {
     /// <summary>Ortsanfang: Straßen-Item, Fahrtrichtung in den Ort, Bogenlänge ab Item-Anfang, Regel.</summary>
-    public sealed record Seed(Road Road, bool Fwd, float At, string Rule);
+    public sealed record Seed(Road Road, bool Fwd, float At, string Rule, string? Name = null, string? Kind = null, int? Population = null);
 
     public sealed class Result
     {
         public int Areas, Items, Prefabs, Seeds, Capped;
+        /// <summary>Orte nach Ortstafel-Namen: Mitte (nach Länge gewichtet) ihres Gebiets innerorts.</summary>
+        public List<(string Name, string? Kind, int? Population, Vector2 At)> Towns = [];
         public float Km;
         public SortedDictionary<string, int> ByRule = [];
     }
@@ -63,9 +65,11 @@ public static class UrbanAreas
         }
 
         var urban = new Dictionary<Road, (float A, float B, string Rule)>();
+        var owner = new Dictionary<Road, int>();
         var prefabs = new Dictionary<Prefab, string>();
-        foreach (var seed in seeds.OrderByDescending(s => Rank(s.Rule)))
+        foreach (var si in Enumerable.Range(0, seeds.Count).OrderByDescending(i => Rank(seeds[i].Rule)))
         {
+            var seed = seeds[si];
             var r0 = seed.Road;
             if (urban.ContainsKey(r0)) continue;
             res.Seeds++;
@@ -76,14 +80,14 @@ public static class UrbanAreas
             if (seed.Fwd)
             {
                 var after = b0.Where(a => a > seed.At + Tol).ToList();
-                if (after.Count > 0) urban[r0] = (seed.At, after.Min(), rule);
-                else { urban[r0] = (seed.At, len0, rule); queue.Enqueue((r0.ForwardNode, r0, len0 - seed.At)); }
+                if (after.Count > 0) { urban[r0] = (seed.At, after.Min(), rule); owner[r0] = si; }
+                else { urban[r0] = (seed.At, len0, rule); owner[r0] = si; queue.Enqueue((r0.ForwardNode, r0, len0 - seed.At)); }
             }
             else
             {
                 var before = b0.Where(a => a < seed.At - Tol).ToList();
-                if (before.Count > 0) urban[r0] = (before.Max(), seed.At, rule);
-                else { urban[r0] = (0, seed.At, rule); queue.Enqueue((r0.Node, r0, seed.At)); }
+                if (before.Count > 0) { urban[r0] = (before.Max(), seed.At, rule); owner[r0] = si; }
+                else { urban[r0] = (0, seed.At, rule); owner[r0] = si; queue.Enqueue((r0.Node, r0, seed.At)); }
             }
 
             void Enter(Road q, INode n, float dist)
@@ -95,14 +99,14 @@ public static class UrbanAreas
                 var b = Bd(q);
                 if (fromStart)
                 {
-                    if (b.Count > 0) { float m = b.Min(); if (m > Tol) urban[q] = (0, m, rule); return; }
-                    urban[q] = (0, l, rule);
+                    if (b.Count > 0) { float m = b.Min(); if (m > Tol) { urban[q] = (0, m, rule); owner[q] = si; } return; }
+                    urban[q] = (0, l, rule); owner[q] = si;
                     queue.Enqueue((q.ForwardNode, q, dist + l));
                 }
                 else
                 {
-                    if (b.Count > 0) { float m = b.Max(); if (m < l - Tol) urban[q] = (m, l, rule); return; }
-                    urban[q] = (0, l, rule);
+                    if (b.Count > 0) { float m = b.Max(); if (m < l - Tol) { urban[q] = (m, l, rule); owner[q] = si; } return; }
+                    urban[q] = (0, l, rule); owner[q] = si;
                     queue.Enqueue((q.Node, q, dist + l));
                 }
             }
@@ -177,6 +181,19 @@ public static class UrbanAreas
             AddArea(map, poly, rule, res);
             res.Prefabs++;
         }
+        // Mitte je Ortsname (alle Ortsanfänge gleichen Namens zusammen)
+        var sum = new Dictionary<string, (Vector2 S, float W, string? Kind, int? Pop)>();
+        foreach (var (r, iv) in urban)
+        {
+            if (!owner.TryGetValue(r, out var si) || seeds[si].Name is not { } nm) continue;
+            var sm = Sm(r);
+            float w = MathF.Max(iv.B - iv.A, 0.1f);
+            var mid = At(sm, (iv.A + iv.B) / 2);
+            var cur = sum.TryGetValue(nm, out var have) ? have : (S: Vector2.Zero, W: 0f, Kind: seeds[si].Kind, Pop: seeds[si].Population);
+            sum[nm] = (cur.S + new Vector2(mid.X, mid.Z) * w, cur.W + w, cur.Kind ?? seeds[si].Kind, cur.Pop ?? seeds[si].Population);
+        }
+        foreach (var (nm, v) in sum)
+            if (v.W > 0) res.Towns.Add((nm, v.Kind, v.Pop, v.S / v.W));
         return urban;
     }
 

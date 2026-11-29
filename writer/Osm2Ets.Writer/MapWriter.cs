@@ -709,9 +709,11 @@ public static class MapWriter
         foreach (var m in sigMissing) warnings.Add($"Ampel in OSM, aber Prefab ohne Ampelplätze: {m}");
         DeadEndsPlaced = DeadEnds.Apply(map, valid, styles, firstItem, lastItem);
         if (DeadEndsPlaced.Count > 0) warnings.Add($"Info: {DeadEndsPlaced.Count} Sperrbaken an Straßenenden, die ins Nichts führen (davon {DeadEnds.Networks} vor Sackgassen-Netzen)");
+        var towns = new List<Cities.City>();
         if (mapping.SpeedLimits is { } sls)
         {
             var sl = SpeedLimits.Apply(map, speedInfo, sls, valid, styles, input.CityLimits);
+            foreach (var (nm, kind, pop, at) in sl.Urban.Towns) towns.Add(new(nm, kind ?? "village", pop, at, "ortstafel"));
             warnings.Add($"Info: Tempolimits: {sl.Signs} Schilder ({sl.Changes} Wechsel, {sl.Repeats} nach Prefab/Straßenanfang, {sl.End} Ende, {sl.Left} zusätzlich links)" +
                          (sl.ByValue.Count > 0 ? ": " + string.Join(", ", sl.ByValue.Select(kv => $"{(kv.Key == 0 ? "Ende" : kv.Key.ToString())} {kv.Value}")) : "") +
                          $"; ohne Schildmodell: {sl.NoModel}" + (sl.MissingValues.Count > 0 ? $" ({string.Join(", ", sl.MissingValues)} km/h)" : "") +
@@ -723,6 +725,20 @@ public static class MapWriter
                              $"und {sl.Urban.Prefabs} Prefabs in {sl.Urban.Areas} Verkehrsflächen" +
                              (sl.Urban.ByRule.Count > 0 ? " (" + string.Join(", ", sl.Urban.ByRule.Select(kv => $"{kv.Key} {kv.Value}")) + ")" : "") +
                              $", {sl.Urban.Capped}× Ausbreitung nach {UrbanAreas.MaxFlood / 1000:0} km gestoppt, {sl.UrbanSkipped} 50er-Schilder innerorts entbehrlich");
+        }
+        // Städtenamen der Weltkarte: OSM-Orte, dann Orte nur aus Ortstafeln (Name noch nicht vergeben)
+        CitiesPlaced = null;
+        if (mapping.Cities is { } cs)
+        {
+            var cand = input.Places.Where(p => p.Place is not null)
+                .OrderBy(p => p.Place switch { "city" => 0, "town" => 1, _ => 2 })
+                .Select(p => new Cities.City(p.Name, p.Place!, p.Population, new Vector2((float)p.Position[0], (float)p.Position[1]), "osm"))
+                .Concat(towns).ToList();
+            var cr = Cities.Apply(map, cand, cs);
+            CitiesPlaced = cr;
+            warnings.Add($"Info: Städte auf der Weltkarte: {cr.Placed.Count} ({cr.Placed.Count(t => t.City.Source == "osm")} aus OSM-Orten, {cr.Placed.Count(t => t.City.Source != "osm")} nur aus Ortstafeln" +
+                         (cr.Placed.Count > 0 ? ": " + string.Join(", ", cr.Placed.Take(40).Select(t => t.City.Name)) : "") +
+                         $"); {cr.Far} weiter als {cs.NearRoad:0} m von einer Straße der Karte, {cr.Duplicate} Namen doppelt");
         }
         // ohne Geländeraster: Waldwände auf Höhe 0 (Tests)
         if (forestResult is null && Forests.Enabled && input.TerrainGrid is null &&
@@ -1061,6 +1077,8 @@ public static class MapWriter
     /// <summary>Prüft ein Straßenstück und liefert Punkte und Lauf je Abschnitt.</summary>
     /// <summary>Zuletzt gesetzte Sperrbaken (für die Begleitdatei).</summary>
     internal static List<DeadEnds.Placed> DeadEndsPlaced = [];
+    /// <summary>Gesetzte Städte (für def/city.&lt;karte&gt;.sii), null = keine Städte.</summary>
+    internal static Cities.Result? CitiesPlaced;
 
     internal static string? Validate(RoadEntry entry, out List<Vector3> points, out int[] runOfSegment)
     {

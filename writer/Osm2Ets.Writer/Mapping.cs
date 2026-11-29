@@ -37,6 +37,8 @@ public sealed class MappingConfig
     /// <summary>Brückenkörper je Straßentyp für alle übrigen Brücken ("*" = alle anderen Typen).</summary>
     public Dictionary<string, BridgeBodyType>? BridgeBodies { get; set; }
     public MapSpec Map { get; set; } = new();
+    /// <summary>Städtenamen auf der Weltkarte (siehe <see cref="Cities"/>); null = keine.</summary>
+    public CitySpec? Cities { get; set; }
     /// <summary>Tempolimit-Schilder nach OSM maxspeed (siehe <see cref="SpeedLimits"/>); null = keine.</summary>
     public SpeedLimitSpec? SpeedLimits { get; set; }
 
@@ -85,6 +87,7 @@ public sealed class MappingConfig
         foreach (var (type, b) in BridgeBodies ?? [])
             b.Validate($"bridge_bodies.{type}", errors);
         SpeedLimits?.Validate("speed_limits", errors);
+        Cities?.Validate("cities", errors);
         if (errors.Count > 0)
             throw new InvalidDataException($"{source}:\n  " + string.Join("\n  ", errors));
     }
@@ -130,6 +133,28 @@ public sealed class MappingConfig
         if (run.Role == VisibleRole && Visible is not null)
             style = Visible.ToResolved(style);
         return style;
+    }
+}
+
+/// <summary>Städte der Weltkarte: Stadtflächen (CityArea) und eigene Stadt-Definitionen (def/city.&lt;karte&gt;.sii).</summary>
+public sealed class CitySpec
+{
+    /// <summary>Land der Städte (Token aus /def/country.sii, z. B. germany).</summary>
+    public string Country { get; set; } = "germany";
+    /// <summary>Vorsilbe der Stadt-Token (höchstens 12 Zeichen gesamt) – kein Zusammenstoß mit SCS-Städten.</summary>
+    public string Prefix { get; set; } = "o2_";
+    /// <summary>Nur Orte höchstens so weit (m) von einer Straße der Karte (Navi-Netz).</summary>
+    public float NearRoad { get; set; } = 400f;
+    /// <summary>Seitenlänge der Stadtfläche (m) je Ortsart; fehlende Art = kein Stadtname.</summary>
+    public Dictionary<string, float> Size { get; set; } = new() { ["city"] = 2000, ["town"] = 1000, ["village"] = 400 };
+    /// <summary>Einwohner ohne OSM population je Ortsart.</summary>
+    public Dictionary<string, int> Population { get; set; } = new() { ["city"] = 50000, ["town"] = 10000, ["village"] = 800 };
+
+    internal void Validate(string name, List<string> errors)
+    {
+        StyleSpec.CheckToken(Country, $"{name}.country", errors);
+        if (Prefix.Length > 6 || !Token.IsValidToken(Prefix)) errors.Add($"{name}.prefix: höchstens 6 Zeichen aus a–z, 0–9, _");
+        if (NearRoad is < 0 or > 5000) errors.Add($"{name}.near_road: 0–5000 erwartet");
     }
 }
 

@@ -405,6 +405,8 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
     water, water_stats = water_entries(input_path, profile, projector)
     stats["water"] = water_stats if (profile.water or {}).get("enabled") else None
     stats["city_limits"] = city_stats
+    from .citylimits import place_entries
+    places, stats["places"] = place_entries(input_path, profile, projector)
     stats["elevation"] = elevation_stats
     stats["elevation"]["implicit_bridges"] = implicit
     stats["industry_access"] = industry_stats
@@ -459,6 +461,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
         "landcover": landcover,
         "water": water,
         "city_limits": city_limits,
+        "places": places,
         "stats": stats,
         "qa": {"min_clearance_m": MIN_CLEARANCE_M, "low_clearance_crossings": low[:200],
                "dropped_short_pieces": dropped_info[:200]},

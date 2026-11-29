@@ -393,9 +393,9 @@ This is an approximation from OSM tags, not a survey.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 119 tests, synthetic networks
+python3 -m pytest                                   # 120 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 57 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 58 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -658,6 +658,13 @@ different limit precedes them. Town sign nodes on a way stay road vertices (a ro
 extend 2 m beyond. Town names use the SCS sign templates `sign_templ.694`/`695` (text fields as in the SCS map);
 nameless signs (or names with digits) take the nearest `place` on the town side. A town start with 50 mapped
 directly behind carries `traffic_rule.limit_50`, as in the SCS map. The town name is not written on the sign yet.
+
+## Town names (world map)
+
+For each place (OSM `place=city/town/village` with a name, within 400 m of a map road) the writer sets a city
+area (shown on the UI map) and writes its own city definition to `def/city.<mapname>.sii` (default `../def`
+next to `--out`, or `--def-out`), built like the smallest SCS cities (`/def/city/*.sui`); tokens `o2_…`.
+Places known only from town signs get the centre of their urban area. Put `def/` next to `map/` in the mod folder.
 
 ## Water
 

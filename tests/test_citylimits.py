@@ -76,3 +76,14 @@ def test_city_limit_node_stays_road_vertex_and_near_places(tmp_path, profile):
     best = min(((p[0] - x) ** 2 + (p[2] - z) ** 2) ** 0.5 for r in model["roads"] for p in r["points"])
     assert best < 0.5, best
     assert [n["name"] for n in cl["near_places"]] == ["Nahdorf"]
+
+
+def test_places_for_world_map(tmp_path, profile):
+    nodes, ways = {}, []
+    _motorway(nodes, ways)
+    nodes[960] = (*_pt(100, 300), {"place": "village", "name": "Dorf", "population": "1.234"})
+    nodes[961] = (*_pt(200, 300), {"place": "hamlet", "name": "Weiler"})          # Weiler: kein Stadtname
+    nodes[962] = (*_pt(300, 300), {"place": "town"})                               # ohne Namen
+    model = build(str(write_osm(tmp_path / "p.osm", nodes, ways)), profile, "L1")
+    assert [(p["name"], p["place"], p["population"]) for p in model["places"]] == [("Dorf", "village", 1234)]
+    assert model["stats"]["places"] == {"read": 1, "by_kind": {"village": 1}}

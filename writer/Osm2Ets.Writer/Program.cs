@@ -10,6 +10,7 @@ public static class Program
         osm2ets-writer – schreibt das osm2ets-Zwischenformat als ETS2-Karte (TruckLib, Kartenformat 907 = ETS2 1.59–1.61)
 
           write  --input <roads.ets.json> --out <ordner> [--name <kartenname>] [--mapping <mapping.jsonc>]
+                 [--def-out <ordner>]  (Stadt-Definitionen def/city.<kartenname>.sii; Standard: ../def von --out)
                  [--buildings <buildings.jsonc>]
                  [--force] [--verify] [--no-layer-files] [--game <ETS2-Spielordner> | --prefab-dir <ordner>]
                  Mit --game (oder entpackten .ppd-Dateien in --prefab-dir) werden an Autobahn-
@@ -142,6 +143,15 @@ public static class Program
         Directory.CreateDirectory(outDir);
         map.Save(outDir, name, true);
         DeadEnds.WriteSidecar(Path.Combine(outDir, name + ".osm2ets.json"), MapWriter.DeadEndsPlaced);
+        if (MapWriter.CitiesPlaced is { Placed.Count: > 0 } cities && mapping.Cities is { } citySpec)
+        {
+            // Stadt-Definitionen: def/ im Mod-Ordner neben map/ (Standard: ../def von --out aus)
+            var defDir = o.GetValueOrDefault("--def-out") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outDir))!, "def");
+            Directory.CreateDirectory(defDir);
+            var defPath = Path.Combine(defDir, $"city.{name}.sii");
+            File.WriteAllText(defPath, Cities.DefFile(cities, citySpec, name), new System.Text.UTF8Encoding(false));
+            Console.WriteLine($"Städte:    {defPath} ({cities.Placed.Count} Stadt-Definitionen)");
+        }
         int layerFiles = o.ContainsKey("--no-layer-files") ? 0 : MapWriter.EnsureLayerFiles(sectorDir);
 
         Console.WriteLine($"Geschrieben: {mbd}");

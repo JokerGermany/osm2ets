@@ -64,6 +64,7 @@ var tests = new List<(string Name, Action Body)>
     ("Ortstafeln: Anfang/Ende nach den Tempolimits, ersetzen 50er und 100er dahinter, Verkehrsfläche innerorts", CityLimitSigns),
     ("Ortstafeln: Richtung nach landuse=residential, wenn die Tempolimits nichts sagen", CityLimitResidential),
     ("Ortstafeln: in bebauter Fläche – kürzerer Weg hinaus ist der Ortsausgang", CityLimitShorterExit),
+    ("Städte: Stadtfläche nahe einer Straße, Token ohne Umlaute, Stadt-Definition wie in den SCS-Daten", CityAreasAndDefs),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
 };
 
@@ -1857,4 +1858,32 @@ static void CityLimitShorterExit()
     var start = map.MapItems.Values.OfType<Sign>().Single(x => x.Model.ToString() == sp.CityStart);
     var f = Vector3.Transform(new Vector3(0, 0, -1), start.Node.Rotation);
     Check(r.CityByBuiltUp == 1 && f.X > 0.99f, $"nach bebauter Fläche {r.CityByBuiltUp}, Ortsanfang Richtung {f} (erwartet +x)");
+}
+
+
+static void CityAreasAndDefs()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    var spec = cfg.Cities!;
+    var map = new Map();
+    var road = Road.Add(map, new Vector3(0, 5, 0), new Vector3(300, 5, 0), "ger1", 5, 5);
+    road.ShowInUiMap = true;
+    var cand = new List<Cities.City>
+    {
+        new("Unterbrücklein", "village", null, new Vector2(150, 100), "osm"),
+        new("Fernort", "village", 250, new Vector2(150, 2000), "osm"),           // zu weit von der Straße
+        new("Unterbrücklein", "village", null, new Vector2(10, 10), "ortstafel"), // Name schon vergeben
+        new("Großenhain-Süd", "town", 12000, new Vector2(290, -50), "osm"),
+    };
+    var r = Cities.Apply(map, cand, spec);
+    var areas = map.MapItems.Values.OfType<CityArea>().ToList();
+    Check(r.Placed.Count == 2 && areas.Count == 2 && r.Far == 1 && r.Duplicate == 1, $"gesetzt {r.Placed.Count}, Flächen {areas.Count}, weit {r.Far}, doppelt {r.Duplicate}");
+    var tok = r.Placed.Select(t => t.Token).ToList();
+    Check(tok[0] == "o2_unterbrue" && tok[1] == "o2_grossenha" && tok.All(TruckLib.Token.IsValidToken), "Token: " + string.Join(", ", tok));
+    var a0 = areas.Single(a => a.Name.ToString() == "o2_unterbrue");
+    Check(a0.ShowInUi && a0.Width == spec.Size["village"] && MathF.Abs(a0.Node.Position.Y - 5) < 0.01f, $"Fläche {a0.Width} m, auf Karte {a0.ShowInUi}, Höhe {a0.Node.Position.Y}");
+    var def = Cities.DefFile(r, spec, "test");
+    Check(def.StartsWith("SiiNunit") && def.Contains("city_data : city.o2_grossenha") && def.Contains("city_name: \"Großenhain-Süd\"")
+          && def.Contains("population: 12000") && def.Contains("population: 800") && def.Split("map_x_offsets[]").Length - 1 == 16,
+          "Stadt-Definition unvollständig");
 }

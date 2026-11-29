@@ -221,7 +221,7 @@ public static class SpeedLimits
                 bool limit50 = Speed(info, st0.R, st0.Fwd) == 50;
                 string rule = (pop >= spec.UrbanXlPopulation ? spec.UrbanXl : null)
                               ?? (kind is "city" or "town" ? spec.UrbanCity : null) ?? spec.UrbanVillage ?? "";
-                if (rule.Length > 0) seeds.Add(new(st0.R, st0.Fwd, st0.At, rule));
+                if (rule.Length > 0) seeds.Add(new(st0.R, st0.Fwd, st0.At, rule, name, kind, pop));
                 // Ortsende: Gegenrichtung derselben Straße, sonst die nächste Fahrt in Gegenrichtung (eine Tafel)
                 var back = leave.Where(x => x.R == st0.R && x.Fwd != st0.Fwd).ToList();
                 if (back.Count == 0)

@@ -172,3 +172,30 @@ def city_limit_entries(input_path: str, profile, projector) -> tuple[list, dict]
                         "residential": res, "ways": sorted(set(ways_of.get(r[0], []))),
                         "built_up": inside, "near_places": near})
     return out, {"read": len(out), "with_place": sum(1 for e in out if e["place"])}
+
+
+MAP_PLACE_KINDS = ("city", "town", "village")
+
+
+def place_entries(input_path: str, profile, projector) -> tuple[list, dict]:
+    """Orte für die Städtenamen der Weltkarte: place=city/town/village mit name als [{osm, name, place,
+    population, position [x, z]}]."""
+    raw = []
+    fp = osmium.FileProcessor(input_path, osmium.osm.NODE).with_filter(osmium.filter.KeyFilter("place"))
+    for n in fp:
+        t = n.tags
+        if t.get("place") in MAP_PLACE_KINDS and t.get("name") and n.location.valid():
+            raw.append((n.id, t.get("name"), t.get("place"), _population(t.get("population")),
+                        n.location.lon, n.location.lat))
+    out = []
+    if raw:
+        arr = np.array([[r[4], r[5]] for r in raw], float)
+        xy = projector.forward(arr[:, 0], arr[:, 1])
+        s = profile.scale_h
+        for r, (x, y) in zip(raw, xy):
+            out.append({"osm": r[0], "name": r[1], "place": r[2], "population": r[3],
+                        "position": [round(float(x / s), 1), round(float(-y / s), 1)]})
+    by_kind = {}
+    for e in out:
+        by_kind[e["place"]] = by_kind.get(e["place"], 0) + 1
+    return out, {"read": len(out), "by_kind": by_kind}
