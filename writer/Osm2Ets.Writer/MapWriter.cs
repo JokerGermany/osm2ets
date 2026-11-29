@@ -67,6 +67,8 @@ public static class MapWriter
             valid.Add(entry);
         }
         foreach (var e in valid) foreach (var x in e.Runs) x.OsmLanes = x.Lanes;
+        int turnLanes = TurnLaneRuns(valid);
+        if (turnLanes > 0) warnings.Add($"Info: {turnLanes} kurze dreispurige Abschnitte vor Kreuzungen als Abbiegespur gewertet (zweispurig gebaut)");
         Triangles.Collapse(valid, warnings);
         int rounded = CornerRounding.Apply(valid);
         if (rounded > 0) warnings.Add($"Info: {rounded} Ecken in Autobahn-/Rampenlinien gerundet (Bogen statt Knick am OSM-Knoten)");
@@ -1131,6 +1133,42 @@ public static class MapWriter
 
     /// <summary>Prüft ein Straßenstück und liefert Punkte und Lauf je Abschnitt.</summary>
     /// <summary>Zuletzt gesetzte Sperrbaken (für die Begleitdatei).</summary>
+    /// <summary>Höchstlänge (m) eines dreispurigen Abschnitts am Straßenende vor einer Kreuzung, der als
+    /// Abbiegespur gilt.</summary>
+    public const double TurnLaneMax = 100;
+
+    /// <summary>Dreispurige Zweirichtungsabschnitte (lanes=3, 2+1) am Ende einer Straße, höchstens
+    /// <see cref="TurnLaneMax"/> m lang, an einer Kreuzung (≥ 3 Wegenden) und mit einem schmaleren Abschnitt
+    /// davor: in OSM eine Abbiegespur, keine 2+1-Strecke – zweispurig bauen (sonst Wechsel-Prefab und
+    /// 2+1-Arm direkt an der Kreuzung, beides passt dort nicht).</summary>
+    internal static int TurnLaneRuns(List<RoadEntry> roads)
+    {
+        var ends = new Dictionary<long, int>();
+        foreach (var r in roads)
+            foreach (var e in new[] { r.Start, r.End })
+                if (e?.Kind == "node" && e.OsmNode is long id) ends[id] = ends.GetValueOrDefault(id) + 1;
+        int n = 0;
+        foreach (var r in roads)
+            foreach (var atStart in new[] { true, false })
+            {
+                var end = atStart ? r.Start : r.End;
+                if (end?.Kind != "node" || end.OsmNode is not long id || ends.GetValueOrDefault(id) < 3 || r.Runs.Count < 2) continue;
+                var run = atStart ? r.Runs[0] : r.Runs[^1];
+                var before = atStart ? r.Runs[1] : r.Runs[^2];
+                if (run.Oneway || run.Lanes != 3 || before.Lanes is not (null or <= 2)) continue;
+                double len = 0;
+                for (int i = run.From; i < run.To; i++)
+                {
+                    var a = r.Points[i]; var b = r.Points[i + 1];
+                    len += Math.Sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[2] - a[2]) * (b[2] - a[2]));
+                }
+                if (len > TurnLaneMax) continue;
+                run.Lanes = 2; run.LanesForward = null; run.LanesBackward = null;
+                n++;
+            }
+        return n;
+    }
+
     internal static List<DeadEnds.Placed> DeadEndsPlaced = [];
     /// <summary>Gesetzte Städte (für def/city.&lt;karte&gt;.sii), null = keine Städte.</summary>
     internal static Cities.Result? CitiesPlaced;

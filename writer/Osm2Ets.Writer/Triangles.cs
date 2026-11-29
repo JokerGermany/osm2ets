@@ -12,7 +12,9 @@ internal static class Triangles
 {
     public static bool Enabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_TRIANGLES") != "1";
     public const double MaxArm = 45, MaxBase = 60;
-    private static long synth = -2_000_000;
+    // eigener Bereich: -2 000 000 und tiefer vergibt Junctions für 2+1-Wechsel (gleiche Nummer = ein Knoten),
+    // -1 500 000 für Tankstellen
+    private static long synth = -1_000_000;
 
     private static bool IsLink(RoadEntry r) => r.Runs.All(x => x.Highway.EndsWith("_link"));
     private static long? Node(EndInfo? e) => e?.Kind == "node" ? e.OsmNode : null;
@@ -90,7 +92,7 @@ internal static class Triangles
             // sind die Hälften für die Arme des Einmündungs-Prefabs zu kurz
             foreach (var (piece, node) in new[] { (bas, Node(bas.Start)), (second, Node(second.End)) })
                 if (node is long nd) Merge(roads, piece, nd);
-            warnings.Add($"Info: Rampen-Dreieck am Knoten {apex} zu einer Einmündung zusammengefasst ({arms[0].Id}, {arms[1].Id} entfallen)");
+            warnings.Add($"Info: Rampen-Dreieck am Knoten {apex} zu einer Einmündung zusammengefasst (neuer Knoten {id}; {arms[0].Id}, {arms[1].Id} entfallen)");
             n++;
         }
         return n;
