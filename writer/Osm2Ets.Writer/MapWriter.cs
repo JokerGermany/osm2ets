@@ -188,6 +188,12 @@ public static class MapWriter
         if (Interchanges.LeadSmoothed > 0) warnings.Add($"Info: {Interchanges.LeadSmoothed} Kreuzungsarme in einem Bogen ab dem Prefab-Knoten an die weiterlaufende Straße angeschlossen (statt 8 m gerade und Knick)");
         RProbe("junctions", valid);
         var (pairs, reversed) = Connector.Plan(valid, Junctions.Fixed);
+        if (Connector.Conflicts.Count > 0 && Junctions.ReOrigin(junctionPlans, Connector.Conflicts) is int ro and > 0)
+        {
+            var (p2, r2) = Connector.Plan(valid, Junctions.Fixed);
+            pairs = p2; reversed += r2;
+            warnings.Add($"Info: {ro} Kreuzungs-Prefabs mit anderem Ursprungsarm, damit gerade Fortsetzungen verbunden werden können");
+        }
         var firstItem = new Dictionary<RoadEntry, Road>();
         var lastItem = new Dictionary<RoadEntry, Road>();
 

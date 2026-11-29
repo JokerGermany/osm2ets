@@ -2341,6 +2341,30 @@ public static class Junctions
         }
     }
 
+    /// <summary>Geradeaus-Fortsetzungen, die nicht verbunden werden konnten, weil ein Ursprungs-Arm seine
+    /// Richtung festlegt: den Ursprung dieses Prefabs auf einen anderen, freien Arm legen. Rückgabe: Anzahl.</summary>
+    public static int ReOrigin(List<Plan> plans, List<(RoadEntry A, RoadEntry B)> conflicts)
+    {
+        int n = 0;
+        var involved = conflicts.SelectMany(c => new[] { c.A, c.B }).ToHashSet();
+        foreach (var r in involved.Where(Fixed.Contains).ToList())
+            foreach (var p in plans)
+            {
+                int i = Array.FindIndex(p.Arms, a => a.Road == r);
+                if (i < 0 || p.NodeOf[i] != p.Origin || p.Def == TTURN || p.Def == FORK21 || p.Def == DROP21 || p.Def == HATCH11 || p.Def == GASR || p.Def == GASB) continue;
+                int j = Enumerable.Range(0, p.Arms.Length).FirstOrDefault(k => k != i && k != p.SnapArm
+                    && !Fixed.Contains(p.Arms[k].Road) && !Dropped.Contains(p.Arms[k].Road) && !involved.Contains(p.Arms[k].Road)
+                    && p.Arms[k].Road.Runs.All(x => !x.Oneway), -1);
+                if (j < 0) continue;
+                var alt = p.Arms[j].Road;
+                if (StartsAt(alt, p.NodePos[p.NodeOf[j]])) Connector.Reverse(alt);
+                Fixed.Remove(r); Fixed.Add(alt);
+                p.Origin = p.NodeOf[j];
+                n++;
+            }
+        return n;
+    }
+
     /// <summary>Index eines ppd-Knotens in Prefab.Nodes nach ChangeOrigin.</summary>
     public static ushort NodeIndex(Plan p, ushort ppdNode, int count) => (ushort)((ppdNode - p.Origin + count) % count);
 

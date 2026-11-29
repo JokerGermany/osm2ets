@@ -19,10 +19,12 @@ public static class Connector
     /// <summary>Straßenenden, die geradeaus aneinanderstoßen, aber wegen an Prefabs gebundener Richtungen nicht
     /// verbunden werden konnten (werden nicht als Abzweig gekürzt).</summary>
     public static readonly HashSet<(RoadEntry, bool)> Aligned = [];
+    /// <summary>Paare aus <see cref="Aligned"/> (für einen zweiten Versuch mit anderem Prefab-Ursprung).</summary>
+    public static readonly List<(RoadEntry, RoadEntry)> Conflicts = [];
 
     public static (List<(RoadEntry From, RoadEntry To)> Pairs, int Reversed) Plan(List<RoadEntry> roads, IEnumerable<RoadEntry>? fixedRoads = null)
     {
-        Aligned.Clear();
+        Aligned.Clear(); Conflicts.Clear();
         var fixedOrientation = new HashSet<RoadEntry>(fixedRoads ?? []);
         var hardFixed = new HashSet<RoadEntry>(fixedOrientation);
         var reversedSet = new HashSet<RoadEntry>();
@@ -94,6 +96,7 @@ public static class Connector
                             // Richtungen beider Ketten an Prefabs gebunden: nicht verbindbar, aber geradeaus
                             // fortgesetzt – die Enden bleiben Stoß an Stoß (nicht als Abzweig kürzen)
                             Aligned.Add(a); Aligned.Add(b);
+                            Conflicts.Add((a.Item1, b.Item1));
                             used.Add(a); used.Add(b);
                             continue;
                         }
