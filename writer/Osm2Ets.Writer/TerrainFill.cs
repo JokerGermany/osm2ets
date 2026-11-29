@@ -99,6 +99,8 @@ public static class TerrainFill
     /// <summary>Seiten, bei denen das Raster eine Zeile mehr hat als angenommen (äußerste Zeile bleibt unverformt).</summary>
     public static int RowShort;
     public static double Uncovered;
+    /// <summary>Kein Füllgelände, wo das wahr ist (<see cref="Viewshed"/>).</summary>
+    public static Func<float, float, bool>? Hidden;
 
     public sealed record Result(int Items, int Rows, double AreaKm2);
 
@@ -124,6 +126,11 @@ public static class TerrainFill
         float x1 = x0 + (float)grid.Cell * (grid.Nx - 1), z1 = z0 + (float)grid.Cell * (grid.Nz - 1);
         int mw = (int)((x1 - x0) / MaskCell) + 1, mh = (int)((z1 - z0) / MaskCell) + 1;
         var mask = new bool[mw * mh];
+        // von keiner Straße aus sichtbar (Viewshed): kein Füllgelände
+        if (Hidden is { } hidden)
+            for (int j = 0; j < mh; j++)
+                for (int i = 0; i < mw; i++)
+                    if (hidden(x0 + i * MaskCell, z0 + j * MaskCell)) mask[j * mw + i] = true;
 
         void Mark(Vector2 c, float r)
         {

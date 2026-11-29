@@ -397,7 +397,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 123 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 61 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 62 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -765,6 +765,18 @@ terrain lower than the water level by more than 5 cm. The map grows from 93 to 1
 59 300 pieces). With the sight check 24.4 km remain (no river from the L1 network: the Red and White Main lie
 more than 500 m away in their valleys), the map has 108 MB. `OSM2ETS_NO_WATERWAYS=1` switches watercourses off. Unverified: flow direction and look of the
 materials, colours, depths.
+
+### Invisible terrain
+
+Fill terrain is only built where it can be seen from the drivable network (`Viewshed.cs`): eyes 2.5 m above
+the carriageway every 20 m (sight-only pieces excluded), rays up to 1200 m per eye over a 20 m raster; a cell
+is visible if its terrain (+ 0.5 m) is not below the steepest viewing angle so far. Only terrain blocks, not
+forest or buildings (you see the ground under trees). Visible cells are grown by 60 m (ridges, seams). So no
+fill terrain is built behind mountains or further than ~1140 m from every road (fill terrain has a 1000 m view
+distance). Test area Bayreuth-Nord (L1): 64.8 % of the area is left out – almost all because of distance (62 %
+lies more than 1200 m from every road), ~3 % behind mountains; fill terrain 41 200 → 25 500 pieces, map 108 →
+63 MB. `OSM2ETS_FILL_ALL=1` fills everything again. Unverified in game: whether a void is visible anywhere
+(crests, bridges, free camera); trees and buildings on left-out terrain stay.
 
 ## Roadmap
 

@@ -682,7 +682,16 @@ public static class MapWriter
             var cover = TerrainFill.WideRoadTerrain && CoverCap.Enabled ? CoverCap.Build(valid, firstItem, lastItem, styles) : null;
             cover?.AddPrefabLanes(PrefabFootprint.Centres3(map));
             TerrainFill.FinePrefabLanes = PrefabFootprint.KitLanes(map);
+            Viewshed.Result? vs = null;
+            if (Viewshed.Enabled)
+            {
+                vs = Viewshed.Build(tg2, (x, z) => tg2.HeightAt(x, z), valid, styles);
+                TerrainFill.Hidden = vs.Hidden;
+            }
             var tf = TerrainFill.Build(map, tg2, valid, styles, obstacles, lanes, cover);
+            TerrainFill.Hidden = null;
+            if (vs is not null)
+                warnings.Add($"Info: Gelände von keiner befahrbaren Straße sichtbar (hinter Bergen oder weiter als {Viewshed.Range - Viewshed.Margin:0} m): {vs.HiddenShare * 100:0.0} % der Fläche ohne Füllgelände");
             TerrainFill.ExtraZoneRects = null;
             if (waterways is not null)
             {

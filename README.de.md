@@ -400,7 +400,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ```sh
 python3 -m pytest                                   # 123 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 61 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 62 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -804,6 +804,18 @@ enden über Gelände, das mehr als 5 cm unter dem Spiegel liegt. Die Karte wäch
 (Füllgelände 39 900 → 59 300 Stücke). Mit der Sichtprüfung bleiben 24,4 km (vom L1-Netz aus kein Fluss: der
 Rote und Weiße Main liegen über 500 m entfernt im Tal), die Karte hat 108 MB. `OSM2ETS_NO_WATERWAYS=1` schaltet Wasserläufe ab. Ungeprüft: Fließrichtung
 und Aussehen der Materialien, Farben, Tiefen.
+
+### Unsichtbares Gelände
+
+Füllgelände entsteht nur, wo man es vom befahrbaren Netz aus sehen kann (`Viewshed.cs`): Augen 2,5 m über der
+Fahrbahn alle 20 m (ohne Sichtstücke), je Auge Strahlen bis 1200 m über ein 20-m-Raster; eine Zelle ist
+sichtbar, wenn ihr Gelände (+ 0,5 m) nicht unter dem bisher steilsten Blickwinkel liegt. Nur das Gelände
+verdeckt, nicht Wald oder Gebäude (unter Bäumen sieht man den Boden). Sichtbares wird um 60 m erweitert
+(Kämme, Nähte). Kein Füllgelände bekommt also, was hinter Bergen liegt oder weiter als ~1140 m von jeder Straße
+(das Füllgelände hat 1000 m Sichtweite). Testgebiet Bayreuth-Nord (L1): 64,8 % der Fläche entfallen – fast
+alles wegen der Entfernung (62 % liegen über 1200 m von jeder Straße), ~3 % hinter Bergen; Füllgelände 41 200 →
+25 500 Stücke, Karte 108 → 63 MB. `OSM2ETS_FILL_ALL=1` füllt wieder alles. Ungeprüft im Spiel: ob irgendwo (Kuppen,
+Brücken, freie Kamera) Leere zu sehen ist; Bäume und Gebäude auf ausgelassenem Gelände bleiben stehen.
 
 ## Nächste Ausbaustufen
 

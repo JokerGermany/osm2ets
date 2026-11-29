@@ -69,6 +69,7 @@ var tests = new List<(string Name, Action Body)>
     ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe und Straße ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
     ("Wasserläufe: Bach unter einer Straße – zwei Abschnitte bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
     ("Wasserläufe: nur was von einer befahrbaren Straße sichtbar ist (Entfernung, Kuppe, Sichtstücke)", WaterwaySightLine),
+    ("Gelände: kein Füllgelände hinter einem Berg und außer Sichtweite", ViewshedHidesTerrain),
 };
 
 int failed = 0;
@@ -679,6 +680,22 @@ static void WaterwaySightLine()
     var drawn = ix.Parts.Select(p => p.Line.Osm).Distinct().OrderBy(x => x).ToList();
     Check(drawn.SequenceEqual(["a"]), "gezeichnet: " + string.Join(",", drawn));
     Check(ix.Parts.Where(p => p.Line.Osm == "a").Sum(p => Vector2.Distance(p.P[0], p.P[^1])) > 395, "a nicht ganz");
+}
+
+static void ViewshedHidesTerrain()
+{
+    // Raster x 0…3000, z 0…600; Straße bei z = 100 (x 0…500); 40 m hoher Wall bei x 1000…1050
+    int nx = 301, nz = 61;
+    static float G(float x, float z) => x >= 1000 && x <= 1050 ? 40 : 0;
+    var heights = new float[nx * nz];
+    for (int j = 0; j < nz; j++) for (int i = 0; i < nx; i++) heights[j * nx + i] = G(i * 10, j * 10);
+    var grid = new TerrainGridEntry { Origin = [0, 0], Cell = 10, Nx = nx, Nz = nz, Heights = heights };
+    var road = MakeRoad("r", [[0.0, 0, 100], [500.0, 0, 100]], MakeRun(0, 1, "primary"));
+    var st = new ResolvedStyle("ger1", 10, 10, RoadResolution.HighPoly, null, null, Width: 8);
+    var vs = Viewshed.Build(grid, G, [road], new() { [road] = [st] });
+    Check(!vs.Hidden(600, 100) && !vs.Hidden(1020, 100), "vor dem Wall bzw. Wall verdeckt");
+    Check(vs.Hidden(1300, 100), "hinter dem Wall sichtbar");
+    Check(vs.Hidden(2900, 100), "außer Sichtweite sichtbar");
 }
 
 static void WaterwayInMap()
