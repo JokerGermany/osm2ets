@@ -70,6 +70,7 @@ var tests = new List<(string Name, Action Body)>
     ("Wasserläufe: Bach unter einer Straße – zwei Abschnitte bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
     ("Wasserläufe: nur was von einer befahrbaren Straße sichtbar ist (Entfernung, Kuppe, Sichtstücke)", WaterwaySightLine),
     ("Gelände: kein Füllgelände hinter einem Berg und außer Sichtweite", ViewshedHidesTerrain),
+    ("Sichtstück dicht neben einer Straße: dort weggelassen, Rest mit Schnittenden", VisibleBesideDropped),
 };
 
 int failed = 0;
@@ -699,6 +700,20 @@ static void ViewshedHidesTerrain()
     // hinter dem Wall: hohe Objekte bleiben sichtbar, je weiter weg desto niedriger reicht es
     float n1 = vs.NeedAt(1150, 100), n2 = vs.NeedAt(1700, 100);
     Check(n1 > 0 && n1 < 60 && n2 > n1 && float.IsPositiveInfinity(vs.NeedAt(2900, 100)), $"Bedarf {n1:0.0} / {n2:0.0}");
+}
+
+static void VisibleBesideDropped()
+{
+    // Rampe z = 0, x 0…400; Wirtschaftsweg (Sichtstück) erst 40 m entfernt, dann x 150…250 nur 8 m daneben
+    var ramp = MakeRoad("r", [[0.0, 0, 0], [400.0, 0, 0]], MakeRun(0, 1, "motorway_link"));
+    var way = MakeRoad("w", [[0.0, 0, 40], [140.0, 0, 40], [150.0, 0, 8], [250.0, 0, 8], [260.0, 0, 40], [400.0, 0, 40]], MakeRun(0, 5, "service"));
+    way.Role = "visible"; way.Start = new EndInfo { Kind = "node", OsmNode = 1 }; way.End = new EndInfo { Kind = "node", OsmNode = 2 };
+    var roads = new List<RoadEntry> { ramp, way };
+    double d = ParallelClearance.DropVisibleBeside(roads, _ => 4f);
+    var parts = roads.Where(r => r.Id.StartsWith("w")).ToList();
+    Check(parts.Count == 2 && d > 100 && d < 160, $"Teile {parts.Count}, weg {d:0} m");
+    Check(parts.All(p => p.Points.All(q => q[2] > 11 || q[0] < 146 || q[0] > 254)), "dichter Teil geblieben");
+    Check(parts[0].Start!.Kind != "cut" && parts[0].End!.Kind == "cut" && parts[1].Start!.Kind == "cut", "Enden");
 }
 
 static void WaterwayInMap()
