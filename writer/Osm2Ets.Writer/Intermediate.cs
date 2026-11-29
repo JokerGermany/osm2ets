@@ -30,6 +30,8 @@ public sealed class IntermediateFile
     public List<LandcoverEntry> Landcover { get; set; } = [];
     /// <summary>Wasserflächen (Teiche, Becken, Seen, Schwimm- und Kneippbecken, Flussflächen).</summary>
     public List<WaterEntry> Water { get; set; } = [];
+    /// <summary>Wasserläufe (waterway=* als Linien, Fließrichtung = Punktfolge).</summary>
+    public List<WaterwayEntry> Waterways { get; set; } = [];
     /// <summary>Ortstafeln (traffic_sign=city_limit) als Punkte.</summary>
     public List<CityLimitEntry> CityLimits { get; set; } = [];
     /// <summary>Orte (place=city/town/village mit Namen) für die Städtenamen der Weltkarte.</summary>
@@ -90,6 +92,17 @@ public sealed class CityLimitEntry
     [System.Text.Json.Serialization.JsonPropertyName("built_up")] public List<List<double[]>> BuiltUp { get; set; } = [];
     /// <summary>Nur bei Tafeln ohne Namen: die nächsten Orte (bis 3 km).</summary>
     public List<NearPlace> NearPlaces { get; set; } = [];
+}
+
+/// <summary>Wasserlauf aus OSM (oberirdisch, außerhalb von Wasserflächen): Art (waterway=*), Breite (m), Punkte [x, z]
+/// in Wegrichtung.</summary>
+public sealed class WaterwayEntry
+{
+    public string Osm { get; set; } = "";
+    public string Kind { get; set; } = "stream";
+    public string? Name { get; set; }
+    public double Width { get; set; } = 2;
+    public List<double[]> Points { get; set; } = [];
 }
 
 /// <summary>Ort aus OSM (place=city/town/village) mit Namen, Punkt [x, z].</summary>

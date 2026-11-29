@@ -404,6 +404,8 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
     from .water import water_entries
     water, water_stats = water_entries(input_path, profile, projector)
     stats["water"] = water_stats if (profile.water or {}).get("enabled") else None
+    from .waterways import waterway_entries
+    waterways, stats["waterways"] = waterway_entries(input_path, profile, projector, water)
     stats["city_limits"] = city_stats
     from .citylimits import place_entries
     places, stats["places"] = place_entries(input_path, profile, projector)
@@ -460,6 +462,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
         "forest_near_m": float((profile.forests or {}).get("near_m", 300.0)),
         "landcover": landcover,
         "water": water,
+        "waterways": waterways,
         "city_limits": city_limits,
         "places": places,
         "stats": stats,

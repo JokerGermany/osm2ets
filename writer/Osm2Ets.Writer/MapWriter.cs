@@ -50,6 +50,7 @@ public static class MapWriter
         TerrainFill.ExtraZoneRects = null;
         Forests.WaterDistance = null;
         var water = Water.Enabled && input.Water.Count > 0 && input.TerrainGrid is { Nx: > 1, Nz: > 1 } ? new Water.Index(input.Water) : null;
+        var waterways = Waterways.Enabled && input.Waterways.Count > 0 && input.TerrainGrid is { Nx: > 1, Nz: > 1 } ? new Waterways.Index(input.Waterways) : null;
         RoadEntry? startRoad = null;
 
         var valid = new List<RoadEntry>();
@@ -348,6 +349,15 @@ public static class MapWriter
             int wc = water.ClampRoadTerrain(valid, styles);
             if (wc > 0) warnings.Add($"Info: Straßengelände an {wc} Seiten vor Wasserflächen gekürzt (mindestens {Water.RoadMin:0} m)");
         }
+        if (waterways is not null)
+        {
+            // Wasserspiegel grob vorab aus dem Raster (blendet zu tiefe Stellen aus), unter Straßen und Prefabs
+            // ausblenden; das Straßengelände endet vor den übrigen Rinnen
+            if (input.TerrainGrid is { } tgw) waterways.ComputeLevels((x, z) => tgw.HeightAt(x, z));
+            waterways.HideNear(valid, styles, obstacles);
+            int wwc = TerrainFill.WideRoadTerrain ? waterways.ClampRoadTerrain(valid, styles) : 0;
+            if (wwc > 0) warnings.Add($"Info: Straßengelände an {wwc} Seiten vor Wasserläufen gekürzt (mindestens {Water.RoadMin:0} m)");
+        }
         if (Environment.GetEnvironmentVariable("OSM2ETS_DEBUG") is not null) Console.Error.WriteLine(Stat("enforce"));
         if (Environment.GetEnvironmentVariable("OSM2ETS_PROBE") is { } probe)
         {
@@ -559,6 +569,21 @@ public static class MapWriter
                 TerrainFill.ExtraZoneRects = water.ZoneRects();
                 Forests.WaterDistance = water.Distance;
             }
+            // Wasserläufe: Spiegel entlang der Linien, Rinnen als weitere Nachbearbeitung (nach den Becken)
+            if (waterways is not null)
+            {
+                waterways.ComputeLevels((x, z) => tg2.HeightAt(x, z));
+                var before = post;
+                post = (x, z, h) =>
+                {
+                    h = waterways.Post(x, z, h);
+                    return before is null ? h : before(x, z, h);
+                };
+                tg2.Post = post;
+                TerrainFill.ExtraZoneRects = [.. TerrainFill.ExtraZoneRects ?? [], .. waterways.ZoneRects()];
+                var wd = Forests.WaterDistance;
+                Forests.WaterDistance = wd is null ? waterways.Distance : p => MathF.Max(wd(p), waterways.Distance(p));
+            }
             // Gebäude vor dem Gelände: am Hang wird das Raster unter ihnen eingeebnet
             if (OsmBuildings.Enabled && buildings is not null && input.Buildings.Count > 0)
             {
@@ -658,6 +683,16 @@ public static class MapWriter
             TerrainFill.FinePrefabLanes = PrefabFootprint.KitLanes(map);
             var tf = TerrainFill.Build(map, tg2, valid, styles, obstacles, lanes, cover);
             TerrainFill.ExtraZoneRects = null;
+            if (waterways is not null)
+            {
+                var ww = waterways.Emit(map, tg2);
+                var (wbed, wgrass) = waterways.PaintBeds(map);
+                warnings.Insert(0, $"Info: Wasserläufe: {ww.Lines} von {input.Waterways.Count} gezeichnet, {ww.Km:0.0} km in {ww.Parts} Abschnitten, " +
+                                   $"{ww.Items} Wasser-Items (" +
+                                   string.Join(", ", ww.KmByKind.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key} {kv.Value:0.0} km")) +
+                                   $"); ausgeblendet: {ww.CutKm:0.0} km zu tief unter dem Gelände, {ww.RoadKm:0.0} km unter Straßen/Prefabs; " +
+                                   $"Grund: {wbed} Quads, ohne Detailvegetation: {wgrass} Quads");
+            }
             if (water is not null)
             {
                 var wr = water.Emit(map, tg2);

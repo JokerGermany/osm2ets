@@ -107,6 +107,10 @@ def report_text(model: dict) -> str:
     if wa:
         kinds = ", ".join(f"{k} {v}" for k, v in wa["by_kind"].items())
         lines.append(f"Wasser:        {wa['kept']} Flächen, {wa['area_km2']} km² (von {wa['read']} gelesen): {kinds}")
+    ww = s.get("waterways")
+    if ww and ww.get("kept"):
+        kms = ", ".join(f"{'unterirdisch (nicht gezeichnet)' if k == 'hidden' else k} {v} km" for k, v in ww["km"].items())
+        lines.append(f"Wasserläufe:   {ww['kept']} Linien (von {ww['read']} Wegen, {ww['in_areas']} teils in Wasserflächen): {kms}")
     rail = s.get("railway")
     if rail:
         km = s["km_game_by_highway"].get("railway", 0.0)

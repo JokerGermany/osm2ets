@@ -188,6 +188,20 @@ water:
   enabled: true
   simplify_m: 1.5
   min_area_m2: 20
+  # Wasserläufe (Linien, OSM waterway=*): kinds = gezeichnete Arten, width = Breite in m je Art, wenn width=*
+  # fehlt. Nicht gezeichnet: unterirdisch (tunnel=*, location=underground), Druckrohrleitungen (usage=penstock),
+  # aufgegebene Kanäle (waterway=derelict_canal, meist trocken), Abschnitte in Wasserflächen.
+  waterways:
+    enabled: true
+    kinds: [river, canal, tidal_channel, stream, ditch, drain]
+    simplify_m: 0.5
+    width:
+      river: 12
+      canal: 10
+      tidal_channel: 4
+      stream: 2
+      ditch: 1.5
+      drain: 1.5
 
 # 1. Zufahrten zu Industrie/Gewerbe/Firmen – in allen Detailstufen: Ziele höchstens
 #    max_distance_m (Weg entlang der Straße) von einer Kreuzung bzw. Abfahrt des Netzes;

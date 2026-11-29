@@ -66,6 +66,8 @@ var tests = new List<(string Name, Action Body)>
     ("Ortstafeln: in bebauter Fläche – kürzerer Weg hinaus ist der Ortsausgang", CityLimitShorterExit),
     ("Städte: Stadtfläche nahe einer Straße, Token ohne Umlaute, Stadt-Definition wie in den SCS-Daten", CityAreasAndDefs),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
+    ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe und Straße ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
+    ("Wasserläufe: Bach unter einer Straße – zwei Abschnitte bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
 };
 
 int failed = 0;
@@ -602,6 +604,80 @@ static void WaterPondAndPool()
     Check(inPool.Count > 5 && inPool.All(q => q.Mat == "share_27" && q.NoGrass), $"Beckengrund: {inPool.Count} Quads, Materialien {string.Join(",", inPool.Select(q => q.Mat).Distinct())}");
     Check(!map.MapItems.Values.OfType<Model>().Any(), "Baum im Teich gesetzt");
     Check(result.Warnings.Any(w => w.Contains("Info: Wasserflächen: 2 von 2 gesetzt")), "Info-Zeile fehlt");
+}
+
+static void WaterwayLevelsAndParts()
+{
+    // A gegen das Gefälle gezeichnet (Gelände steigt nach +x): kein Graben, Abschnitt bergab gerichtet.
+    // B (z = 100) über eine 20 m hohe Kuppe bei x = 200: dort ausgeblendet. C (z = 200) quer unter einer Straße.
+    static float G(float x, float z) => z < 50 ? 0.05f * x : z < 150 ? 10 + 20 * MathF.Exp(-MathF.Pow((x - 200) / 30, 2)) : 5;
+    var ix = new Waterways.Index([
+        new WaterwayEntry { Osm = "a", Kind = "stream", Width = 2, Points = [[0, 0], [400, 0]] },
+        new WaterwayEntry { Osm = "b", Kind = "stream", Width = 2, Points = [[0, 100], [400, 100]] },
+        new WaterwayEntry { Osm = "c", Kind = "ditch", Width = 1, Points = [[0, 200], [400, 200]] },
+    ]);
+    ix.ComputeLevels(G);
+    var road = MakeRoad("r", [[200.0, 5, 150], [200.0, 5, 250]], MakeRun(0, 1, "primary"));
+    var styles = new Dictionary<RoadEntry, ResolvedStyle[]> { [road] = [new ResolvedStyle("ger1", 10, 10, RoadResolution.HighPoly, null, null, Width: 8)] };
+    ix.HideNear([road], styles, []);
+    var parts = ix.Parts.GroupBy(p => p.Line.Osm).ToDictionary(g => g.Key, g => g.ToList());
+    var a = parts["a"].Single();
+    Check(a.P[0].X > 399 && a.P[^1].X < 1, $"A nicht bergab gerichtet: {a.P[0]} → {a.P[^1]}");
+    for (int i = 0; i < a.P.Length; i++)
+    {
+        float cut = G(a.P[i].X, 0) - a.L[i];
+        Check(cut > 0.4f && cut < 1f, $"A: Spiegel {cut:0.00} m unter dem Gelände bei x {a.P[i].X:0}");
+    }
+    var stream = Waterways.StyleOf("stream");
+    Check(parts["b"].Count == 2 && parts["b"].All(p => p.P.All(q => MathF.Abs(q.X - 200) > 30)), "B: Kuppe nicht ausgeblendet");
+    Check(parts["b"].All(p => p.P.Zip(p.L).All(t => G(t.First.X, 100) - t.Second <= stream.MaxCut + 1e-3f)), "B: Spiegel zu tief");
+    Check(parts["c"].Count == 2 && parts["c"].All(p => p.P.All(q => MathF.Abs(q.X - 200) >= 4 + Waterways.RoadGap + Waterways.MinHalf - 0.05f)),
+          "C: " + string.Join(" | ", parts["c"].Select(p => $"{p.P.Min(q => q.X):0.0}–{p.P.Max(q => q.X):0.0}")));
+    // Gelände an A bei x = 200: Grund, Böschung über dem Spiegel, am Rand der Zone ohne Stufe zurück aufs Gelände
+    int k = Array.FindIndex(a.P, q => q.X < 200);
+    float lv = a.L[k - 1] + (a.L[k] - a.L[k - 1]) * (200 - a.P[k - 1].X) / (a.P[k].X - a.P[k - 1].X);
+    float half = MathF.Max(1, Waterways.MinHalf);
+    Check(MathF.Abs(ix.Post(200, 0, 10) - (lv - stream.Depth)) < 0.02f, $"Grund {ix.Post(200, 0, 10):0.00} statt {lv - stream.Depth:0.00}");
+    Check(ix.Post(200, half + 1, lv) >= lv + Water.ShoreAbove - 1e-3f, "Böschung unter dem Ufer");
+    Check(MathF.Abs(ix.Post(200, half + Waterways.Bank, lv + 20) - (lv + Water.ShoreAbove + Waterways.BankSlope * Waterways.Bank)) < 0.02f, "Böschung nicht geneigt");
+    float rim = half + Waterways.Bank + Waterways.RimFade;
+    Check(MathF.Abs(ix.Post(200, rim - 0.01f, lv + 20) - (lv + 20)) < 0.1f && ix.Post(200, rim + 0.01f, lv + 20) == lv + 20,
+          $"Stufe am Zonenrand: {ix.Post(200, rim - 0.01f, lv + 20):0.00} / {lv + 20:0.00}");
+    Check(ix.Distance(new Vector2(200, 0.5f)) > 0 && ix.Distance(new Vector2(200, 30)) < 0, "Abstand zum Wasser");
+}
+
+static void WaterwayInMap()
+{
+    // Geländeraster x −100…500, z −200…200 (10 m), Hang h = 0,01·x + 0,02·z; Landstraße bei z = 0 (x 0…200);
+    // Bach bei x = 100 von z = 150 nach z = −150 (bergab), quer unter der Straße ohne Brücke.
+    int nx = 61, nz = 41;
+    static float H(float x, float z) => 0.01f * x + 0.02f * z;
+    var heights = new float[nx * nz];
+    for (int j = 0; j < nz; j++)
+        for (int i = 0; i < nx; i++) heights[j * nx + i] = H(-100 + i * 10, -200 + j * 10);
+    var road = MakeRoad("r", new[] { new[] { 0.0, H(0, 0), 0 }, new[] { 100.0, H(100, 0), 0 }, new[] { 200.0, H(200, 0), 0 } }, MakeRun(0, 2, "primary"));
+    var input = new IntermediateFile
+    {
+        Format = IntermediateFile.ExpectedFormat, Version = 1,
+        Projection = new ProjectionInfo { Scale = 1, VerticalScale = 1 },
+        Roads = [road],
+        TerrainGrid = new TerrainGridEntry { Origin = [-100, -200], Cell = 10, Nx = nx, Nz = nz, Heights = heights },
+        Waterways = [new WaterwayEntry { Osm = "s", Kind = "stream", Width = 2, Points = [[100, 150], [100, 50], [100, -150]] }],
+    };
+    var (map, result) = MapWriter.Build(input, MappingConfig.Load(ShippedMapping()));
+    var items = map.MapItems.Values.OfType<Terrain>().Where(t => t.Left.Terrain.QuadData.BrushMaterials[0].Name.ToString() == "wtr_tran_02").ToList();
+    Check(items.Count >= 10, $"Wasser-Items: {items.Count}");
+    Check(items.All(t => t.Node.Position.Y >= t.ForwardNode.Position.Y - 1e-3f), "Wasser-Item läuft bergauf");
+    Check(items.All(t => MathF.Abs(t.Node.Position.X - 100) < 0.01f && t.Node.Position.Z * t.ForwardNode.Position.Z > 0 &&
+                         MathF.Min(MathF.Abs(t.Node.Position.Z), MathF.Abs(t.ForwardNode.Position.Z)) >= 6f), "Wasser unter der Straße");
+    Check(items.Any(t => t.Node.Position.Z > 0) && items.Any(t => t.Node.Position.Z < 0), "nicht beide Seiten der Straße");
+    var c = items.First(t => t.Node.Position.Z > 40 && t.ForwardNode.Position.Z < 60 || t.ForwardNode.Position.Z > 40 && t.Node.Position.Z < 60);
+    float level = c.Node.Position.Y + (c.ForwardNode.Position.Y - c.Node.Position.Y) * (c.Node.Position.Z - 50) / (c.Node.Position.Z - c.ForwardNode.Position.Z);
+    var g = input.TerrainGrid!;
+    Check(g.HeightAt(100, 50) < level - 0.2f, $"Rinne nicht abgesenkt: {g.HeightAt(100, 50):0.00} (Spiegel {level:0.00})");
+    Check(g.HeightAt(100 + Waterways.MinHalf + 1, 50) >= level + Water.ShoreAbove - 0.01f, "Böschung unter dem Spiegel");
+    Check(MathF.Abs(level - (H(100, 50) - Waterways.StyleOf("stream").Below)) < 0.25f, $"Spiegel {level:0.00} bei Gelände {H(100, 50):0.00}");
+    Check(result.Warnings.Any(w => w.Contains("Info: Wasserläufe: 1 von 1 gezeichnet")), "Info-Zeile fehlt");
 }
 
 static void CountryOnNetworkNodesOnly()

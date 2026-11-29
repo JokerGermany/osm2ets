@@ -283,6 +283,21 @@ def parse_profile(data: dict, source: str = "<profil>") -> Profile:
         "simplify_m": _float(wa, "simplify_m", "water", default=1.5),
         "min_area_m2": _float(wa, "min_area_m2", "water", default=20.0, positive=False),
     }
+    ww = wa.get("waterways") or {}
+    if not isinstance(ww, dict):
+        raise ConfigError("water.waterways: YAML-Objekt erwartet")
+    widths = ww.get("width") or {}
+    if not isinstance(widths, dict):
+        raise ConfigError("water.waterways.width: YAML-Objekt erwartet")
+    kinds = ww.get("kinds")
+    if kinds is not None and (not isinstance(kinds, list) or not all(isinstance(k, str) for k in kinds)):
+        raise ConfigError("water.waterways.kinds: Liste von waterway-Werten erwartet")
+    water["waterways"] = {
+        "enabled": bool(ww.get("enabled", True)),
+        "kinds": list(kinds) if kinds is not None else None,
+        "simplify_m": _float(ww, "simplify_m", "water.waterways", default=0.5),
+        "width": {str(k): _float(widths, k, "water.waterways.width") for k in widths},
+    }
 
     profile = Profile(
         name=str(data.get("name", "profil")),

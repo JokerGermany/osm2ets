@@ -43,6 +43,7 @@ v1–v46 (siehe Commits).
 | Einzelbäume (`natural=tree`) und Apfelbäume in Obstwiesen als Baummodelle des Grundspiels | umgesetzt, im Spiel noch nicht geprüft |
 | Geländematerial: überall Gras, Grasarten/Erde/Feldmaterial nach OSM-Landnutzung und -Bodenbedeckung | umgesetzt, im Spiel noch nicht geprüft |
 | Wasserflächen (Teiche, Becken, Seen, Schwimmbecken, Flussflächen): abgesenkter Grund, ebenes durchsichtiges Wasser | umgesetzt, im Spiel noch nicht geprüft |
+| Wasserläufe (Flüsse, Kanäle, Bäche, Gräben als Linie): Rinne mit Böschung, fließendes durchsichtiges Wasser | umgesetzt, im Spiel noch nicht geprüft |
 | Stufen, die aufeinander aufbauen (L1 laden, L2 dazupacken …) | geplant, noch nicht umgesetzt |
 | Bewuchs/Landnutzung, Städte, Firmen | noch nicht |
 | Ganz Deutschland | nicht getestet (Laufzeit, Speicher, Editor-Grenzen unbekannt) |
@@ -388,7 +389,8 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
   [x, z] zur nächsten Straße oder null).
 - `forests[]`, `landcover[]`, `water[]`: Flächen mit `osm`, `leaf` bzw. `kind` und den Ringen
   `outer`/`inner` [x, z] (Bodenbedeckung mit Reihen zusätzlich `angle`, Äcker `crop`); `trees[]` (`pos`, `leaf`, `genus`, `height`) und `tree_rows[]` (`points`) –
-  siehe die Abschnitte zu Wäldern, Geländematerial und Wasser.
+  siehe die Abschnitte zu Wäldern, Geländematerial und Wasser. `waterways[]`: Wasserläufe mit `osm`, `kind`,
+  `name`, `width` und `points` [x, z] (siehe Wasserläufe).
 - `junctions[]`: Knoten mit allen angrenzenden Straßenenden und deren Richtung –
   Grundlage für die geplanten Kreuzungs-Prefabs.
 - `qa.low_clearance_crossings`: höhenfreie Kreuzungen mit < 4,5 m Abstand.
@@ -396,9 +398,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 120 Tests, synthetische Netze
+python3 -m pytest                                   # 123 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 58 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 60 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -737,16 +739,65 @@ Der Writer (`Water.cs`) baut jede Fläche so:
   kleinen Becken, Schwimmbecken und Teichen neben anderem Wasser); Straßengelände endet 7 m vor dem Ufer
   (mindestens 3 m breit) – seine Reihen werden nach außen 6–10 m breit. Quads im Wasser bekommen das
   Material des Grunds, Quads bis 1,5 m außerhalb keine Detailvegetation; Bäume bleiben 1–2 m vom Wasser weg.
+  Die feinen Reihen am Wasser werden ohne die Höhenprüfung der übrigen Füllstücke (Mittellinie linear auf
+  ±0,4 m) zusammengefasst: ihre Form geben die Höhenpunkte aller Zeilen vor, auch der Mittellinie. Mit der
+  Prüfung zerfiel jede Reihe an jedem Ufer und jeder Rinne in mehrere Stücke (`OSM2ETS_FILL_WATERLINEAR=1`
+  stellt sie wieder an).
 
 Testgebiet Bayreuth-Nord: 257 von 273 Flächen (16 außerhalb des Geländerasters), 3286 Wasserstreifen,
-35 ha; die Karte wächst von 84 auf 96 MB (Füllgelände 31 900 → 39 900 Stücke). Offline gegen das
+35 ha; die Karte wächst von 84 auf 96 MB (Füllgelände 31 900 → 39 900 Stücke; ohne die Höhenprüfung in den
+feinen Reihen 93 MB). Offline gegen das
 geschriebene Gelände geprüft: außerhalb der OSM-Umrisse sichtbares Wasser 342 m² (Nähte unter 1 m am Ufer),
 11 m der 36,6 km Wasserkante enden über Gelände, das mehr als 5 cm unter dem Spiegel liegt; rund 5 % der
 Flächen bleiben trocken (Ufer etwas innerhalb des Umrisses, z. B. an Straßen auf einem Damm direkt am
 Becken). `OSM2ETS_NO_WATER=1` schaltet Wasser ab. Ungeprüft: dass SCS Wasser so baut (ebenes Gelände mit
 Wassermaterial), die Farbcodierung (Alpha 0 wie in Editor-Karten), Tiefen und Materialien; fließendes
-Wasser hat keine Strömungsrichtung (die Streifen laufen Ost-West). Noch nicht dabei: Flüsse und Bäche, die
-nur als Linie erfasst sind (`waterway=*`).
+Wasser hat keine Strömungsrichtung (die Streifen laufen Ost-West).
+
+### Wasserläufe
+
+Flüsse, Kanäle, Bäche und Gräben, die als Linie erfasst sind, kommen ins Zwischenformat (`waterways[]` mit
+`osm`, `kind`, `name`, `width` in m, `points` [x, z] in Wegrichtung; auf 0,5 m vereinfacht – `water.waterways`
+im Profil, `kinds` wählt die Arten):
+
+| Art | OSM | Breite ohne `width=*` | Wasser (Material) | Grund |
+|---|---|---|---|---|
+| `river` | `waterway=river` | 12 m | „transparent water small waves 01 stream“ (`wtr_tran_03`) | Flussbett (`share_263`) |
+| `canal` | `waterway=canal` | 10 m | „transparent water calm 01 stream“ (`wtr_tran_02`) | „muddy ground“ (20) |
+| `stream`, `tidal_channel` | `waterway=stream`, `waterway=tidal_channel` | 2 m, 4 m | wie Kanal | „pebble stones“ (29) |
+| `ditch`, `drain` | `waterway=ditch`, `waterway=drain` | 1,5 m | wie Kanal | „muddy ground“ (20) |
+
+Weggelassen werden unterirdische Abschnitte (`tunnel=*` außer `no`, `location=underground`), Druckrohrleitungen
+(`usage=penstock`), `waterway=derelict_canal` (aufgegebener, meist trockener Kanal) und Abschnitte in einer
+Wasserfläche (die zeichnet die Fläche); die übrigen `usage=*` (transmission, irrigation, headrace, tailrace,
+spillway) ändern nichts. Der Writer (`Waterways.cs`) baut jeden Lauf so:
+
+* **Wasserspiegel**: entlang der Linie alle ≤ 2 m das Geländeraster, über ±5 m das Minimum, je Art 0,4 m
+  (Graben) bis 1 m (Fluss) darunter; dann die monotone Hülle max(laufendes Minimum vorwärts, laufendes Minimum
+  rückwärts). Der Spiegel fällt so in mindestens einer Richtung, unabhängig von der Wegrichtung: In den
+  Testdaten waren ganze Bäche gegen das Gefälle gezeichnet (Haselbach), ein laufendes Minimum in Wegrichtung
+  grub dort bis 78 m tiefe Schluchten.
+* **Ausgeblendet**: wo der Spiegel mehr als 2,5 m (Flüsse und Kanäle 4 m) unter dem Gelände läge, unter
+  Straßen ohne Brücke oder Tunnel und unter Prefabs (halbe Fahrbahn + 1 m + halbe Rinne: Durchlass), Reste
+  unter 20 m. Gezeichnete Abschnitte laufen bergab (Annahme: das Material fließt in Item-Richtung).
+* **Rinne**: das Geländeraster wird bis zur halben Breite (mindestens 1,5 m, damit das 2-m-Raster sie trifft)
+  auf den Grund abgesenkt (0,3 m unter dem Spiegel bei Gräben bis 1,5 m bei Kanälen), daneben 2 m Böschung
+  mindestens 0,35 m über dem Spiegel, darüber Neigung 0,6, nach weiteren 3 m wieder das Gelände (ohne Stufe).
+  Füllgelände mit feinen Reihen entlang der Linie (quer 1 m, längs 2 m; Rinnen ab 6 m Breite 4 m),
+  Straßengelände endet 7 m vor der Rinne (mindestens 3 m breit).
+* **Wasser**: Terrain-Items entlang der Abschnitte (≤ 25 m) auf Spiegelhöhe, so breit wie die Rinne plus
+  1,5 m je Seite unter die Böschung, ohne Kollision und Detailvegetation. Grund-Quads bekommen das Material
+  des Grunds, bis 1,5 m daneben keine Detailvegetation; Bäume halten Abstand.
+
+Testgebiet Bayreuth-Nord (L1): 308 Linien, gezeichnet 93,7 km (Bäche 73,0, Flüsse 11,9, Gräben 8,8 km) in
+6518 Wasser-Items; ausgeblendet 10,5 km zu tief unter dem Gelände und 0,2 km unter Straßen. Ursache fürs
+Ausblenden ist das Geländemodell: Copernicus GLO-30 ist ein Oberflächenmodell (Wald, Gebäude), das Raster ist
+geglättet und an Straßendämme angeglichen; enge Täler fehlen. Im Testgebiet fehlt zudem südlich von 50,0° N das
+Höhenmodell ganz – dort sind 17 % der Wasserläufe ausgeblendet, nördlich davon 6 %. Offline gegen das
+geschriebene Gelände geprüft: Mitte 99,5 % sichtbar (Wassertiefe dort im Median 0,5 m), 1,2 % des Wasserrands
+enden über Gelände, das mehr als 5 cm unter dem Spiegel liegt. Die Karte wächst von 93 auf 149 MB
+(Füllgelände 39 900 → 59 300 Stücke). `OSM2ETS_NO_WATERWAYS=1` schaltet Wasserläufe ab. Ungeprüft: Fließrichtung
+und Aussehen der Materialien, Farben, Tiefen.
 
 ## Nächste Ausbaustufen
 

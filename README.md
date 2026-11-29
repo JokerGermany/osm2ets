@@ -43,6 +43,7 @@ v1–v46 (see commits).
 | Single trees (`natural=tree`) and apple trees in orchards as base-game tree models | implemented, not yet checked in game |
 | Terrain material: grass everywhere, grass kinds/dirt/field materials by OSM land use and land cover | implemented, not yet checked in game |
 | Water areas (ponds, basins, lakes, pools, river areas): lowered bed, flat transparent water | implemented, not yet checked in game |
+| Watercourses (rivers, canals, streams, ditches mapped as lines): channel with banks, flowing transparent water | implemented, not yet checked in game |
 | Levels that build on each other (load L1, add L2 …) | planned, not yet implemented |
 | Vegetation/land use, cities, companies | not yet |
 | All of Germany | not tested (run time, memory, editor limits unknown) |
@@ -386,16 +387,17 @@ This is an approximation from OSM tags, not a survey.
   [x, z] to the nearest street, or null).
 - `forests[]`, `landcover[]`, `water[]`: areas with `osm`, `leaf` or `kind` and the rings `outer`/`inner`
   [x, z] (land cover with rows also `angle`, fields `crop`); `trees[]` (`pos`, `leaf`, `genus`, `height`) and `tree_rows[]` (`points`) – see the sections
-  on forests, terrain material and water.
+  on forests, terrain material and water. `waterways[]`: watercourses with `osm`, `kind`, `name`, `width` and
+  `points` [x, z] (see Watercourses).
 - `junctions[]`: nodes with all adjoining road ends and their directions.
 - `qa.low_clearance_crossings`: grade-separated crossings with < 4.5 m clearance.
 
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 120 tests, synthetic networks
+python3 -m pytest                                   # 123 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 58 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 60 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -699,15 +701,65 @@ The writer (`Water.cs`) builds each area like this:
   along, 2 m at small pools, pools and ponds next to other water); road terrain ends 7 m before the shore
   (at least 3 m wide) – its rows get 6–10 m wide further out. Quads inside the water get the bed material,
   quads up to 1.5 m outside lose their detail vegetation; trees keep 1–2 m away from water.
+  The fine rows near water are merged without the height check used for the other fill pieces (centre line
+  linear within ±0.4 m): their shape comes from the height points of every row, the centre line included.
+  With the check, every row fell apart into several pieces at every shore and channel
+  (`OSM2ETS_FILL_WATERLINEAR=1` turns it back on).
 
 Test area Bayreuth-Nord: 257 of 273 areas (16 outside the terrain grid), 3286 water strips, 35 ha; the
-map grows from 84 to 96 MB (fill terrain 31 900 → 39 900 pieces). Checked offline against the written
+map grows from 84 to 96 MB (fill terrain 31 900 → 39 900 pieces; 93 MB without the height check in the
+fine rows). Checked offline against the written
 terrain: water visible outside the OSM outlines 342 m² (sub-metre seams at the shore), 11 m of the 36.6 km
 water edge end above terrain lower than the water level by more than 5 cm; about 5 % of the outlines stay
 dry (shore slightly inside the outline, e.g. at roads on a dam right next to a basin). `OSM2ETS_NO_WATER=1`
 switches water off. Unverified: that SCS builds water this way (flat terrain with water material), the
 colour encoding (alpha 0 as in editor maps), depths and materials; flowing water has no stream direction
-(the strips run east-west). Not included yet: rivers and streams mapped only as lines (`waterway=*`).
+(the strips run east-west).
+
+### Watercourses
+
+Rivers, canals, streams and ditches mapped as lines go into the intermediate format (`waterways[]` with `osm`,
+`kind`, `name`, `width` in m, `points` [x, z] in way direction; simplified to 0.5 m – `water.waterways` in the
+profile, `kinds` selects the kinds):
+
+| Kind | OSM | Width without `width=*` | Water (material) | Bed |
+|---|---|---|---|---|
+| `river` | `waterway=river` | 12 m | "transparent water small waves 01 stream" (`wtr_tran_03`) | river bed (`share_263`) |
+| `canal` | `waterway=canal` | 10 m | "transparent water calm 01 stream" (`wtr_tran_02`) | "muddy ground" (20) |
+| `stream`, `tidal_channel` | `waterway=stream`, `waterway=tidal_channel` | 2 m, 4 m | as canal | "pebble stones" (29) |
+| `ditch`, `drain` | `waterway=ditch`, `waterway=drain` | 1.5 m | as canal | "muddy ground" (20) |
+
+Left out: underground sections (`tunnel=*` except `no`, `location=underground`), penstocks
+(`usage=penstock`), `waterway=derelict_canal` (abandoned canal, mostly dry) and sections inside a water area
+(the area draws them); the other `usage=*` values (transmission, irrigation, headrace, tailrace, spillway)
+change nothing. The writer (`Waterways.cs`) builds each watercourse like this:
+
+* **Water level**: along the line every ≤ 2 m the terrain grid, the minimum over ±5 m, per kind 0.4 m
+  (ditch) to 1 m (river) below it; then the monotone envelope max(running minimum forwards, running minimum
+  backwards). The level thus falls in at least one direction, whatever the way direction: in the test data
+  whole streams were drawn against the slope (Haselbach), and a running minimum in way direction dug gorges up
+  to 78 m deep there.
+* **Hidden**: where the level would lie more than 2.5 m (rivers and canals 4 m) below the terrain, under
+  roads without bridge or tunnel and under prefabs (half carriageway + 1 m + half channel: culvert), leftovers
+  under 20 m. Drawn sections run downhill (assumption: the material flows in item direction).
+* **Channel**: the terrain grid is lowered to the bed up to half the width (at least 1.5 m so the 2 m grid
+  hits it; 0.3 m below the level for ditches up to 1.5 m for canals), next to it a 2 m bank at least 0.35 m
+  above the level, beyond it slope 0.6, back to the terrain after another 3 m (no step). Fill terrain with
+  fine rows along the line (1 m across, 2 m along; 4 m for channels from 6 m width), road terrain ends 7 m
+  before the channel (at least 3 m wide).
+* **Water**: terrain items along the sections (≤ 25 m) at water level, as wide as the channel plus 1.5 m per
+  side under the bank, no collision, no detail vegetation. Bed quads get the bed material, up to 1.5 m beside
+  them no detail vegetation; trees keep their distance.
+
+Test area Bayreuth-Nord (L1): 308 lines, 93.7 km drawn (streams 73.0, rivers 11.9, ditches 8.8 km) in 6518
+water items; hidden 10.5 km too deep below the terrain and 0.2 km under roads. The cause of the hiding is the
+terrain model: Copernicus GLO-30 is a surface model (forest, buildings), the grid is smoothed and blended to
+road embankments; narrow valleys are missing. In the test area the elevation model is missing entirely south of
+50.0° N – 17 % of the watercourses are hidden there, 6 % north of it. Checked offline against the written
+terrain: centre line 99.5 % visible (median water depth there 0.5 m), 1.2 % of the water edge ends above
+terrain lower than the water level by more than 5 cm. The map grows from 93 to 149 MB (fill terrain 39 900 →
+59 300 pieces). `OSM2ETS_NO_WATERWAYS=1` switches watercourses off. Unverified: flow direction and look of the
+materials, colours, depths.
 
 ## Roadmap
 
