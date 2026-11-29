@@ -1781,6 +1781,8 @@ static void CityLimitSigns()
     var a = Road.Add(map, new Vector3(0, 0, 0), new Vector3(100, 0, 0), style.RoadType, 5, 5);
     var b = a.Append(new Vector3(200, 0, 0));
     var info = new Dictionary<Road, SpeedLimits.Info> { [a] = new(Run(100, 100), style), [b] = new(Run(50, 50), style) };
+    // Vorlagen sind in der mitgelieferten Zuordnung vorerst aus (v273: Probleme im Spiel) – hier eingeschaltet
+    sp.CityStartTemplate = "sign_templ.694"; sp.CityEndTemplate = "sign_templ.695";
     var r = SpeedLimits.Apply(map, info, sp, [], [], [new CityLimitEntry { Position = [100, 1], Name = "Testdorf" }]);
     var signs = map.MapItems.Values.OfType<Sign>().ToList();
     var start = signs.Single(x => x.Model.ToString() == sp.CityStart);

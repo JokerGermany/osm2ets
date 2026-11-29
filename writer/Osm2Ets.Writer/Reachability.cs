@@ -7,10 +7,14 @@ namespace Osm2Ets.Writer;
 /// der Karte: man kann sie nie befahren (Sichtstücke). Erreichbar =
 /// über Knoten und Prefabs verbunden mit einem Autobahn-/Kraftstraßenstück. Straßen hinter einer
 /// Sperrbake (gesperrte Zufahrt, Ende ins Nichts) hängen nicht an diesem Netz und fallen damit heraus.
-/// Ohne Autobahn in der Karte: Teil mit den meisten sichtbaren, nicht geheimen Straßen.
+/// Ohne Autobahn in der Karte: Teil mit den meisten sichtbaren, nicht geheimen Straßen. Außerdem jedes Netz ab
+/// <see cref="MinNetwork"/> sichtbaren Straßenstücken.
 /// </summary>
 public static class Reachability
 {
+    /// <summary>Netze mit so vielen sichtbaren Straßenstücken gelten auch ohne Autobahnanschluss als erreichbar.</summary>
+    public const int MinNetwork = 30;
+
     public static int Apply(Map map, IEnumerable<IMapItem>? seeds = null)
     {
         var items = map.MapItems.Values.Where(i => i is Road or Prefab).ToList();
@@ -34,14 +38,15 @@ public static class Reachability
         }
         var mains = new HashSet<ulong>();
         if (seeds != null) foreach (var s0 in seeds) if (parent.ContainsKey(s0.Uid)) mains.Add(Find(s0.Uid));
-        if (mains.Count == 0)
-        {
-            var score = new Dictionary<ulong, int>();
-            foreach (var r in items.OfType<Road>().Where(r => !r.Secret && r.ShowInUiMap))
-            { var k = Find(r.Uid); score[k] = score.GetValueOrDefault(k) + 1; }
-            if (score.Count == 0) return 0;
-            mains.Add(score.MaxBy(kv => kv.Value).Key);
-        }
+        // Größere Netze ohne Verbindung zur Autobahn (in L2–L4 enden Landstraßen oft an Kreuzungen ohne Prefab
+        // oder an Rampen außerhalb der Karte) bleiben ebenfalls: ab MinNetwork sichtbaren, nicht geheimen
+        // Straßenstücken. Bis v273 fiel in L4 so fast das ganze Netz von Karte und Navi.
+        var score = new Dictionary<ulong, int>();
+        foreach (var r in items.OfType<Road>().Where(r => !r.Secret && r.ShowInUiMap))
+        { var k = Find(r.Uid); score[k] = score.GetValueOrDefault(k) + 1; }
+        if (score.Count == 0 && mains.Count == 0) return 0;
+        if (mains.Count == 0) mains.Add(score.MaxBy(kv => kv.Value).Key);
+        foreach (var (k, n) in score) if (n >= MinNetwork) mains.Add(k);
         int n2 = 0;
         foreach (var r in items.OfType<Road>().Where(r => (r.Secret || r.ShowInUiMap) && !mains.Contains(Find(r.Uid))))
         { r.Secret = false; r.ShowInUiMap = false; n2++; }

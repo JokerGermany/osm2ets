@@ -204,7 +204,9 @@
     // 1351614464, übrige leer; Ortsende: Name in 2099118079, übrige ausgeblendet). Ortsanfang mit 50 direkt
     // dahinter: Verkehrsregel der Tafel → traffic_rule.limit_50 – so in der SCS-Karte (Kassel).
     "city_start": "2i07a", "city_end": "2i07b", "city_snap": 25,
-    "city_start_template": "sign_templ.694", "city_end_template": "sign_templ.695",
+    // v273 mit Vorlagen: im Spiel keine Tempolimits mehr und fast alle Straßen fehlten auf der Karte – bis zur
+    // Klärung ohne Vorlagen (Tafeln ohne Namen, Regel city_start wie bis v272). Zum Einschalten die Zeile aufnehmen:
+    // "city_start_template": "sign_templ.694", "city_end_template": "sign_templ.695",
     "urban_village": "village_area", "urban_city": "city_area", "urban_xl": "city_xl_area", "urban_xl_population": 500000
   },
   "map": { "normal_scale": null, "city_scale": null }
