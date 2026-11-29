@@ -743,7 +743,8 @@ change nothing. The writer (`Waterways.cs`) builds each watercourse like this:
   roads without bridge or tunnel and under prefabs (half carriageway + 1 m + half channel: culvert), leftovers
   under 20 m. Likewise whatever cannot be seen from any drivable road: line of sight from an eye 2.5 m above the
   carriageway (every 20 m, sight-only pieces excluded) to the line (terrain there + 0.5 m), at most 1000 m, not
-  topped by the terrain grid (forest and buildings do not count); checked every ~10 m, a visible point counts for
+  topped by the terrain grid, nor by forest (the map's OSM forest areas, assumed 15 m, the first 10 m at the
+  roadside and 5 m at the stream left free) and buildings (their height, else levels × 3 + 2 m, else 8 m); checked every ~10 m, a visible point counts for
   ±10 m. Drawn sections run downhill (assumption: the material flows in item direction).
 * **Channel**: the terrain grid is lowered to the bed up to half the width (at least 1.5 m so the 2 m grid
   hits it; 0.3 m below the level for ditches up to 1.5 m for canals), next to it a 2 m bank at least 0.35 m
@@ -761,8 +762,8 @@ road embankments; narrow valleys are missing. In the test area the elevation mod
 50.0° N – 17 % of the watercourses are hidden there, 6 % north of it. Checked offline against the written
 terrain: centre line 99.5 % visible (median water depth there 0.5 m), 1.2 % of the water edge ends above
 terrain lower than the water level by more than 5 cm. The map grows from 93 to 149 MB (fill terrain 39 900 →
-59 300 pieces). With the sight check 27.9 km remain (no river from the L1 network: the Red and White Main lie
-more than 500 m away in their valleys), the map has 110 MB. `OSM2ETS_NO_WATERWAYS=1` switches watercourses off. Unverified: flow direction and look of the
+59 300 pieces). With the sight check 24.4 km remain (no river from the L1 network: the Red and White Main lie
+more than 500 m away in their valleys), the map has 108 MB. `OSM2ETS_NO_WATERWAYS=1` switches watercourses off. Unverified: flow direction and look of the
 materials, colours, depths.
 
 ## Roadmap

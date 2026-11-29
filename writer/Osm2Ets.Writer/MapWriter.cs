@@ -573,7 +573,7 @@ public static class MapWriter
             if (waterways is not null)
             {
                 waterways.ComputeLevels((x, z) => tg2.HeightAt(x, z));
-                waterways.HideUnseen(valid, styles, (x, z) => tg2.HeightAt(x, z));
+                waterways.HideUnseen(valid, styles, (x, z) => tg2.HeightAt(x, z), Waterways.Index.Occluders(input.Forests, input.Buildings));
                 var before = post;
                 post = (x, z, h) =>
                 {

@@ -662,6 +662,19 @@ static void WaterwaySightLine()
     var secret = MakeRoad("s", [[0.0, 0, 1250], [400.0, 0, 1250]], MakeRun(0, 1, "track"));
     var st = new ResolvedStyle("ger1", 10, 10, RoadResolution.HighPoly, null, null, Width: 8);
     var styles = new Dictionary<RoadEntry, ResolvedStyle[]> { [road] = [st], [secret] = [st with { Secret = true }] };
+    // e bei z = 250 hinter einem Wald (z 100…200), f bei z = −50 hinter einem 12-m-Gebäude
+    var forest = new ForestEntry { Outer = [[-50, 100], [450, 100], [450, 200], [-50, 200]] };
+    var house = new BuildingEntry { Center = [200, -25], Length = 600, Width = 10, Angle = 0, Height = 12 };
+    var occ = Waterways.Index.Occluders([forest], [house]);
+    var ix2 = new Waterways.Index([
+        new WaterwayEntry { Osm = "e", Kind = "stream", Width = 2, Points = [[0, 250], [400, 250]] },
+        new WaterwayEntry { Osm = "f", Kind = "stream", Width = 2, Points = [[0, -50], [400, -50]] },
+        new WaterwayEntry { Osm = "g", Kind = "stream", Width = 2, Points = [[0, 60], [400, 60]] },
+    ]);
+    ix2.ComputeLevels((x, z) => 0);
+    ix2.HideUnseen([road], styles, (x, z) => 0, occ);
+    var drawn2 = ix2.Parts.Select(p => p.Line.Osm).Distinct().OrderBy(x => x).ToList();
+    Check(drawn2.SequenceEqual(["g"]), "mit Wald/Gebäude gezeichnet: " + string.Join(",", drawn2));
     ix.HideUnseen([road, secret], styles, G);
     var drawn = ix.Parts.Select(p => p.Line.Osm).Distinct().OrderBy(x => x).ToList();
     Check(drawn.SequenceEqual(["a"]), "gezeichnet: " + string.Join(",", drawn));

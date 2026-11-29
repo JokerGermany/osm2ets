@@ -781,7 +781,9 @@ spillway) ändern nichts. Der Writer (`Waterways.cs`) baut jeden Lauf so:
   Straßen ohne Brücke oder Tunnel und unter Prefabs (halbe Fahrbahn + 1 m + halbe Rinne: Durchlass), Reste
   unter 20 m. Ebenso, was von keiner befahrbaren Straße aus sichtbar ist: Sichtlinie von einem Auge 2,5 m über
   der Fahrbahn (alle 20 m, ohne Sichtstücke) zur Linie (Gelände dort + 0,5 m), höchstens 1000 m weit, das
-  Geländeraster darf sie nicht überragen (Wald und Gebäude zählen nicht); geprüft alle ~10 m, ein sichtbarer
+  Geländeraster darf sie nicht überragen, ebenso wenig Wald (OSM-Waldflächen der Karte, 15 m angenommen, die
+  ersten 10 m am Straßenrand und 5 m am Bach frei) und Gebäude (ihre Höhe, sonst Geschosse × 3 + 2 m, sonst 8 m);
+  geprüft alle ~10 m, ein sichtbarer
   Punkt gilt für ±10 m. Gezeichnete Abschnitte laufen bergab (Annahme: das Material fließt in Item-Richtung).
 * **Rinne**: das Geländeraster wird bis zur halben Breite (mindestens 1,5 m, damit das 2-m-Raster sie trifft)
   auf den Grund abgesenkt (0,3 m unter dem Spiegel bei Gräben bis 1,5 m bei Kanälen), daneben 2 m Böschung
@@ -799,8 +801,8 @@ geglättet und an Straßendämme angeglichen; enge Täler fehlen. Im Testgebiet 
 Höhenmodell ganz – dort sind 17 % der Wasserläufe ausgeblendet, nördlich davon 6 %. Offline gegen das
 geschriebene Gelände geprüft: Mitte 99,5 % sichtbar (Wassertiefe dort im Median 0,5 m), 1,2 % des Wasserrands
 enden über Gelände, das mehr als 5 cm unter dem Spiegel liegt. Die Karte wächst von 93 auf 149 MB
-(Füllgelände 39 900 → 59 300 Stücke). Mit der Sichtprüfung bleiben 27,9 km (vom L1-Netz aus kein Fluss: der
-Rote und Weiße Main liegen über 500 m entfernt im Tal), die Karte hat 110 MB. `OSM2ETS_NO_WATERWAYS=1` schaltet Wasserläufe ab. Ungeprüft: Fließrichtung
+(Füllgelände 39 900 → 59 300 Stücke). Mit der Sichtprüfung bleiben 24,4 km (vom L1-Netz aus kein Fluss: der
+Rote und Weiße Main liegen über 500 m entfernt im Tal), die Karte hat 108 MB. `OSM2ETS_NO_WATERWAYS=1` schaltet Wasserläufe ab. Ungeprüft: Fließrichtung
 und Aussehen der Materialien, Farben, Tiefen.
 
 ## Nächste Ausbaustufen
