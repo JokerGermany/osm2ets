@@ -59,6 +59,7 @@ public static class Overlaps
         }
         var connected = new HashSet<(RoadEntry, bool)>();
         foreach (var (a, b) in pairs) { connected.Add((a, false)); connected.Add((b, true)); }
+        connected.UnionWith(Connector.Aligned);
 
         var byNode = new Dictionary<long, List<(RoadEntry R, bool AtStart)>>();
         foreach (var r in roads)
@@ -95,6 +96,8 @@ public static class Overlaps
                     warnings.Add($"Knoten {node}: Abzweig {br.R.Id} müsste um {need:0} m gekürzt werden – zu kurz, bleibt überlagert");
                     continue;
                 }
+                if (Environment.GetEnvironmentVariable("OSM2ETS_CONNDBG") is { } dbg && dbg.Split(',').Contains(br.R.Id))
+                    Console.Error.WriteLine($"TRIM {node} {br.R.Id} {(br.AtStart ? "^" : "$")} need {need:0.0} others {string.Join(",", others.Select(o => o.Id))} pairs {string.Join(",", pairs.Where(pp => pp.From == br.R || pp.To == br.R).Select(pp => pp.From.Id + ">" + pp.To.Id))}");
                 CutEnd(br.R, br.AtStart, need);
                 // Ende ist jetzt frei: nicht mehr als Knotenende behandeln
                 var cut = new EndInfo { Kind = "trimmed", OsmNode = node };

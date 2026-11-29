@@ -16,8 +16,13 @@ public static class Connector
 
     private sealed record End(RoadEntry Road, bool AtStart, Vector2 Away);
 
+    /// <summary>Straßenenden, die geradeaus aneinanderstoßen, aber wegen an Prefabs gebundener Richtungen nicht
+    /// verbunden werden konnten (werden nicht als Abzweig gekürzt).</summary>
+    public static readonly HashSet<(RoadEntry, bool)> Aligned = [];
+
     public static (List<(RoadEntry From, RoadEntry To)> Pairs, int Reversed) Plan(List<RoadEntry> roads, IEnumerable<RoadEntry>? fixedRoads = null)
     {
+        Aligned.Clear();
         var fixedOrientation = new HashSet<RoadEntry>(fixedRoads ?? []);
         var hardFixed = new HashSet<RoadEntry>(fixedOrientation);
         var reversedSet = new HashSet<RoadEntry>();
@@ -62,8 +67,11 @@ public static class Connector
         }
         candidates.Sort((x, y) => x.Score.CompareTo(y.Score));
 
-        foreach (var (_, a, b) in candidates)
+        var dbgIds = Environment.GetEnvironmentVariable("OSM2ETS_CONNDBG")?.Split(',');
+        foreach (var (sc, a, b) in candidates)
         {
+            if (dbgIds is not null && (dbgIds.Contains(a.Item1.Id) || dbgIds.Contains(b.Item1.Id)))
+                Console.Error.WriteLine($"CONN {a.Item1.Id}{(a.Item2 ? "^" : "$")} {b.Item1.Id}{(b.Item2 ? "^" : "$")} score {sc:0} used {used.Contains(a)}/{used.Contains(b)} fixed {fixedOrientation.Contains(a.Item1)}/{fixedOrientation.Contains(b.Item1)} hard {hardFixed.Contains(a.Item1)}/{hardFixed.Contains(b.Item1)}");
             if (used.Contains(a) || used.Contains(b)) continue;
             // Gewünscht: Ende (AtStart=false) von "from" trifft Anfang (AtStart=true) von "to".
             // Effektive Lage nach eventuellem Umdrehen:
@@ -81,7 +89,14 @@ public static class Connector
                     if (!chain.All(r => !hardFixed.Contains(r) && r.Runs.All(x => !x.Oneway)))
                     {
                         chain = ChainOf(a.Item1, pairs);
-                        if (!chain.All(r => !hardFixed.Contains(r) && r.Runs.All(x => !x.Oneway))) continue;
+                        if (!chain.All(r => !hardFixed.Contains(r) && r.Runs.All(x => !x.Oneway)))
+                        {
+                            // Richtungen beider Ketten an Prefabs gebunden: nicht verbindbar, aber geradeaus
+                            // fortgesetzt – die Enden bleiben Stoß an Stoß (nicht als Abzweig kürzen)
+                            Aligned.Add(a); Aligned.Add(b);
+                            used.Add(a); used.Add(b);
+                            continue;
+                        }
                     }
                     foreach (var r in chain) if (!reversedSet.Add(r)) reversedSet.Remove(r);
                     for (int k = 0; k < pairs.Count; k++)
@@ -103,6 +118,9 @@ public static class Connector
             pairs.Add(aStart ? (b.Item1, a.Item1) : (a.Item1, b.Item1));
         }
 
+        if (dbgIds is not null)
+            foreach (var pp in pairs.Where(pp => dbgIds.Contains(pp.Item1.Id) || dbgIds.Contains(pp.Item2.Id)))
+                Console.Error.WriteLine($"PAIR {pp.Item1.Id} > {pp.Item2.Id}");
         foreach (var r in reversedSet) Reverse(r);
         return (pairs, reversedSet.Count);
     }
