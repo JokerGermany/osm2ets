@@ -463,7 +463,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   die Mittellinie, die letzten 16 m gerade auf das Gabel-Prefab zu (vorher seitlicher Versatz von
   1–2 m am alten Knoten durch die Mittenverschiebung und ein Knick von gut 20° hinter dem Prefab;
   `OSM2ETS_NO_TIGHTSPLIT=1`: aus). Nebenstraßen dicht neben einer Straße höherer Klasse laufen in
-  größerem Bogen, bis 5 m zwischen den Modellrändern frei sind (`OSM2ETS_NO_PARALLEL=1`: aus).
+  größerem Bogen, bis 5 m zwischen den Modellrändern frei sind; an einem einfachen Knoten zweier Straßen (ohne Prefab, Feldwege zählen nicht) läuft die Verschiebung durch, statt zum Ende hin auszuklingen (`OSM2ETS_NO_PARALLEL=1`: aus).
 - Ampeln: Hat OSM am Kreuzungsknoten oder an der Haltlinie davor (bis 12 m außerhalb des Prefabs)
   `highway=traffic_signals`, bekommt das Kreuzungs-Prefab das Ampelprofil, das seine Ampelplätze in der
   `.ppd` nennen (z. B. Einmündung mit Abbiegespur `cr_t1x1t`; sonst `cr_1x1`; `OSM2ETS_SIGNAL_PROFILE` überschreibt, `OSM2ETS_NO_SIGNALS=1`: aus),

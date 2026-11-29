@@ -71,7 +71,9 @@ public static class ParallelClearance
                 if (o.R == r || o.Rank <= rank || MathF.Abs(o.Y - y) > MaxDy) continue;
                 var ab = o.B - o.A; float l2 = ab.LengthSquared();
                 if (l2 < 1e-4f || MathF.Abs(Vector2.Dot(Vector2.Normalize(ab), dir)) < cosMax) continue;
-                float t = Math.Clamp(Vector2.Dot(p - o.A, ab) / l2, 0, 1);
+                // nur seitlich daneben, nicht vor/hinter dem Stück (sonst schob die Fortsetzung am Knoten längs weg)
+                float t = Vector2.Dot(p - o.A, ab) / l2;
+                if (t < 0 || t > 1) continue;
                 var q = o.A + ab * t;
                 float d = Vector2.Distance(p, q), want = half + o.Half + Gap;
                 if (d >= want || d < 0.05f) continue;
@@ -82,10 +84,22 @@ public static class ParallelClearance
             }
             return both ? new Vector2(float.NaN) : best;
         }
+        // einfache Knoten: genau zwei Enden befahrbarer Straßen (Feld-/Fußwege zählen nicht, sie werden später
+        // gekürzt) und kein Prefab – dort läuft die Verschiebung durch, statt zum Ende hin auszuklingen
+        var ends = new Dictionary<long, List<(RoadEntry R, bool AtStart)>>();
         foreach (var r in roads)
+            foreach (var st in new[] { true, false })
+                if ((st ? r.Start : r.End) is { Kind: "node", OsmNode: long id })
+                    (ends.TryGetValue(id, out var l) ? l : ends[id] = []).Add((r, st));
+        bool Minor(RoadEntry r, bool st) => Rank((st ? r.Runs[0] : r.Runs[^1]).Highway) <= 2;
+        var joints = ends.Where(kv => kv.Value.Count(e => !Minor(e.R, e.AtStart)) == 2
+                                      && kv.Value.All(e => !e.R.Runs.Any(x => x.Bridge || x.Tunnel)))
+                         .ToDictionary(kv => kv.Key, kv => kv.Value);
+        bool FreeEnd(RoadEntry r, bool st) => (st ? r.Start : r.End) is { Kind: "node", OsmNode: long id } && joints.ContainsKey(id)
+                                               && !Minor(r, st);
+        var jobs = new Dictionary<RoadEntry, Job>();
+        Job Prepare(RoadEntry r)
         {
-            if (r.Points.Count < 2 || r.Runs.Any(x => x.Bridge || x.Tunnel)) continue;
-            // verdichten
             var pts = new List<double[]> { r.Points[0] };
             var map = new int[r.Points.Count];
             for (int k = 0; k + 1 < r.Points.Count; k++)
@@ -103,6 +117,14 @@ public static class ParallelClearance
             int n = pts.Count;
             var arc = new float[n];
             for (int i = 1; i < n; i++) arc[i] = arc[i - 1] + Vector2.Distance(P(pts[i - 1]), P(pts[i]));
+            return new Job(pts, map, arc, new Vector2[n]);
+        }
+        foreach (var r in roads)
+        {
+            if (r.Points.Count < 2 || r.Runs.Any(x => x.Bridge || x.Tunnel)) continue;
+            var job = Prepare(r);
+            var (pts, map, arc, shift) = job;
+            int n = pts.Count;
             int[] oldOf = new int[n];
             for (int k = 0, i = 0; i < n; i++) { while (k + 1 < map.Length && map[k + 1] <= i) k++; oldOf[i] = Math.Min(k, r.Points.Count - 2); }
             var raw = new Vector2?[n];
@@ -117,8 +139,8 @@ public static class ParallelClearance
                 if (tg is { } w) { raw[i] = w - P(pts[i]); any = true; }
             }
             if (!any) continue;
+            bool freeS = FreeEnd(r, true), freeE = FreeEnd(r, false);
             // ausklingen: je Punkt die größte über Fade linear abgeschwächte Verschiebung eines engen Punkts
-            var shift = new Vector2[n];
             for (int i = 0; i < n; i++)
             {
                 Vector2 best = Vector2.Zero;
@@ -128,11 +150,36 @@ public static class ParallelClearance
                     float f = 1 - MathF.Abs(arc[i] - arc[j]) / Fade;
                     if (f > 0 && (v * f).LengthSquared() > best.LengthSquared()) best = v * f;
                 }
-                float endFade = MathF.Min(1, MathF.Min(arc[i], arc[^1] - arc[i]) / Fade);
+                float endFade = MathF.Min(1, MathF.Min(freeS ? Fade : arc[i], freeE ? Fade : arc[^1] - arc[i]) / Fade);
                 shift[i] = best * endFade;
                 if (shift[i].Length() > MaxShift) shift[i] = Vector2.Normalize(shift[i]) * MaxShift;
             }
-            for (int i = 0; i < n; i++)
+            jobs[r] = job;
+        }
+        // an einfachen Knoten: gemeinsame Verschiebung (Mittel beider Enden), über Fade m in beide Straßen
+        // eingeblendet; Feld-/Fußwege, die dort enden, wandern mit
+        foreach (var (_, list) in joints)
+        {
+            var main = list.Where(e => !Minor(e.R, e.AtStart)).ToList();
+            if (!main.Any(e => jobs.ContainsKey(e.R))) continue;
+            Vector2 End(RoadEntry r, bool st) => jobs.TryGetValue(r, out var j) ? j.Shift[st ? 0 : ^1] : Vector2.Zero;
+            var J = (End(main[0].R, main[0].AtStart) + End(main[1].R, main[1].AtStart)) / 2;
+            foreach (var (r, st) in list)
+            {
+                if (r.Points.Count < 2 || r.Runs.Any(x => x.Bridge || x.Tunnel)) continue;
+                if (!jobs.TryGetValue(r, out var job)) jobs[r] = job = Prepare(r);
+                var c = J - job.Shift[st ? 0 : ^1];
+                for (int i = 0; i < job.Shift.Length; i++)
+                {
+                    float d = st ? job.Arc[i] : job.Arc[^1] - job.Arc[i];
+                    job.Shift[i] += c * MathF.Max(0, 1 - d / Fade);
+                }
+            }
+        }
+        foreach (var (r, (pts, map, _, shift)) in jobs)
+        {
+            if (shift.All(v => v.LengthSquared() < 1e-6f)) continue;
+            for (int i = 0; i < pts.Count; i++)
             {
                 pts[i] = (double[])pts[i].Clone();
                 pts[i][0] += shift[i].X; pts[i][2] += shift[i].Y;
@@ -146,6 +193,8 @@ public static class ParallelClearance
     }
 
     public const float Step = 4f;
+
+    private sealed record Job(List<double[]> Pts, int[] Map, float[] Arc, Vector2[] Shift);
 
     /// <summary>Wie weit das Modell höchstens seitlich von der OSM-Linie reicht (beide Seiten gleich angenommen):
     /// breitere Seite ab Linie plus Versatz und Modellmitte. Mit der halben Breite allein lag z. B. die
