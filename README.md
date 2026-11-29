@@ -458,7 +458,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   actual end in its own direction in an arc onto the midline, the last 16 m straight towards the
   fork prefab (before, the lane centring left a 1–2 m sideways offset at the old node and the road
   kinked by over 20° behind the prefab; `OSM2ETS_NO_TIGHTSPLIT=1`: off). Minor roads close beside a
-  road of a higher class run in a wider arc until 3 m are free between the model edges
+  road of a higher class run in a wider arc until 5 m are free between the model edges
   (`OSM2ETS_NO_PARALLEL=1`: off).
 - Traffic lights: where OSM has `highway=traffic_signals` at the junction node or at the stop line
   in front of it (up to 12 m outside the prefab), the junction prefab gets the semaphore profile

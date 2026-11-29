@@ -16,7 +16,7 @@ namespace Osm2Ets.Writer;
 public static class ParallelClearance
 {
     public static bool Enabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_PARALLEL") != "1";
-    public const float Gap = 3f, MaxAngleDeg = 30f, MaxDy = 3f, Fade = 20f, MaxShift = 15f;
+    public const float Gap = 5f, MaxAngleDeg = 30f, MaxDy = 3f, Fade = 20f, MaxShift = 15f;
 
     static int Rank(string hw) => hw switch
     {
