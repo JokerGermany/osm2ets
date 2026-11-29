@@ -349,6 +349,21 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
         from .extras import trim_steep_visible
         vis_stats["trim"] = trim_steep_visible(pieces, vis_near, profile.scale_h)
 
+    # Ortstafeln vor dem Vereinfachen: liegt der Knoten auf einer Straße, bleibt er Scheitel der Straßenlinie –
+    # dort beginnt im Spiel ein neues Straßenstück (Gebiet „innerorts“ und Tempo ab der Tafel)
+    from .citylimits import city_limit_entries
+    city_limits, city_stats = city_limit_entries(input_path, profile, projector)
+    sign_nodes = {e["osm"] for e in city_limits if e["ways"]}
+    if sign_nodes:
+        for p in pieces:
+            hits = [i for i, n in enumerate(p.dense.node_ids) if int(n) in sign_nodes]
+            if hits:
+                keep = getattr(p.dense, "keep_idx", None)
+                if keep is None:
+                    keep = set()
+                    p.dense.keep_idx = keep
+                keep.update(hits)
+
     run_cache: dict[int, tuple] = {}
     kept, dropped_info = [], []
     for p in pieces:
@@ -389,8 +404,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
     from .water import water_entries
     water, water_stats = water_entries(input_path, profile, projector)
     stats["water"] = water_stats if (profile.water or {}).get("enabled") else None
-    from .citylimits import city_limit_entries
-    city_limits, stats["city_limits"] = city_limit_entries(input_path, profile, projector)
+    stats["city_limits"] = city_stats
     stats["elevation"] = elevation_stats
     stats["elevation"]["implicit_bridges"] = implicit
     stats["industry_access"] = industry_stats

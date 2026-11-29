@@ -149,6 +149,10 @@ public sealed class SpeedLimitSpec
     /// <summary>Ortstafel Anfang/Ende (traffic_rule city_start/city_end); null = keine Ortstafeln.</summary>
     public string? CityStart { get; set; }
     public string? CityEnd { get; set; }
+    /// <summary>Schildvorlagen (/def/sign/templates.sii) der Ortstafeln für den Ortsnamen; null = ohne Vorlage
+    /// (leere Tafel). Belegung der Textfelder wie in der SCS-Karte (Vorlage de_city_small[_exit]).</summary>
+    public string? CityStartTemplate { get; set; }
+    public string? CityEndTemplate { get; set; }
     /// <summary>So weit (m) darf die Ortstafel neben der Straßenlinie liegen.</summary>
     public float CitySnap { get; set; } = 25f;
     /// <summary>Gebiet „innerorts“ als Verkehrsfläche ([context][urban]) zwischen den Ortstafeln, Regel je
@@ -164,6 +168,8 @@ public sealed class SpeedLimitSpec
         StyleSpec.CheckToken(CityStart, $"{name}.city_start", errors);
         StyleSpec.CheckToken(CityEnd, $"{name}.city_end", errors);
         StyleSpec.CheckToken(UrbanVillage, $"{name}.urban_village", errors);
+        if (CityStartTemplate is { } t1 && !t1.StartsWith("sign_templ.")) errors.Add($"{name}.city_start_template: sign_templ.… erwartet");
+        if (CityEndTemplate is { } t2 && !t2.StartsWith("sign_templ.")) errors.Add($"{name}.city_end_template: sign_templ.… erwartet");
         StyleSpec.CheckToken(UrbanCity, $"{name}.urban_city", errors);
         StyleSpec.CheckToken(UrbanXl, $"{name}.urban_xl", errors);
         foreach (var (k, v) in Signs)

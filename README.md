@@ -393,7 +393,7 @@ This is an approximation from OSM tags, not a survey.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 117 tests, synthetic networks
+python3 -m pytest                                   # 119 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
 dotnet run --project writer/Osm2Ets.Writer.Tests    # 57 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water
 ```
@@ -654,7 +654,10 @@ sign (within 10 m) with 50 (start) or 100/none (end). The town sign alone does n
 (tested), so – as in the SCS map – traffic areas with a `[context][urban]` rule (`village_area`, `city_area`,
 `city_xl_area`) cover the roads between the town signs (flood over the road network up to the next town
 signs, not over motorways or roads with rural limits, at most 8 km). Inside, 50 signs are omitted unless a
-different limit precedes them. The town name is not written on the sign yet.
+different limit precedes them. Town sign nodes on a way stay road vertices (a road item starts at the sign); areas
+extend 2 m beyond. Town names use the SCS sign templates `sign_templ.694`/`695` (text fields as in the SCS map);
+nameless signs (or names with digits) take the nearest `place` on the town side. A town start with 50 mapped
+directly behind carries `traffic_rule.limit_50`, as in the SCS map. The town name is not written on the sign yet.
 
 ## Water
 

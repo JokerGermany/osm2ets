@@ -11,6 +11,8 @@ import osmium
 PLACE_KINDS = ("city", "town", "village", "hamlet", "suburb", "quarter", "neighbourhood", "isolated_dwelling")
 PLACE_REACH_M = 10000.0
 RESIDENTIAL_REACH_M = 300.0
+NEAR_REACH_M = 3000.0
+NEAR_KINDS = ("city", "town", "village", "hamlet", "suburb")
 
 
 BUILT_UP = frozenset({"residential", "commercial", "retail", "industrial"})
@@ -68,6 +70,14 @@ def _contains(ring, x, y) -> bool:
     return c
 
 
+def town_name(name):
+    """Ortsname der Tafel aus name=*; Namen mit Ziffern (z. B. „U 47 (A 70)“ – Umleitungsstrecke statt Ort) zählen
+    nicht, dann gilt die Tafel als namenlos (der nächste Ort auf der Ortsseite)."""
+    if not name or any(ch.isdigit() for ch in str(name)):
+        return None
+    return str(name).strip() or None
+
+
 def is_city_limit(value) -> bool:
     parts = [p.strip() for p in str(value or "").replace(",", ";").split(";")]
     return any(p in ("city_limit", "DE:310", "DE:311") or p.endswith(":city_limit") for p in parts)
@@ -83,6 +93,8 @@ def _population(v):
 def city_limit_entries(input_path: str, profile, projector) -> tuple[list, dict]:
     """[{osm, name, position [x, z], direction, place, population, place_position}] – direction: OSM
     direction=* bzw. traffic_sign:direction (forward/backward, sonst None); place, population,
+    near_places: nur bei Tafeln ohne name: die bis zu drei nächsten Orte (place=city/town/village/hamlet/suburb,
+    höchstens 3 km) als {name, place, population, position};
     built_up: Außenringe bebauter Flächen (landuse=residential/commercial/retail/industrial), in denen die Tafel steht;
     ways: OSM-Straßen, auf denen der Tafel-Knoten liegt (leer = Knoten neben der Straße);
     residential: Außenringe von landuse=residential bis 300 m um die Tafel [[x, z], …];
@@ -103,7 +115,7 @@ def city_limit_entries(input_path: str, profile, projector) -> tuple[list, dict]
         t = n.tags
         if "traffic_sign" in t and is_city_limit(t.get("traffic_sign")):
             d = t.get("traffic_sign:direction") or t.get("direction")
-            raw.append((n.id, t.get("name"), n.location.lon, n.location.lat,
+            raw.append((n.id, town_name(t.get("name")), n.location.lon, n.location.lat,
                         d if d in ("forward", "backward") else None))
             ways_of[n.id] = []
         if t.get("place") in PLACE_KINDS and t.get("name"):
@@ -140,6 +152,14 @@ def city_limit_entries(input_path: str, profile, projector) -> tuple[list, dict]
                     d = math.hypot(px - x, py - y)
                     if d < best:
                         best, kind, pop, at = d, p[1], p[2], [round(float(px / s), 1), round(float(-py / s), 1)]
+            # Tafel ohne Namen: die nächsten Orte (der Writer nimmt den auf der Ortsseite)
+            near = []
+            if not r[1]:
+                cand = sorted((math.hypot(px - x, py - y), p, px, py) for p, (px, py) in zip(places, pxy)
+                              if p[1] in NEAR_KINDS)
+                near = [{"name": p[0], "place": p[1], "population": p[2],
+                         "position": [round(float(px / s), 1), round(float(-py / s), 1)]}
+                        for d, p, px, py in cand[:3] if d <= NEAR_REACH_M]
             res = []
             for rxy in rings_xy:
                 if (rxy[:, 0].min() - RESIDENTIAL_REACH_M <= x <= rxy[:, 0].max() + RESIDENTIAL_REACH_M and
@@ -150,5 +170,5 @@ def city_limit_entries(input_path: str, profile, projector) -> tuple[list, dict]
             out.append({"osm": r[0], "name": r[1], "position": [round(float(x / s), 2), round(float(-y / s), 2)],
                         "direction": r[4], "place": kind, "population": pop, "place_position": at,
                         "residential": res, "ways": sorted(set(ways_of.get(r[0], []))),
-                        "built_up": inside})
+                        "built_up": inside, "near_places": near})
     return out, {"read": len(out), "with_place": sum(1 for e in out if e["place"])}

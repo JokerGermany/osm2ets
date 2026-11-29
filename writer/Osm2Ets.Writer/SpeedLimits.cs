@@ -27,7 +27,7 @@ public static class SpeedLimits
     {
         public int Signs, End, Left, Changes, Repeats;
         public int NoModel, NoSpace, Short;
-        public int CityStart, CityEnd, CityUnclear, CityFar, Replaced, UrbanSkipped, CityByPlace, CityByResidential, CityByBuiltUp, CityInPrefab;
+        public int CityStart, CityEnd, CityUnclear, CityFar, Replaced, UrbanSkipped, CityByPlace, CityByResidential, CityByBuiltUp, CityInPrefab, CityNamedNear, CityNoName;
         public UrbanAreas.Result Urban = new();
         public List<long> UnclearOsm = [];
         public SortedDictionary<int, int> ByValue = [];
@@ -206,8 +206,21 @@ public static class SpeedLimits
                     }
                 }
                 if (st is not { } st0) { res.CityUnclear++; res.UnclearOsm.Add(cl.Osm); continue; }
-                string rule = (cl.Population >= spec.UrbanXlPopulation ? spec.UrbanXl : null)
-                              ?? (cl.Place is "city" or "town" ? spec.UrbanCity : null) ?? spec.UrbanVillage ?? "";
+                // Ortsname: Tafel-Knoten, sonst der nächste Ort auf der Ortsseite (bis 3 km)
+                string? name = string.IsNullOrWhiteSpace(cl.Name) ? null : cl.Name;
+                string? kind = cl.Place; int? pop = cl.Population;
+                if (name is null)
+                {
+                    var np = cl.NearPlaces
+                        .Select(n => (N: n, V: new Vector2((float)n.Position[0], (float)n.Position[1]) - pt))
+                        .Where(t => t.V.Length() < 1f || Vector2.Dot(Vector2.Normalize(t.V), st0.D) > 0.2f)
+                        .OrderBy(t => t.V.Length()).Select(t => t.N).FirstOrDefault();
+                    if (np is not null) { name = np.Name; kind ??= np.Place; pop ??= np.Population; res.CityNamedNear++; }
+                }
+                if (name is null) res.CityNoName++;
+                bool limit50 = Speed(info, st0.R, st0.Fwd) == 50;
+                string rule = (pop >= spec.UrbanXlPopulation ? spec.UrbanXl : null)
+                              ?? (kind is "city" or "town" ? spec.UrbanCity : null) ?? spec.UrbanVillage ?? "";
                 if (rule.Length > 0) seeds.Add(new(st0.R, st0.Fwd, st0.At, rule));
                 // Ortsende: Gegenrichtung derselben Straße, sonst die nächste Fahrt in Gegenrichtung (eine Tafel)
                 var back = leave.Where(x => x.R == st0.R && x.Fwd != st0.Fwd).ToList();
@@ -227,7 +240,7 @@ public static class SpeedLimits
                         var (_, pos, dir, _) = sm[k];
                         var pr = new Vector2(pos.X, pos.Z) + new Vector2(-dir.Y, dir.X) * ((ItemForward(x.R, pos, dir) ? er : el) + spec.Clearance);
                         if (!Free(pr)) continue;
-                        Add(map, spec, model, new Vector3(pr.X, pos.Y, pr.Y), dir);
+                        AddCity(map, spec, model, start, name, start && limit50, new Vector3(pr.X, pos.Y, pr.Y), dir);
                         citySigns.Add((new Vector2(sm[k0].P.X, sm[k0].P.Z), dir, start));
                         if (start) res.CityStart++; else res.CityEnd++;
                         break;
@@ -402,6 +415,52 @@ public static class SpeedLimits
     {
         var d = item.ForwardNode.Position - item.Node.Position;
         return Vector2.Dot(new Vector2(d.X, d.Z), dir) >= 0;
+    }
+
+    // Textfelder der Tafel sign_board.148 („de city small“, /def/sign/board/de_city_small.sii) und Attribut-Indizes
+    // der Textobjekte (0 Text, 1 Schrift, 2 Größe, 4 Deckkraft) – so von der SCS-Karte belegt (Ortstafel Kassel)
+    const uint TextTop = 211812352, TextName = 1351614464, TextBottom = 727449600, TextTwoLine = 1177550848, TextExit = 2099118079;
+    const string FontNormal = "/font/sign/de_n.font", FontNarrow = "/font/sign/de_s.font";
+
+    /// <summary>Schriftgröße und Schrift für den Ortsnamen auf der 0,8 m breiten Tafel (geschätzt: Zeichenbreite
+    /// ≈ 0,45 × Größe in de_n; lange Namen schmal in de_s). SCS: „Kassel“ mit 0,2 bzw. 0,22.</summary>
+    internal static (float Size, string Font) NameFont(string name)
+    {
+        int n = Math.Max(name.Length, 1);
+        return n <= 10 ? (MathF.Min(0.22f, 1.3f / n), FontNormal) : (MathF.Max(0.09f, MathF.Min(0.2f, 1.7f / n)), FontNarrow);
+    }
+
+    static SignOverride Text(uint id, string? text = null, string? font = null, float? size = null, float? opacity = null)
+    {
+        var o = new SignOverride { Id = id, AreaName = "ml1" };
+        if (text is not null) o.Attributes.Add(new SignOverrideAttribute<string> { Index = 0, Value = text });
+        if (font is not null) o.Attributes.Add(new SignOverrideAttribute<string> { Index = 1, Value = font });
+        if (size is not null) o.Attributes.Add(new SignOverrideAttribute<float> { Index = 2, Value = size.Value });
+        if (opacity is not null) o.Attributes.Add(new SignOverrideAttribute<float> { Index = 4, Value = opacity.Value });
+        return o;
+    }
+
+    /// <summary>Ortstafel mit Vorlage und Ortsnamen; Ortsanfang mit 50 dahinter trägt traffic_rule.limit_50 (wie SCS).</summary>
+    static void AddCity(Map map, SpeedLimitSpec spec, string model, bool start, string? name, bool limit50, Vector3 pos, Vector2 dir)
+    {
+        var template = start ? spec.CityStartTemplate : spec.CityEndTemplate;
+        var sign = Sign.Add(map, pos, model, template ?? "");
+        sign.Node.Rotation = MathEx.GetNodeRotation(new Vector3(dir.X, 0, dir.Y));
+        sign.ItemFile = ItemFile.Base;
+        sign.ViewDistance = spec.ViewDistance;
+        if (template is null) return;
+        sign.BoardOverrides = [];
+        var (size, font) = NameFont(name ?? "");
+        if (start)
+        {
+            sign.SignOverrides = [Text(TextTop, ""), Text(TextName, name ?? "", font, size), Text(TextBottom, ""), Text(TextTwoLine, "")];
+            if (limit50)
+                sign.SignOverrides.Add(new SignOverride { Id = uint.MaxValue, AreaName = "",
+                    Attributes = [new SignOverrideAttribute<string> { Index = 0, Value = "traffic_rule.limit_50" }] });
+        }
+        else
+            sign.SignOverrides = [Text(TextTop, opacity: 0), Text(TextName, opacity: 0), Text(TextBottom, "", opacity: 0),
+                                  Text(TextExit, name ?? "", font, size, 1)];
     }
 
     static void Add(Map map, SpeedLimitSpec spec, string model, Vector3 pos, Vector2 dir)

@@ -396,7 +396,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 117 Tests, synthetische Netze
+python3 -m pytest                                   # 119 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
 dotnet run --project writer/Osm2Ets.Writer.Tests    # 57 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser
 ```
@@ -682,7 +682,16 @@ zwischen den Ortstafeln: vom Ortsanfang über das Straßennetz (auch durch Prefa
 Ortstafeln, nicht auf Autobahnen/Kraftfahrstraßen, Wege ohne Kfz-Verkehr und Straßen mit außerorts-Werten
 (0 oder ab 70 km/h), höchstens 8 km weit. Flächen: Streifen um die Straßenmodelle, Hülle um die Prefabs. Dort
 gilt die Regelgeschwindigkeit innerorts des Spiels; 50er-Schilder entfallen, außer nach einer anderen
-Begrenzung (z. B. Ende einer 30-Zone). Der Ortsname wird noch nicht auf die Tafel geschrieben.
+Begrenzung (z. B. Ende einer 30-Zone).
+
+Lage und Beschriftung: Liegt der Tafel-Knoten auf einer OSM-Straße, bleibt er Scheitel der Straßenlinie – an der
+Tafel beginnt im Spiel ein neues Straßenstück. Die Verkehrsflächen reichen 2 m darüber hinaus (im Spiel zählte
+ein Stück erst, wenn es ganz in der Fläche liegt; in der SCS-Karte liegt der Rand ebenso einige Meter vor der
+Tafel). Ortsname über die Schildvorlagen der SCS-Karte (`sign_templ.694` „de_city_small“, `695`
+„de_city_small_exit“, Tafel `sign_board.148`), Textfelder belegt wie dort; Schriftgröße nach Namenslänge
+(geschätzt), lange Namen in der schmalen Schrift. Name aus `name` der Tafel, ohne Namen (oder mit Ziffern, z. B.
+„U 47 (A 70)“) der nächste Ort (`place`, bis 3 km) auf der Ortsseite. Ist direkt hinter dem Ortsanfang 50
+gemappt, trägt die Tafel wie in der SCS-Karte (Kassel) die Verkehrsregel `traffic_rule.limit_50`. Der Ortsname wird noch nicht auf die Tafel geschrieben.
 
 ## Wasser
 

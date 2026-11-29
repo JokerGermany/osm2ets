@@ -32,6 +32,12 @@ public static class UrbanAreas
     }
 
     public const float MaxFlood = 8000f, Margin = 1.5f, Tol = 0.5f, PrefabHalf = 7f, PrefabPad = 2f;
+    /// <summary>Flächen reichen so weit (m) über ihre Enden hinaus: An der Ortstafel liegt ein Straßenknoten (osm2ets
+    /// behält den Tafel-Knoten als Scheitel); das Stück dahinter liegt so ganz in der Fläche, das davor nur mit
+    /// diesem Rest. Im Spiel (v272) begann „innerorts“ erst am nächsten Knoten nach dem Flächenrand – offenbar zählt
+    /// ein Straßenstück nur, wenn es ganz (oder mit seinem Anfang) in der Fläche liegt. In der SCS-Karte liegt der
+    /// Flächenrand ebenso einige Meter vor dem Knoten an der Ortstafel.</summary>
+    public const float EndPad = 2f;
     public const int MaxSide = 48;
 
     static int Rank(string rule) => rule.Contains("xl") ? 3 : rule.Contains("city") ? 2 : 1;
@@ -213,10 +219,30 @@ public static class UrbanAreas
         int last = 0;
         for (int i = 1; i < line.Count; i++) if (keep[i]) { Dp(last, i); last = i; }
         var pts = line.Where((_, i) => keep[i]).ToList();
-        for (int from = 0; from < pts.Count - 1; from += MaxSide - 1)
+        // Enden um EndPad verlängern (in Richtung der Linie)
+        if (pts.Count >= 2)
         {
-            int to = Math.Min(from + MaxSide - 1, pts.Count - 1);
+            var d0 = Dir(pts[1].P, pts[0].P); var d1 = Dir(pts[^2].P, pts[^1].P);
+            pts[0] = pts[0] with { P = pts[0].P + new Vector3(d0.X, 0, d0.Y) * EndPad };
+            pts[^1] = pts[^1] with { P = pts[^1].P + new Vector3(d1.X, 0, d1.Y) * EndPad };
+        }
+        // Stücke nur an Item-Grenzen teilen: jedes Straßenstück liegt ganz in einer Fläche
+        var cuts = new List<int> { 0 };
+        while (cuts[^1] < pts.Count - 1)
+        {
+            int from = cuts[^1], limit = Math.Min(from + MaxSide - 1, pts.Count - 1);
+            int to = limit;
+            if (limit < pts.Count - 1)
+                for (int i = limit; i > from; i--) if (pts[i].Keep) { to = i; break; }
+            cuts.Add(to);
+        }
+        for (int ci = 0; ci + 1 < cuts.Count; ci++)
+        {
+            int from = cuts[ci], to = cuts[ci + 1];
             var seg = pts.GetRange(from, to - from + 1);
+            // an inneren Schnitten ebenfalls etwas überlappen
+            if (from > 0) { var e0 = Dir(seg[1].P, seg[0].P); seg[0] = seg[0] with { P = seg[0].P + new Vector3(e0.X, 0, e0.Y) * EndPad }; }
+            if (to < pts.Count - 1) { var e1 = Dir(seg[^2].P, seg[^1].P); seg[^1] = seg[^1] with { P = seg[^1].P + new Vector3(e1.X, 0, e1.Y) * EndPad }; }
             var right = new List<Vector3>(); var left = new List<Vector3>();
             for (int i = 0; i < seg.Count; i++)
             {

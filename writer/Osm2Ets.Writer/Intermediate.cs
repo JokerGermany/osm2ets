@@ -86,6 +86,17 @@ public sealed class CityLimitEntry
     public List<long> Ways { get; set; } = [];
     /// <summary>Außenringe bebauter Flächen (landuse=residential/commercial/retail/industrial), in denen die Tafel steht.</summary>
     [System.Text.Json.Serialization.JsonPropertyName("built_up")] public List<List<double[]>> BuiltUp { get; set; } = [];
+    /// <summary>Nur bei Tafeln ohne Namen: die nächsten Orte (bis 3 km).</summary>
+    public List<NearPlace> NearPlaces { get; set; } = [];
+}
+
+/// <summary>Ort (OSM place=*) in der Nähe einer Ortstafel.</summary>
+public sealed class NearPlace
+{
+    public string Name { get; set; } = "";
+    public string? Place { get; set; }
+    public int? Population { get; set; }
+    public double[] Position { get; set; } = [0, 0];
 }
 
 public sealed class EndInfo

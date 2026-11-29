@@ -1781,10 +1781,25 @@ static void CityLimitSigns()
     var a = Road.Add(map, new Vector3(0, 0, 0), new Vector3(100, 0, 0), style.RoadType, 5, 5);
     var b = a.Append(new Vector3(200, 0, 0));
     var info = new Dictionary<Road, SpeedLimits.Info> { [a] = new(Run(100, 100), style), [b] = new(Run(50, 50), style) };
-    var r = SpeedLimits.Apply(map, info, sp, [], [], [new CityLimitEntry { Position = [100, 1] }]);
+    var r = SpeedLimits.Apply(map, info, sp, [], [], [new CityLimitEntry { Position = [100, 1], Name = "Testdorf" }]);
     var signs = map.MapItems.Values.OfType<Sign>().ToList();
     var start = signs.Single(x => x.Model.ToString() == sp.CityStart);
     var end = signs.Single(x => x.Model.ToString() == sp.CityEnd);
+    // Vorlage und Ortsname wie in der SCS-Karte; 50 dahinter: Tafel mit traffic_rule.limit_50; übersteht Speichern/Laden
+    var dir = Path.Combine(Path.GetTempPath(), "osm2ets-citytest-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(dir);
+    try
+    {
+        map.Save(dir, "city", true);
+        var again = Map.Open(Path.Combine(dir, "city.mbd"));
+        var s2 = again.MapItems.Values.OfType<Sign>().Single(x => x.Model.ToString() == sp.CityStart);
+        var e2 = again.MapItems.Values.OfType<Sign>().Single(x => x.Model.ToString() == sp.CityEnd);
+        string Txt(Sign sg, uint id) => sg.SignOverrides.Where(o => o.Id == id).SelectMany(o => o.Attributes).Where(a => a.Index == 0).Select(a => a.GetValue()?.ToString()).FirstOrDefault() ?? "-";
+        Check(s2.SignTemplate == sp.CityStartTemplate && Txt(s2, 1351614464) == "Testdorf", $"Ortsanfang: Vorlage {s2.SignTemplate}, Name {Txt(s2, 1351614464)}");
+        Check(Txt(s2, uint.MaxValue) == "traffic_rule.limit_50", $"Ortsanfang-Regel {Txt(s2, uint.MaxValue)}");
+        Check(e2.SignTemplate == sp.CityEndTemplate && Txt(e2, 2099118079) == "Testdorf" && Txt(e2, uint.MaxValue) == "-", $"Ortsende: Vorlage {e2.SignTemplate}, Name {Txt(e2, 2099118079)}");
+    }
+    finally { Directory.Delete(dir, true); }
     Check(start.Node.Position.Z > 4 && Vector3.Transform(new Vector3(0, 0, -1), start.Node.Rotation).X > 0.99f, $"Ortsanfang bei {start.Node.Position}");
     Check(end.Node.Position.Z < -4 && Vector3.Transform(new Vector3(0, 0, -1), end.Node.Rotation).X < -0.99f, $"Ortsende bei {end.Node.Position}");
     // 50er am anderen Ende (x≈185, Richtung −x) liegt innerorts: entbehrlich; 100er bei x≈15 bleibt
@@ -1799,8 +1814,9 @@ static void CityLimitSigns()
         return c;
     }
     Check(areas.Count == 1 && areas[0].Rule.ToString() == sp.UrbanVillage, $"Verkehrsflächen: {areas.Count} ({string.Join(",", areas.Select(a => a.Rule))})");
-    Check(Inside(areas[0], 150, 0) && Inside(areas[0], 101, 3) && !Inside(areas[0], 98, 0) && !Inside(areas[0], 50, 0),
-          "Verkehrsfläche deckt nicht genau b ab");
+    // Fläche beginnt UrbanAreas.EndPad (2 m) vor der Tafel bei x = 100 (dort liegt der Knoten zwischen a und b)
+    Check(Inside(areas[0], 150, 0) && Inside(areas[0], 101, 3) && Inside(areas[0], 99, 0) && !Inside(areas[0], 97, 0) && !Inside(areas[0], 50, 0),
+          "Verkehrsfläche deckt nicht genau b (+2 m) ab");
 }
 
 

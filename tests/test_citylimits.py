@@ -7,6 +7,12 @@ from .conftest import write_osm
 from .test_visible import _motorway, _pt
 
 
+def test_town_name_without_digits():
+    from osm2ets.citylimits import town_name
+    assert town_name("Bindlach") == "Bindlach" and town_name(" Theta ") == "Theta"
+    assert town_name("U 47 (A 70)") is None and town_name("") is None and town_name(None) is None
+
+
 def test_city_limit_values():
     assert is_city_limit("city_limit") and is_city_limit("DE:310;DE:274:30") and is_city_limit("city_limit;DE:274:30")
     assert not is_city_limit("DE:274:30") and not is_city_limit(None)
@@ -53,3 +59,20 @@ def test_city_limit_inside_built_up(tmp_path, profile):
     ways.append((78, [920, 921, 922, 923, 920], {"landuse": "industrial"}))
     model = build(str(write_osm(tmp_path / "c.osm", nodes, ways)), profile, "L1")
     assert len(model["city_limits"][0]["built_up"]) == 1
+
+
+def test_city_limit_node_stays_road_vertex_and_near_places(tmp_path, profile):
+    """Tafel-Knoten auf einer Straße bleibt Scheitel der Straßenlinie (dort beginnt im Spiel ein neues Stück);
+    Tafel ohne Namen bekommt die nächsten Orte mit."""
+    nodes, ways = {}, []
+    _motorway(nodes, ways)
+    nodes[950] = (*_pt(123, 0), {"traffic_sign": "city_limit"})
+    nodes[951] = (*_pt(900, 500), {"place": "village", "name": "Nahdorf"})
+    ways[0] = (1, [1, 950, 4], ways[0][2])
+    model = build(str(write_osm(tmp_path / "c.osm", nodes, ways)), profile, "L1")
+    cl = model["city_limits"][0]
+    assert cl["ways"] == [1]
+    x, z = cl["position"]
+    best = min(((p[0] - x) ** 2 + (p[2] - z) ** 2) ** 0.5 for r in model["roads"] for p in r["points"])
+    assert best < 0.5, best
+    assert [n["name"] for n in cl["near_places"]] == ["Nahdorf"]
