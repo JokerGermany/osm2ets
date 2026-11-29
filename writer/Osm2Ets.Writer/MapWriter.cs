@@ -52,6 +52,7 @@ public static class MapWriter
         var water = Water.Enabled && input.Water.Count > 0 && input.TerrainGrid is { Nx: > 1, Nz: > 1 } ? new Water.Index(input.Water) : null;
         var waterways = Waterways.Enabled && input.Waterways.Count > 0 && input.TerrainGrid is { Nx: > 1, Nz: > 1 } ? new Waterways.Index(input.Waterways) : null;
         RoadEntry? startRoad = null;
+        Viewshed.Result? vsPrune = null;
 
         var valid = new List<RoadEntry>();
         foreach (var entry in input.Roads)
@@ -687,6 +688,7 @@ public static class MapWriter
             {
                 vs = Viewshed.Build(tg2, (x, z) => tg2.HeightAt(x, z), valid, styles);
                 TerrainFill.Hidden = vs.Hidden;
+                vsPrune = vs;
             }
             var tf = TerrainFill.Build(map, tg2, valid, styles, obstacles, lanes, cover);
             TerrainFill.Hidden = null;
@@ -739,6 +741,11 @@ public static class MapWriter
                 if (MathF.Max(a.X, b.X) < q[0] - 40 || MathF.Min(a.X, b.X) > q[0] + 40 || MathF.Abs(a.Z - q[1]) > 40) continue;
                 Console.Error.WriteLine($"T {a.X:0.0}..{b.X:0.0} z {a.Z:0.0} y {a.Y:0.0}/{b.Y:0.0} L {t.Left.Terrain.Size:0.0} R {t.Right.Terrain.Size:0.0} offs {t.Left.Terrain.QuadData.Offsets.Count}/{t.Right.Terrain.QuadData.Offsets.Count} cols {t.Left.Terrain.QuadData.Cols} rows {t.Left.Terrain.QuadData.Rows}/{t.Right.Terrain.QuadData.Rows}");
             }
+        }
+        if (vsPrune is not null)
+        {
+            var pr = Viewshed.Prune(map, vsPrune);
+            if (pr.Count > 0) warnings.Add("Info: von keiner Straße sichtbar, gelöscht: " + string.Join(", ", pr.Select(kv => $"{kv.Value} {kv.Key}")));
         }
         if (Reachability.Apply(map, valid.Where(e => e.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link") && firstItem.ContainsKey(e)).Select(e => (IMapItem)firstItem[e]).Concat(Overlaps.Through.Where(firstItem.ContainsKey).Select(e => (IMapItem)firstItem[e]))) is int unreach and > 0)
             warnings.Add($"Info: {unreach} nicht erreichbare Straßenstücke/Prefabs (auch geheime) nicht auf der Karte");

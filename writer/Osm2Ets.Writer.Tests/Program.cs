@@ -696,6 +696,9 @@ static void ViewshedHidesTerrain()
     Check(!vs.Hidden(600, 100) && !vs.Hidden(1020, 100), "vor dem Wall bzw. Wall verdeckt");
     Check(vs.Hidden(1300, 100), "hinter dem Wall sichtbar");
     Check(vs.Hidden(2900, 100), "außer Sichtweite sichtbar");
+    // hinter dem Wall: hohe Objekte bleiben sichtbar, je weiter weg desto niedriger reicht es
+    float n1 = vs.NeedAt(1150, 100), n2 = vs.NeedAt(1700, 100);
+    Check(n1 > 0 && n1 < 60 && n2 > n1 && float.IsPositiveInfinity(vs.NeedAt(2900, 100)), $"Bedarf {n1:0.0} / {n2:0.0}");
 }
 
 static void WaterwayInMap()

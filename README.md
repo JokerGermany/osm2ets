@@ -775,8 +775,12 @@ forest or buildings (you see the ground under trees). Visible cells are grown by
 fill terrain is built behind mountains or further than ~1140 m from every road (fill terrain has a 1000 m view
 distance). Test area Bayreuth-Nord (L1): 64.8 % of the area is left out – almost all because of distance (62 %
 lies more than 1200 m from every road), ~3 % behind mountains; fill terrain 41 200 → 25 500 pieces, map 108 →
-63 MB. `OSM2ETS_FILL_ALL=1` fills everything again. Unverified in game: whether a void is visible anywhere
-(crests, bridges, free camera); trees and buildings on left-out terrain stay.
+63 MB. Objects: per cell the height something must reach above the terrain to be seen is computed as well; models,
+buildings and curves (trees, hedges, fences; at start, middle and end) with an assumed height of 25 m and the
+water strips of basins (like terrain) are deleted where that is not enough. Roads, prefabs, signs, city and
+traffic areas stay. Test area: 1771 water strips deleted, no models/curves (all lie close to roads), map 62 MB.
+`OSM2ETS_FILL_ALL=1` fills everything again and deletes nothing. Unverified in game: whether a void is visible
+anywhere (crests, bridges, free camera).
 
 ## Roadmap
 

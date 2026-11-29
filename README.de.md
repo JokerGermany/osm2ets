@@ -814,8 +814,12 @@ verdeckt, nicht Wald oder Gebäude (unter Bäumen sieht man den Boden). Sichtbar
 (Kämme, Nähte). Kein Füllgelände bekommt also, was hinter Bergen liegt oder weiter als ~1140 m von jeder Straße
 (das Füllgelände hat 1000 m Sichtweite). Testgebiet Bayreuth-Nord (L1): 64,8 % der Fläche entfallen – fast
 alles wegen der Entfernung (62 % liegen über 1200 m von jeder Straße), ~3 % hinter Bergen; Füllgelände 41 200 →
-25 500 Stücke, Karte 108 → 63 MB. `OSM2ETS_FILL_ALL=1` füllt wieder alles. Ungeprüft im Spiel: ob irgendwo (Kuppen,
-Brücken, freie Kamera) Leere zu sehen ist; Bäume und Gebäude auf ausgelassenem Gelände bleiben stehen.
+25 500 Stücke, Karte 108 → 63 MB. Objekte: je Zelle wird mitgerechnet, wie hoch etwas über dem Gelände reichen muss, um gesehen zu werden;
+Modelle, Gebäude und Kurven (Bäume, Hecken, Zäune; an Anfang, Mitte und Ende) mit angenommen 25 m Höhe und
+Wasserstreifen der Becken (wie Gelände) entfallen, wo das nicht reicht. Straßen, Prefabs, Schilder, Stadt- und
+Verkehrsflächen bleiben. Testgebiet: 1771 Wasserstreifen gelöscht, keine Modelle/Kurven (alle liegen nah an
+Straßen), Karte 62 MB. `OSM2ETS_FILL_ALL=1` füllt wieder alles und löscht nichts. Ungeprüft im Spiel: ob irgendwo
+(Kuppen, Brücken, freie Kamera) Leere zu sehen ist.
 
 ## Nächste Ausbaustufen
 
