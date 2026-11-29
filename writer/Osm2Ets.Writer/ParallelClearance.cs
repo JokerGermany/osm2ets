@@ -97,6 +97,24 @@ public static class ParallelClearance
                          .ToDictionary(kv => kv.Key, kv => kv.Value);
         bool FreeEnd(RoadEntry r, bool st) => (st ? r.Start : r.End) is { Kind: "node", OsmNode: long id } && joints.ContainsKey(id)
                                                && !Minor(r, st);
+        bool DanglingNear(RoadEntry r, bool st)
+        {
+            var e = st ? r.Start : r.End;
+            if (e is { Kind: "node", OsmNode: long id } && ends.TryGetValue(id, out var l) && l.Count > 1) return false;
+            var p = P(st ? r.Points[0] : r.Points[^1]);
+            var run = st ? r.Runs[0] : r.Runs[^1];
+            if (!grid.TryGetValue(((int)MathF.Floor(p.X / cell), (int)MathF.Floor(p.Y / cell)), out var cand)) return false;
+            foreach (int j in cand)
+            {
+                var o = segs[j];
+                if (o.R == r || o.Rank <= Rank(run.Highway)) continue;
+                var ab = o.B - o.A; float l2 = ab.LengthSquared();
+                if (l2 < 1e-4f) continue;
+                var q = o.A + ab * Math.Clamp(Vector2.Dot(p - o.A, ab) / l2, 0, 1);
+                if (Vector2.Distance(p, q) < halfWidth(run) + o.Half + Gap + Fade) return true;
+            }
+            return false;
+        }
         var jobs = new Dictionary<RoadEntry, Job>();
         Job Prepare(RoadEntry r)
         {
@@ -139,6 +157,9 @@ public static class ParallelClearance
                 if (tg is { } w) { raw[i] = w - P(pts[i]); any = true; }
             }
             if (!any) continue;
+            // Stichweg, der frei an einer Straße höherer Klasse endet (gekürzt am Fahrbahnrand): nicht verbiegen,
+            // sonst lag sein Ende nach dem Kürzen wieder über dem Seitenstreifen
+            if (DanglingNear(r, true) || DanglingNear(r, false)) continue;
             bool freeS = FreeEnd(r, true), freeE = FreeEnd(r, false);
             // ausklingen: je Punkt die größte über Fade linear abgeschwächte Verschiebung eines engen Punkts
             for (int i = 0; i < n; i++)
@@ -167,6 +188,7 @@ public static class ParallelClearance
             foreach (var (r, st) in list)
             {
                 if (r.Points.Count < 2 || r.Runs.Any(x => x.Bridge || x.Tunnel)) continue;
+                if (!jobs.ContainsKey(r) && (DanglingNear(r, true) || DanglingNear(r, false))) continue;
                 if (!jobs.TryGetValue(r, out var job)) jobs[r] = job = Prepare(r);
                 var c = J - job.Shift[st ? 0 : ^1];
                 for (int i = 0; i < job.Shift.Length; i++)
