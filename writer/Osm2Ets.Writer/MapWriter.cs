@@ -134,8 +134,9 @@ public static class MapWriter
 
         // Stichwege, die auf der Autobahn enden und zu kurz zum Kürzen sind: vor den Kreuzungen weglassen
         Overlaps.PreDropStubs(valid, run => mapping.Resolve(run).Width / 2, warnings);
-        double besideDropped = ParallelClearance.DropVisibleBeside(valid, run => mapping.Resolve(run).Width / 2);
-        if (besideDropped > 0) warnings.Add($"Info: Sichtstücke dicht neben anderen Straßen weggelassen: {besideDropped:0} m");
+        var (bent, squeezed) = ParallelClearance.Bend(valid, run => mapping.Resolve(run).Width / 2);
+        if (bent > 0) warnings.Add($"Info: {bent} Straßen in größerem Bogen um dicht daneben laufende Straßen höherer Klasse geführt" +
+                                   (squeezed > 0 ? $" ({squeezed:0} m zwischen zwei Straßen eingeklemmt, unverändert)" : ""));
         // ebenerdige Kreuzungen normaler Straßen (T/X-Prefabs)
         var junctionPlans = new List<Junctions.Plan>();
         Junctions.Reset();
@@ -331,9 +332,6 @@ public static class MapWriter
             if (pl.Kind != "drop") Clear(pl.Ramp, pl.Kind == "exit", true);
         }
         if (separated > 0) warnings.Add($"Info: {separated} Richtungsfahrbahnen seitlich verschoben (OSM-Abstand kleiner als Vorlagenbreite)");
-        // Sichtstücke sind vorher schon weggelassen, wo sie zu dicht laufen; verschoben werden nur noch befahrbare
-        int parallel = ParallelClearance.Apply(valid.Where(r => r.Role != "visible").ToList(), styles);
-        if (parallel > 0) warnings.Add($"Info: {parallel} Nebenstraßen von einer dicht daneben laufenden Straße höherer Klasse weggerückt");
         // Prefab-Flächen als Hindernisse: Strecken von jedem Knoten zur Prefab-Mitte
         var obstacles = new List<(Vector3[] Nodes, float HalfWidth)>();
         foreach (var pl in placed)

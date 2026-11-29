@@ -70,7 +70,7 @@ var tests = new List<(string Name, Action Body)>
     ("Wasserläufe: Bach unter einer Straße – zwei Abschnitte bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
     ("Wasserläufe: nur was von einer befahrbaren Straße sichtbar ist (Entfernung, Kuppe, Sichtstücke)", WaterwaySightLine),
     ("Gelände: kein Füllgelände hinter einem Berg und außer Sichtweite", ViewshedHidesTerrain),
-    ("Sichtstück dicht neben einer Straße: dort weggelassen, Rest mit Schnittenden", VisibleBesideDropped),
+    ("Nebenstraße dicht neben einer Rampe: in größerem Bogen, Enden bleiben", BendAroundRamp),
 };
 
 int failed = 0;
@@ -702,18 +702,18 @@ static void ViewshedHidesTerrain()
     Check(n1 > 0 && n1 < 60 && n2 > n1 && float.IsPositiveInfinity(vs.NeedAt(2900, 100)), $"Bedarf {n1:0.0} / {n2:0.0}");
 }
 
-static void VisibleBesideDropped()
+static void BendAroundRamp()
 {
-    // Rampe z = 0, x 0…400; Wirtschaftsweg (Sichtstück) erst 40 m entfernt, dann x 150…250 nur 8 m daneben
+    // Rampe z = 0, x 0…400; Wirtschaftsweg erst 40 m entfernt, x 150…250 nur 8 m daneben
     var ramp = MakeRoad("r", [[0.0, 0, 0], [400.0, 0, 0]], MakeRun(0, 1, "motorway_link"));
     var way = MakeRoad("w", [[0.0, 0, 40], [140.0, 0, 40], [150.0, 0, 8], [250.0, 0, 8], [260.0, 0, 40], [400.0, 0, 40]], MakeRun(0, 5, "service"));
-    way.Role = "visible"; way.Start = new EndInfo { Kind = "node", OsmNode = 1 }; way.End = new EndInfo { Kind = "node", OsmNode = 2 };
     var roads = new List<RoadEntry> { ramp, way };
-    double d = ParallelClearance.DropVisibleBeside(roads, _ => 4f);
-    var parts = roads.Where(r => r.Id.StartsWith("w")).ToList();
-    Check(parts.Count == 2 && d > 100 && d < 160, $"Teile {parts.Count}, weg {d:0} m");
-    Check(parts.All(p => p.Points.All(q => q[2] > 11 || q[0] < 146 || q[0] > 254)), "dichter Teil geblieben");
-    Check(parts[0].Start!.Kind != "cut" && parts[0].End!.Kind == "cut" && parts[1].Start!.Kind == "cut", "Enden");
+    var (moved, _) = ParallelClearance.Bend(roads, _ => 4f);
+    Check(moved == 1, $"verschoben {moved}");
+    float want = 4 + 4 + ParallelClearance.Gap;
+    Check(way.Points.Where(q => q[0] > 151 && q[0] < 249).All(q => q[2] >= want - 0.01), "Abstand: " + string.Join(" ", way.Points.Select(q => $"{q[0]:0}/{q[2]:0.0}")));
+    Check(way.Points[0][2] == 40 && way.Points[^1][2] == 40 && way.Runs[0].From == 0 && way.Runs[0].To == way.Points.Count - 1, "Enden/Abschnitt");
+    Check(ramp.Points.Count == 2 && ramp.Points.All(q => q[2] == 0), "Rampe verändert");
 }
 
 static void WaterwayInMap()
