@@ -70,6 +70,13 @@ public static class Waterways
     /// <summary>Vereinfachung der Abschnitte: Lage (m), Spiegel zählt zehnfach.</summary>
     public const float Simplify = 0.3f;
     const float Bucket = 32f;
+    /// <summary>Sichtprüfung: größte Entfernung zur Straße (m, = Sichtweite des Füllgeländes), Augenhöhe über der
+    /// Fahrbahn (m, Lkw), Abstand der Augenpunkte (m), Schrittweite entlang der Sichtlinie (m), geprüft jeder
+    /// n-te Abtastpunkt.</summary>
+    public const float SightRange = 1000f, EyeHeight = 2.5f, EyeStep = 20f, RayStep = 5f, EyeBucket = 100f;
+    public const int CheckEvery = 5;
+    /// <summary>Ziel der Sichtlinie so hoch (m) über dem Gelände an der Linie.</summary>
+    public const float TargetAbove = 0.5f;
 
     /// <summary>Wasserlauf aus OSM mit Abtastpunkten (≤ <see cref="SampleStep"/>, samt Knoten der Linie).</summary>
     public sealed class Line
@@ -91,7 +98,7 @@ public static class Waterways
         public float[] L = [];
     }
 
-    public sealed record Result(int Lines, int Parts, int Items, float Km, Dictionary<string, float> KmByKind, float CutKm, float RoadKm);
+    public sealed record Result(int Lines, int Parts, int Items, float Km, Dictionary<string, float> KmByKind, float CutKm, float RoadKm, float UnseenKm);
 
     public sealed class Index
     {
@@ -223,6 +230,87 @@ public static class Waterways
                     }
                 }
             RoadKm += hid / 1000;
+            Rebuild();
+        }
+
+        /// <summary>Ausgeblendet (km): von keiner befahrbaren Straße aus sichtbar.</summary>
+        public float UnseenKm;
+
+        /// <summary>Nur zeigen, was man vom befahrbaren Netz aus sieht: Auge <see cref="EyeHeight"/> über jedem
+        /// Fahrbahnpunkt (alle <see cref="EyeStep"/> m, ohne Sichtstücke), Ziel <see cref="TargetAbove"/> über dem
+        /// Gelände an der Linie (ohne Rinne); sichtbar, wenn ein Auge höchstens <see cref="SightRange"/> m entfernt
+        /// ist und das Geländeraster die Linie nicht überragt. Wald und Gebäude verdecken nicht.
+        /// Geprüft alle ~10 m; ein sichtbarer Prüfpunkt gilt für ±10 m.</summary>
+        public void HideUnseen(List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles, Func<float, float, float> height)
+        {
+            var eyes = new Dictionary<(int, int), List<Vector3>>();
+            foreach (var r in roads)
+            {
+                if (!styles.TryGetValue(r, out var st)) continue;
+                float acc = EyeStep;
+                for (int k = 0; k + 1 < r.Points.Count && k < st.Length; k++)
+                {
+                    if (st[k].Secret == true) { acc = EyeStep; continue; }
+                    var a = new Vector3((float)r.Points[k][0], (float)r.Points[k][1], (float)r.Points[k][2]);
+                    var b = new Vector3((float)r.Points[k + 1][0], (float)r.Points[k + 1][1], (float)r.Points[k + 1][2]);
+                    float d = Vector3.Distance(a, b);
+                    for (float t = 0; t < d; t += 1)
+                    {
+                        acc += 1;
+                        if (acc < EyeStep) continue;
+                        acc = 0;
+                        var e = Vector3.Lerp(a, b, t / d) + new Vector3(0, EyeHeight, 0);
+                        var key = ((int)MathF.Floor(e.X / EyeBucket), (int)MathF.Floor(e.Z / EyeBucket));
+                        if (!eyes.TryGetValue(key, out var li)) eyes[key] = li = [];
+                        li.Add(e);
+                    }
+                }
+            }
+            bool Sees(Vector3 e, Vector3 w, float skip)
+            {
+                var d2 = new Vector2(w.X - e.X, w.Z - e.Z);
+                float len = d2.Length();
+                for (float s = 2; s < len - skip; s += RayStep)
+                {
+                    float u = s / len;
+                    float x = e.X + d2.X * u, z = e.Z + d2.Y * u;
+                    float g = height(x, z);
+                    if (!float.IsNaN(g) && g > e.Y + (w.Y - e.Y) * u + 0.05f) return false;
+                }
+                return true;
+            }
+            float hid = 0;
+            int br = (int)MathF.Ceiling(SightRange / EyeBucket);
+            foreach (var l in Lines)
+            {
+                int n = l.S.Length;
+                var seen = new bool[n];
+                float skip = 2;
+                for (int k = 0; k < n; k++)
+                {
+                    if (!l.Vis[k] || (k % CheckEvery != 0 && k != n - 1)) continue;
+                    // Ziel: die Rinne an ihrem Rand (Gelände ohne Rinne + 0,5 m) – in die Rinne selbst sieht man
+                    // aus der Ferne nur flach hinein, das Spiel zeigt sie ebenso
+                    float gk = height(l.S[k].X, l.S[k].Y);
+                    var w = new Vector3(l.S[k].X, (float.IsNaN(gk) ? l.Lv[k] : MathF.Max(gk, l.Lv[k])) + TargetAbove, l.S[k].Y);
+                    int bx = (int)MathF.Floor(w.X / EyeBucket), bz = (int)MathF.Floor(w.Z / EyeBucket);
+                    var cand = new List<(float D, Vector3 E)>();
+                    for (int i = bx - br; i <= bx + br; i++)
+                        for (int j = bz - br; j <= bz + br; j++)
+                            if (eyes.TryGetValue((i, j), out var li))
+                                foreach (var e in li)
+                                {
+                                    float dd = Vector2.Distance(new Vector2(e.X, e.Z), l.S[k]);
+                                    if (dd <= SightRange) cand.Add((dd, e));
+                                }
+                    cand.Sort((p, q) => p.D.CompareTo(q.D));
+                    if (!cand.Any(c => Sees(c.E, w, skip))) continue;
+                    for (int j = Math.Max(0, k - CheckEvery); j <= Math.Min(n - 1, k + CheckEvery); j++) seen[j] = true;
+                }
+                for (int k = 0; k < n; k++)
+                    if (l.Vis[k] && !seen[k]) { l.Vis[k] = false; hid += Seg(l, k); }
+            }
+            UnseenKm += hid / 1000;
             Rebuild();
         }
 
@@ -479,7 +567,7 @@ public static class Waterways
                 foreach (var side in new[] { t.Left, t.Right })
                     side.Terrain.QuadData.BrushColors[0] = c;
             }
-            return new Result(lines.Count, parts, items, km, byKind, CutKm, RoadKm);
+            return new Result(lines.Count, parts, items, km, byKind, CutKm, RoadKm, UnseenKm);
         }
 
         /// <summary>Grund bemalen wie <see cref="Water.Index.PaintBeds"/>: Quads der Straßen- und Füllgelände mit der

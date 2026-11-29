@@ -573,6 +573,7 @@ public static class MapWriter
             if (waterways is not null)
             {
                 waterways.ComputeLevels((x, z) => tg2.HeightAt(x, z));
+                waterways.HideUnseen(valid, styles, (x, z) => tg2.HeightAt(x, z));
                 var before = post;
                 post = (x, z, h) =>
                 {
@@ -690,7 +691,7 @@ public static class MapWriter
                 warnings.Insert(0, $"Info: Wasserläufe: {ww.Lines} von {input.Waterways.Count} gezeichnet, {ww.Km:0.0} km in {ww.Parts} Abschnitten, " +
                                    $"{ww.Items} Wasser-Items (" +
                                    string.Join(", ", ww.KmByKind.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key} {kv.Value:0.0} km")) +
-                                   $"); ausgeblendet: {ww.CutKm:0.0} km zu tief unter dem Gelände, {ww.RoadKm:0.0} km unter Straßen/Prefabs; " +
+                                   $"); ausgeblendet: {ww.CutKm:0.0} km zu tief unter dem Gelände, {ww.RoadKm:0.0} km unter Straßen/Prefabs, {ww.UnseenKm:0.0} km von keiner befahrbaren Straße sichtbar; " +
                                    $"Grund: {wbed} Quads, ohne Detailvegetation: {wgrass} Quads");
             }
             if (water is not null)

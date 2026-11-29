@@ -68,6 +68,7 @@ var tests = new List<(string Name, Action Body)>
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
     ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe und Straße ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
     ("Wasserläufe: Bach unter einer Straße – zwei Abschnitte bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
+    ("Wasserläufe: nur was von einer befahrbaren Straße sichtbar ist (Entfernung, Kuppe, Sichtstücke)", WaterwaySightLine),
 };
 
 int failed = 0;
@@ -644,6 +645,27 @@ static void WaterwayLevelsAndParts()
     Check(MathF.Abs(ix.Post(200, rim - 0.01f, lv + 20) - (lv + 20)) < 0.1f && ix.Post(200, rim + 0.01f, lv + 20) == lv + 20,
           $"Stufe am Zonenrand: {ix.Post(200, rim - 0.01f, lv + 20):0.00} / {lv + 20:0.00}");
     Check(ix.Distance(new Vector2(200, 0.5f)) > 0 && ix.Distance(new Vector2(200, 30)) < 0, "Abstand zum Wasser");
+}
+
+static void WaterwaySightLine()
+{
+    // Straße bei z = 0 (x 0…400). Bach a bei z = 300 frei sichtbar; b bei z = 1300 zu weit; c bei z = −300 hinter
+    // einem 15 m hohen Wall bei z = −150; d bei z = 600, aber nur von einem Sichtstück (geheim) aus nah.
+    static float G(float x, float z) => z < -100 && z > -200 ? 15 : 0;
+    var ix = new Waterways.Index([
+        new WaterwayEntry { Osm = "a", Kind = "stream", Width = 2, Points = [[0, 300], [400, 300]] },
+        new WaterwayEntry { Osm = "b", Kind = "stream", Width = 2, Points = [[0, 1300], [400, 1300]] },
+        new WaterwayEntry { Osm = "c", Kind = "stream", Width = 2, Points = [[0, -300], [400, -300]] },
+    ]);
+    ix.ComputeLevels(G);
+    var road = MakeRoad("r", [[0.0, 0, 0], [400.0, 0, 0]], MakeRun(0, 1, "primary"));
+    var secret = MakeRoad("s", [[0.0, 0, 1250], [400.0, 0, 1250]], MakeRun(0, 1, "track"));
+    var st = new ResolvedStyle("ger1", 10, 10, RoadResolution.HighPoly, null, null, Width: 8);
+    var styles = new Dictionary<RoadEntry, ResolvedStyle[]> { [road] = [st], [secret] = [st with { Secret = true }] };
+    ix.HideUnseen([road, secret], styles, G);
+    var drawn = ix.Parts.Select(p => p.Line.Osm).Distinct().OrderBy(x => x).ToList();
+    Check(drawn.SequenceEqual(["a"]), "gezeichnet: " + string.Join(",", drawn));
+    Check(ix.Parts.Where(p => p.Line.Osm == "a").Sum(p => Vector2.Distance(p.P[0], p.P[^1])) > 395, "a nicht ganz");
 }
 
 static void WaterwayInMap()

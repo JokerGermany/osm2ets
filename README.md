@@ -397,7 +397,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 123 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 60 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 61 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -741,7 +741,10 @@ change nothing. The writer (`Waterways.cs`) builds each watercourse like this:
   to 78 m deep there.
 * **Hidden**: where the level would lie more than 2.5 m (rivers and canals 4 m) below the terrain, under
   roads without bridge or tunnel and under prefabs (half carriageway + 1 m + half channel: culvert), leftovers
-  under 20 m. Drawn sections run downhill (assumption: the material flows in item direction).
+  under 20 m. Likewise whatever cannot be seen from any drivable road: line of sight from an eye 2.5 m above the
+  carriageway (every 20 m, sight-only pieces excluded) to the line (terrain there + 0.5 m), at most 1000 m, not
+  topped by the terrain grid (forest and buildings do not count); checked every ~10 m, a visible point counts for
+  ±10 m. Drawn sections run downhill (assumption: the material flows in item direction).
 * **Channel**: the terrain grid is lowered to the bed up to half the width (at least 1.5 m so the 2 m grid
   hits it; 0.3 m below the level for ditches up to 1.5 m for canals), next to it a 2 m bank at least 0.35 m
   above the level, beyond it slope 0.6, back to the terrain after another 3 m (no step). Fill terrain with
@@ -751,14 +754,15 @@ change nothing. The writer (`Waterways.cs`) builds each watercourse like this:
   side under the bank, no collision, no detail vegetation. Bed quads get the bed material, up to 1.5 m beside
   them no detail vegetation; trees keep their distance.
 
-Test area Bayreuth-Nord (L1): 308 lines, 93.7 km drawn (streams 73.0, rivers 11.9, ditches 8.8 km) in 6518
+Test area Bayreuth-Nord (L1, before the sight check): 308 lines, 93.7 km drawn (streams 73.0, rivers 11.9, ditches 8.8 km) in 6518
 water items; hidden 10.5 km too deep below the terrain and 0.2 km under roads. The cause of the hiding is the
 terrain model: Copernicus GLO-30 is a surface model (forest, buildings), the grid is smoothed and blended to
 road embankments; narrow valleys are missing. In the test area the elevation model is missing entirely south of
 50.0° N – 17 % of the watercourses are hidden there, 6 % north of it. Checked offline against the written
 terrain: centre line 99.5 % visible (median water depth there 0.5 m), 1.2 % of the water edge ends above
 terrain lower than the water level by more than 5 cm. The map grows from 93 to 149 MB (fill terrain 39 900 →
-59 300 pieces). `OSM2ETS_NO_WATERWAYS=1` switches watercourses off. Unverified: flow direction and look of the
+59 300 pieces). With the sight check 27.9 km remain (no river from the L1 network: the Red and White Main lie
+more than 500 m away in their valleys), the map has 110 MB. `OSM2ETS_NO_WATERWAYS=1` switches watercourses off. Unverified: flow direction and look of the
 materials, colours, depths.
 
 ## Roadmap

@@ -400,7 +400,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ```sh
 python3 -m pytest                                   # 123 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 60 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 61 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -779,7 +779,10 @@ spillway) ändern nichts. Der Writer (`Waterways.cs`) baut jeden Lauf so:
   grub dort bis 78 m tiefe Schluchten.
 * **Ausgeblendet**: wo der Spiegel mehr als 2,5 m (Flüsse und Kanäle 4 m) unter dem Gelände läge, unter
   Straßen ohne Brücke oder Tunnel und unter Prefabs (halbe Fahrbahn + 1 m + halbe Rinne: Durchlass), Reste
-  unter 20 m. Gezeichnete Abschnitte laufen bergab (Annahme: das Material fließt in Item-Richtung).
+  unter 20 m. Ebenso, was von keiner befahrbaren Straße aus sichtbar ist: Sichtlinie von einem Auge 2,5 m über
+  der Fahrbahn (alle 20 m, ohne Sichtstücke) zur Linie (Gelände dort + 0,5 m), höchstens 1000 m weit, das
+  Geländeraster darf sie nicht überragen (Wald und Gebäude zählen nicht); geprüft alle ~10 m, ein sichtbarer
+  Punkt gilt für ±10 m. Gezeichnete Abschnitte laufen bergab (Annahme: das Material fließt in Item-Richtung).
 * **Rinne**: das Geländeraster wird bis zur halben Breite (mindestens 1,5 m, damit das 2-m-Raster sie trifft)
   auf den Grund abgesenkt (0,3 m unter dem Spiegel bei Gräben bis 1,5 m bei Kanälen), daneben 2 m Böschung
   mindestens 0,35 m über dem Spiegel, darüber Neigung 0,6, nach weiteren 3 m wieder das Gelände (ohne Stufe).
@@ -789,14 +792,15 @@ spillway) ändern nichts. Der Writer (`Waterways.cs`) baut jeden Lauf so:
   1,5 m je Seite unter die Böschung, ohne Kollision und Detailvegetation. Grund-Quads bekommen das Material
   des Grunds, bis 1,5 m daneben keine Detailvegetation; Bäume halten Abstand.
 
-Testgebiet Bayreuth-Nord (L1): 308 Linien, gezeichnet 93,7 km (Bäche 73,0, Flüsse 11,9, Gräben 8,8 km) in
+Testgebiet Bayreuth-Nord (L1, vor der Sichtprüfung): 308 Linien, gezeichnet 93,7 km (Bäche 73,0, Flüsse 11,9, Gräben 8,8 km) in
 6518 Wasser-Items; ausgeblendet 10,5 km zu tief unter dem Gelände und 0,2 km unter Straßen. Ursache fürs
 Ausblenden ist das Geländemodell: Copernicus GLO-30 ist ein Oberflächenmodell (Wald, Gebäude), das Raster ist
 geglättet und an Straßendämme angeglichen; enge Täler fehlen. Im Testgebiet fehlt zudem südlich von 50,0° N das
 Höhenmodell ganz – dort sind 17 % der Wasserläufe ausgeblendet, nördlich davon 6 %. Offline gegen das
 geschriebene Gelände geprüft: Mitte 99,5 % sichtbar (Wassertiefe dort im Median 0,5 m), 1,2 % des Wasserrands
 enden über Gelände, das mehr als 5 cm unter dem Spiegel liegt. Die Karte wächst von 93 auf 149 MB
-(Füllgelände 39 900 → 59 300 Stücke). `OSM2ETS_NO_WATERWAYS=1` schaltet Wasserläufe ab. Ungeprüft: Fließrichtung
+(Füllgelände 39 900 → 59 300 Stücke). Mit der Sichtprüfung bleiben 27,9 km (vom L1-Netz aus kein Fluss: der
+Rote und Weiße Main liegen über 500 m entfernt im Tal), die Karte hat 110 MB. `OSM2ETS_NO_WATERWAYS=1` schaltet Wasserläufe ab. Ungeprüft: Fließrichtung
 und Aussehen der Materialien, Farben, Tiefen.
 
 ## Nächste Ausbaustufen
