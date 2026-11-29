@@ -140,3 +140,36 @@ def test_skewed_way_under_bridge_has_no_gap(tmp_path, profile):
     # höchstens die beiden offenen Enden (200 m ab den Kreuzungen) – kein Loch dazwischen
     cuts = sum(e["kind"] == "cut" for r in vis for e in (r["start"], r["end"]))
     assert cuts == 2, [(r["id"], r["start"]["kind"], r["end"]["kind"]) for r in vis]
+
+
+def test_parallel_way_slightly_higher_is_kept_for_bending(tmp_path, profile):
+    """Ein Weg 12 m neben der Fahrbahn, aber 2 m höher: Ohne Ausweichen hätte zwischen den Rändern keine
+    Böschung Platz – der Writer führt ihn aber in größerem Bogen (ParallelClearance), also bleibt er. 5 m höher
+    (mehr als BEND_DY) entfällt er weiter."""
+    rasterio = __import__("pytest").importorskip("rasterio")
+    from rasterio.transform import from_origin
+
+    from osm2ets.geometry import Projector
+
+    nodes = {31: _pt(-500, -12), 32: _pt(-100, -12), 41: _pt(100, -12), 42: _pt(500, -12)}
+    ways = [(31, [31, 32], {"highway": "service"}), (41, [41, 42], {"highway": "service"})]
+    _motorway(nodes, ways)
+    pr = Projector(profile.crs, profile.origin_lonlat)
+    ends = np.array([_pt(-800, 0), _pt(800, 0)])
+    p = pr.forward(ends[:, 0], ends[:, 1]) + np.array(pr.origin)
+    x0, y1 = p[:, 0].min() - 200, p[:, 1].max() + 200
+    w, h = int((p[:, 0].max() - p[:, 0].min() + 400) / 2), 200
+    xs = x0 + (np.arange(w) + 0.5) * 2.0
+    ys = y1 - (np.arange(h) + 0.5) * 2.0
+    u = (p[1] - p[0]) / np.linalg.norm(p[1] - p[0])
+    X, Y = np.meshgrid(xs, ys)
+    along = (X - p[0, 0]) * u[0] + (Y - p[0, 1]) * u[1]          # 0 … 1600 entlang der Fahrbahn
+    side = (X - p[0, 0]) * -u[1] + (Y - p[0, 1]) * u[0]          # > 0 nördlich
+    data = np.where(side < -6, np.where(along < 800, 302.0, 305.0), 300.0).astype("float32")
+    dem = tmp_path / "step.tif"
+    with rasterio.open(dem, "w", driver="GTiff", width=w, height=h, count=1, dtype="float32",
+                       crs=profile.crs, transform=from_origin(x0, y1, 2.0, 2.0)) as ds:
+        ds.write(data, 1)
+    model = build(str(write_osm(tmp_path / "b.osm", nodes, ways)), profile, "L1", dem_path=str(dem))
+    kept = {w for r in _visible(model) for run in r["runs"] for w in run["osm_ways"]}
+    assert kept == {31}, kept

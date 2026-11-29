@@ -70,7 +70,9 @@ public static class MapWriter
         int turnLanes = TurnLaneRuns(valid);
         if (turnLanes > 0) warnings.Add($"Info: {turnLanes} kurze dreispurige Abschnitte vor Kreuzungen als Abbiegespur gewertet (zweispurig gebaut)");
         Triangles.Collapse(valid, warnings);
+        Interchanges.LeadSmoothed = 0;
         int rounded = CornerRounding.Apply(valid);
+        RProbe("round", valid);
         if (rounded > 0) warnings.Add($"Info: {rounded} Ecken in Autobahn-/Rampenlinien gerundet (Bogen statt Knick am OSM-Knoten)");
         // Anschlussstellen mit Prefabs (nur wenn Prefab-Daten verfügbar sind)
         // Modelle mittig auf die OSM-Linie setzen, dann Gegenfahrbahnen höchstens berühren lassen
@@ -81,6 +83,7 @@ public static class MapWriter
         if (Environment.GetEnvironmentVariable("OSM2ETS_NOCENTER") is null) LaneCentering.Apply(valid, mapping.Resolve, plain21);
         if (LaneCentering.Shifted > 0) warnings.Add($"Info: {LaneCentering.Shifted} Straßen seitlich versetzt (Modell mittig auf OSM-Linie)");
         if (plain21.Count > 0) warnings.Add($"Info: {plain21.Count} Wechsel 2+1 ↔ Landstraße ohne Übergangs-Prefab (kein Platz, Knick oder Brückenende); an {LaneCentering.Kept} davon mit kurzer Landstraße läuft die Linie gerade durch, die zusätzliche Spur kommt außen hinzu");
+        RProbe("center", valid);
         if (Environment.GetEnvironmentVariable("OSM2ETS_NOTWINSEP") is null)
             TwinSeparation.Apply(valid, run => mapping.Resolve(run).EdgeLeft, warnings);
         int laneDrops = prefabs is not null ? Interchanges.PrepareLaneDrops(valid) : 0;
@@ -134,10 +137,13 @@ public static class MapWriter
 
         // Stichwege, die auf der Autobahn enden und zu kurz zum Kürzen sind: vor den Kreuzungen weglassen
         Overlaps.PreDropStubs(valid, run => mapping.Resolve(run).Width / 2, warnings);
+        RProbe("pre-split", valid);
         TightSplits.Apply(valid, run => ParallelClearance.Reach(mapping.Resolve(run)), warnings);
+        RProbe("split", valid);
         var (bent, squeezed) = ParallelClearance.Bend(valid, run => ParallelClearance.Reach(mapping.Resolve(run)));
         if (bent > 0) warnings.Add($"Info: {bent} Straßen in größerem Bogen um dicht daneben laufende Straßen höherer Klasse geführt" +
                                    (squeezed > 0 ? $" ({squeezed:0} m zwischen zwei Straßen eingeklemmt, unverändert)" : ""));
+        RProbe("bend", valid);
         // ebenerdige Kreuzungen normaler Straßen (T/X-Prefabs)
         var junctionPlans = new List<Junctions.Plan>();
         Junctions.Reset();
@@ -178,6 +184,8 @@ public static class MapWriter
             if (smooth > 0) warnings.Add($"Info: {smooth} kurze Verbindungen zwischen zwei Prefabs über einen Wechsel 2+1 ↔ Landstraße als ein glatter Bogen gelegt");
         }
 
+        if (Interchanges.LeadSmoothed > 0) warnings.Add($"Info: {Interchanges.LeadSmoothed} gerade Ein-/Ausläufe an Prefabs in einem Bogen an die gekrümmte Straße angeschlossen (statt Knick)");
+        RProbe("junctions", valid);
         var (pairs, reversed) = Connector.Plan(valid, Junctions.Fixed);
         var firstItem = new Dictionary<RoadEntry, Road>();
         var lastItem = new Dictionary<RoadEntry, Road>();
@@ -379,6 +387,7 @@ public static class MapWriter
                     Console.Error.WriteLine($"{e.Id}[{i}] mid {m} y {e.Points[i][1]:0.0} w {styles[e][i].Width} L {styles[e][i].TerrainLeft} R {styles[e][i].TerrainRight}");
             }
         }
+        RProbe("final", valid);
         var overlaps = Overlaps.Report(valid, styles, pairs, obstacles);
 
         var speedInfo = new Dictionary<Road, SpeedLimits.Info>();
@@ -1176,6 +1185,16 @@ public static class MapWriter
     internal static List<DeadEnds.Placed> DeadEndsPlaced = [];
     /// <summary>Gesetzte Städte (für def/city.&lt;karte&gt;.sii), null = keine Städte.</summary>
     internal static Cities.Result? CitiesPlaced;
+
+    /// <summary>Fehlersuche: Punkte der Straßen aus OSM2ETS_RPROBE (Ids, Komma) je Schritt auf stderr.</summary>
+    static void RProbe(string stage, List<RoadEntry> roads)
+    {
+        if (Environment.GetEnvironmentVariable("OSM2ETS_RPROBE") is not { } ids) return;
+        var want = ids.Split(',');
+        foreach (var e in roads.Where(e => want.Contains(e.Id)))
+            Console.Error.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"RPROBE {stage} {e.Id} {e.Start?.Kind}/{e.End?.Kind} ") + string.Join(" ", e.Points.Select(q => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"({q[0]:0.000},{q[2]:0.000})"))));
+    }
 
     internal static string? Validate(RoadEntry entry, out List<Vector3> points, out int[] runOfSegment)
     {

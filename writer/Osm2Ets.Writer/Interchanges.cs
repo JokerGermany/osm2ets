@@ -2349,6 +2349,12 @@ public static class Interchanges
                 pts.Add(V(q));
             }
         }
+        else if (pts.Count >= 2 && Vector2.Distance(P(pts[^1]), new Vector2(lead.X, lead.Z)) > 2)
+        {
+            // ohne Bogen: kurzer Übergang vom letzten behaltenen Punkt in den geraden Einlauf (sonst Knick)
+            var p3 = MapWriter.ToVector(pts[^1]); var p2 = MapWriter.ToVector(pts[^2]);
+            foreach (var q in LeadSmooth(p3, p3 - p2, lead, dirInto)) pts.Add(V(q));
+        }
         if (Vector2.Distance(P(pts[^1]), new Vector2(lead.X, lead.Z)) > 2) pts.Add(V(lead));
         pts.Add(V(node));
         int segs = pts.Count - 1;
@@ -2396,6 +2402,12 @@ public static class Interchanges
                 pts.Add(V(q));
             }
         }
+        else if (rest.Count >= 2 && pts.Count == 2)
+        {
+            // ohne Bogen: kurzer Übergang vom geraden Auslauf zum ersten behaltenen Punkt (sonst Knick)
+            var p3 = MapWriter.ToVector(rest[0]); var p4 = MapWriter.ToVector(rest[1]);
+            foreach (var q in LeadSmooth(lead, dirOut, p3, p4 - p3)) pts.Add(V(q));
+        }
         int added = pts.Count;
         pts.AddRange(rest);
         int shift = added - k;
@@ -2420,6 +2432,37 @@ public static class Interchanges
         if (d < 15) yield break;
         var c1 = a + ta * (d / 3); var c2 = b - tb * (d / 3);
         int n = Math.Max(2, (int)(d / 10));
+        for (int i = 1; i < n; i++)
+        {
+            float t = i / (float)n, u = 1 - t;
+            var q = u * u * u * a + 3 * u * u * t * c1 + 3 * u * t * t * c2 + t * t * t * b;
+            q.Y = a.Y + (b.Y - a.Y) * t;
+            yield return q;
+        }
+    }
+
+    public static bool UseLeadSmooth = Environment.GetEnvironmentVariable("OSM2ETS_NO_LEADSMOOTH") != "1";
+    public const float LeadSmoothMinDeg = 2f, LeadSmoothStep = 3f;
+    /// <summary>Anzahl weich angeschlossener Ein-/Ausläufe (für das Protokoll).</summary>
+    public static int LeadSmoothed;
+
+    /// <summary>Innere Punkte (etwa alle <see cref="LeadSmoothStep"/> m) eines kubischen Bogens von a (Richtung ta)
+    /// nach b (Richtung tb) zwischen geradem Ein-/Auslauf am Prefab und dem Rest der Straße – nur wenn die Sehne
+    /// um mehr als <see cref="LeadSmoothMinDeg"/>° von ta oder tb abweicht und beide Richtungen grob übereinstimmen.
+    /// Sonst knickte eine gekrümmte Straße 8 m hinter dem Prefab (Ende des geraden Einlaufs) ab.</summary>
+    private static IEnumerable<Vector3> LeadSmooth(Vector3 a, Vector3 ta, Vector3 b, Vector3 tb)
+    {
+        if (!UseLeadSmooth) yield break;
+        ta.Y = 0; tb.Y = 0;
+        var ab = b - a; ab.Y = 0;
+        float d = ab.Length();
+        if (d < 2 * LeadSmoothStep || ta.LengthSquared() < 1e-6f || tb.LengthSquared() < 1e-6f) yield break;
+        ta = Vector3.Normalize(ta); tb = Vector3.Normalize(tb);
+        float cosMin = MathF.Cos(LeadSmoothMinDeg * MathF.PI / 180);
+        if (Vector3.Dot(ta, tb) < 0.5f || Vector3.Dot(ta, ab / d) > cosMin && Vector3.Dot(tb, ab / d) > cosMin) yield break;
+        var c1 = a + ta * (d / 3); var c2 = b - tb * (d / 3);
+        int n = Math.Max(2, (int)MathF.Round(d / LeadSmoothStep));
+        LeadSmoothed++;
         for (int i = 1; i < n; i++)
         {
             float t = i / (float)n, u = 1 - t;

@@ -72,6 +72,7 @@ var tests = new List<(string Name, Action Body)>
     ("Gelände: kein Füllgelände hinter einem Berg und außer Sichtweite", ViewshedHidesTerrain),
     ("Nebenstraße dicht neben einer Rampe: in größerem Bogen, Enden bleiben", BendAroundRamp),
     ("Zu enge Gabelung Zweirichtung → zwei Einbahnstraßen: Teilung weiter, Mittellinie verlängert", TightSplit),
+    ("Zu enge Gabelung: Verlängerung ohne Versatz an versetztem, schrägem Ende der Zweirichtungsstraße", TightSplitOffset),
 };
 
 int failed = 0;
@@ -721,6 +722,33 @@ static void TightSplit()
     Check(e[0] > 50 && Math.Abs(e[2]) < 1, $"T-Ende {e[0]:0}/{e[2]:0.0}");
     Check(A.Points[0][0] == e[0] && B.Points[^1][0] == e[0] && A.Runs[0].From == 0 && A.Runs[^1].To == A.Points.Count - 1
           && B.Runs[^1].To == B.Points.Count - 1 && T.Runs[^1].To == T.Points.Count - 1, "Enden/Abschnitte");
+}
+
+static void TightSplitOffset()
+{
+    // wie TightSplit, aber T endet 1,5 m seitlich versetzt (Mittenverschiebung) und kommt 10° schräg an
+    RunEntry Ow(int f, int t) { var x = MakeRun(f, t, "motorway_link"); x.Oneway = true; return x; }
+    double dz = Math.Tan(10 * Math.PI / 180) * 100;
+    var T = MakeRoad("t", [[-100.0, 0, 1.5 - dz], [0.0, 0, 1.5]], MakeRun(0, 1, "motorway_link"));
+    T.End = new EndInfo { Kind = "node", OsmNode = 1 };
+    var A = MakeRoad("a", [[0.0, 0, 0], [50.0, 0, 3], [100.0, 0, 30], [200.0, 0, 30]], Ow(0, 3));
+    A.Start = new EndInfo { Kind = "node", OsmNode = 1 };
+    var B = MakeRoad("b", [[200.0, 0, -30], [100.0, 0, -30], [50.0, 0, -3], [0.0, 0, 0]], Ow(0, 3));
+    B.End = new EndInfo { Kind = "node", OsmNode = 1 };
+    var roads = new List<RoadEntry> { T, A, B };
+    Check(TightSplits.Apply(roads, _ => 4f, []) == 1, "keine Teilung");
+    // größte Richtungsänderung zwischen zwei Stücken der verlängerten Straße
+    float worst = 0; int at = 0;
+    for (int i = 1; i + 1 < T.Points.Count; i++)
+    {
+        var u = new Vector2((float)(T.Points[i][0] - T.Points[i - 1][0]), (float)(T.Points[i][2] - T.Points[i - 1][2]));
+        var v = new Vector2((float)(T.Points[i + 1][0] - T.Points[i][0]), (float)(T.Points[i + 1][2] - T.Points[i][2]));
+        float a = MathF.Acos(Math.Clamp(Vector2.Dot(Vector2.Normalize(u), Vector2.Normalize(v)), -1, 1)) * 180 / MathF.PI;
+        if (a > worst) { worst = a; at = i; }
+    }
+    Check(worst < 4, $"Knick {worst:0.0}° bei {T.Points[at][0]:0}/{T.Points[at][2]:0.0}: " + string.Join(" ", T.Points.Select(q => $"{q[0]:0}/{q[2]:0.00}")));
+    var e = T.Points[^1];
+    Check(Math.Abs(e[2]) < 1 && A.Points[0][0] == e[0] && B.Points[^1][0] == e[0], $"Ende {e[0]:0}/{e[2]:0.0}");
 }
 
 static void BendAroundRamp()

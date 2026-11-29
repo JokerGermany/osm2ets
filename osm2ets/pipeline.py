@@ -220,8 +220,9 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
 
                 def height(lon, lat, _pr=pr0, _dem=dem0):
                     return _dem.sample(_pr.forward(np.asarray(lon, float), np.asarray(lat, float)))
+            from .extras import BEND_GAP
             vis_stats = visible_roads(net2, local_xy(vis_loc), vis_loc, vis_classes, vis_cross, vis_near,
-                                      height=height, extra_edges=end_parts,
+                                      height=height, extra_edges=end_parts, bend_gap=BEND_GAP * profile.scale_h,
                                       blocked=frozenset(ends_stats["partial_src"]) if ends_stats else frozenset())
             if ends_stats and ends_stats["partial"]:
                 from .extras import close_end_gaps

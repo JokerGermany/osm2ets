@@ -696,6 +696,13 @@ public static class Overlaps
                                          List<(Vector3[] Nodes, float HalfWidth)> prefabs)
     {
         var segs = new List<Seg>();
+        var arcs = new Dictionary<RoadEntry, float[]>();
+        foreach (var r in roads)
+        {
+            var arc = new float[r.Points.Count];
+            for (int i = 1; i < r.Points.Count; i++) arc[i] = arc[i - 1] + Vector2.Distance(P2(MapWriter.ToVector(r.Points[i - 1])), P2(MapWriter.ToVector(r.Points[i])));
+            arcs[r] = arc;
+        }
         foreach (var r in roads)
             for (int i = 0; i < r.Points.Count - 1; i++)
             {
@@ -746,6 +753,9 @@ public static class Overlaps
                 var s = segs[a]; var o = segs[b];
                 if (s.Road is null && o.Road is null) continue;
                 if (s.Road is not null && s.Road == o.Road && Math.Abs(s.Index - o.Index) <= 1) continue;
+                // dieselbe Straße: Stücke, die entlang der Straße näher beieinander liegen als ihre Breite, sind
+                // Nachbarn (dicht gesetzte Punkte in Bögen) – nur ein echtes Zurückfalten zählt
+                if (s.Road is not null && s.Road == o.Road && ArcGap(arcs[s.Road], s.Index, o.Index) < s.HalfWidth + o.HalfWidth) continue;
                 if (s.Road is not null && o.Road is not null && pairSet.Contains((s.Road, o.Road))
                     && SharesEnd(s, o)) continue;
                 // Straße und Prefab, an das sie angeschlossen ist
@@ -767,6 +777,9 @@ public static class Overlaps
             }
         return found.Values.OrderByDescending(v => v.Overlap).ToList();
     }
+
+    /// <summary>Länge entlang der Straße zwischen zwei Stücken (Ende des vorderen bis Anfang des hinteren).</summary>
+    private static float ArcGap(float[] arc, int i, int j) => i < j ? arc[j] - arc[i + 1] : arc[i] - arc[j + 1];
 
     /// <summary>Straßen mit genauen Modellrändern (zugewandte Seite, bis kurz vor den fremden Rand), siehe MapWriter.</summary>
     public static bool ExactRoads;

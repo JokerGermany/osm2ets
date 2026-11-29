@@ -149,7 +149,9 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
   40° von T/X entfernt. Dort überlagern sich die Straßen weiterhin.
 - Knotenhäufungen an Autobahndreiecken werden noch nicht als Ganzes behandelt.
 - **Überlagerungsprüfung:** Nur eine Brücke oder ein Tunnel darf eine andere Fahrbahn überlagern.
-  Der Writer meldet jeden Verstoß (`<input>.overlaps.geojson`).
+  Der Writer meldet jeden Verstoß (`<input>.overlaps.geojson`). Stücke derselben Straße, die entlang
+  der Straße näher beieinander liegen als ihre Breite, gelten als Nachbarn (dicht gesetzte Punkte in
+  Bögen sind kein Verstoß, nur echtes Zurückfalten).
 - TruckLib berechnet keine Bounding-Boxes: im Editor immer „Map → Recompute map" ausführen.
 
 ## Voraussetzungen
@@ -287,7 +289,10 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      liegen, dass keine Böschung 1 : 1,5 dazwischen passt – außer rund um eine höhenfreie
      Kreuzung (30 m längs des Wegs, bei schräger Kreuzung 30 m / sin α), an Brücken samt 60 m davor
      und dahinter und bei Lücken bis 40 m mitten in einem Stück (sonst fehlte z. B. ein 16-m-Stück
-     der St 2183 neben der A-70-Brücke). Ganze Kanten bleiben auch, wenn sie kurz sind: Sie
+     der St 2183 neben der A-70-Brücke). Läuft der Weg fast parallel (≤ 30°) neben einer Straße
+     höherer Klasse und höchstens 3 m höher oder tiefer, zählen mindestens 3 m Abstand: Dort führt
+     ihn der Writer in größerem Bogen (sonst fehlten 40 m der Fuhrmannshöhe neben der Rampe am
+     Bindlacher Berg, nur 1,3 m höher). Ganze Kanten bleiben auch, wenn sie kurz sind: Sie
      verbinden zwei Knoten (z. B. 6 m Feldweg zwischen Brückenende und Einmündung).
    - Klassen: alles, was L5 zeigt (`extras.visible_highway`). An Autobahnfahrbahnen enden die
      Stücke 15 m davor (keine ebenerdige Einmündung). Im Spiel: Straßentyp wie sonst, aber nicht
@@ -398,9 +403,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 124 Tests, synthetische Netze
+python3 -m pytest                                   # 125 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 64 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 65 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -442,7 +447,16 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Fortsetzung verbunden (`OSM2ETS_KEEP_MINOR_NODES=1`: wie bisher kein Prefab). Einmündungen von
   Tankstellen-Zufahrten werden zuerst gesetzt; eine Kreuzung daneben schließt direkt an sie an.
   Spitzwinklige Arme werden auf einen Bogen gelegt; zu nahe Kreuzungen werden Prefab an Prefab
-  verbunden; Einbahn-Arme über `ChangeOrigin`.
+  verbunden; Einbahn-Arme über `ChangeOrigin`. Jeder Arm läuft 8 m gerade aus dem Prefab; ist die
+  Straße dahinter gekrümmt, schließt ein kurzer Bogen (Punkte alle 3 m) an den Rest an statt eines
+  Knicks am Ende des geraden Stücks (`OSM2ETS_NO_LEADSMOOTH=1`: aus).
+- Zu enge Gabelungen: Teilt sich eine Zweirichtungsstraße in zwei Einbahnstraßen, die in OSM noch
+  dicht nebeneinander laufen, wandert die Teilung dorthin, wo beide Modelle Platz haben; bis dahin
+  läuft die Zweirichtungsstraße weiter – vom tatsächlichen Ende in ihrer Richtung in einem Bogen auf
+  die Mittellinie, die letzten 16 m gerade auf das Gabel-Prefab zu (vorher seitlicher Versatz von
+  1–2 m am alten Knoten durch die Mittenverschiebung und ein Knick von gut 20° hinter dem Prefab;
+  `OSM2ETS_NO_TIGHTSPLIT=1`: aus). Nebenstraßen dicht neben einer Straße höherer Klasse laufen in
+  größerem Bogen, bis 3 m zwischen den Modellrändern frei sind (`OSM2ETS_NO_PARALLEL=1`: aus).
 - Ampeln: Hat OSM am Kreuzungsknoten oder an der Haltlinie davor (bis 12 m außerhalb des Prefabs)
   `highway=traffic_signals`, bekommt das Kreuzungs-Prefab das Ampelprofil, das seine Ampelplätze in der
   `.ppd` nennen (z. B. Einmündung mit Abbiegespur `cr_t1x1t`; sonst `cr_1x1`; `OSM2ETS_SIGNAL_PROFILE` überschreibt, `OSM2ETS_NO_SIGNALS=1`: aus),

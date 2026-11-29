@@ -146,7 +146,9 @@ Findings from editor tests that shaped this (useful if you work on it):
   than 40° off T/X. There the roads still overlap.
 - Node clusters at motorway triangles are not yet handled as a whole.
 - **Overlap check:** only a bridge or tunnel may overlap another road surface. The writer
-  reports every violation (`<input>.overlaps.geojson`).
+  reports every violation (`<input>.overlaps.geojson`). Pieces of the same road that lie closer
+  together along the road than its width count as neighbours (densely placed points in curves are no
+  violation, only real folding back).
 - TruckLib does not compute bounding boxes: always run "Map → Recompute map" in the editor.
 
 ## Requirements
@@ -284,7 +286,10 @@ In addition, in every level (`extras` and `industry` in the profile):
      dropped, as are sections so much higher or lower that no 1 : 1.5 slope fits in between –
      except around a grade-separated crossing (30 m along the way, 30 m / sin α at a skewed
      crossing), at bridges including 60 m before and after, and for gaps up to 40 m within a piece
-     (otherwise e.g. 16 m of the St 2183 next to the A 70 bridge went missing). Whole edges stay
+     (otherwise e.g. 16 m of the St 2183 next to the A 70 bridge went missing). Where the way runs
+     almost parallel (≤ 30°) to a road of a higher class and at most 3 m higher or lower, at least
+     3 m of distance count: the writer leads it in a wider arc there (otherwise 40 m of the
+     Fuhrmannshöhe next to the Bindlacher Berg ramp, only 1.3 m higher, went missing). Whole edges stay
      even when short: they connect two nodes (e.g. 6 m of track between a bridge end and a
      junction).
    - Classes: everything L5 shows (`extras.visible_highway`). At motorway carriageways the pieces
@@ -395,9 +400,9 @@ This is an approximation from OSM tags, not a survey.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 124 tests, synthetic networks
+python3 -m pytest                                   # 125 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 64 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 65 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -437,7 +442,16 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   no prefab, as before). T junctions of fuel station accesses are placed first; a junction next to one
   attaches to it directly. Arms
   meeting at a sharp angle are bent onto an arc; junctions closer than their prefab radii
-  are connected prefab-to-prefab; one-way arms via `ChangeOrigin`.
+  are connected prefab-to-prefab; one-way arms via `ChangeOrigin`. Every arm runs 8 m straight out
+  of the prefab; where the road behind it curves, a short arc (points every 3 m) joins the rest
+  instead of a kink at the end of the straight piece (`OSM2ETS_NO_LEADSMOOTH=1`: off).
+- Tight forks: where a two-way road splits into two one-way roads that still run close together in
+  OSM, the split moves to where both models fit; up to there the two-way road continues – from its
+  actual end in its own direction in an arc onto the midline, the last 16 m straight towards the
+  fork prefab (before, the lane centring left a 1–2 m sideways offset at the old node and the road
+  kinked by over 20° behind the prefab; `OSM2ETS_NO_TIGHTSPLIT=1`: off). Minor roads close beside a
+  road of a higher class run in a wider arc until 3 m are free between the model edges
+  (`OSM2ETS_NO_PARALLEL=1`: off).
 - Traffic lights: where OSM has `highway=traffic_signals` at the junction node or at the stop line
   in front of it (up to 12 m outside the prefab), the junction prefab gets the semaphore profile
   its traffic-light slots in the `.ppd` name (e.g. T with turn lane `cr_t1x1t`; otherwise `cr_1x1`; `OSM2ETS_SIGNAL_PROFILE` overrides,

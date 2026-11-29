@@ -414,6 +414,29 @@ def extend_ends(net, xy: dict, loc: dict, classes: frozenset, length_m: float,
     return stats
 
 
+# Wie ParallelClearance im Writer: Eine fast parallele Straße niedrigerer Klasse auf fast gleicher Höhe führt
+# der Writer in größerem Bogen, bis BEND_GAP Spielmeter zwischen den Modellrändern frei sind (höchstens
+# BEND_DY m Höhenunterschied, höchstens BEND_ANGLE° Winkel). Für die Böschung zählt dort also mindestens dieser Abstand.
+BEND_GAP, BEND_DY, BEND_ANGLE = 3.0, 3.0, 30.0
+_RANK = {"motorway": 9, "trunk": 9, "motorway_link": 8, "trunk_link": 8, "primary": 7, "primary_link": 7,
+         "secondary": 6, "secondary_link": 6, "tertiary": 5, "tertiary_link": 5, "unclassified": 4,
+         "residential": 4, "living_street": 4, "road": 4, "service": 3, "track": 2}
+
+
+def road_rank(highway) -> int:
+    """Klasse wie ParallelClearance.Rank im Writer (höher = wichtiger)."""
+    return _RANK.get(highway or "", 1)
+
+
+def bend_room(gap, dh, minor_rank, major_rank, cos_angle, bend_gap: float = BEND_GAP):
+    """Abstand für die Böschung: ``gap``, aber mindestens ``bend_gap``, wo der Writer die Nebenstraße in
+    größerem Bogen führt (niedrigere Klasse, fast parallel, Höhenunterschied ≤ BEND_DY)."""
+    import numpy as np
+    bend = (np.asarray(minor_rank) < np.asarray(major_rank)) & (np.abs(cos_angle) >= math.cos(math.radians(BEND_ANGLE))) \
+        & (np.abs(dh) <= BEND_DY)
+    return np.where(bend, np.maximum(gap, bend_gap), gap)
+
+
 def close_end_gaps(net, ends: dict, goal_nodes: set, xy: dict, gap_m: float = 40.0) -> int:
     """Angeschnittene Straßenenden (``extend_ends``), deren Rest bis zum nächsten Knoten höchstens ``gap_m``
     (Echtmeter) lang ist, ganz aufnehmen, wenn an diesem Knoten ein anderes Stück der Karte endet (etwa ein
@@ -515,7 +538,8 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                   extra_edges=(), blocked=frozenset(), tol_m: float = 5.0, gap_m: float = 40.0,
                   min_m: float = 30.0, keep_off_m: float = 15.0, height=None, slope: float = 0.67,
                   tol_h: float = 1.0, id_start: int = -2_000_000_000, role: str | None = None,
-                  cut_nodes=frozenset(), cut_m: float = 0.0, label: str = "Sichtstücke") -> dict:
+                  cut_nodes=frozenset(), cut_m: float = 0.0, label: str = "Sichtstücke",
+                  bend_gap: float = BEND_GAP) -> dict:
     """5. Straßen, die man von der Strecke aus sieht oder die unmittelbar daneben liegen.
 
     Straßen, die nicht zur Auswahl gehören (Klasse in ``classes``), werden mit aufgenommen:
@@ -531,6 +555,8 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
       (lon, lat) → Höhe) nicht dort, wo die beiden Straßen so verschieden hoch liegen, dass
       zwischen ihren Rändern keine Böschung mit ``slope`` (+ ``tol_h``) Platz hätte – etwa ein
       Feldweg am Fuß eines hohen Autobahndamms: Das Straßengelände endete dort an einer Wand.
+      Fast parallel neben einer Straße höherer Klasse und höchstens BEND_DY m höher oder tiefer zählt
+      mindestens ``bend_gap`` (Echtmeter) als Abstand – der Writer führt den Weg dort in größerem Bogen.
 
     An Knoten einer Autobahn-/Kraftfahrstraßenfahrbahn (z. B. Betriebszufahrten) enden die
     Stücke ``keep_off_m`` davor – ebenerdige Einmündungen in die Fahrbahn gibt es im Spiel nicht.
@@ -572,11 +598,12 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             carriage.update(ids)
         st = _structure(e.way.tags)
         half = 8.0 if e.highway in ("motorway", "trunk") else 4.0   # Modellrand ab Linie (etwa)
+        rank = road_rank(e.highway)
         for a, b in zip(ids, ids[1:]):
             pa, pb = xy.get(a), xy.get(b)
             if pa is None or pb is None:
                 continue
-            seg = (a, b, pa, pb, st, half)
+            seg = (a, b, pa, pb, st, half, rank)
             for c in _cells(pa, pb, cell):
                 grid.setdefault(c, []).append(seg)
 
@@ -629,7 +656,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                         if id(seg) in seen:
                             continue
                         seen.add(id(seg))
-                        sa, sb, qa, qb, sst, _ = seg
+                        sa, sb, qa, qb, sst = seg[:5]
                         if sa in (ids[k], ids[k + 1]) or sb in (ids[k], ids[k + 1]):
                             continue
                         # im Tunnel sieht man nichts von dem, was darüber liegt
@@ -716,19 +743,22 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             AB = np.array([sg[3] for sg in fs], float) - A
             L2 = np.maximum((AB ** 2).sum(axis=1), 1e-9)
             LLn = np.array([loc.get(n, (np.nan, np.nan)) for n in ids], float)
-            ss, qs, ls = [], [], []
+            ss, qs, ls, ds = [], [], [], []
             for k in range(len(pts) - 1):
                 n = max(1, math.ceil((cum[k + 1] - cum[k]) / step))
                 t = np.arange(n) / n
                 ss.append(cum[k] + t * (cum[k + 1] - cum[k]))
                 qs.append(P[k] + t[:, None] * (P[k + 1] - P[k]))
                 ls.append(LLn[k] + t[:, None] * (LLn[k + 1] - LLn[k]))
+                ds.append(np.repeat(((P[k + 1] - P[k]) / max(cum[k + 1] - cum[k], 1e-9))[None, :], n, axis=0))
             ss.append(np.array([cum[-1]]))
             qs.append(P[-1:])
             ls.append(LLn[-1:])
+            ds.append(ds[-1][-1:])
             S = np.concatenate(ss)
             Q = np.concatenate(qs)
             LQ = np.concatenate(ls)
+            DQ = np.concatenate(ds)
             d = np.full(len(Q), np.inf)
             near_seg = np.zeros(len(Q), int)
             near_t = np.zeros(len(Q))
@@ -756,7 +786,12 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                     hc = np.asarray(height(LC[ok, 0], LC[ok, 1]), float)
                     half = np.array([fs[i][5] for i in near_seg[idx][ok]], float)
                     gap = np.maximum(d[idx][ok] - half - 3.0, 0.0)
-                    bad[idx[ok]] = np.abs(hq - hc) > tol_h + slope * gap
+                    io = near_seg[idx][ok]
+                    sd = AB[io] / np.sqrt(L2[io])[:, None]
+                    cos = (DQ[idx][ok] * sd).sum(axis=1)
+                    rk = np.array([fs[i][6] for i in io], int)
+                    room = bend_room(gap, hq - hc, road_rank(e.highway), rk, cos, bend_gap)
+                    bad[idx[ok]] = np.abs(hq - hc) > tol_h + slope * room
             good = mask & ~bad
 
             def runs(m):
@@ -919,7 +954,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
 def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float = 0.67,
                        tol_h: float = 1.0, half_near: float = 3.0, min_m: float = 30.0,
                        cross_keep_m: float = 30.0, bridge_keep_m: float = 60.0,
-                       gap_keep_m: float = 40.0) -> dict:
+                       gap_keep_m: float = 40.0, bend_gap: float = BEND_GAP) -> dict:
     """Nach den Höhen: Sichtstücke (Rolle 'visible') dort weglassen, wo sie neben einer Straße
     der Stufe so viel höher oder tiefer liegen, dass zwischen den Modellrändern keine Böschung mit
     ``slope`` (+ ``tol_h``) Platz hat – z. B. ein Feldweg am Fuß eines hohen Autobahndamms oder
@@ -930,7 +965,9 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
     ebenso jede Brücke samt ``bridge_keep_m`` davor und dahinter (sonst hing z. B. eine Feldwegbrücke
     über dem Einschnitt der A 70 an einem Ende in der Luft, weil ihre Zufahrt an der Einschnittkante
     fehlte). Lücken bis ``gap_keep_m`` mitten in einem Stück bleiben geschlossen: Eine Straße mit
-    16 m Loch (St 2183 unter der A 70) sieht schlimmer aus als eine kurze steile Böschung. Die Stücke
+    16 m Loch (St 2183 unter der A 70) sieht schlimmer aus als eine kurze steile Böschung. Fast parallel
+    neben einer Straße höherer Klasse und höchstens BEND_DY m höher oder tiefer zählt mindestens ``bend_gap``
+    (Spielmeter) als Abstand: Dort führt der Writer den Weg in größerem Bogen (ParallelClearance). Die Stücke
     werden an den verdichteten Punkten geteilt; Reste unter ``min_m`` ohne Anschluss entfallen.
     Ändert ``pieces`` an Ort und Stelle.
 
@@ -944,7 +981,7 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
     def is_visible(part) -> bool:
         return part.edge.role == "visible"
 
-    la, lb, lza, lzb, lh = [], [], [], [], []
+    la, lb, lza, lzb, lh, lr = [], [], [], [], [], []
     for p in pieces:
         d = p.dense
         for j, part_idx in enumerate(d.seg_part):
@@ -954,11 +991,12 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
             la.append(d.xy_game[j]); lb.append(d.xy_game[j + 1])
             lza.append(d.z[j]); lzb.append(d.z[j + 1])
             lh.append(8.0 if part.edge.highway in ("motorway", "trunk") else 4.0)
+            lr.append(road_rank(part.edge.highway))
     stats = {"pieces_split": 0, "removed_m": 0.0}
     if not la:
         return stats
     LA, LB = np.array(la), np.array(lb)
-    LZA, LZB, LH = np.array(lza), np.array(lzb), np.array(lh)
+    LZA, LZB, LH, LR = np.array(lza), np.array(lzb), np.array(lh), np.array(lr)
     LAB = LB - LA
     LL2 = np.maximum((LAB ** 2).sum(axis=1), 1e-9)
     lmin = np.minimum(LA, LB)
@@ -998,7 +1036,7 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
         bad = np.zeros(m - 1, bool)
         if len(sel):
             A, AB, L2 = LA[sel], LAB[sel], LL2[sel]
-            ZA, ZB, H = LZA[sel], LZB[sel], LH[sel]
+            ZA, ZB, H, RK = LZA[sel], LZB[sel], LH[sel], LR[sel]
             # Kreuzungen mit Straßen der Stufe (Draufsicht): drumherum nichts weglassen
             for j in range(m - 1):
                 p0, p1 = d.xy_game[j], d.xy_game[j + 1]
@@ -1028,7 +1066,11 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
                 zl = ZA[k] + u[rows, k] * (ZB[k] - ZA[k])
                 gap = np.maximum(dist - H[k] - half_near, 0.0)
                 near = dist <= near_m / scale_h + H[k]
-                bad[j] = bool(np.any(near & (np.abs(zq - zl) > tol_h + slope * gap)))
+                rl = max(float(np.hypot(*(p1 - p0))), 1e-9)
+                cos = ((p1 - p0)[None, :] * AB[k]).sum(axis=1) / (rl * np.sqrt(L2[k]))
+                rank = road_rank(p.chain.parts[d.seg_part[j]].edge.highway)
+                room = bend_room(gap, zq - zl, rank, RK[k], cos, bend_gap)
+                bad[j] = bool(np.any(near & (np.abs(zq - zl) > tol_h + slope * room)))
         # kurze Lücken mitten im Stück wieder schließen
         seg_len = np.diff(d.s_game)
         j = 0
