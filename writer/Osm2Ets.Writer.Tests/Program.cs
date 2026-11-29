@@ -73,6 +73,8 @@ var tests = new List<(string Name, Action Body)>
     ("Nebenstraße dicht neben einer Rampe: in größerem Bogen, Enden bleiben", BendAroundRamp),
     ("Zu enge Gabelung Zweirichtung → zwei Einbahnstraßen: Teilung weiter, Mittellinie verlängert", TightSplit),
     ("Zu enge Gabelung: Verlängerung ohne Versatz an versetztem, schrägem Ende der Zweirichtungsstraße", TightSplitOffset),
+    ("Weggerückte Kreuzung: Arm zieht den Versatz mit, weich über den einfachen Knoten hinaus", DragArmAcrossPlainNode),
+    ("Kreuzungsarm ohne geraden Einlauf: Bogen ab dem Prefab-Knoten, tangential und ohne Überschwingen", JunctionArmFromNode),
 };
 
 int failed = 0;
@@ -749,6 +751,74 @@ static void TightSplitOffset()
     Check(worst < 4, $"Knick {worst:0.0}° bei {T.Points[at][0]:0}/{T.Points[at][2]:0.0}: " + string.Join(" ", T.Points.Select(q => $"{q[0]:0}/{q[2]:0.00}")));
     var e = T.Points[^1];
     Check(Math.Abs(e[2]) < 1 && A.Points[0][0] == e[0] && B.Points[^1][0] == e[0], $"Ende {e[0]:0}/{e[2]:0.0}");
+}
+
+static void DragArmAcrossPlainNode()
+{
+    // Kreuzung bei (0, 0) um 6 m nach Westen (−x) gerückt; Arm läuft 40 m nach Süden (+z) bis zum einfachen
+    // Knoten 7, dahinter geht es 100 m weiter. Der Arm-Knoten liegt 18 m vor der Kreuzungsmitte.
+    var arm = MakeRoad("arm", [[0.0, 0, 0], [0.0, 0, 20], [0.0, 0, 30], [0.0, 0, 40]], MakeRun(0, 3, "service"));
+    arm.Start = new EndInfo { Kind = "node", OsmNode = 1 }; arm.End = new EndInfo { Kind = "node", OsmNode = 7 };
+    var next = MakeRoad("next", [[0.0, 0, 40], [0.0, 0, 60], [0.0, 0, 80], [0.0, 0, 140]], MakeRun(0, 3, "service"));
+    next.Start = new EndInfo { Kind = "node", OsmNode = 7 }; next.End = new EndInfo { Kind = "node", OsmNode = 8 };
+    Junctions.Reset();
+    Junctions.AllRoads = [arm, next];
+    var p = new Junctions.Plan { OsmNode = 1, Anchor = Vector3.Zero, Def = Junctions.TR1, Arms = [new Junctions.Arm(arm, new Vector2(0, 1))] };
+    p.Displace = new Vector3(-6, 0, 0);
+    Junctions.DragArm(p, arm, true, new Vector2(0, 1), 18);
+    Check(Junctions.Dragged == 1 && Junctions.DraggedOn == 1, $"nicht mitgezogen ({Junctions.Dragged}/{Junctions.DraggedOn})");
+    Check(Math.Abs(arm.Points[1][0] + 6) < 0.3, $"Arm am Prefab nicht versetzt: x {arm.Points[1][0]:0.00}");
+    Check(arm.Points[^1][0] < -2 && arm.Points[^1][0] == next.Points[0][0] && arm.Points[^1][2] == next.Points[0][2],
+          $"Knoten 7 nicht gemeinsam mitgewandert: {arm.Points[^1][0]:0.00} / {next.Points[0][0]:0.00}");
+    Check(next.Points[^1][0] == 0 && next.Points[^2][0] == 0, "weiter hinten verschoben");
+    // steilste Stelle: höchstens etwa 1,5 × Versatz / Ausgleichslänge (8 × Versatz)
+    var all = arm.Points.Concat(next.Points.Skip(1)).ToList();
+    double worst = 0;
+    for (int i = 1; i < all.Count; i++) worst = Math.Max(worst, Math.Abs(all[i][0] - all[i - 1][0]) / Math.Max(1e-6, all[i][2] - all[i - 1][2]));
+    Check(worst < 0.25, $"zu steiler Ausgleich {worst:0.00}");
+    // ohne einfachen Knoten (Kreuzung am anderen Ende geplant): Ausgleich endet am Straßenende
+    var arm2 = MakeRoad("arm2", [[0.0, 0, 0], [0.0, 0, 20], [0.0, 0, 40], [0.0, 0, 60]], MakeRun(0, 3, "service"));
+    arm2.Start = new EndInfo { Kind = "node", OsmNode = 1 }; arm2.End = new EndInfo { Kind = "node", OsmNode = 9 };
+    Junctions.Reset();
+    Junctions.PendingNodes.Add(9);
+    Junctions.AllRoads = [arm2];
+    p.Arms = [new Junctions.Arm(arm2, new Vector2(0, 1))];
+    Junctions.DragArm(p, arm2, true, new Vector2(0, 1), 18);
+    Check(arm2.Points[^1][0] == 0 && arm2.Points[1][0] < -5, $"Ende bewegt oder Arm nicht versetzt: {arm2.Points[1][0]:0.00} … {arm2.Points[^1][0]:0.00}");
+    Junctions.Reset();
+}
+
+static void JunctionArmFromNode()
+{
+    // Prefab-Knoten bei (0, 0), Richtung +x; die Straße läuft 1,5 m seitlich daneben unter 15° weiter (wie hinter
+    // einer weggerückten Kreuzung, deren Arm mitgezogen wurde). Mit geradem 8-m-Einlauf schoss der Übergang
+    // dahinter über die Straße hinaus.
+    double t = Math.Tan(15 * Math.PI / 180);
+    double[][] Pts() => Enumerable.Range(0, 11).Select(i => new[] { i * 10.0, 0, 1.5 + i * 10.0 * t }).ToArray();
+    float Worst(RoadEntry r, out float first)
+    {
+        float w = 0; first = 0;
+        for (int i = 1; i + 1 < r.Points.Count; i++)
+        {
+            var u = new Vector2((float)(r.Points[i][0] - r.Points[i - 1][0]), (float)(r.Points[i][2] - r.Points[i - 1][2]));
+            var v = new Vector2((float)(r.Points[i + 1][0] - r.Points[i][0]), (float)(r.Points[i + 1][2] - r.Points[i][2]));
+            float a = MathF.Acos(Math.Clamp(Vector2.Dot(Vector2.Normalize(u), Vector2.Normalize(v)), -1, 1)) * 180 / MathF.PI;
+            w = MathF.Max(w, a / MathF.Max(1, u.Length()));      // Grad je Meter
+        }
+        var d0 = new Vector2((float)(r.Points[1][0] - r.Points[0][0]), (float)(r.Points[1][2] - r.Points[0][2]));
+        first = MathF.Acos(Math.Clamp(Vector2.Normalize(d0).X, -1, 1)) * 180 / MathF.PI;
+        return w;
+    }
+    var a = MakeRoad("a", Pts(), MakeRun(0, 10, "service"));
+    Interchanges.SetHead(a, Vector3.Zero, Vector3.UnitX, 8f, 0, fromNode: true);
+    float wa = Worst(a, out float fa);
+    var b = MakeRoad("b", Pts(), MakeRun(0, 10, "service"));
+    Interchanges.SetHead(b, Vector3.Zero, Vector3.UnitX, 8f, 0);
+    float wb = Worst(b, out _);
+    Check(fa < 8, $"erstes Stück nicht annähernd in Knotenrichtung ({fa:0.0}°)");
+    Check(wa < 0.6f * wb && wa < 3.5f, $"Bogen ab Knoten {wa:0.00}°/m, mit geradem Einlauf {wb:0.00}°/m: " +
+          string.Join(" ", a.Points.Take(8).Select(q => $"{q[0]:0.0}/{q[2]:0.0}")) + " | " + string.Join(" ", b.Points.Take(8).Select(q => $"{q[0]:0.0}/{q[2]:0.0}")));
+    Check(a.Runs[0].From == 0 && a.Runs[^1].To == a.Points.Count - 1, "Abschnitte");
 }
 
 static void BendAroundRamp()

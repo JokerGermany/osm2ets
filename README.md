@@ -148,7 +148,8 @@ Findings from editor tests that shaped this (useful if you work on it):
 - **Overlap check:** only a bridge or tunnel may overlap another road surface. The writer
   reports every violation (`<input>.overlaps.geojson`). Pieces of the same road that lie closer
   together along the road than its width count as neighbours (densely placed points in curves are no
-  violation, only real folding back).
+  violation, only real folding back); so do the pieces of a connected road that still lie inside the
+  rough prefab outline in front of the prefab node.
 - TruckLib does not compute bounding boxes: always run "Map → Recompute map" in the editor.
 
 ## Requirements
@@ -402,7 +403,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 125 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 65 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 67 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -442,9 +443,16 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   no prefab, as before). T junctions of fuel station accesses are placed first; a junction next to one
   attaches to it directly. Arms
   meeting at a sharp angle are bent onto an arc; junctions closer than their prefab radii
-  are connected prefab-to-prefab; one-way arms via `ChangeOrigin`. Every arm runs 8 m straight out
-  of the prefab; where the road behind it curves, a short arc (points every 3 m) joins the rest
-  instead of a kink at the end of the straight piece (`OSM2ETS_NO_LEADSMOOTH=1`: off).
+  are connected prefab-to-prefab; one-way arms via `ChangeOrigin`. Where the road leaves the prefab at
+  an angle or curving, it joins in an arc starting at the prefab node (points every 3 m) instead of
+  8 m straight and then a kink (`OSM2ETS_JUNCTION_LEAD=1`: straight lead with the arc behind it,
+  `OSM2ETS_NO_LEADSMOOTH=1`: no arc at all). When a junction is moved away from its OSM node – placed
+  directly against a neighbouring prefab because the link is shorter than both prefabs, or moved away
+  from a bridge – its arms take the sideways offset along and ease it out smoothly (over 8 times the
+  offset, 30–80 m; if the road is too short, on across a plain node without a prefab; open ends move
+  along, bridges and tunnels stay; `OSM2ETS_NO_ARMDRAG=1`: off). Before, the arm node lay up to 15 m
+  beside the road (Fuhrmannshöhe at Bindlacher Berg: 7 m, two T prefabs needing 36 m on 29 m of OSM
+  distance).
 - Tight forks: where a two-way road splits into two one-way roads that still run close together in
   OSM, the split moves to where both models fit; up to there the two-way road continues – from its
   actual end in its own direction in an arc onto the midline, the last 16 m straight towards the

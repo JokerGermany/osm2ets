@@ -151,7 +151,8 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
 - **Überlagerungsprüfung:** Nur eine Brücke oder ein Tunnel darf eine andere Fahrbahn überlagern.
   Der Writer meldet jeden Verstoß (`<input>.overlaps.geojson`). Stücke derselben Straße, die entlang
   der Straße näher beieinander liegen als ihre Breite, gelten als Nachbarn (dicht gesetzte Punkte in
-  Bögen sind kein Verstoß, nur echtes Zurückfalten).
+  Bögen sind kein Verstoß, nur echtes Zurückfalten); ebenso die Stücke einer angeschlossenen Straße, die
+  vor dem Prefab-Knoten noch im groben Prefab-Umriss liegen.
 - TruckLib berechnet keine Bounding-Boxes: im Editor immer „Map → Recompute map" ausführen.
 
 ## Voraussetzungen
@@ -405,7 +406,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ```sh
 python3 -m pytest                                   # 125 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 65 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 67 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -447,9 +448,15 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Fortsetzung verbunden (`OSM2ETS_KEEP_MINOR_NODES=1`: wie bisher kein Prefab). Einmündungen von
   Tankstellen-Zufahrten werden zuerst gesetzt; eine Kreuzung daneben schließt direkt an sie an.
   Spitzwinklige Arme werden auf einen Bogen gelegt; zu nahe Kreuzungen werden Prefab an Prefab
-  verbunden; Einbahn-Arme über `ChangeOrigin`. Jeder Arm läuft 8 m gerade aus dem Prefab; ist die
-  Straße dahinter gekrümmt, schließt ein kurzer Bogen (Punkte alle 3 m) an den Rest an statt eines
-  Knicks am Ende des geraden Stücks (`OSM2ETS_NO_LEADSMOOTH=1`: aus).
+  verbunden; Einbahn-Arme über `ChangeOrigin`. Läuft die Straße schräg oder gekrümmt aus dem Prefab,
+  schließt sie in einem Bogen ab dem Prefab-Knoten an (Punkte alle 3 m) statt 8 m gerade und dann mit
+  Knick (`OSM2ETS_JUNCTION_LEAD=1`: gerader Einlauf mit Bogen dahinter, `OSM2ETS_NO_LEADSMOOTH=1`: ganz
+  ohne Bogen). Wird eine Kreuzung von ihrem OSM-Knoten weggerückt – direkt an ein Nachbar-Prefab gesetzt,
+  weil die Verbindung kürzer ist als beide Prefabs, oder von einer Brücke weg –, ziehen ihre Arme den
+  seitlichen Versatz mit und gleichen ihn weich aus (über das 8-Fache des Versatzes, 30–80 m; reicht die
+  Straße nicht, über einen einfachen Knoten ohne Prefab hinaus; offene Enden wandern mit, Brücken und
+  Tunnel bleiben liegen; `OSM2ETS_NO_ARMDRAG=1`: aus). Sonst lag der Arm-Knoten bis 15 m neben der
+  Straße (Fuhrmannshöhe am Bindlacher Berg: 7 m, zwei T-Prefabs mit 36 m auf 29 m OSM-Abstand).
 - Zu enge Gabelungen: Teilt sich eine Zweirichtungsstraße in zwei Einbahnstraßen, die in OSM noch
   dicht nebeneinander laufen, wandert die Teilung dorthin, wo beide Modelle Platz haben; bis dahin
   läuft die Zweirichtungsstraße weiter – vom tatsächlichen Ende in ihrer Richtung in einem Bogen auf

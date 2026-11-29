@@ -1248,7 +1248,7 @@ public static class Junctions
     /// <summary>OSM-Knoten mit noch nicht gesetzter Kreuzung (dürfen kurze Arme „übernehmen“).</summary>
     public static readonly HashSet<long> PendingNodes = [];
 
-    public static void Reset() { Fixed.Clear(); PlacedEnds.Clear(); Dropped.Clear(); PendingNodes.Clear(); ShiftedForks.Clear(); ForksShifted = 0; HatchParent.Clear(); }
+    public static void Reset() { Fixed.Clear(); PlacedEnds.Clear(); Dropped.Clear(); PendingNodes.Clear(); ShiftedForks.Clear(); ForksShifted = 0; HatchParent.Clear(); Dragged = 0; DraggedOn = 0; }
 
     /// <summary>Übergang HATCH11 → Einmündung mit Abbiegespur, an deren gegenüberliegendem Arm er liegt.</summary>
     public static readonly Dictionary<Plan, Plan> HatchParent = [];
@@ -1284,11 +1284,13 @@ public static class Junctions
         public Vector3[] Inward = [];
         public Prefab? Placed;
         public float Grade;                    // Neigung eines Übergangs längs (Anteil, 0 = eben)
+        public Vector3 Displace;               // Prefab-Mitte gegenüber dem OSM-Knoten verschoben (waagrecht)
     }
 
     public static List<Plan> Find(List<RoadEntry> roads, Func<RoadEntry, bool, string> roadTypeAt, List<string> warnings)
     {
         Skip21.Clear(); BypassDrops.Clear();
+        AllRoads = roads;
         var ends = new Dictionary<long, List<(RoadEntry R, bool AtStart)>>();
         foreach (var r in roads)
             foreach (var atStart in new[] { true, false })
@@ -2173,6 +2175,8 @@ public static class Junctions
         { reason = "direkte Prefab-Verbindung läge zu weit vom OSM-Knoten"; return false; }
         p.NodePos = placed.Select(v => v + shift).ToArray();
         p.Position = p.NodePos[0];
+        // Übergänge 2+1 ↔ Landstraße sitzen absichtlich versetzt (Spuren); nur weggerückte Kreuzungen zählen
+        p.Displace = isTrans ? Vector3.Zero : center + shift - p.Anchor; p.Displace.Y = 0;
         p.Inward = Interchanges.WorldDirectionsOf(ppd, placed);
         if (Environment.GetEnvironmentVariable("OSM2ETS_DEBUG") is not null)
             for (int i = 0; i < p.Arms.Length; i++)
@@ -2219,15 +2223,122 @@ public static class Junctions
             // erst den Teil im Prefab entfernen (bis zum Prefab-Knoten), sonst liefe die
             // Straße vom Prefab-Knoten zurück zur Kreuzungsmitte
             float rad = Vector2.Distance(new Vector2(n.X, n.Z), new Vector2(p.Anchor.X, p.Anchor.Z));
+            DragArm(p, a.Road, atStart, a.Away, rad);
             Overlaps.CutEnd(a.Road, atStart, rad);
             float lead = MathF.Min(Lead, MathF.Max(2f, (float)Interchanges.ArcLengthOf(a.Road) - rad - 4f));
             if (isTrans && Environment.GetEnvironmentVariable("OSM2ETS_DBG21") == "1") Console.Error.WriteLine($"DBG21 attach {p.OsmNode} arm {i} {a.Road.Id} lead {lead:0.0} bend {p.Bend[i]:0} pts {a.Road.Points.Count} arc {Interchanges.ArcLengthOf(a.Road):0}");
-            if (atStart) Interchanges.SetHead(a.Road, n, -inward, lead, p.Bend[i]);
-            else Interchanges.SetTail(a.Road, n, inward, lead, p.Bend[i]);
+            if (atStart) Interchanges.SetHead(a.Road, n, -inward, lead, p.Bend[i], fromNode: SmoothFromNode);
+            else Interchanges.SetTail(a.Road, n, inward, lead, p.Bend[i], fromNode: SmoothFromNode);
             if (atStart) a.Road.Start = new EndInfo { Kind = "prefab" };
             else a.Road.End = new EndInfo { Kind = "prefab" };
         }
         return true;
+    }
+
+    /// <summary>Alle Straßen (aus <see cref="Find"/>), für einfache Knoten hinter einem Arm.</summary>
+    public static List<RoadEntry> AllRoads = [];
+
+    /// <summary>Weggerückte Kreuzung (direkt an ein Nachbar-Prefab gesetzt, weil die Verbindung kürzer ist als
+    /// beide Prefabs; oder von einer Brücke weg): Ihre Arme ziehen den seitlichen Versatz mit und gleichen ihn
+    /// weich aus (smoothstep über <see cref="DragPerMeter"/> × Versatz, <see cref="DragMin"/> bis
+    /// <see cref="DragMax"/> m). Reicht die Straße dafür nicht und endet sie an einem einfachen Knoten (ohne
+    /// Prefab), geht der Ausgleich in die dort anschließenden Straßen weiter; ein offenes Ende (Sichtstück)
+    /// wandert mit. Brücken und Tunnel bleiben liegen.
+    /// Sonst lag der Arm-Knoten bis 8 m neben der Straße, und sie machte hinter dem 8-m-Einlauf einen Haken
+    /// (Fuhrmannshöhe am Bindlacher Berg). Aus: OSM2ETS_NO_ARMDRAG=1.</summary>
+    public static bool UseDrag = Environment.GetEnvironmentVariable("OSM2ETS_NO_ARMDRAG") != "1";
+    /// <summary>Kreuzungsarme ohne geraden 8-m-Einlauf: der Übergang reicht bis an den Prefab-Knoten
+    /// (OSM2ETS_JUNCTION_LEAD=1: gerader Einlauf wie bisher).</summary>
+    public static bool SmoothFromNode = Environment.GetEnvironmentVariable("OSM2ETS_JUNCTION_LEAD") != "1";
+    public const float DragPerMeter = 8f, DragMin = 30f, DragMax = 80f, DragMinOffset = 0.5f;
+    public static int Dragged, DraggedOn;
+
+    internal static void DragArm(Plan p, RoadEntry road, bool atStart, Vector2 away, float r)
+    {
+        if (!UseDrag || away.LengthSquared() < 0.5f) return;
+        var d = new Vector2(p.Displace.X, p.Displace.Z);
+        var lat = d - Vector2.Dot(d, away) * away;
+        float m = lat.Length();
+        if (m < DragMinOffset) return;
+        float len = Math.Clamp(DragPerMeter * m, DragMin, DragMax);
+        var arms = p.Arms.Select(x => x.Road).ToHashSet();
+        float total = ArcFrom(road, atStart, out var arc);
+        // offenes Ende (Sichtstück endet frei): darf mitwandern; sonst endet der Ausgleich spätestens dort
+        bool open = (atStart ? road.End : road.Start)?.Kind == "cut";
+        float free = FreeLength(road, atStart, arc, open);     // bis zur ersten Brücke/zum ersten Tunnel
+        float Fade(float s, float l) => s <= r ? 1 : s >= r + l ? 0 : 1 - Smooth((s - r) / l);
+        // weiter über den einfachen Knoten am anderen Ende?
+        var nbs = new List<(RoadEntry R, bool AtStart)>();
+        if (r + len > total && !open && free >= total)
+        {
+            var far = atStart ? road.End : road.Start;
+            if (far?.Kind == "node" && far.OsmNode is long id && !PendingNodes.Contains(id))
+            {
+                foreach (var o in AllRoads)
+                {
+                    if (o == road) continue;
+                    if (o.Start?.Kind == "node" && o.Start.OsmNode == id) nbs.Add((o, true));
+                    if (o.End?.Kind == "node" && o.End.OsmNode == id) nbs.Add((o, false));
+                }
+                float rest = r + len - total;
+                if (nbs.Count == 0 || nbs.Any(x => arms.Contains(x.R) || Dropped.Contains(x.R)
+                                                   || FreeLength(x.R, x.AtStart, ArcOf(x.R, x.AtStart),
+                                                                 (x.AtStart ? x.R.End : x.R.Start)?.Kind == "cut") < rest + 5))
+                    nbs.Clear();
+            }
+        }
+        if (nbs.Count == 0) len = MathF.Min(len, free - r);
+        if (len < 2) return;
+        Move(road, atStart, arc, s => Fade(s, len), lat);
+        foreach (var (o, st) in nbs)
+        {
+            var arcO = ArcOf(o, st);
+            Move(o, st, arcO, s => Fade(total + s, len), lat);
+        }
+        Dragged++;
+        if (nbs.Count > 0) DraggedOn++;
+        if (Environment.GetEnvironmentVariable("OSM2ETS_DRAGDBG") is not null)
+            Console.Error.WriteLine($"DRAG {p.OsmNode} {road.Id} versatz {m:0.0} m über {len:0} m ab {r:0} m (Straße {total:0} m)" +
+                                    (nbs.Count > 0 ? " weiter: " + string.Join(",", nbs.Select(x => x.R.Id)) : ""));
+    }
+
+    private static float Smooth(float u) { u = Math.Clamp(u, 0, 1); return u * u * (3 - 2 * u); }
+
+    /// <summary>Bogenlänge je Punkt vom genannten Ende aus (Index wie in Points).</summary>
+    private static float[] ArcOf(RoadEntry r, bool atStart) { ArcFrom(r, atStart, out var a); return a; }
+
+    private static float ArcFrom(RoadEntry r, bool atStart, out float[] arc)
+    {
+        int n = r.Points.Count;
+        arc = new float[n];
+        for (int k = 1; k < n; k++)
+        {
+            int i = atStart ? k : n - 1 - k, j = atStart ? k - 1 : n - k;
+            arc[i] = arc[j] + Vector2.Distance(P(r.Points[i]), P(r.Points[j]));
+        }
+        return arc[atStart ? n - 1 : 0];
+    }
+
+    /// <summary>Länge vom genannten Ende bis zum ersten Brücken-/Tunnelabschnitt (sonst ganze Länge, bei offenem
+    /// anderen Ende unbegrenzt).</summary>
+    private static float FreeLength(RoadEntry r, bool atStart, float[] arc, bool open = false)
+    {
+        float best = open ? float.MaxValue : arc.Max();
+        foreach (var x in r.Runs.Where(x => x.Bridge || x.Tunnel))
+            best = MathF.Min(best, atStart ? arc[x.From] : arc[x.To]);
+        return best;
+    }
+
+    private static void Move(RoadEntry r, bool atStart, float[] arc, Func<float, float> f, Vector2 v)
+    {
+        for (int i = 0; i < r.Points.Count; i++)
+        {
+            float w = f(arc[i]);
+            if (w <= 0) continue;
+            var q = (double[])r.Points[i].Clone();
+            q[0] += v.X * w; q[2] += v.Y * w;
+            r.Points[i] = q;
+        }
     }
 
     /// <summary>Index eines ppd-Knotens in Prefab.Nodes nach ChangeOrigin.</summary>

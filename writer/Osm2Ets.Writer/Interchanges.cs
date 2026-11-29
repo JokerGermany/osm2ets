@@ -2315,7 +2315,10 @@ public static class Interchanges
     public const float ShortRampLead = 6f;   // so lang läuft die Straße gerade in den Prefab-Knoten ein
 
     /// <summary>Lässt eine Straße genau am Prefab-Knoten enden und in dessen Richtung einlaufen.</summary>
-    public static void SetTail(RoadEntry r, Vector3 node, Vector3 dirInto, float leadLen = Lead, float curve = 0)
+    /// <param name="fromNode">Ohne Bogen (<paramref name="curve"/> 0): kein gerader Einlauf, der Übergang
+    /// (<see cref="LeadSmooth"/>) reicht bis an den Prefab-Knoten (Kreuzungen; dort ist das Prefab selbst gerade).
+    /// Mit geradem Einlauf und schräg weiterlaufender Straße schoss der Bogen dahinter über die Straße hinaus.</param>
+    public static void SetTail(RoadEntry r, Vector3 node, Vector3 dirInto, float leadLen = Lead, float curve = 0, bool fromNode = false)
     {
         var lead = node - dirInto * leadLen;
         int k = r.Points.Count - 1;
@@ -2349,13 +2352,20 @@ public static class Interchanges
                 pts.Add(V(q));
             }
         }
-        else if (pts.Count >= 2 && Vector2.Distance(P(pts[^1]), new Vector2(lead.X, lead.Z)) > 2)
+        bool direct = curve <= 0 && pts.Count >= 2 && fromNode && UseLeadSmooth;
+        if (direct)
+        {
+            // ohne Bogen und ohne geraden Einlauf: Übergang vom letzten behaltenen Punkt bis an den Knoten
+            var p3 = MapWriter.ToVector(pts[^1]); var p2 = MapWriter.ToVector(pts[^2]);
+            foreach (var q in LeadSmooth(p3, p3 - p2, node, dirInto)) pts.Add(V(q));
+        }
+        else if (curve <= 0 && pts.Count >= 2 && Vector2.Distance(P(pts[^1]), new Vector2(lead.X, lead.Z)) > 2)
         {
             // ohne Bogen: kurzer Übergang vom letzten behaltenen Punkt in den geraden Einlauf (sonst Knick)
             var p3 = MapWriter.ToVector(pts[^1]); var p2 = MapWriter.ToVector(pts[^2]);
             foreach (var q in LeadSmooth(p3, p3 - p2, lead, dirInto)) pts.Add(V(q));
         }
-        if (Vector2.Distance(P(pts[^1]), new Vector2(lead.X, lead.Z)) > 2) pts.Add(V(lead));
+        if (!direct && Vector2.Distance(P(pts[^1]), new Vector2(lead.X, lead.Z)) > 2) pts.Add(V(lead));
         pts.Add(V(node));
         int segs = pts.Count - 1;
         // Die neuen Abschnitte ab Punkt k (Einlauf ins Prefab) ersetzen die alten ab k – sie bekommen
@@ -2372,7 +2382,7 @@ public static class Interchanges
     }
 
     /// <summary>Lässt eine Straße genau am Prefab-Knoten beginnen und in dessen Richtung auslaufen.</summary>
-    public static void SetHead(RoadEntry r, Vector3 node, Vector3 dirOut, float leadLen = Lead, float curve = 0)
+    public static void SetHead(RoadEntry r, Vector3 node, Vector3 dirOut, float leadLen = Lead, float curve = 0, bool fromNode = false)
     {
         var lead = node + dirOut * leadLen;
         int k = 0;
@@ -2388,7 +2398,14 @@ public static class Interchanges
         }
         var pts = new List<double[]> { V(node) };
         lead.Y = Between(node, rest[0], leadLen);
-        if (Vector2.Distance(P(rest[0]), new Vector2(lead.X, lead.Z)) > 2) pts.Add(V(lead));
+        bool direct = fromNode && curve <= 0 && rest.Count >= 2 && UseLeadSmooth;
+        if (direct)
+        {
+            // ohne Bogen und ohne geraden Auslauf: Übergang vom Knoten bis zum ersten behaltenen Punkt
+            var p3 = MapWriter.ToVector(rest[0]); var p4 = MapWriter.ToVector(rest[1]);
+            foreach (var q in LeadSmooth(node, dirOut, p3, p4 - p3)) pts.Add(V(q));
+        }
+        else if (Vector2.Distance(P(rest[0]), new Vector2(lead.X, lead.Z)) > 2) pts.Add(V(lead));
         if (curve > 0 && rest.Count >= 2)
         {
             var p3 = MapWriter.ToVector(rest[0]); var p4 = MapWriter.ToVector(rest[1]);
@@ -2402,7 +2419,7 @@ public static class Interchanges
                 pts.Add(V(q));
             }
         }
-        else if (rest.Count >= 2 && pts.Count == 2)
+        else if (!direct && rest.Count >= 2 && pts.Count == 2)
         {
             // ohne Bogen: kurzer Übergang vom geraden Auslauf zum ersten behaltenen Punkt (sonst Knick)
             var p3 = MapWriter.ToVector(rest[0]); var p4 = MapWriter.ToVector(rest[1]);

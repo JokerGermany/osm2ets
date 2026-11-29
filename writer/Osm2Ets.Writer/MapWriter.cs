@@ -184,7 +184,8 @@ public static class MapWriter
             if (smooth > 0) warnings.Add($"Info: {smooth} kurze Verbindungen zwischen zwei Prefabs über einen Wechsel 2+1 ↔ Landstraße als ein glatter Bogen gelegt");
         }
 
-        if (Interchanges.LeadSmoothed > 0) warnings.Add($"Info: {Interchanges.LeadSmoothed} gerade Ein-/Ausläufe an Prefabs in einem Bogen an die gekrümmte Straße angeschlossen (statt Knick)");
+        if (Junctions.Dragged > 0) warnings.Add($"Info: {Junctions.Dragged} Arme weggerückter Kreuzungen seitlich mitgezogen (Versatz weich ausgeglichen, {Junctions.DraggedOn} davon über den nächsten Knoten hinaus)");
+        if (Interchanges.LeadSmoothed > 0) warnings.Add($"Info: {Interchanges.LeadSmoothed} Kreuzungsarme in einem Bogen ab dem Prefab-Knoten an die weiterlaufende Straße angeschlossen (statt 8 m gerade und Knick)");
         RProbe("junctions", valid);
         var (pairs, reversed) = Connector.Plan(valid, Junctions.Fixed);
         var firstItem = new Dictionary<RoadEntry, Road>();

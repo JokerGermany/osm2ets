@@ -759,7 +759,7 @@ public static class Overlaps
                 if (s.Road is not null && o.Road is not null && pairSet.Contains((s.Road, o.Road))
                     && SharesEnd(s, o)) continue;
                 // Straße und Prefab, an das sie angeschlossen ist
-                if ((s.Road is null || o.Road is null) && SharesEndPoint(s, o)) continue;
+                if ((s.Road is null || o.Road is null) && SharesEndPoint(s, o, arcs)) continue;
                 var (d, pa, pb) = SegSeg(P2(s.A), P2(s.B), P2(o.A), P2(o.B));
                 float overlap = s.HalfWidth + o.HalfWidth - d;
                 if (overlap <= Tolerance) continue;
@@ -915,7 +915,7 @@ public static class Overlaps
 
     private static bool IsEndSeg(Seg s) => s.Road is not null && (s.Index == 0 || s.Index == s.Road.Points.Count - 2);
 
-    private static bool SharesEndPoint(Seg s, Seg o)
+    private static bool SharesEndPoint(Seg s, Seg o, Dictionary<RoadEntry, float[]> arcs)
     {
         var road = s.Road is not null ? s : o;
         var pf = s.Road is null ? s : o;
@@ -927,6 +927,16 @@ public static class Overlaps
         var last = new Vector2((float)r.Points[^1][0], (float)r.Points[^1][2]);
         if (road.Index <= 1 && Vector2.Distance(P2(pf.A), first) < 1f) return true;
         if (road.Index >= n - 2 && Vector2.Distance(P2(pf.A), last) < 1f) return true;
+        // ebenso jedes Stück, das entlang der Straße noch im groben Umriss beginnt und vor dem Knoten liegt
+        // (vom Prefab weg; ohne geraden Einlauf sind die ersten Stücke kurz)
+        if (arcs.TryGetValue(r, out var arc))
+        {
+            float reach = pf.HalfWidth + road.HalfWidth;
+            var mid = (P2(road.A) + P2(road.B)) / 2; var outward = P2(pf.A) - P2(pf.B);
+            bool beyond = Vector2.Dot(mid - P2(pf.A), outward) >= 0;
+            if (beyond && Vector2.Distance(P2(pf.A), first) < 1f && arc[road.Index] < reach) return true;
+            if (beyond && Vector2.Distance(P2(pf.A), last) < 1f && arc[^1] - arc[road.Index + 1] < reach) return true;
+        }
         if (!IsEndSeg(road)) return false;
         return Vector2.Distance(P2(pf.A), P2(road.A)) < 1f || Vector2.Distance(P2(pf.A), P2(road.B)) < 1f;
     }
