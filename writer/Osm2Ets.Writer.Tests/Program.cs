@@ -71,6 +71,7 @@ var tests = new List<(string Name, Action Body)>
     ("Wasserläufe: nur was von einer befahrbaren Straße sichtbar ist (Entfernung, Kuppe, Sichtstücke)", WaterwaySightLine),
     ("Gelände: kein Füllgelände hinter einem Berg und außer Sichtweite", ViewshedHidesTerrain),
     ("Nebenstraße dicht neben einer Rampe: in größerem Bogen, Enden bleiben", BendAroundRamp),
+    ("Zu enge Gabelung Zweirichtung → zwei Einbahnstraßen: Teilung weiter, Mittellinie verlängert", TightSplit),
 };
 
 int failed = 0;
@@ -700,6 +701,26 @@ static void ViewshedHidesTerrain()
     // hinter dem Wall: hohe Objekte bleiben sichtbar, je weiter weg desto niedriger reicht es
     float n1 = vs.NeedAt(1150, 100), n2 = vs.NeedAt(1700, 100);
     Check(n1 > 0 && n1 < 60 && n2 > n1 && float.IsPositiveInfinity(vs.NeedAt(2900, 100)), $"Bedarf {n1:0.0} / {n2:0.0}");
+}
+
+static void TightSplit()
+{
+    // T zweispurig x −100…0 bei z = 0, an Knoten 1 Gabel: A (raus) z = +2 → +30 bis x 100, B (rein) z = −2 → −30
+    RunEntry Ow(int f, int t) { var x = MakeRun(f, t, "motorway_link"); x.Oneway = true; return x; }
+    var T = MakeRoad("t", [[-100.0, 0, 0], [0.0, 0, 0]], MakeRun(0, 1, "motorway_link"));
+    T.End = new EndInfo { Kind = "node", OsmNode = 1 };
+    var A = MakeRoad("a", [[0.0, 0, 0], [50.0, 0, 3], [100.0, 0, 30], [200.0, 0, 30]], Ow(0, 3));
+    A.Start = new EndInfo { Kind = "node", OsmNode = 1 };
+    var B = MakeRoad("b", [[200.0, 0, -30], [100.0, 0, -30], [50.0, 0, -3], [0.0, 0, 0]], Ow(0, 3));
+    B.End = new EndInfo { Kind = "node", OsmNode = 1 };
+    var roads = new List<RoadEntry> { T, A, B };
+    var w = new List<string>();
+    int n = TightSplits.Apply(roads, _ => 4f, w);
+    Check(n == 1, string.Join(";", w));
+    var e = T.Points[^1];
+    Check(e[0] > 50 && Math.Abs(e[2]) < 1, $"T-Ende {e[0]:0}/{e[2]:0.0}");
+    Check(A.Points[0][0] == e[0] && B.Points[^1][0] == e[0] && A.Runs[0].From == 0 && A.Runs[^1].To == A.Points.Count - 1
+          && B.Runs[^1].To == B.Points.Count - 1 && T.Runs[^1].To == T.Points.Count - 1, "Enden/Abschnitte");
 }
 
 static void BendAroundRamp()

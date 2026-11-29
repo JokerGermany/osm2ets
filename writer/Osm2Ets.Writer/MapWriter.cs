@@ -134,6 +134,7 @@ public static class MapWriter
 
         // Stichwege, die auf der Autobahn enden und zu kurz zum Kürzen sind: vor den Kreuzungen weglassen
         Overlaps.PreDropStubs(valid, run => mapping.Resolve(run).Width / 2, warnings);
+        TightSplits.Apply(valid, run => ParallelClearance.Reach(mapping.Resolve(run)), warnings);
         var (bent, squeezed) = ParallelClearance.Bend(valid, run => ParallelClearance.Reach(mapping.Resolve(run)));
         if (bent > 0) warnings.Add($"Info: {bent} Straßen in größerem Bogen um dicht daneben laufende Straßen höherer Klasse geführt" +
                                    (squeezed > 0 ? $" ({squeezed:0} m zwischen zwei Straßen eingeklemmt, unverändert)" : ""));

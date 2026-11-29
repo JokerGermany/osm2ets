@@ -397,7 +397,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 124 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 63 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 64 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
