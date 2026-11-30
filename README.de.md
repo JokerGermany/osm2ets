@@ -537,6 +537,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   nicht `hgv=no`): mindestens 25 m lang und 15 m breit (Haupt-/Querrichtung) und 375 m² groß und mit einer Straße der Karte
   (keine Autobahn) innen oder höchstens 15 m vom Rand ein Auslöser `hud_parking` („Parking - Large vehicles“,
   1 m nach innen versetzt): Parkplatz-Symbol/Rastmöglichkeit. Zu große, aber nicht erreichbare Plätze nennt das Protokoll.
+  Die Fläche bekommt das Geländematerial Schotter („generic gravel 01 01“), damit der Platz sichtbar ist.
 - Tankstellen (`amenity=fuel`): Die Wege auf dem Gelände werden durch ein Tankstellen-Prefab ersetzt
   (getankt wird nur an Tankpunkten in Prefabs). `gas_small_road_01_ger`, wo eine gerade Landstraße 1+1
   (mindestens 188 m ohne Abzweig) vorbeiführt; sonst `gas_universal_03_balt` (Kategorie dlc_balt) mit

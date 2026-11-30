@@ -24,7 +24,7 @@ public static class ParkingTriggers
     public static List<string> Placed = [];
     public static List<string> Skipped = [];
 
-    public static int Apply(Map map, List<AreaEntry> areas, List<RoadEntry> roads, Func<double, double, double>? heightAt)
+    public static int Apply(Map map, List<AreaEntry> areas, List<RoadEntry> roads, Func<double, double, double>? heightAt, List<LandcoverEntry>? landcover = null)
     {
         Placed = []; Skipped = [];
         var roadPts = roads.Where(r => !r.Runs.All(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link"))
@@ -70,6 +70,8 @@ public static class ParkingTriggers
             }
             var tr = Trigger.Add(map, ins);
             tr.Actions.Add(new TriggerAction { Name = new Token("hud_parking") });
+            // Platz sichtbar machen: Geländematerial Schotter (Landcover-Art „parking“)
+            landcover?.Add(new LandcoverEntry { Osm = id, Kind = "parking", Outer = a.Points.Select(p => new[] { p[0], p[1] }).ToList() });
             Placed.Add($"{id} ({area:0} m², {len:0} × {wid:0} m)");
             n++;
         }

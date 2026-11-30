@@ -530,6 +530,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   not `hgv=no`): at least 25 m long and 15 m wide (main/cross direction) and 375 m² and with a map road (not motorway)
   inside or within 15 m of the edge, a `hud_parking` trigger ("Parking - Large vehicles", inset 1 m): parking
   icon / rest option. Large enough but unreachable places are listed in the log.
+  The area gets the gravel terrain material ("generic gravel 01 01") so the place is visible.
 - Fuel stations (`amenity=fuel`): the station's own service ways are replaced by a station prefab
   (fuelling only works at prefab refuel points). `gas_small_road_01_ger` where a straight two-lane
   road (≥ 188 m without junction) runs past; otherwise `gas_universal_03_balt` (category dlc_balt)

@@ -820,7 +820,7 @@ public static class MapWriter
         if (DeadEndsPlaced.Count > 0) warnings.Add($"Info: {DeadEndsPlaced.Count} Sperrbaken an Straßenenden, die ins Nichts führen (davon {DeadEnds.Networks} vor Sackgassen-Netzen)");
         {
             int np = ParkingTriggers.Apply(map, input.Areas, valid,
-                input.TerrainGrid is { Nx: > 1, Nz: > 1 } tgp ? (x, z) => tgp.HeightAt((float)x, (float)z) : null);
+                input.TerrainGrid is { Nx: > 1, Nz: > 1 } tgp ? (x, z) => tgp.HeightAt((float)x, (float)z) : null, input.Landcover);
             if (np > 0) warnings.Add($"Info: {np} Lkw-Parkplätze (Auslöser hud_parking): {string.Join(", ", ParkingTriggers.Placed)}");
             if (ParkingTriggers.Skipped.Count > 0) warnings.Add($"Info: Parkplätze groß genug, aber nicht erreichbar: {string.Join(", ", ParkingTriggers.Skipped)}");
         }
