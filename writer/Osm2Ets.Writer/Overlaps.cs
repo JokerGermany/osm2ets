@@ -164,7 +164,7 @@ public static class Overlaps
                 float hw = halfWidth(run);
                 var near = major.Where(o => Touches(p, hw + 2f, o, halfWidth) && SameLevelNear(p, (float)pt[1], o)).ToList();
                 if (near.Count == 0) continue;
-                float need = near.Max(o => NeededTrim(r, atStart, o, -(o.Runs.All(x => x.Highway is "motorway_link" or "trunk_link") ? SteepOverlapLink : SteepOverlap), halfWidth, step: 0.1f));
+                float need = near.Max(o => NeededTrim(r, atStart, o, -(o.Runs.All(x => x.Highway is "motorway_link" or "trunk_link") ? SteepOverlapLink : SteepOverlap), halfWidth, step: 0.1f, crossing: end?.Kind == "cut"));
                 if (Environment.GetEnvironmentVariable("OSM2ETS_STUBDBG") is not null)
                     Console.Error.WriteLine($"STUB {r.Id} at ({p.X:0},{p.Y:0}) need {need:0.0} arc {ArcLength(r):0}");
                 // am anderen Ende eine Kreuzung (≥ 3 Wegenden): ihr Prefab-Arm braucht selbst Platz
@@ -259,7 +259,7 @@ public static class Overlaps
                     }
                 }
                 foreach (var o in near)
-                    need = MathF.Max(need, NeededTrim(r, atStart, o, -(o.Runs.All(x => x.Highway is "motorway_link" or "trunk_link") ? SteepOverlapLink : SteepOverlap), halfWidth, step: 0.1f));
+                    need = MathF.Max(need, NeededTrim(r, atStart, o, -(o.Runs.All(x => x.Highway is "motorway_link" or "trunk_link") ? SteepOverlapLink : SteepOverlap), halfWidth, step: 0.1f, crossing: end?.Kind == "cut"));
                 if (need > MaxTrim || ArcLength(r) < need + 3)
                 {
                     // zu kurz: ganz weglassen statt auf der Fahrbahn liegen lassen – nur wenn das
@@ -608,10 +608,11 @@ public static class Overlaps
     public static float TrimNeeded(RoadEntry r, bool atStart, RoadEntry o, Func<RunEntry, float> halfWidth)
         => r == o ? 0 : NeededTrim(r, atStart, o, halfWidth(atStart ? r.Runs[0] : r.Runs[^1]), halfWidth);
 
-    private static float NeededTrim(RoadEntry r, bool atStart, RoadEntry o, float hw, Func<RunEntry, float> halfWidth, bool symmetric = false, float step = 1f)
+    private static float NeededTrim(RoadEntry r, bool atStart, RoadEntry o, float hw, Func<RunEntry, float> halfWidth, bool symmetric = false, float step = 1f, bool crossing = false)
     {
         var pts = atStart ? r.Points : Enumerable.Reverse(r.Points).ToList();
         float acc = 0;
+        bool touched = false;
         for (int i = 0; i < pts.Count - 1; i++)
         {
             var a = P(pts[i]); var b = P(pts[i + 1]);
@@ -623,13 +624,20 @@ public static class Overlaps
                 // Richtung am Ende: von r weg zum Knoten hin egal – rechts bezogen auf Fahrtrichtung von r
                 var dirA = atStart ? a : b; var dirB = atStart ? b : a;
                 var pc = symmetric ? p : p + Right(dirA, dirB) * CenterOf(atStart ? r.Runs[0] : r.Runs[^1]);
-                if (!Touches(pc, hw, o, halfWidth, symmetric)) return acc + t;
+                bool tc = Touches(pc, hw, o, halfWidth, symmetric);
+                if (tc) touched = true;
+                else if (touched || !crossing) return acc + t;
+                // Ende knapp jenseits der Fahrbahn (Weg quert sie, z. B. „cut“ hinter dem Rand): bis hinter
+                // die Querung kürzen
+                else if (acc + t > CrossLook) return 0;
             }
             acc += len;
             if (acc > MaxTrim + 1) return acc;
         }
-        return acc;
+        return touched ? acc : 0;
     }
+    /// <summary>So weit (m) vom Ende wird nach einer Querung der Fahrbahn gesucht, wenn das Ende selbst frei liegt.</summary>
+    private const float CrossLook = 12f;
 
     private static bool Touches(Vector2 p, float hw, RoadEntry o, Func<RunEntry, float> halfWidth, bool symmetric = false)
     {
