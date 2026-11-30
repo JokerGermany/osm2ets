@@ -34,8 +34,34 @@ def is_service_target(tags) -> bool:
             or (tags.get("amenity") == "parking" and tags.get("hgv") in ("yes", "designated")))
 
 
+def is_rest_parking(tags) -> bool:
+    """Öffentlicher, ebenerdiger Parkplatz, Lkw nicht verboten, keine Kunden-/Genehmigungsparkplätze –
+    Kandidat für einen Lkw-Rastplatz (Auslöser im Writer, Maße siehe parking_size_ok)."""
+    return (tags.get("amenity") == "parking" and tags.get("access") not in ("private", "no", "permit", "customers")
+            and tags.get("parking") not in ("underground", "multi-storey", "rooftop") and tags.get("hgv") != "no")
+
+
+PARKING_MIN_LEN, PARKING_MIN_WIDTH = 25.0, 15.0
+
+
+def parking_size_ok(t: "Target", loc: dict) -> bool:
+    """Mindestens PARKING_MIN_LEN × PARKING_MIN_WIDTH m in Haupt-/Querrichtung (wie der Writer)."""
+    pts = [loc[n] for n in t.nodes if n in loc]
+    if len(pts) < 4:
+        return False
+    lat0 = sum(p[1] for p in pts) / len(pts)
+    xy = [_local(lo, la, lat0) for lo, la in pts]
+    cx = sum(p[0] for p in xy) / len(xy); cy = sum(p[1] for p in xy) / len(xy)
+    sxx = sum((p[0] - cx) ** 2 for p in xy); syy = sum((p[1] - cy) ** 2 for p in xy)
+    sxy = sum((p[0] - cx) * (p[1] - cy) for p in xy)
+    a = 0.5 * math.atan2(2 * sxy, sxx - syy)
+    u = [(p[0] - cx) * math.cos(a) + (p[1] - cy) * math.sin(a) for p in xy]
+    v = [-(p[0] - cx) * math.sin(a) + (p[1] - cy) * math.cos(a) for p in xy]
+    return max(u) - min(u) >= PARKING_MIN_LEN and max(v) - min(v) >= PARKING_MIN_WIDTH
+
+
 def is_target(tags) -> bool:
-    return (tags.get("landuse") in AREA_LANDUSE or "industrial" in tags
+    return (is_rest_parking(tags) or tags.get("landuse") in AREA_LANDUSE or "industrial" in tags
             or tags.get("man_made") == "works" or tags.get("building") in AREA_BUILDING
             or "craft" in tags or tags.get("office") == "company" or is_service_target(tags))
 
@@ -57,6 +83,13 @@ def read_targets(path: str) -> tuple[list[Target], set[int]]:
         if not is_target(o.tags):
             continue
         svc = is_service_target(o.tags)
+        if not svc and is_rest_parking(o.tags) and not (o.tags.get("landuse") in AREA_LANDUSE or "industrial" in o.tags):
+            if o.is_way():
+                refs = [n.ref for n in o.nodes]
+                if len(refs) >= 4 and refs[0] == refs[-1]:
+                    targets.append(Target(f"w{o.id}", "parking_rest", refs))
+                    need.update(refs)
+            continue
         if svc:
             kind = o.tags.get("amenity") if o.tags.get("amenity") in ("fuel", "parking") else o.tags.get("highway")
         else:

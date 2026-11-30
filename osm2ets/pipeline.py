@@ -188,8 +188,16 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
             for e in net2.edges:
                 if e.role not in (None, "taken", "blocked"):
                     on_major.difference_update(e.node_ids())
-            industry_stats = connect(net2, starts, targets, loc, ind["highway"], ind["max_distance_m"],
-                                     ind["inside_m"], no_start=on_major)
+            rest = [t for t in targets if t.kind == "parking_rest"]
+            industry_stats = connect(net2, starts, [t for t in targets if t.kind != "parking_rest"], loc,
+                                     ind["highway"], ind["max_distance_m"], ind["inside_m"], no_start=on_major)
+            # Lkw-Rastplätze (große öffentliche Parkplätze) bis parking_max_m von der Strecke samt Zufahrt
+            park_m = float(ind.get("parking_max_m", 0))
+            if park_m > 0 and rest:
+                from .industry import parking_size_ok
+                big = [t for t in rest if parking_size_ok(t, loc)]
+                industry_stats["parking"] = connect(net2, starts, big, loc, ind["highway"], park_m, 0.0, edge_tol=15.0,
+                                                    no_start=on_major)
             # Rast- und Tankanlagen: auch direkt von der Autobahn aus, alle Zu- und Abfahrten
             starts2 = set(nn)
             for e in net2.edges:

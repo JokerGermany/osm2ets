@@ -333,6 +333,7 @@ def parse_profile(data: dict, source: str = "<profil>") -> Profile:
             "highway": _str_set((data.get("industry") or {}).get("highway", drivable_default), "industry.highway"),
             "max_distance_m": float((data.get("industry") or {}).get("max_distance_m", 300.0)),
             "inside_m": float((data.get("industry") or {}).get("inside_m", 150.0)),
+            "parking_max_m": float((data.get("industry") or {}).get("parking_max_m", 500.0)),
         },
     )
     validate_geometry(profile)

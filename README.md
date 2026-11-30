@@ -529,7 +529,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - Truck parking (`amenity=parking` as area; not `access=private|no|permit|customers`, not underground/multi-storey/rooftop,
   not `hgv=no`): at least 25 m long and 15 m wide (main/cross direction) and 375 m² and with a map road (not motorway)
   inside or within 15 m of the edge, a `hud_parking` trigger ("Parking - Large vehicles", inset 1 m): parking
-  icon / rest option. Large enough but unreachable places are listed in the log.
+  icon / rest option. The pipeline connects such places up to `industry.parking_max_m` (500 m by road) from the route over the
+  shortest public roads; farther ones are left out (listed in the log).
   The area gets the gravel terrain material ("generic gravel 01 01") so the place is visible.
 - Fuel stations (`amenity=fuel`): the station's own service ways are replaced by a station prefab
   (fuelling only works at prefab refuel points). `gas_small_road_01_ger` where a straight two-lane
