@@ -469,6 +469,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   the road edge and at stubs ending freely at the motorway edge: there beside the motorway, facing its traffic,
   2 m before the access) a "no vehicles" sign (German sign 250; no German model exists, "no vehicles be" looks the
   same) stands 4 m into the way on the right (`speed_limits.no_through_traffic` in `mapping.jsonc`, empty = off).
+- Junction without prefab (stub too short for an arm): the branch is not trimmed free but led 0.5 m into the
+  model edge of the other road at its height, with an even grade in between (drivable).
 - Traffic lights: where OSM has `highway=traffic_signals` at the junction node or at the stop line
   in front of it (up to 12 m outside the prefab), the junction prefab gets the semaphore profile
   its traffic-light slots in the `.ppd` name (e.g. T with turn lane `cr_t1x1t`; otherwise `cr_1x1`; `OSM2ETS_SIGNAL_PROFILE` overrides,

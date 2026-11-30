@@ -473,6 +473,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Abzweigen und an Stichwegen, die frei am Autobahnrand enden: dort neben der Autobahn, quer zu ihr und
   2 m vor der Zufahrt, von der Autobahn aus sichtbar) steht 3 m im Weg rechts ein Schild „Durchfahrt verboten“ (Zeichen 250; mangels deutschem Modell
   „no vehicles be“, gleiches Bild; `speed_limits.no_through_traffic` in `mapping.jsonc`, leer = aus).
+- Kreuzung ohne Prefab (Stichweg zu kurz für einen Arm): der Abzweig wird nicht frei gekürzt, sondern bis
+  0,5 m in den Modellrand der anderen Straße geführt und auf deren Höhe gebracht; dazwischen gleichmäßige Steigung (befahrbar).
 - Ampeln: Hat OSM am Kreuzungsknoten oder an der Haltlinie davor (bis 12 m außerhalb des Prefabs)
   `highway=traffic_signals`, bekommt das Kreuzungs-Prefab das Ampelprofil, das seine Ampelplätze in der
   `.ppd` nennen (z. B. Einmündung mit Abbiegespur `cr_t1x1t`; sonst `cr_1x1`; `OSM2ETS_SIGNAL_PROFILE` überschreibt, `OSM2ETS_NO_SIGNALS=1`: aus),

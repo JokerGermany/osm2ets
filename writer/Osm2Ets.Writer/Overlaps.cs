@@ -88,8 +88,29 @@ public static class Overlaps
                 // so lange Punkte am Ende entfernen bzw. das Endstück verkürzen, bis der
                 // Endpunkt (mit halber Breite) die anderen Fahrbahnen nicht mehr berührt
                 float need = 0;
+                // Kreuzung ohne Prefab (Stichweg zu kurz für einen Arm): der Abzweig ist nur über diesen
+                // Knoten erreichbar – nicht frei kürzen (sonst Lücke, nicht befahrbar), sondern bis knapp in
+                // den Modellrand der anderen Fahrbahn führen und auf deren Höhe bringen
+                bool noPrefab = NoPrefabNodes.Contains(node);
                 foreach (var o in others)
-                    need = MathF.Max(need, NeededTrim(br.R, br.AtStart, o, hw, halfWidth));
+                    need = MathF.Max(need, NeededTrim(br.R, br.AtStart, o, noPrefab ? -SteepOverlapLink : hw, halfWidth, step: noPrefab ? 0.1f : 1f));
+                if (noPrefab)
+                {
+                    if (need > Tolerance && ArcLength(br.R) >= need + 3) CutEnd(br.R, br.AtStart, need);
+                    LiftEnd(br.R, br.AtStart, others, perpendicular: true, lift: 0.02f);
+                    DropShortSegments(br.R, 1.28);
+                    var main = others.MinBy(o => DistToRoad(o, P(br.AtStart ? br.R.Points[0] : br.R.Points[^1])))!;
+                    SquareEndReach(br.R, br.AtStart, main, halfWidth);
+                    SplitAtEdge(br.R, br.AtStart, main, halfWidth, 0.02f);
+                    // Höhe festhalten: die Anpassung am anderen Ende (TrimStubs) reicht bei kurzen Wegen bis hierher
+                    Pin(br.R, br.AtStart);
+                    Ramps.Add(br.R);
+                    var cutN = new EndInfo { Kind = "trimmed", OsmNode = node };
+                    if (br.AtStart) br.R.Start = cutN; else br.R.End = cutN;
+                    warnings.Add($"Info: Abzweig {br.R.Id} an Knoten {node} (ohne Prefab) bis an den Fahrbahnrand geführt");
+                    trimmed++;
+                    continue;
+                }
                 if (need <= Tolerance) continue;
                 if (need > MaxTrim || ArcLength(br.R) < need + 10)
                 {
@@ -252,6 +273,18 @@ public static class Overlaps
         // reicht bis hierher und hob/senkte sie wieder)
         foreach (var (pt, y) in pinned) pt[1] = y;
         pinned.Clear();
+        // an einer Kreuzung ohne Prefab angeschlossene Abzweige: Höhe zwischen den beiden Enden
+        // gleichmäßig führen (sonst Stufe dort, wo die Anpassungen beider Enden aufeinandertreffen)
+        foreach (var r in Ramps)
+        {
+            if (r.Points.Count < 3 || r.Runs.Any(x => x.Bridge || x.Tunnel)) continue;
+            double total = 0; var acc = new double[r.Points.Count];
+            for (int i = 1; i < r.Points.Count; i++) acc[i] = total += Dist(r.Points[i - 1], r.Points[i]);
+            if (total < 1) continue;
+            double y0 = r.Points[0][1], y1 = r.Points[^1][1];
+            for (int i = 1; i < r.Points.Count - 1; i++) r.Points[i][1] = y0 + (y1 - y0) * acc[i] / total;
+        }
+        Ramps.Clear();
         // an beiden Enden an Autobahn/Rampe angepasst: Verbindung zwischen zwei Fahrbahnen des Netzes –
         // befahrbar (keine Sperren), als Geheimstraße
         Through.Clear();
@@ -635,6 +668,8 @@ public static class Overlaps
         InsideEnds.Add((r, atStart));
     }
     public static int EdgeSplits;
+    /// <summary>Abzweige an Kreuzungen ohne Prefab, deren Höhe nach TrimStubs gleichmäßig geführt wird.</summary>
+    private static readonly HashSet<RoadEntry> Ramps = [];
     private static readonly List<(RoadEntry Road, bool AtStart)> fitted = [];
     /// <summary>Gesperrte Wege, die an beiden Enden an Autobahn/Rampe anschließen.</summary>
     public static readonly HashSet<RoadEntry> Through = [];
