@@ -470,7 +470,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   wieder an eine Autobahn anschließt, bekommt er keine Sperrbaken (sonst bleibt die Sperre am Autobahnrand), und das Netz dahinter gilt als erreichbar, und dessen Sackgassen bekommen ihre Sperren an der Kreuzung
   (`OSM2ETS_STUB_BARRIERS=1`: Sperren wie bisher auf den Zufahrten).
 - Gesperrte Wege (access=no/private): an jeder Einfahrt vom übrigen Netz (auch an am Fahrbahnrand gekürzten
-  Abzweigen) steht 3 m im Weg rechts ein Schild „Durchfahrt verboten“ (Zeichen 250; mangels deutschem Modell
+  Abzweigen und an Stichwegen, die frei am Autobahnrand enden – von der Autobahn aus sichtbar) steht 3 m im Weg rechts ein Schild „Durchfahrt verboten“ (Zeichen 250; mangels deutschem Modell
   „no vehicles be“, gleiches Bild; `speed_limits.no_through_traffic` in `mapping.jsonc`, leer = aus).
 - Ampeln: Hat OSM am Kreuzungsknoten oder an der Haltlinie davor (bis 12 m außerhalb des Prefabs)
   `highway=traffic_signals`, bekommt das Kreuzungs-Prefab das Ampelprofil, das seine Ampelplätze in der
