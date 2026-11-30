@@ -222,6 +222,8 @@ public sealed class RunEntry
     /// <summary>Tempolimit gegen die Richtung der Straßenlinie (wie <see cref="SpeedForward"/>).</summary>
     [System.Text.Json.Serialization.JsonPropertyName("speed_backward")] public int? SpeedBackward { get; set; }
     public List<long> OsmWays { get; set; } = [];
+    /// <summary>Feldweg, der als Seitenarm einer Feldweg-Einmündung angeschlossen wird (Writer, nicht aus der Pipeline).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool FieldArm { get; set; }
 
     /// <summary>Kopie mit anderen Grenzen (gleiche Attribute).</summary>
     public RunEntry Span(int from, int to)
