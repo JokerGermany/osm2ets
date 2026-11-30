@@ -528,7 +528,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   Takes precedence over `shoulder`.
 - Tracks (`highway=track`, two-way, from 35 m) at a through country road (two opposite ordinary arms, each from
   20 m, branch steeper than 40 degrees): T junction (`mod_ger_67`) with the wide gravel road -> country road
-  transition (`ger_2i03k`, `ger_road_dirt_x_r1_end`, 10 m, variant blke_1) on the side arm.
+  transition (`ger_2i03k`, `ger_road_dirt_x_r1_end`, 10 m, variant blke_1) on the side arm. With `OSM2ETS_FIELD_NARROW=1` the narrow
+  `ger_r1_dirt_x_r1_end` (`2y01o`, variant gravel).
 - Truck parking (`amenity=parking` as area; not `access=private|no|permit|customers`, not underground/multi-storey/rooftop,
   not `hgv=no`): at least 25 m long and 15 m wide (main/cross direction) and 375 m² and with a map road (not motorway)
   inside or within 15 m of the edge, a `hud_parking` trigger ("Parking - Large vehicles", inset 1 m): parking

@@ -535,7 +535,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   `separate`/`no`: kein Gehweg). Hat Vorrang vor `shoulder`.
 - Feldwege (`highway=track`, zweirichtungs, ab 35 m) an einer durchgehenden Landstraße (zwei gegenüberliegende
   gewöhnliche Arme, je ab 20 m, Abzweig steiler als 40°): T-Einmündung (`mod_ger_67`) mit dem Übergang breiter
-  Schotterweg → Landstraße (`ger_2i03k`, `ger_road_dirt_x_r1_end`, 10 m, Variante blke_1) am Seitenarm.
+  Schotterweg → Landstraße (`ger_2i03k`, `ger_road_dirt_x_r1_end`, 10 m, Variante blke_1) am Seitenarm. Mit `OSM2ETS_FIELD_NARROW=1` die schmale Variante
+  `ger_r1_dirt_x_r1_end` (`2y01o`, Variante gravel).
 - Lkw-Parkplätze (`amenity=parking` als Fläche; nicht `access=private|no|permit|customers`, nicht Tief-/Parkhaus/Dach,
   nicht `hgv=no`): mindestens 25 m lang und 15 m breit (Haupt-/Querrichtung) und 375 m² groß und mit einer Straße der Karte
   (keine Autobahn) innen oder höchstens 15 m vom Rand ein Auslöser `hud_parking` („Parking - Large vehicles“,

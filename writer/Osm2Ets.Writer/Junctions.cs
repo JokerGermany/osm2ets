@@ -1564,7 +1564,10 @@ public static class Junctions
     /// <summary>Straßen dieser Feldwege; ihr Kopf am Prefab bekommt den Übergang Schotter → Landstraße.</summary>
     public static readonly HashSet<RoadEntry> FieldArms = [];
     /// <summary>Übergang breiter Schotterweg → Landstraße (ger_road_dirt_x_r1_end, 10 m, Knoten 1 = Landstraßenseite).</summary>
-    public static readonly Interchanges.PrefabDef FieldTrans = new("ger_2i03k", "/prefab2/fork_temp/ger/ger_road_dirt_x_r1_end.ppd", "blke_1", "ger_1");
+    /// Schmale Variante (OSM2ETS_FIELD_NARROW=1): ger_r1_dirt_x_r1_end (2y01o, Variante gravel), gleiche Knotenlage.
+    public static readonly Interchanges.PrefabDef FieldTrans = Environment.GetEnvironmentVariable("OSM2ETS_FIELD_NARROW") == "1"
+        ? new("2y01o", "/prefab2/fork_temp/ger/ger_r1_dirt_x_r1_end.ppd", "gravel", "ger_1")
+        : new("ger_2i03k", "/prefab2/fork_temp/ger/ger_road_dirt_x_r1_end.ppd", "blke_1", "ger_1");
     public const float FieldTransLength = 10f;
 
     /// <summary>
