@@ -797,7 +797,7 @@ public static class MapWriter
             var pr = Viewshed.Prune(map, vsPrune);
             if (pr.Count > 0) warnings.Add("Info: von keiner Straße sichtbar, gelöscht: " + string.Join(", ", pr.Select(kv => $"{kv.Value} {kv.Key}")));
         }
-        if (Reachability.Apply(map, valid.Where(e => e.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link") && firstItem.ContainsKey(e)).Select(e => (IMapItem)firstItem[e]).Concat(Overlaps.Through.Where(firstItem.ContainsKey).Select(e => (IMapItem)firstItem[e]))) is int unreach and > 0)
+        if (Reachability.Apply(map, valid.Where(e => e.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link") && firstItem.ContainsKey(e)).Select(e => (IMapItem)firstItem[e]).Concat(Overlaps.Through.Where(firstItem.ContainsKey).Select(e => (IMapItem)firstItem[e])), Overlaps.RampLinks.Where(l => firstItem.ContainsKey(l.A) && firstItem.ContainsKey(l.B)).Select(l => ((IMapItem)firstItem[l.A], (IMapItem)firstItem[l.B]))) is int unreach and > 0)
             warnings.Add($"Info: {unreach} nicht erreichbare Straßenstücke/Prefabs (auch geheime) nicht auf der Karte");
         // Das Spiel lehnt „GPS meiden“ an Geheimstraßen ab („Secret road item with 'GPS avoid' flag set!
         // Please remove 'GPS avoid' from road item“); das Navi nutzt Geheimstraßen ohnehin nicht.

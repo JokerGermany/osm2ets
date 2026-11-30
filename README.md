@@ -331,7 +331,7 @@ L5 adds all ways. Ways without truck traffic get their own flags in the game
 | `track` (farm/forest track) | `ger37` "ger r1 minim dirt" | secret road, GPS avoids, no AI traffic |
 | `path`, `footway`, `cycleway`, `bridleway`, `pedestrian` | `ger4` "ger road 1 minim" | not on map/GPS, GPS avoids, no AI traffic |
 | `service` = `parking_aisle`, `driveway`, `drive-through`, `emergency_access` | `ger4` | as footways |
-| anything with `access=private`/`no` (no motor vehicle exception), e.g. company premises | usual type | additionally not on map/GPS, GPS avoids, no AI traffic (`restricted`) |
+| anything with `access=private`/`no` (no motor vehicle exception), e.g. company premises | usual type | secret road (on the map once driven), not in GPS, no AI traffic (`restricted`) |
 
 The writer places no junction prefabs on tracks, foot and cycle paths or parking aisles.
 The model width of `ger4` and `ger37` (4.5 m) is estimated, not measured. Never included:
@@ -472,6 +472,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - Junction without prefab (stub too short for an arm): the branch is not trimmed free but led 0.5 m into the
   model edge of the other road at its height, with an even grade in between (drivable);
   the other road's terrain is left out at the node on the branch's side (it covered the branch like a wall).
+  The branch ends 0.08 m above the other road and counts as connected to it for the map display.
 - Traffic lights: where OSM has `highway=traffic_signals` at the junction node or at the stop line
   in front of it (up to 12 m outside the prefab), the junction prefab gets the semaphore profile
   its traffic-light slots in the `.ppd` name (e.g. T with turn lane `cr_t1x1t`; otherwise `cr_1x1`; `OSM2ETS_SIGNAL_PROFILE` overrides,

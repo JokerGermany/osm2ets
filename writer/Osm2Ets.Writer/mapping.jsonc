@@ -169,9 +169,9 @@
     "ger2": { "railing": "dlc_no_14", "side": "right", "offset": 0, "half_width": 6.9 },
     "*": { "railing": "dlc_no_6", "side": "right", "offset": 0, "max_width": 11, "half_width": 6.6 }
   },
-  // Wege ohne Kfz-Zugang (access=private|no, nur in L5): Straßentyp wie sonst, aber nicht
-  // auf Karte/Navi, Navi meidet, kein KI-Verkehr (z. B. Firmengelände, Privatstraßen).
-  "restricted": { "show_in_ui_map": false, "gps_avoid": true, "ai_vehicles": false, "secret": true },
+  // Wege ohne Kfz-Zugang (access=private|no): Straßentyp wie sonst, Geheimstraße (erst nach dem Befahren auf
+  // der Karte), Navi meidet, kein KI-Verkehr (z. B. Firmengelände, Privatstraßen, Geheimwege).
+  "restricted": { "show_in_ui_map": true, "gps_avoid": true, "ai_vehicles": false, "secret": true },
   // Sichtstücke (Rolle "visible"): Straßen höherer Stufen, die man von der Strecke aus sieht – unter
   // oder über einer Brücke, unmittelbar daneben. Nur ein Stück davon mit offenem Ende: Straßentyp
   // wie sonst (KI-Verkehr wie dort), aber nicht auf Karte/Navi, Navi meidet.

@@ -97,11 +97,11 @@ public static class Overlaps
                 if (noPrefab)
                 {
                     if (need > Tolerance && ArcLength(br.R) >= need + 3) CutEnd(br.R, br.AtStart, need);
-                    LiftEnd(br.R, br.AtStart, others, perpendicular: true, lift: 0.02f);
+                    LiftEnd(br.R, br.AtStart, others, perpendicular: true, lift: RampLift);
                     DropShortSegments(br.R, 1.28);
                     var main = others.MinBy(o => DistToRoad(o, P(br.AtStart ? br.R.Points[0] : br.R.Points[^1])))!;
                     SquareEndReach(br.R, br.AtStart, main, halfWidth);
-                    SplitAtEdge(br.R, br.AtStart, main, halfWidth, 0.02f);
+                    SplitAtEdge(br.R, br.AtStart, main, halfWidth, RampLift);
                     // Höhe festhalten: die Anpassung am anderen Ende (TrimStubs) reicht bei kurzen Wegen bis hierher
                     Pin(br.R, br.AtStart);
                     Ramps.Add(br.R);
@@ -110,6 +110,7 @@ public static class Overlaps
                         var ep = P(br.AtStart ? br.R.Points[0] : br.R.Points[^1]);
                         var nodePt = others.SelectMany(o => new[] { o.Points[0], o.Points[^1] }).Select(P).MinBy(q => Vector2.Distance(q, ep));
                         RampJoins.Add((br.R, br.AtStart, nodePt, others));
+                        foreach (var o in others) RampLinks.Add((br.R, o));
                     }
                     var cutN = new EndInfo { Kind = "trimmed", OsmNode = node };
                     if (br.AtStart) br.R.Start = cutN; else br.R.End = cutN;
@@ -142,6 +143,7 @@ public static class Overlaps
     public static int PreDropStubs(List<RoadEntry> roads, Func<RunEntry, float> halfWidth, List<string> warnings)
     {
         NoPrefabNodes.Clear();
+        RampLinks.Clear();
         var ends = new Dictionary<long, int>();
         foreach (var r0 in roads)
             foreach (var e0 in new[] { r0.Start, r0.End })
@@ -676,8 +678,12 @@ public static class Overlaps
     public static int EdgeSplits;
     /// <summary>Abzweige an Kreuzungen ohne Prefab, deren Höhe nach TrimStubs gleichmäßig geführt wird.</summary>
     private static readonly HashSet<RoadEntry> Ramps = [];
+    /// <summary>So hoch (m) über der anderen Fahrbahn endet ein Abzweig an einer Kreuzung ohne Prefab.</summary>
+    public const float RampLift = 0.08f;
     /// <summary>An Kreuzungen ohne Prefab angeschlossene Abzweige: Ende, Knoten, andere Fahrbahnen.</summary>
     public static readonly List<(RoadEntry Road, bool AtStart, Vector2 Node, List<RoadEntry> Others)> RampJoins = [];
+    /// <summary>Abzweig und andere Fahrbahn an Kreuzungen ohne Prefab: ohne gemeinsamen Knoten, aber befahrbar verbunden.</summary>
+    public static readonly List<(RoadEntry A, RoadEntry B)> RampLinks = [];
     private static readonly List<(RoadEntry Road, bool AtStart)> fitted = [];
     /// <summary>Gesperrte Wege, die an beiden Enden an Autobahn/Rampe anschließen.</summary>
     public static readonly HashSet<RoadEntry> Through = [];

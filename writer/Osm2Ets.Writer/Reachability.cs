@@ -15,7 +15,7 @@ public static class Reachability
     /// <summary>Netze mit so vielen sichtbaren Straßenstücken gelten auch ohne Autobahnanschluss als erreichbar.</summary>
     public const int MinNetwork = 30;
 
-    public static int Apply(Map map, IEnumerable<IMapItem>? seeds = null)
+    public static int Apply(Map map, IEnumerable<IMapItem>? seeds = null, IEnumerable<(IMapItem A, IMapItem B)>? links = null)
     {
         var items = map.MapItems.Values.Where(i => i is Road or Prefab).ToList();
         var parent = new Dictionary<ulong, ulong>();
@@ -36,6 +36,8 @@ public static class Reachability
                 Union(it.Uid, n.Uid);
             }
         }
+        // ohne gemeinsamen Knoten befahrbar verbunden (Abzweig an Kreuzung ohne Prefab)
+        if (links != null) foreach (var (a, b) in links) if (parent.ContainsKey(a.Uid) && parent.ContainsKey(b.Uid)) Union(a.Uid, b.Uid);
         var mains = new HashSet<ulong>();
         if (seeds != null) foreach (var s0 in seeds) if (parent.ContainsKey(s0.Uid)) mains.Add(Find(s0.Uid));
         // Größere Netze ohne Verbindung zur Autobahn (in L2–L4 enden Landstraßen oft an Kreuzungen ohne Prefab
