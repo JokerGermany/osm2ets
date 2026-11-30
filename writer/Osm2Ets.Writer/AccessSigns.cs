@@ -16,6 +16,10 @@ public static class AccessSigns
     public const float Into = 3f, Snap = 1.5f;
     static bool Closed(RunEntry r) => r.Access is "no" or "private";
 
+    /// <summary>Abstand (m) des Schilds an Autobahn-Stummeln außerhalb von Rand + Seitenabstand.</summary>
+    public const float MotorwayOffset = 3f;
+    /// <summary>Abstand (m) des Schilds vom Rand des Stummels (zusätzlich zum Seitenabstand).</summary>
+    public const float StubGap = 3f;
     public static int Apply(Map map, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles, SpeedLimitSpec spec)
     {
         if (spec.NoThroughTraffic is not { } model) return 0;
@@ -44,10 +48,10 @@ public static class AccessSigns
                     var outward = Vector2.Normalize(pe - foot);
                     if (float.IsNaN(outward.X)) continue;
                     var stub = styles[r][atStart ? 0 : ^1];
-                    var pos2 = foot + outward * (edge + spec.Clearance + 0.5f) - tg * (stub.Width / 2 + 2f);
+                    var pos2 = foot + outward * (edge + spec.Clearance + MotorwayOffset) - tg * (stub.Width / 2 + spec.Clearance + StubGap);
                     float y = (float)p[1];
                     var sg = Sign.Add(map, new Vector3(pos2.X, y, pos2.Y), model);
-                    sg.Node.Rotation = MathEx.GetNodeRotation(new Vector3(tg.X, 0, tg.Y));
+                    sg.Node.Rotation = MathEx.GetNodeRotation(new Vector3(-tg.X, 0, -tg.Y));
                     sg.ItemFile = ItemFile.Base;
                     sg.ViewDistance = spec.ViewDistance;
                     n++;
