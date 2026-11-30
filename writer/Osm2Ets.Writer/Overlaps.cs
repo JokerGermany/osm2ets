@@ -330,6 +330,29 @@ public static class Overlaps
             }
         }
         Ramps.Clear();
+        // Punkte gesperrter Zufahrten auf der Autobahnfahrbahn (Ende, Randpunkt) höchstens StubLift über
+        // deren Oberfläche (linear zwischen den Stützpunkten der Autobahn); vorher übernahm der Randpunkt die
+        // Höhe des Zufahrtsverlaufs und lag einige Zentimeter über der Fahrbahn
+        foreach (var (r, _) in fitted)
+            foreach (var pt in r.Points)
+            {
+                var p = P(pt);
+                foreach (var o in major)
+                {
+                    if (o == r) continue;
+                    for (int i = 0; i + 1 < o.Points.Count; i++)
+                    {
+                        var a = P(o.Points[i]); var b = P(o.Points[i + 1]);
+                        var ab = b - a; float l2 = ab.LengthSquared(); if (l2 < 1e-6f) continue;
+                        float t = Math.Clamp(Vector2.Dot(p - a, ab) / l2, 0, 1);
+                        var run = o.Runs.FirstOrDefault(x => x.From <= i && i < x.To) ?? o.Runs[0];
+                        if (Vector2.Distance(p, a + ab * t) > halfWidth(run) + MathF.Abs(CenterOf(run)) + 1f) continue;
+                        double h = o.Points[i][1] + (o.Points[i + 1][1] - o.Points[i][1]) * t;
+                        if (Math.Abs(pt[1] - h) > 1.5) continue;       // Brücke/Tunnel
+                        if (pt[1] > h + StubLift) { pt[1] = h + StubLift; StubPointsLowered++; }
+                    }
+                }
+            }
         // an beiden Enden an Autobahn/Rampe angepasst: Verbindung zwischen zwei Fahrbahnen des Netzes –
         // befahrbar (keine Sperren), als Geheimstraße
         Through.Clear();
@@ -360,6 +383,7 @@ public static class Overlaps
     public const float TransitionLift = 0.005f;
     /// <summary>Gesperrte Zufahrten enden so hoch (m) relativ zur Autobahnfahrbahn (negativ: knapp darunter, ragt nicht heraus).</summary>
     public const float StubLift = -0.01f;
+    public static int StubPointsLowered;
     /// <summary>Höchste Steigung (Anteil) beim Angleichen eines Zufahrtsendes an die Autobahnhöhe.</summary>
     public const double LiftGrade = 0.05;
     public static int Transitions;
