@@ -534,7 +534,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   `ger_road_dirt_x_r1_end`, 10 m, variant blke_1), plus `OSM2ETS_FIELD_NARROW=1` for the narrow
   `ger_r1_dirt_x_r1_end` (`2y01o`, variant gravel).
   Where a track crosses the country road (one track on each side), two T prefabs sit back to back as in the SCS
-  map: the longer road arm (no bridge/tunnel within 35 m) is split 20 m after the node and the track on that side
+  map: both road arms free of bridges/tunnels for 35 m, the longer one for 55 m; it is split 20 m after the node and the track on that side
   starts there, across the road.
 - Truck parking (`amenity=parking` as area; not `access=private|no|permit|customers`, not underground/multi-storey/rooftop,
   not `hgv=no`): at least 25 m long and 15 m wide (main/cross direction) and 375 m² and with a map road (not motorway)

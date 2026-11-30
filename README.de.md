@@ -541,7 +541,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Landstraße (`ger_2i03k`, `ger_road_dirt_x_r1_end`, 10 m, Variante blke_1), mit zusätzlich `OSM2ETS_FIELD_NARROW=1`
   der schmale `ger_r1_dirt_x_r1_end` (`2y01o`, Variante gravel).
   Kreuzt ein Feldweg die Landstraße (je ein Feldweg auf beiden Seiten), entstehen wie in der SCS-Karte zwei
-  T-Prefabs direkt hintereinander: der längere Landstraßenarm (ohne Brücke/Tunnel auf 35 m) wird 20 m nach dem
+  T-Prefabs direkt hintereinander: beide Landstraßenarme ohne Brücke/Tunnel auf 35 m, der längere auf 55 m; dieser wird 20 m nach dem
   Knoten geteilt, der Feldweg in seine Richtung setzt dort quer an.
 - Lkw-Parkplätze (`amenity=parking` als Fläche; nicht `access=private|no|permit|customers`, nicht Tief-/Parkhaus/Dach,
   nicht `hgv=no`): mindestens 25 m lang und 15 m breit (Haupt-/Querrichtung) und 375 m² groß und mit einer Straße der Karte

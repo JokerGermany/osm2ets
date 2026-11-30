@@ -1625,9 +1625,10 @@ public static class Junctions
                 bool Free((RoadEntry R, bool AtStart) e)
                 {
                     if (Interchanges.ArcLengthOf(e.R) < FieldPairGap + 15) return false;
+                    const double clear = FieldPairGap + 35;   // zweites Prefab + Abstand zu Brückenwiderlager/Tunnelportal
                     var p = e.AtStart ? e.R.Points : Enumerable.Reverse(e.R.Points).ToList();
                     double acc = 0;
-                    for (int i = 0; i + 1 < p.Count && acc < FieldPairGap + 15; i++)
+                    for (int i = 0; i + 1 < p.Count && acc < clear; i++)
                     {
                         int seg = e.AtStart ? i : p.Count - 2 - i;
                         var run = e.R.Runs.FirstOrDefault(x => x.From <= seg && seg < x.To);
@@ -1636,8 +1637,10 @@ public static class Junctions
                     }
                     return true;
                 }
+                // beide Arme frei: die zwei Prefabs rücken beim Einpassen oft auch zur anderen Seite (Brücke am Arm
+                // gegenüber lag sonst unter dem Prefab)
                 var cand = m.Where(Free).OrderByDescending(e => Interchanges.ArcLengthOf(e.R)).ToList();
-                if (cand.Count == 0) continue;
+                if (cand.Count < 2) continue;
                 var mm = cand[0];
                 var am = Away(mm.R, mm.AtStart);
                 var mv = Vector2.Dot(t0, am) >= Vector2.Dot(t1, am) ? tr[0] : tr[1];
