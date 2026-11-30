@@ -473,6 +473,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Abzweigen und an Stichwegen, die frei am Autobahnrand enden: dort neben der Autobahn, quer zu ihr und
   an der Zufahrt 3 m außerhalb des Rands, 1,5 m neben ihr, Bildseite zur Autobahn, von der Autobahn aus sichtbar) steht 3 m im Weg rechts ein Schild „Durchfahrt verboten“ (Zeichen 250; mangels deutschem Modell
   „no vehicles be“, gleiches Bild; `speed_limits.no_through_traffic` in `mapping.jsonc`, leer = aus).
+- Gesperrte Zufahrten enden 1 cm unter der Autobahnfahrbahn (ragen nicht heraus).
 - Gesperrte Zufahrt, deren abgeschnittenes Ende knapp jenseits einer Autobahnfahrbahn liegt (Weg quert sie): bis
   hinter die Querung gekürzt (Suche bis 12 m vom Ende), statt quer über der Fahrbahn zu liegen.
 - Kreuzung ohne Prefab (Stichweg zu kurz für einen Arm): der Abzweig wird nicht frei gekürzt, sondern bis

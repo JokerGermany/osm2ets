@@ -469,6 +469,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   the road edge and at stubs ending freely at the motorway edge: there beside the motorway, facing its traffic,
   along the access 3 m outside the edge, 1.5 m beside it, facing the motorway) a "no vehicles" sign (German sign 250; no German model exists, "no vehicles be" looks the
   same) stands 4 m into the way on the right (`speed_limits.no_through_traffic` in `mapping.jsonc`, empty = off).
+- Closed accesses end 1 cm below the motorway surface (do not stick out).
 - A closed access whose cut end lies just beyond a motorway carriageway (the way crosses it): trimmed back to
   behind the crossing (searching up to 12 m from the end) instead of lying across the carriageway.
 - Junction without prefab (stub too short for an arm): the branch is not trimmed free but led 0.5 m into the

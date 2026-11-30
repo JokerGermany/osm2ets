@@ -249,8 +249,8 @@ public static class Overlaps
                     var target = near.Where(major.Contains).DefaultIfEmpty(near[0]).MinBy(x => DistToRoad(x, p))!;
                     if (ShallowEnd(r, atStart, target, halfWidth, out float cut))
                     {
-                        LiftEnd(r, atStart, near, perpendicular: false, lift: TransitionLift);
-                        SplitAtEdge(r, atStart, target, halfWidth, TransitionLift);
+                        LiftEnd(r, atStart, near, perpendicular: false, lift: StubLift);
+                        SplitAtEdge(r, atStart, target, halfWidth, StubLift);
                         Pin(r, atStart);
                         fitted.Add((r, atStart));
                         warnings.Add($"Info: gesperrte Zufahrt {r.Id} schräg an den Autobahnrand geführt ({cut:0} m gekürzt) bei ({p.X:0},{p.Y:0})");
@@ -268,10 +268,10 @@ public static class Overlaps
                     continue;
                 }
                 CutEnd(r, atStart, need);
-                LiftEnd(r, atStart, near, perpendicular: !shallow, lift: shallow ? TransitionLift : 0.02f);
+                LiftEnd(r, atStart, near, perpendicular: !shallow, lift: StubLift);
                 DropShortSegments(r, 1.28);
                 SquareEndReach(r, atStart, near[0], halfWidth);
-                SplitAtEdge(r, atStart, near[0], halfWidth, shallow ? TransitionLift : 0.02f);
+                SplitAtEdge(r, atStart, near[0], halfWidth, StubLift);
                 Pin(r, atStart);
                 fitted.Add((r, atStart));
                 warnings.Add($"Info: gesperrte Zufahrt {r.Id} am Fahrbahnrand um {need:0} m gekürzt bei ({p.X:0},{p.Y:0})");
@@ -358,6 +358,8 @@ public static class Overlaps
     public const float ShallowMaxCut = 90f;
     /// <summary>Endstück flacher Zufahrten so viel (m) über der Autobahn (sonst scheint Gelände durch).</summary>
     public const float TransitionLift = 0.005f;
+    /// <summary>Gesperrte Zufahrten enden so hoch (m) relativ zur Autobahnfahrbahn (negativ: knapp darunter, ragt nicht heraus).</summary>
+    public const float StubLift = -0.01f;
     /// <summary>Höchste Steigung (Anteil) beim Angleichen eines Zufahrtsendes an die Autobahnhöhe.</summary>
     public const double LiftGrade = 0.05;
     public static int Transitions;
