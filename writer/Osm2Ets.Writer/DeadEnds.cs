@@ -264,9 +264,10 @@ internal static class DeadEnds
                 .Select(nd => (IMapItem?)(ReferenceEquals(nd.ForwardItem, q) ? nd.BackwardItem : nd.ForwardItem))
                 .OfType<Prefab>().Where(x => !ReferenceEquals(x, q));
             var dead = new List<(Prefab P, INode Node, RoadEntry? E, bool AtStart, long? Near, HashSet<Prefab> Inner)>();
+            var deadVis = new HashSet<RoadEntry>();
             // Netz hinter einem Arm von pf (Straße e0 oder direkt angesetztes Prefab q0) erreicht eine
             // Autobahn bzw. ein Ziel? Dazu die Prefabs im Netz.
-            (bool Escape, HashSet<Prefab> Inner) Explore(Prefab pf, RoadEntry? e0, long? near, Prefab? q0)
+            (bool Escape, HashSet<Prefab> Inner) Explore(Prefab? pf, RoadEntry? e0, long? near, Prefab? q0, HashSet<RoadEntry>? visOut = null)
             {
                 bool escape = false; int seen = 0;
                 var inner = new HashSet<Prefab>();
@@ -287,7 +288,11 @@ internal static class DeadEnds
                     }
                     var r = st2.Pop();
                     if (!vis.Add(r)) continue;
-                    if (++seen > 300 || r.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link")) { escape = true; break; }
+                    if (++seen > 300 || r.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link"))
+                    {
+                        if (Environment.GetEnvironmentVariable("OSM2ETS_DEADDBG") == e0?.Id) Console.Error.WriteLine($"DEAD {e0?.Id} escape via {r.Id} seen {seen}");
+                        escape = true; break;
+                    }
                     // Geheimweg bis an die Autobahn: darüber kommt man hinaus
                     if (SecretStubs && r.Runs.Any(x => x.Access is not null) && first.TryGetValue(r, out var f9) && last.TryGetValue(r, out var l9)
                         && (StubAtMajor(roads, r.Points[0]) || StubAtMajor(roads, r.Points[^1]))) { escape = true; break; }
@@ -300,14 +305,16 @@ internal static class DeadEnds
                             foreach (var o in nb) st2.Push(o);
                     }
                 }
+                visOut?.UnionWith(vis);
                 return (escape, inner);
             }
             foreach (var pf in reach.OfType<Prefab>())
             {
                 foreach (var (nd, e0, s0, near) in Arms(pf))
                 {
-                    var (esc, inner) = Explore(pf, e0, near, null);
-                    if (!esc) dead.Add((pf, nd, e0, s0, near, inner));
+                    var tv = new HashSet<RoadEntry>();
+                    var (esc, inner) = Explore(pf, e0, near, null, tv);
+                    if (!esc) { dead.Add((pf, nd, e0, s0, near, inner)); deadVis.UnionWith(tv); }
                 }
                 foreach (var nd in pf.Nodes)
                 {
@@ -316,6 +323,44 @@ internal static class DeadEnds
                     var (esc, inner) = Explore(pf, null, null, q0);
                     if (!esc) dead.Add((pf, nd, null, false, null, inner));
                 }
+            }
+            // dasselbe an einfachen Knoten ohne Prefab (drei und mehr Straßen, z. B. hinter einem Geheimweg): Arme,
+            // hinter denen nichts wieder hinausführt, bekommen eine Sperre am Knoten – nur der äußerste
+            var plain = new List<(RoadEntry E, bool AtStart, HashSet<RoadEntry> Vis)>();
+            foreach (var (on, list) in byNode)
+            {
+                var at = list.Select(e => (E: e, AtStart: e.Start?.OsmNode == on && e.Start?.Kind is "node" or "trimmed"))
+                             .Where(x => (x.AtStart ? x.E.Start : x.E.End)?.Kind is "node" or "trimmed" && (x.AtStart ? x.E.Start : x.E.End)?.OsmNode == on).ToList();
+                if (at.Count < 3 || at.Any(x => PrefabAt(x.E, x.AtStart) is not null)) continue;
+                if (!at.Any(x => (x.AtStart ? first : last).TryGetValue(x.E, out var it) && reach.Contains(it))) continue;
+                foreach (var (e0, s0) in at)
+                {
+                    if ((s0 ? e0.Start : e0.End)?.Kind != "node") continue;
+                    if (MapWriter.IsRail(e0) || e0.Runs.Any(x => x.Access is not null)) continue;
+                    if (!(s0 ? first : last).ContainsKey(e0)) continue;
+                    var vis = new HashSet<RoadEntry>();
+                    var (esc, _) = Explore(null, e0, on, null, vis);
+                    if (!esc) plain.Add((e0, s0, vis));
+                }
+            }
+            foreach (var (e0, s0, _) in plain)
+            {
+                if (deadVis.Contains(e0) || plain.Any(o => o.E != e0 && o.Vis.Contains(e0))) continue;   // liegt selbst im Sackgassen-Netz
+                var nd = s0 ? first[e0].Node : last[e0].ForwardNode;
+                if (!done.Add(nd)) continue;
+                var rd0 = s0 ? first[e0] : last[e0];
+                var p = nd.Position;
+                var q = ReferenceEquals(rd0.Node, nd) ? rd0.ForwardNode.Position : rd0.Node.Position;
+                var d = Vector2.Normalize(new Vector2(q.X - p.X, q.Z - p.Z));
+                if (float.IsNaN(d.X)) continue;
+                var sj = styles[e0][s0 ? 0 : ^1];
+                float half = sj.Width / 2 + Extra;
+                var n = new Vector2(-d.Y, d.X);
+                var at2 = new Vector2(p.X, p.Z) + d * PlainInset;
+                var item = Buildings.Add(map, new Vector3(at2.X + n.X * half, p.Y, at2.Y + n.Y * half), new Vector3(at2.X - n.X * half, p.Y, at2.Y - n.Y * half), Scheme);
+                item.Stretch = 1f;
+                placed.Add(new Placed(item.Uid, e0.Id, s0 ? "start" : "end", (s0 ? e0.Start : e0.End)?.OsmNode, (s0 ? e0.Runs[0] : e0.Runs[^1]).OsmWays, p.X, p.Y, p.Z));
+                Networks++;
             }
             var swallowed = new HashSet<Prefab>(dead.SelectMany(x => x.Inner));
             // Sperren an Kreuzungen, die selbst in einem Sackgassen-Netz liegen, entfernen
@@ -366,6 +411,8 @@ internal static class DeadEnds
     public static bool SecretStubs = Environment.GetEnvironmentVariable("OSM2ETS_STUB_BARRIERS") != "1";
     /// <summary>Halbe Breite der Sperre zwischen zwei direkt aneinandergesetzten Prefabs (m).</summary>
     private const float SnapHalf = 5f;
+    /// <summary>Sperre an einem einfachen Knoten: so weit in den Arm hinein (Platz für die Straße daneben).</summary>
+    private const float PlainInset = 6f;
     /// <summary>Prefabs, die selbst ein Ziel sind (Tankstellen): ein Netz, das eine erreicht, ist keine Sackgasse.</summary>
     private static readonly HashSet<string> Destinations = [Junctions.GASR.Prefab.Unit, Junctions.GASB.Prefab.Unit];
 
