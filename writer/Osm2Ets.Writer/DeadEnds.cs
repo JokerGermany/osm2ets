@@ -252,6 +252,18 @@ internal static class DeadEnds
                 var sj = entryOf.TryGetValue(cr, out var ej) ? styles[ej.E][ej.AtStart ? 0 : ^1] : st;
                 float half = sj.Width / 2 + Extra;
                 var at = new Vector2(p.X, p.Z) + d * Inset + n * (ReferenceEquals(cr.Node, junction) ? sj.ModelCenter : -sj.ModelCenter);
+                // Straße an der Kreuzung läuft am Lkw-Parkplatz entlang: Sperre erst, wo sie ihn verlässt
+                if (entryOf.TryGetValue(cr, out var ejp))
+                {
+                    bool s0p = ReferenceEquals(cr.Node, junction);
+                    if (Environment.GetEnvironmentVariable("OSM2ETS_DEADDBG") is { } dd3 && dd3 == ejp.E.Id)
+                        Console.Error.WriteLine($"DEADLEAVE {ejp.E.Id} s0p {s0p} atStart {ejp.AtStart} leave {ParkingTriggers.LeaveArc(ejp.E, s0p, 6f)} / {ParkingTriggers.LeaveArc(ejp.E, !s0p, 6f)} polys {ParkingTriggers.Polys.Count}");
+                    if (ParkingTriggers.LeaveArc(ejp.E, s0p, 6f) is float lv && lv > Inset)
+                    {
+                        var (lp, ld, ly) = AtArc(ejp.E, s0p, lv + 2f);
+                        d = ld; n = new Vector2(-d.Y, d.X); at = lp; p = new Vector3(lp.X, ly, lp.Y);
+                    }
+                }
                 var a = at + n * half; var b = at - n * half;
                 var item = Buildings.Add(map, new Vector3(a.X, p.Y, a.Y), new Vector3(b.X, p.Y, b.Y), Scheme);
                 item.Stretch = 1f;
@@ -306,6 +318,7 @@ internal static class DeadEnds
                         var q = pst.Pop();
                         if (ReferenceEquals(q, pf) || !inner.Add(q)) continue;
                         if (Destinations.Contains(q.Model.ToString())) { escape = true; break; }   // Tankstelle: Ziel
+                        if (q.Nodes.Any(nd => ParkingTriggers.Near(new Vector2(nd.Position.X, nd.Position.Z), (float)ParkingTriggers.MaxRoadDist))) { escape = true; break; }   // Kreuzung am Lkw-Parkplatz
                         foreach (var (_, oe, _, _) in Arms(q)) st2.Push(oe);
                         foreach (var sp in Snapped(q)) pst.Push(sp);
                         continue;
@@ -314,7 +327,7 @@ internal static class DeadEnds
                     if (!vis.Add(r)) continue;
                     if (++seen > 300 || r.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link"))
                     {
-                        if (Environment.GetEnvironmentVariable("OSM2ETS_DEADDBG") == e0?.Id) Console.Error.WriteLine($"DEAD {e0?.Id} escape via {r.Id} seen {seen}");
+                        if (Environment.GetEnvironmentVariable("OSM2ETS_DEADDBG") is { } ddb2 && ddb2 == e0?.Id) Console.Error.WriteLine($"DEAD {e0?.Id} escape via {r.Id} seen {seen}");
                         escape = true; break;
                     }
                     // Lkw-Parkplatz (Rastmöglichkeit): Ziel wie eine Tankstelle
@@ -332,7 +345,7 @@ internal static class DeadEnds
                     }
                 }
                 visOut?.UnionWith(vis);
-                if (Environment.GetEnvironmentVariable("OSM2ETS_DEADDBG") == e0?.Id) Console.Error.WriteLine($"DEAD {e0?.Id} at {pf?.Model} escape {escape} seen {seen} vis {string.Join(",", vis.Select(v => v.Id).Take(30))}");
+                if (Environment.GetEnvironmentVariable("OSM2ETS_DEADDBG") is { } ddb && ddb == e0?.Id) Console.Error.WriteLine($"DEAD {e0?.Id} at {pf?.Model} escape {escape} seen {seen} vis {string.Join(",", vis.Select(v => v.Id).Take(30))}");
                 return (escape, inner);
             }
             foreach (var pf in reach.OfType<Prefab>())
@@ -421,7 +434,7 @@ internal static class DeadEnds
                 float half = sj.Width / 2 + Extra;
                 var at2 = new Vector2(p.X, p.Z) + d * PlainInset;
                 // läuft der Abzweig am Lkw-Parkplatz entlang: Sperre erst, wo er ihn verlässt
-                float leave = ParkingTriggers.LeaveArc(e0, s0, 3f);
+                float leave = ParkingTriggers.LeaveArc(e0, s0, 6f);
                 if (leave > PlainInset)
                 {
                     var (lp, ld, ly) = AtArc(e0, s0, leave + 2f);
@@ -463,8 +476,17 @@ internal static class DeadEnds
                     half = SnapHalf;
                 }
                 if (float.IsNaN(d.X)) continue;
+                var at = new Vector2(p.X, p.Z) + d * Inset;
+                // Arm läuft am Lkw-Parkplatz entlang: Sperre erst, wo er ihn verlässt
+                if (e0 is not null && Environment.GetEnvironmentVariable("OSM2ETS_DEADDBG") is { } dd4 && dd4 == e0.Id)
+                    Console.Error.WriteLine($"DEADLEAVE2 {e0.Id} s0 {s0} leave {ParkingTriggers.LeaveArc(e0, s0, 6f)} / {ParkingTriggers.LeaveArc(e0, !s0, 6f)} first ({e0.Points[0][0]:0.0},{e0.Points[0][2]:0.0}) last ({e0.Points[^1][0]:0.0},{e0.Points[^1][2]:0.0})");
+                if (e0 is not null && ParkingTriggers.LeaveArc(e0, s0, 6f) is float lv && lv > Inset)
+                {
+                    var (lp, ld, ly) = AtArc(e0, s0, lv + 2f);
+                    at = lp; d = ld; p = new Vector3(lp.X, ly, lp.Y);
+                }
                 var n = new Vector2(-d.Y, d.X);
-                var at = new Vector2(p.X, p.Z) + d * Inset + n * mc;
+                at += n * mc;
                 var item = Buildings.Add(map, new Vector3(at.X + n.X * half, p.Y, at.Y + n.Y * half), new Vector3(at.X - n.X * half, p.Y, at.Y - n.Y * half), Scheme);
                 item.Stretch = 1f;
                 placed.Add(new Placed(item.Uid, e0?.Id ?? "", e0 is null ? "prefab" : s0 ? "start" : "end", near, e0 is null ? [] : (s0 ? e0.Runs[0] : e0.Runs[^1]).OsmWays, p.X, p.Y, p.Z));

@@ -22,6 +22,7 @@ public sealed record WriteResult(
 /// <summary>Baut aus dem Zwischenformat eine TruckLib-Karte.</summary>
 public static class MapWriter
 {
+    public static int FieldTransPlaced;
     /// <summary>Pseudo-Straßenklasse der Gleise im Zwischenformat (railway=rail, Gleiszahl als lanes). Gleise
     /// sind ein eigenes Netz ohne Verbindung zu den Straßen: keine Kreuzungs-Prefabs, keine Sperrbaken, kein
     /// Auseinanderrücken als Richtungsfahrbahn; Straßentyp, KI-Züge usw. aus mapping.jsonc.</summary>
@@ -79,7 +80,7 @@ public static class MapWriter
         Junctions.Stations = input.Areas.Where(a => a.Kind is "fuel" or "services" or "rest_area").ToList();
         var plain21 = new HashSet<long>();
         Junctions.Plain21.Clear();
-        if (prefabs is not null) { Junctions.PrepareSlips(valid, warnings); Junctions.PrepareFuel(valid, warnings); Junctions.DetachMinorWays(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.PrepareFork21(valid, warnings); int lc = Junctions.SplitLaneChanges21(valid); if (lc > 0) warnings.Add($"Info: {lc} Wechsel 2+1 ↔ Landstraße innerhalb einer OSM-Linie geteilt (Übergangs-Prefab)"); Junctions.PrepareUnT(valid, warnings); plain21 = Junctions.PlainLaneChanges(valid, warnings); }
+        if (prefabs is not null) { Junctions.PrepareSlips(valid, warnings); Junctions.PrepareFuel(valid, warnings); Junctions.PrepareFieldTees(valid, warnings); Junctions.DetachMinorWays(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.PrepareFork21(valid, warnings); int lc = Junctions.SplitLaneChanges21(valid); if (lc > 0) warnings.Add($"Info: {lc} Wechsel 2+1 ↔ Landstraße innerhalb einer OSM-Linie geteilt (Übergangs-Prefab)"); Junctions.PrepareUnT(valid, warnings); plain21 = Junctions.PlainLaneChanges(valid, warnings); }
         if (Environment.GetEnvironmentVariable("OSM2ETS_NOCENTER") is null) LaneCentering.Apply(valid, mapping.Resolve, plain21);
         if (LaneCentering.Shifted > 0) warnings.Add($"Info: {LaneCentering.Shifted} Straßen seitlich versetzt (Modell mittig auf OSM-Linie)");
         if (plain21.Count > 0) warnings.Add($"Info: {plain21.Count} Wechsel 2+1 ↔ Landstraße ohne Übergangs-Prefab (kein Platz, Knick oder Brückenende); an {LaneCentering.Kept} davon mit kurzer Landstraße läuft die Linie gerade durch, die zusätzliche Spur kommt außen hinzu");
@@ -187,6 +188,39 @@ public static class MapWriter
         if (Junctions.Dragged > 0) warnings.Add($"Info: {Junctions.Dragged} Arme weggerückter Kreuzungen seitlich mitgezogen (Versatz weich ausgeglichen, {Junctions.DraggedOn} davon über den nächsten Knoten hinaus)");
         if (Interchanges.LeadSmoothed > 0) warnings.Add($"Info: {Interchanges.LeadSmoothed} Kreuzungsarme in einem Bogen ab dem Prefab-Knoten an die weiterlaufende Straße angeschlossen (statt 8 m gerade und Knick)");
         RProbe("junctions", valid);
+        FieldTransPlaced = 0;
+        var fieldCuts = new Dictionary<(Junctions.Plan, int), (Vector3 P, Vector3 U)>();
+        foreach (var jp in junctionPlans)
+            for (int i = 0; i < jp.Arms.Length; i++)
+            {
+                var ar = jp.Arms[i].Road;
+                if (!Junctions.FieldArms.Contains(ar) || !valid.Contains(ar)) continue;
+                var pk = jp.NodePos[jp.NodeOf[i]];
+                bool st = Junctions.StartsAt(ar, pk);
+                var pts = st ? ar.Points : Enumerable.Reverse(ar.Points).ToList();
+                var p0 = ToVector(pts[0]);
+                var u = ToVector(pts[1]) - p0; u.Y = 0;
+                if (u.LengthSquared() < 1e-4f) continue;
+                u = Vector3.Normalize(u);
+                float L = Junctions.FieldTransLength;
+                if (Interchanges.ArcLengthOf(ar) < L + 15) continue;
+                // Punkte bis L+2 m entfernen, neuen Kopf in L m auf der Anfangsrichtung setzen
+                double acc = 0; int k = 1;
+                for (; k < pts.Count; k++) { acc += Vector3.Distance(ToVector(pts[k - 1]), ToVector(pts[k])); if (acc > L + 2) break; }
+                if (k >= pts.Count - 1) continue;
+                var head = p0 + u * L;
+                var np = new List<double[]> { new double[] { head.X, pts[k][1] * 0 + p0.Y, head.Z } };
+                np.AddRange(pts.Skip(k));
+                int removed = pts.Count - np.Count;
+                if (!st) np.Reverse();
+                ar.Points = np;
+                ar.Runs = ar.Runs.Select(x => st ? x.Span(Math.Max(0, x.From - removed), Math.Max(1, x.To - removed)) : x.Span(x.From, Math.Min(x.To, np.Count - 1))).Where(x => x.To > x.From).ToList();
+                ar.LengthM = Interchanges.ArcLengthOf(ar);
+                // der Übergang hat seinen Ursprungsknoten (0) am Feldweg: die Straße muss dort enden
+                if (st) Connector.Reverse(ar);
+                Junctions.Fixed.Add(ar);
+                fieldCuts[(jp, i)] = (pk, u);
+            }
         var (pairs, reversed) = Connector.Plan(valid, Junctions.Fixed);
         if (Connector.Conflicts.Count > 0 && Junctions.ReOrigin(junctionPlans, Connector.Conflicts) is int ro and > 0)
         {
@@ -194,6 +228,7 @@ public static class MapWriter
             pairs = p2; reversed += r2;
             warnings.Add($"Info: {ro} Kreuzungs-Prefabs mit anderem Ursprungsarm, damit gerade Fortsetzungen verbunden werden können");
         }
+        // Feldweg-Einmündungen: am Prefab-Knoten FieldTransLength m gerade für den Übergang Schotter → Landstraße
         var firstItem = new Dictionary<RoadEntry, Road>();
         var lastItem = new Dictionary<RoadEntry, Road>();
 
@@ -558,6 +593,29 @@ public static class MapWriter
                         }
                         var at = pf.Nodes[ni].Position;
                         if (!firstItem.ContainsKey(a.Road)) continue;   // Arm später ganz entfallen (zu kurz)
+                        if (fieldCuts.TryGetValue((jp, i), out var fc))
+                        {
+                            // Übergang: Knoten 1 (Landstraßenseite) am Kreuzungsknoten, Knoten 0 am Feldweg
+                            var tppd = prefabs!.Get(Junctions.FieldTrans.PpdPath);
+                            var loc = Interchanges.CalibrateNodes(tppd, Junctions.FieldTrans.Unit, Quaternion.Identity);
+                            var v01 = loc[1] - loc[0];
+                            var rot = Interchanges.YawTo(tppd, Junctions.FieldTrans.Unit, v01, -fc.U);
+                            var pos0 = at + fc.U * new Vector2(v01.X, v01.Z).Length();
+                            var ftp = Prefab.Add(map, pos0, Junctions.FieldTrans.Unit, tppd, rot);
+                            // Lage nachjustieren: Landstraßenknoten genau auf den Kreuzungsknoten
+                            {
+                                var nearN = ftp.Nodes.MinBy(nn => Vector3.Distance(nn.Position, at))!;
+                                var delta = at - nearN.Position;
+                                if (delta.Length() > 0.01f) { map.Delete(ftp); ftp = Prefab.Add(map, pos0 + delta, Junctions.FieldTrans.Unit, tppd, rot); }
+                            }
+                            ftp.Variant = Junctions.FieldTrans.Variant; ftp.Look = Junctions.FieldTrans.Look; ftp.ViewDistance = 1400;
+                            int t1 = Vector3.Distance(ftp.Nodes[0].Position, at) < Vector3.Distance(ftp.Nodes[1].Position, at) ? 0 : 1;
+                            pf.Attach(ni, ftp, (ushort)t1);
+                            var ffr = Junctions.StartsAt(a.Road, ftp.Nodes[1 - t1].Position) ? firstItem[a.Road].Node : lastItem[a.Road].ForwardNode;
+                            ftp.Attach((ushort)(1 - t1), ffr);
+                            FieldTransPlaced++;
+                            continue;
+                        }
                         if (Junctions.StartsAt(a.Road, at)) pf.Attach(ni, firstItem[a.Road].Node);
                         else pf.Attach(ni, lastItem[a.Road].ForwardNode);
                     }
@@ -578,7 +636,7 @@ public static class MapWriter
         PrefabFootprint.FixPitch(map);
         if (PrefabFootprint.PitchFixed > 0) warnings.Add($"Info: Neigung von {PrefabFootprint.PitchFixed} Prefab-Knoten an die Prefab-Lage angepasst");
         if (prefabs is not null)
-            warnings.Insert(0, $"Info: Kreuzungen mit Prefabs: {junctionPlans.Count} geplant, {junctionsSet} gesetzt, {Junctions.BridgeShifted} von Brücken weggerückt, {Interchanges.OsmAux} Zusatzspuren mit OSM-Länge, {Overlaps.Transitions} gesperrte Zufahrten schräg an den Autobahnrand geführt, {junctionPlans.Count(q => q.Placed is not null && q.Grade != 0)} Übergänge nach dem Gefälle geneigt");
+            warnings.Insert(0, $"Info: Kreuzungen mit Prefabs: {junctionPlans.Count} geplant, {junctionsSet} gesetzt, {Junctions.BridgeShifted} von Brücken weggerückt, {Interchanges.OsmAux} Zusatzspuren mit OSM-Länge, {Overlaps.Transitions} gesperrte Zufahrten schräg an den Autobahnrand geführt, {junctionPlans.Count(q => q.Placed is not null && q.Grade != 0)} Übergänge nach dem Gefälle geneigt, {FieldTransPlaced} Feldweg-Übergänge (Schotter → Landstraße)");
         if (prefabs is not null)
             warnings.Insert(0, $"Info: Anschlussstellen mit Prefabs: {interchangePlans.Count} geplant, {prefabCount / 2} gesetzt");
 

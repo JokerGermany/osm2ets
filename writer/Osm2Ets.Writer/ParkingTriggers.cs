@@ -32,17 +32,19 @@ public static class ParkingTriggers
     /// Bogenlänge (m) ab dem Ende <paramref name="atStart"/> von <paramref name="r"/>, ab der die Straße an keinem
     /// Parkplatz mehr liegt (weiter als <paramref name="dist"/> vom Rand); 0, wenn sie dort nicht an einem liegt.
     /// </summary>
-    public static float LeaveArc(RoadEntry r, bool atStart, float dist)
+    public static bool Near(Vector2 p, float dist) => Polys.Any(pl => Inside(pl, p) || DistToPoly(pl, p) <= dist);
+
+    public static float LeaveArc(RoadEntry r, bool atStart, float dist, float lookAhead = 150f)
     {
+        // letzte Stelle (bis lookAhead m ab dem Ende), an der die Straße an einem Parkplatz liegt
         var pts = (atStart ? r.Points : Enumerable.Reverse(r.Points)).Select(q => new Vector2((float)q[0], (float)q[2])).ToList();
-        bool Near(Vector2 p) => Polys.Any(pl => Inside(pl, p) || DistToPoly(pl, p) <= dist);
-        if (pts.Count == 0 || !Near(pts[0])) return 0;
+        if (pts.Count == 0 || Polys.Count == 0) return 0;
         float acc = 0, last = 0;
-        for (int i = 0; i + 1 < pts.Count; i++)
+        for (int i = 0; i + 1 < pts.Count && acc <= lookAhead; i++)
         {
             float len = Vector2.Distance(pts[i], pts[i + 1]);
-            for (float t = 0; t <= len; t += 1f)
-                if (Near(Vector2.Lerp(pts[i], pts[i + 1], len > 0 ? t / len : 0))) last = acc + t; else return last;
+            for (float t = 0; t <= len && acc + t <= lookAhead; t += 1f)
+                if (Near(Vector2.Lerp(pts[i], pts[i + 1], len > 0 ? t / len : 0), dist)) last = acc + t;
             acc += len;
         }
         return last;

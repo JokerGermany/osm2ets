@@ -1555,9 +1555,58 @@ public static class Junctions
     }
 
     /// <summary>Wege ohne Lkw-Verkehr (nur L5): track, Fuß-/Rad-/Reitwege, Parkplatzgassen …</summary>
-    public static bool IsMinorWay(RunEntry r) =>
+    public static bool IsMinorWay(RunEntry r) => !FieldRuns.Contains(r) && (
         r.Highway is "track" or "path" or "footway" or "cycleway" or "bridleway" or "pedestrian" or "steps"
-        || (r.Highway == "service" && r.Service is "parking_aisle" or "driveway" or "drive-through" or "emergency_access");
+        || (r.Highway == "service" && r.Service is "parking_aisle" or "driveway" or "drive-through" or "emergency_access"));
+
+    /// <summary>Feldwege, die als Seitenarm einer T-Einmündung angeschlossen werden (gelten nicht als Nebenweg).</summary>
+    public static readonly HashSet<RunEntry> FieldRuns = [];
+    /// <summary>Straßen dieser Feldwege; ihr Kopf am Prefab bekommt den Übergang Schotter → Landstraße.</summary>
+    public static readonly HashSet<RoadEntry> FieldArms = [];
+    /// <summary>Übergang breiter Schotterweg → Landstraße (ger_road_dirt_x_r1_end, 10 m, Knoten 1 = Landstraßenseite).</summary>
+    public static readonly Interchanges.PrefabDef FieldTrans = new("ger_2i03k", "/prefab2/fork_temp/ger/ger_road_dirt_x_r1_end.ppd", "blke_1", "ger_1");
+    public const float FieldTransLength = 10f;
+
+    /// <summary>
+    /// Feldweg (highway=track, zweirichtungs, mindestens 25 m) an einem Knoten, an dem sonst genau eine durchgehende
+    /// Landstraße (zwei gegenüberliegende, gewöhnliche Zweirichtungsarme) liegt: wird Seitenarm einer T-Einmündung
+    /// (<see cref="TR1"/>); zwischen Prefab und Weg kommt der Übergang <see cref="FieldTrans"/>. Vor
+    /// <see cref="DetachMinorWays"/> aufrufen.
+    /// </summary>
+    public static int PrepareFieldTees(List<RoadEntry> roads, List<string> warnings)
+    {
+        FieldRuns.Clear(); FieldArms.Clear();
+        if (Environment.GetEnvironmentVariable("OSM2ETS_NO_FIELDT") is not null) return 0;
+        var ends = new Dictionary<long, List<(RoadEntry R, bool AtStart)>>();
+        foreach (var r in roads)
+            foreach (var st in new[] { true, false })
+                if ((st ? r.Start : r.End) is { Kind: "node", OsmNode: long id })
+                    (ends.TryGetValue(id, out var l) ? l : ends[id] = []).Add((r, st));
+        static RunEntry RunAt((RoadEntry R, bool AtStart) e) => e.AtStart ? e.R.Runs[0] : e.R.Runs[^1];
+        static bool Plain(RunEntry x) => !x.Oneway && !x.Bridge && !x.Tunnel && x.Highway is "unclassified" or "tertiary" or "secondary"
+            or "residential" or "primary" && (x.Lanes is null or <= 2);
+        int n = 0;
+        foreach (var (node, l) in ends)
+        {
+            if (l.Count != 3) continue;
+            var tr = l.Where(e => RunAt(e).Highway == "track" && !RunAt(e).Oneway && !RunAt(e).Bridge && !RunAt(e).Tunnel).ToList();
+            if (tr.Count != 1) continue;
+            var m = l.Where(e => e != tr[0]).ToList();
+            if (m.Any(e => e.R.Closed || !Plain(RunAt(e))) || m[0].R == m[1].R || tr[0].R.Closed) continue;
+            var a0 = Away(m[0].R, m[0].AtStart); var a1 = Away(m[1].R, m[1].AtStart); var at = Away(tr[0].R, tr[0].AtStart);
+            if (Vector2.Dot(a0, a1) > -0.7f) continue;                                    // durchgehend
+            if (MathF.Abs(Vector2.Dot(at, a0)) > MathF.Cos(40 * MathF.PI / 180)) continue; // Abzweig nicht zu flach
+            if (Interchanges.ArcLengthOf(tr[0].R) < 25 + FieldTransLength) continue;
+            // die Landstraße braucht Platz für das T-Prefab (sonst gar kein Prefab und unverbunden)
+            if (m.Any(e => Interchanges.ArcLengthOf(e.R) < 20)) continue;
+            var run = RunAt(tr[0]);
+            FieldRuns.Add(run);
+            FieldArms.Add(tr[0].R);
+            n++;
+        }
+        if (n > 0) warnings.Add($"Info: {n} Feldwege als T-Einmündung (Übergang breiter Schotterweg) an Landstraßen angeschlossen");
+        return n;
+    }
 
     public static bool UseForkShift = Environment.GetEnvironmentVariable("OSM2ETS_NO_FORK_SHIFT") is null;
     public static int ForksShifted;
