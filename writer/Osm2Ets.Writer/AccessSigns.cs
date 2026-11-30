@@ -36,8 +36,23 @@ public static class AccessSigns
                     // am Fahrbahnrand gekürzter Abzweig: die Straßen am alten Knoten
                     || end?.Kind == "trimmed" && end.OsmNode is long id && roads.Any(o => o != r
                         && (o.Start?.OsmNode == id && !Closed(o.Runs[0]) || o.End?.OsmNode == id && !Closed(o.Runs[^1])));
-                // Stummel an der Autobahn (endet frei am Seitenstreifen): Schild von der Autobahn aus sichtbar
-                if (!joined && end?.Kind is "cut" or "trimmed" && NearMotorway(roads, pe)) joined = true;
+                // Stummel an der Autobahn (endet frei am Seitenstreifen): Schild neben der Autobahn, quer zu ihr,
+                // vor der Zufahrt (stromauf), damit man es von der Autobahn aus sieht
+                if (!joined && end?.Kind is "cut" or "trimmed" && Motorway(roads, styles, pe) is { } mw)
+                {
+                    var (foot, tg, edge) = mw;
+                    var outward = Vector2.Normalize(pe - foot);
+                    if (float.IsNaN(outward.X)) continue;
+                    var stub = styles[r][atStart ? 0 : ^1];
+                    var pos2 = foot + outward * (edge + spec.Clearance + 0.5f) - tg * (stub.Width / 2 + 2f);
+                    float y = (float)p[1];
+                    var sg = Sign.Add(map, new Vector3(pos2.X, y, pos2.Y), model);
+                    sg.Node.Rotation = MathEx.GetNodeRotation(new Vector3(tg.X, 0, tg.Y));
+                    sg.ItemFile = ItemFile.Base;
+                    sg.ViewDistance = spec.ViewDistance;
+                    n++;
+                    continue;
+                }
                 if (!joined) continue;
                 // Punkt Into m in den Weg hinein, Richtung = in den Weg hinein
                 var pts = atStart ? r.Points : Enumerable.Reverse(r.Points).ToList();
@@ -61,20 +76,30 @@ public static class AccessSigns
         return n;
     }
 
-    static bool NearMotorway(List<RoadEntry> roads, Vector2 q)
+    /// <summary>Nächste Autobahn-/Rampenfahrbahn bis 25 m: Fußpunkt auf ihrer Achse (Modellmitte), Fahrtrichtung,
+    /// halbe Modellbreite.</summary>
+    static (Vector2 Foot, Vector2 Dir, float Edge)? Motorway(List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles, Vector2 q)
     {
+        (Vector2, Vector2, float)? best = null; float bd = 25f;
         foreach (var r in roads)
         {
-            if (!r.Runs.Any(x => x.Highway is "motorway" or "motorway_link")) continue;
+            if (!r.Runs.Any(x => x.Highway is "motorway" or "motorway_link") || !styles.TryGetValue(r, out var st)) continue;
             for (int i = 1; i < r.Points.Count; i++)
             {
                 var a = new Vector2((float)r.Points[i - 1][0], (float)r.Points[i - 1][2]); var b = new Vector2((float)r.Points[i][0], (float)r.Points[i][2]);
                 var ab = b - a; float l2 = ab.LengthSquared();
-                float t = l2 > 0 ? Math.Clamp(Vector2.Dot(q - a, ab) / l2, 0, 1) : 0;
-                if (Vector2.Distance(q, a + ab * t) <= 25f) return true;
+                if (l2 < 1e-4f) continue;
+                float t = Math.Clamp(Vector2.Dot(q - a, ab) / l2, 0, 1);
+                var f = a + ab * t;
+                var dir = ab / MathF.Sqrt(l2);
+                var s0 = st[Math.Min(i - 1, st.Length - 1)];
+                // Modellmitte liegt um ModelCenter rechts der Linie
+                var fc = f + new Vector2(-dir.Y, dir.X) * s0.ModelCenter;
+                float d = Vector2.Distance(q, fc);
+                if (d < bd) { bd = d; best = (fc, dir, s0.Width / 2); }
             }
         }
-        return false;
+        return best;
     }
 
     static bool Near(double[] q, Vector2 p) => Vector2.Distance(new Vector2((float)q[0], (float)q[2]), p) < Snap;

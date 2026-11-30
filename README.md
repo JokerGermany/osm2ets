@@ -466,7 +466,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   no barriers (otherwise the barrier at the motorway edge stays), and the network behind it counts as reachable and its dead ends get their barriers at the junction (`OSM2ETS_STUB_BARRIERS=1`: barriers on the
   accesses as before).
 - Closed ways (access=no/private): at every entry from the rest of the network (also at branches cut back at
-  the road edge and at stubs ending freely at the motorway edge – visible from the motorway) a "no vehicles" sign (German sign 250; no German model exists, "no vehicles be" looks the
+  the road edge and at stubs ending freely at the motorway edge: there beside the motorway, facing its traffic,
+  2 m before the access) a "no vehicles" sign (German sign 250; no German model exists, "no vehicles be" looks the
   same) stands 4 m into the way on the right (`speed_limits.no_through_traffic` in `mapping.jsonc`, empty = off).
 - Traffic lights: where OSM has `highway=traffic_signals` at the junction node or at the stop line
   in front of it (up to 12 m outside the prefab), the junction prefab gets the semaphore profile
