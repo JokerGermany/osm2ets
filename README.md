@@ -460,6 +460,9 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   kinked by over 20° behind the prefab; `OSM2ETS_NO_TIGHTSPLIT=1`: off). Minor roads close beside a
   road of a higher class run in a wider arc until 5 m are free between the model edges; at a plain node joining two roads (no prefab, tracks do not count) the shift carries through instead of fading out towards the end
   (`OSM2ETS_NO_PARALLEL=1`: off).
+- Closed ways (access=no/private): at every entry from the rest of the network (also at branches cut back at
+  the road edge) a "no vehicles" sign (German sign 250; no German model exists, "no vehicles be" looks the
+  same) stands 4 m into the way on the right (`speed_limits.no_through_traffic` in `mapping.jsonc`, empty = off).
 - Traffic lights: where OSM has `highway=traffic_signals` at the junction node or at the stop line
   in front of it (up to 12 m outside the prefab), the junction prefab gets the semaphore profile
   its traffic-light slots in the `.ppd` name (e.g. T with turn lane `cr_t1x1t`; otherwise `cr_1x1`; `OSM2ETS_SIGNAL_PROFILE` overrides,

@@ -191,6 +191,9 @@
     "signs": { "10": "ch_2y075", "20": "2i07h", "30": "482", "40": "de_15", "50": "1841", "60": "de_16",
                "70": "de_17", "80": "1823", "90": "93", "100": "1824", "120": "de_20", "130": "ch_2y076",
                "end": "90" },
+    // „Durchfahrt verboten“ (Zeichen 250) an der Einfahrt in Wege mit access=no/private, die an das übrige Netz
+    // anschließen: ein deutsches Modell gibt es nicht, „no vehicles be“ (Belgien C3) sieht gleich aus
+    "no_through_traffic": "lux_5g00m",
     "clearance": 0.8, "after_junction": 15, "repeat_after_junctions": true, "left_min_lanes": 2,
     // Ortstafeln (OSM traffic_sign=city_limit/DE:310): "city 90x60 de enter/exit" mit traffic_rule.city_start
     // bzw. city_end. Ortsname auf der Tafel wird (noch) nicht gesetzt. Die Tafel allein schaltet im Spiel nicht

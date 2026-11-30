@@ -162,6 +162,8 @@ public sealed class CitySpec
 public sealed class SpeedLimitSpec
 {
     public Dictionary<string, string> Signs { get; set; } = [];
+    /// <summary>Schild „Durchfahrt verboten“ (Zeichen 250) am Anfang von Wegen mit access=no/private; null = keins.</summary>
+    public string? NoThroughTraffic { get; set; }
     /// <summary>Abstand des Schilds vom Modellrand der Straße (m).</summary>
     public float Clearance { get; set; } = 0.8f;
     /// <summary>Abstand hinter einem Prefab bzw. Straßenanfang (m).</summary>

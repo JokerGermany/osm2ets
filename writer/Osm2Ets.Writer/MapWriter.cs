@@ -789,6 +789,8 @@ public static class MapWriter
         var towns = new List<Cities.City>();
         if (mapping.SpeedLimits is { } sls)
         {
+            int nt = AccessSigns.Apply(map, valid, styles, sls);
+            if (nt > 0) warnings.Add($"Info: {nt} Schilder „Durchfahrt verboten“ an Einfahrten in gesperrte Wege (access=no/private)");
             var sl = SpeedLimits.Apply(map, speedInfo, sls, valid, styles, input.CityLimits);
             foreach (var (nm, kind, pop, at) in sl.Urban.Towns) towns.Add(new(nm, kind ?? "village", pop, at, "ortstafel"));
             warnings.Add($"Info: Tempolimits: {sl.Signs} Schilder ({sl.Changes} Wechsel, {sl.Repeats} nach Prefab/Straßenanfang, {sl.End} Ende, {sl.Left} zusätzlich links)" +
