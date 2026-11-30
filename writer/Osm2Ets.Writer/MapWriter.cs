@@ -194,7 +194,7 @@ public static class MapWriter
             for (int i = 0; i < jp.Arms.Length; i++)
             {
                 var ar = jp.Arms[i].Road;
-                if (!Junctions.FieldArms.Contains(ar) || !valid.Contains(ar) || jp.Def == Junctions.FieldT) continue;
+                if (Junctions.FieldT is not null || !Junctions.FieldArms.Contains(ar) || !valid.Contains(ar)) continue;
                 var pk = jp.NodePos[jp.NodeOf[i]];
                 bool st = Junctions.StartsAt(ar, pk);
                 var pts = st ? ar.Points : Enumerable.Reverse(ar.Points).ToList();

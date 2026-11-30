@@ -328,13 +328,13 @@ L5 adds all ways. Ways without truck traffic get their own flags in the game
 
 | Way | ETS2 road type | Flags |
 |---|---|---|
-| `track` (farm/forest track) | `ger37` "ger r1 minim dirt" | secret road, GPS avoids, no AI traffic |
+| `track` (farm/forest track) | `blke27` "blke road 1 dirt minim tmpl", look 2_blke/no_lanes (as in the SCS map in Germany) | secret road, GPS avoids, no AI traffic |
 | `path`, `footway`, `cycleway`, `bridleway`, `pedestrian` | `ger4` "ger road 1 minim" | not on map/GPS, GPS avoids, no AI traffic |
 | `service` = `parking_aisle`, `driveway`, `drive-through`, `emergency_access` | `ger4` | as footways |
 | anything with `access=private`/`no` (no motor vehicle exception), e.g. company premises | usual type | secret road (on the map once driven), not in GPS, no AI traffic (`restricted`) |
 
 The writer places no junction prefabs on tracks, foot and cycle paths or parking aisles.
-The model width of `ger4` and `ger37` (4.5 m) is estimated, not measured. Never included:
+The model width of `ger4` and `blke27` (4.5 m) is estimated, not measured. Never included:
 steps, construction, proposed roads, raceways, busways; in L1–L4 also parking aisles,
 driveways and ways without motor vehicle access.
 
@@ -527,10 +527,12 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   sidewalk `ger_sw_3m_a` as road edge on that side (not on motorways/trunks; `separate`/`no`: none).
   Takes precedence over `shoulder`.
 - Tracks (`highway=track`, two-way, from 35 m) at a through country road (two opposite ordinary arms, each from
-  20 m, branch steeper than 40 degrees): T junction (`mod_ger_67`) with the wide gravel road -> country road
-  transition (`ger_2i03k`, `ger_road_dirt_x_r1_end`, 10 m, variant blke_1) on the side arm. With `OSM2ETS_FIELD_NARROW=1` the narrow
-  `ger_r1_dirt_x_r1_end` (`2y01o`, variant gravel). With `OSM2ETS_FIELD_T=fr` the dedicated T prefab
-  `fr_r1_x_ger_r1_minim_dirt_t` (`fr_42037`, variant gravel, look gray_fr - French looks only) instead.
+  15 m, branch steeper than 40 degrees): as in the SCS map (Germany) the T prefab `at_2i02y` "at r1 x r1 t minim
+  field tmpl" (variant blke_2, look ger_1; node 0 = track). Alternatives: `OSM2ETS_FIELD_T=fr` -
+  `fr_r1_x_ger_r1_minim_dirt_t` (`fr_42037`, French looks only); `OSM2ETS_FIELD_T=trans` - T junction
+  (`mod_ger_67`, arms from 20 m) with the wide gravel -> country road transition (`ger_2i03k`,
+  `ger_road_dirt_x_r1_end`, 10 m, variant blke_1), plus `OSM2ETS_FIELD_NARROW=1` for the narrow
+  `ger_r1_dirt_x_r1_end` (`2y01o`, variant gravel).
 - Truck parking (`amenity=parking` as area; not `access=private|no|permit|customers`, not underground/multi-storey/rooftop,
   not `hgv=no`): at least 25 m long and 15 m wide (main/cross direction) and 375 m² and with a map road (not motorway)
   inside or within 15 m of the edge, a `hud_parking` trigger ("Parking - Large vehicles", inset 1 m): parking

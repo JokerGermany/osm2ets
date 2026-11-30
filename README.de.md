@@ -330,13 +330,13 @@ In L5 kommen alle Wege dazu. Wege ohne Lkw-Verkehr bekommen im Spiel eigene Scha
 
 | Weg | ETS2-Straßentyp | Schalter |
 |---|---|---|
-| `track` (Feld-/Waldweg) | `ger37` „ger r1 minim dirt“ | Geheimstraße, Navi meidet, kein KI-Verkehr |
+| `track` (Feld-/Waldweg) | `blke27` „blke road 1 dirt minim tmpl“, Look 2_blke/no_lanes (wie in der SCS-Karte in Deutschland) | Geheimstraße, Navi meidet, kein KI-Verkehr |
 | `path`, `footway`, `cycleway`, `bridleway`, `pedestrian` | `ger4` „ger road 1 minim“ | nicht auf Karte/Navi, Navi meidet, kein KI-Verkehr |
 | `service` = `parking_aisle`, `driveway`, `drive-through`, `emergency_access` | `ger4` | wie Fußwege |
 | alles mit `access=private`/`no` (ohne Kfz-Freigabe), z. B. Firmengelände | Typ wie sonst | Geheimstraße (nach dem Befahren auf der Karte), nicht im Navi, kein KI-Verkehr (`restricted`) |
 
 An Feld-, Fuß- und Radwegen sowie Parkplatzgassen setzt der Writer keine Kreuzungs-Prefabs.
-Die Modellbreite von `ger4` und `ger37` (4,5 m) ist geschätzt, nicht vermessen. Nie dabei:
+Die Modellbreite von `ger4` und `blke27` (4,5 m) ist geschätzt, nicht vermessen. Nie dabei:
 Treppen, Baustellen, geplante Straßen, Rennstrecken, Busspuren; in L1–L4 außerdem
 Parkplatzgassen, Grundstückszufahrten und Wege ohne Kfz-Zugang.
 
@@ -534,10 +534,12 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   3-m-Gehweg `ger_sw_3m_a` als Straßenrand auf der angegebenen Seite (nicht an Autobahn/Kraftfahrstraße;
   `separate`/`no`: kein Gehweg). Hat Vorrang vor `shoulder`.
 - Feldwege (`highway=track`, zweirichtungs, ab 35 m) an einer durchgehenden Landstraße (zwei gegenüberliegende
-  gewöhnliche Arme, je ab 20 m, Abzweig steiler als 40°): T-Einmündung (`mod_ger_67`) mit dem Übergang breiter
-  Schotterweg → Landstraße (`ger_2i03k`, `ger_road_dirt_x_r1_end`, 10 m, Variante blke_1) am Seitenarm. Mit `OSM2ETS_FIELD_NARROW=1` die schmale Variante
-  `ger_r1_dirt_x_r1_end` (`2y01o`, Variante gravel). Mit `OSM2ETS_FIELD_T=fr` statt T + Übergang das eigene
-  T-Prefab `fr_r1_x_ger_r1_minim_dirt_t` (`fr_42037`, Variante gravel, Look gray_fr – nur französische Looks).
+  gewöhnliche Arme, je ab 15 m, Abzweig steiler als 40°): wie in der SCS-Karte (Deutschland) das T-Prefab
+  `at_2i02y` „at r1 x r1 t minim field tmpl“ (Variante blke_2, Look ger_1; Knoten 0 = Feldweg). Alternativen:
+  `OSM2ETS_FIELD_T=fr` – `fr_r1_x_ger_r1_minim_dirt_t` (`fr_42037`, nur französische Looks);
+  `OSM2ETS_FIELD_T=trans` – T-Einmündung (`mod_ger_67`, Arme ab 20 m) mit dem Übergang breiter Schotterweg →
+  Landstraße (`ger_2i03k`, `ger_road_dirt_x_r1_end`, 10 m, Variante blke_1), mit zusätzlich `OSM2ETS_FIELD_NARROW=1`
+  der schmale `ger_r1_dirt_x_r1_end` (`2y01o`, Variante gravel).
 - Lkw-Parkplätze (`amenity=parking` als Fläche; nicht `access=private|no|permit|customers`, nicht Tief-/Parkhaus/Dach,
   nicht `hgv=no`): mindestens 25 m lang und 15 m breit (Haupt-/Querrichtung) und 375 m² groß und mit einer Straße der Karte
   (keine Autobahn) innen oder höchstens 15 m vom Rand ein Auslöser `hud_parking` („Parking - Large vehicles“,

@@ -1571,10 +1571,18 @@ public static class Junctions
         ? new("2y01o", "/prefab2/fork_temp/ger/ger_r1_dirt_x_r1_end.ppd", "gravel", "ger_1")
         : new("ger_2i03k", "/prefab2/fork_temp/ger/ger_road_dirt_x_r1_end.ppd", "blke_1", "ger_1");
     public const float FieldTransLength = 10f;
-    /// <summary>T-Einmündung Landstraße × deutscher Schotterweg (Knoten 0 = Weg, 1/2 durchgehend, Arme 11,8/10 m);
-    /// nur mit OSM2ETS_FIELD_T=fr – Looks nur französisch (gray_fr), dann ohne Übergang.</summary>
-    public static readonly Def? FieldT = Environment.GetEnvironmentVariable("OSM2ETS_FIELD_T") == "fr"
-        ? new(new("fr_42037", "/prefab2/cross_temp/fr/fr_r1_x_ger_r1_minim_dirt_t.ppd", "gravel", "gray_fr"), [1, 2], [0]) : null;
+    /// <summary>
+    /// T-Einmündung Landstraße × Feldweg als ein Prefab (Knoten 0 = Feldweg, 1/2 durchgehend, Arme 11,8/10 m).
+    /// Standard wie in der SCS-Karte (Deutschland): at_2i02y „at r1 x r1 t minim field tmpl“, Variante blke_2,
+    /// Look ger_1, Feldweg blke27 (siehe mapping.jsonc). OSM2ETS_FIELD_T=fr: fr_r1_x_ger_r1_minim_dirt_t (nur
+    /// französische Looks); OSM2ETS_FIELD_T=trans: T-Einmündung (TR1) mit Übergang <see cref="FieldTrans"/>.
+    /// </summary>
+    public static readonly Def? FieldT = Environment.GetEnvironmentVariable("OSM2ETS_FIELD_T") switch
+    {
+        "trans" => null,
+        "fr" => new(new("fr_42037", "/prefab2/cross_temp/fr/fr_r1_x_ger_r1_minim_dirt_t.ppd", "gravel", "gray_fr"), [1, 2], [0]),
+        _ => new(new("at_2i02y", "/prefab2/cross_temp/at/at_r1_x_r1_t_minim_field_tmpl.ppd", "blke_2", "ger_1"), [1, 2], [0]),
+    };
 
     /// <summary>
     /// Feldweg (highway=track, zweirichtungs, mindestens 25 m) an einem Knoten, an dem sonst genau eine durchgehende
@@ -1607,13 +1615,13 @@ public static class Junctions
             if (MathF.Abs(Vector2.Dot(at, a0)) > MathF.Cos(40 * MathF.PI / 180)) continue; // Abzweig nicht zu flach
             if (Interchanges.ArcLengthOf(tr[0].R) < 25 + FieldTransLength) continue;
             // die Landstraße braucht Platz für das T-Prefab (sonst gar kein Prefab und unverbunden)
-            if (m.Any(e => Interchanges.ArcLengthOf(e.R) < 20)) continue;
+            if (m.Any(e => Interchanges.ArcLengthOf(e.R) < (FieldT is null ? 20 : 15))) continue;
             var run = RunAt(tr[0]);
             FieldRuns.Add(run);
             FieldArms.Add(tr[0].R);
             n++;
         }
-        if (n > 0) warnings.Add($"Info: {n} Feldwege als T-Einmündung (Übergang breiter Schotterweg) an Landstraßen angeschlossen");
+        if (n > 0) warnings.Add($"Info: {n} Feldwege als T-Einmündung ({(FieldT is null ? "T + Übergang " + FieldTrans.Unit : FieldT.Prefab.Unit)}) an Landstraßen angeschlossen");
         return n;
     }
 
