@@ -462,8 +462,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   (`OSM2ETS_NO_PARALLEL=1`: off).
 - Secret roads: when a closed access reaches a road of the map within 500 m (`extras.restricted_secret_m`; also
   over ways otherwise not in the map), the whole way up to there is taken over. All closed ways are secret roads
-  (no navigation, no AI traffic) without barriers; when one reaches the motorway, the network behind it counts as
-  reachable and its dead ends get their barriers at the junction (`OSM2ETS_STUB_BARRIERS=1`: barriers on the
+  (no navigation, no AI traffic); one that leads from the motorway into a network which reaches a motorway again gets
+  no barriers (otherwise the barrier at the motorway edge stays), and the network behind it counts as reachable and its dead ends get their barriers at the junction (`OSM2ETS_STUB_BARRIERS=1`: barriers on the
   accesses as before).
 - Closed ways (access=no/private): at every entry from the rest of the network (also at branches cut back at
   the road edge) a "no vehicles" sign (German sign 250; no German model exists, "no vehicles be" looks the

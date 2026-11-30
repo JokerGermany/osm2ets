@@ -45,10 +45,50 @@ internal static class DeadEnds
         foreach (var r in roads)
             if (r.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link") && first.TryGetValue(r, out var f0))
                 stack.Push(f0);
+        // Kommt man vom genannten Ende einer Straße (ohne sie selbst) über Straßen und Prefabs zu einer Autobahn?
+        var byNodeE = new Dictionary<long, List<RoadEntry>>();
+        foreach (var r0 in roads)
+            foreach (var e0 in new[] { r0.Start, r0.End })
+                if (e0?.OsmNode is long on0) (byNodeE.TryGetValue(on0, out var l0) ? l0 : byNodeE[on0] = []).Add(r0);
+        bool BehindEscapes(RoadEntry r, bool atStart)
+        {
+            var seen = new HashSet<RoadEntry> { r }; var seenP = new HashSet<Prefab>();
+            var st = new Stack<(RoadEntry? E, Prefab? P, long? Node)>();
+            void Push(RoadEntry e, bool s0)
+            {
+                var pf = s0 ? (first.TryGetValue(e, out var f) ? f.Node.BackwardItem as Prefab : null)
+                            : (last.TryGetValue(e, out var l) ? l.ForwardNode.ForwardItem as Prefab : null);
+                st.Push((null, pf, pf is null ? (s0 ? e.Start : e.End)?.OsmNode : null));
+            }
+            Push(r, atStart);
+            int n = 0;
+            while (st.Count > 0 && n++ < 3000)
+            {
+                var (_, pf, node) = st.Pop();
+                var next = new List<RoadEntry>();
+                if (pf is not null)
+                {
+                    if (!seenP.Add(pf)) continue;
+                    foreach (var nd in pf.Nodes)
+                        foreach (var it in new[] { nd.ForwardItem, nd.BackwardItem })
+                            if (it is Road rd && entryOf.TryGetValue(rd, out var eo)) next.Add(eo.E);
+                            else if (it is Prefab p2 && !ReferenceEquals(p2, pf)) st.Push((null, p2, null));
+                }
+                else if (node is long id && byNodeE.TryGetValue(id, out var l2)) next.AddRange(l2);
+                foreach (var e in next)
+                {
+                    if (!seen.Add(e)) continue;
+                    if (e.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link")) return true;
+                    Push(e, true); Push(e, false);
+                }
+            }
+            return false;
+        }
         if (SecretStubs)
             foreach (var r in roads)
                 if (r.Runs.Any(x => x.Access is not null) && first.TryGetValue(r, out var fs) && last.TryGetValue(r, out var ls)
-                    && (fs.Node.BackwardItem is null && StubAtMajor(roads, r.Points[0]) || ls.ForwardNode.ForwardItem is null && StubAtMajor(roads, r.Points[^1])))
+                    && (fs.Node.BackwardItem is null && StubAtMajor(roads, r.Points[0]) && BehindEscapes(r, false)
+                        || ls.ForwardNode.ForwardItem is null && StubAtMajor(roads, r.Points[^1]) && BehindEscapes(r, true)))
                     stack.Push(fs);
         while (stack.Count > 0)
         {
@@ -106,7 +146,10 @@ internal static class DeadEnds
             foreach (var atStart in new[] { true, false })
             {
                 var run = atStart ? r.Runs[0] : r.Runs[^1];
-                if (run.Access is null || SecretStubs) continue;
+                if (run.Access is null) continue;
+                // Geheimweg, der am anderen Ende ins Netz führt: keine Sperre (führt ein gesperrter Stummel nur ins
+                // Nichts, bleibt die Sperre an der Autobahn)
+                if (SecretStubs && (BehindEscapes(r, !atStart) || BehindEscapes(r, atStart))) continue;
                 var road = atStart ? fi : la;
                 var node = atStart ? fi.Node : la.ForwardNode;
                 var other = (IMapItem?)(atStart ? node.BackwardItem : node.ForwardItem);
@@ -246,7 +289,8 @@ internal static class DeadEnds
                     if (!vis.Add(r)) continue;
                     if (++seen > 300 || r.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link")) { escape = true; break; }
                     // Geheimweg bis an die Autobahn: darüber kommt man hinaus
-                    if (SecretStubs && r.Runs.Any(x => x.Access is not null) && (StubAtMajor(roads, r.Points[0]) || StubAtMajor(roads, r.Points[^1]))) { escape = true; break; }
+                    if (SecretStubs && r.Runs.Any(x => x.Access is not null) && first.TryGetValue(r, out var f9) && last.TryGetValue(r, out var l9)
+                        && (StubAtMajor(roads, r.Points[0]) || StubAtMajor(roads, r.Points[^1]))) { escape = true; break; }
                     foreach (var atS in new[] { true, false })
                     {
                         var e = atS ? r.Start : r.End;
@@ -324,6 +368,10 @@ internal static class DeadEnds
     private const float SnapHalf = 5f;
     /// <summary>Prefabs, die selbst ein Ziel sind (Tankstellen): ein Netz, das eine erreicht, ist keine Sackgasse.</summary>
     private static readonly HashSet<string> Destinations = [Junctions.GASR.Prefab.Unit, Junctions.GASB.Prefab.Unit];
+
+    /// <summary>Hängt das genannte Ende der Straße an einer anderen Straße oder einem Prefab?</summary>
+    static bool Joined(RoadEntry r, bool atStart, Road first, Road last) =>
+        atStart ? first.Node.BackwardItem is not null : last.ForwardNode.ForwardItem is not null;
 
     /// <summary>Endet ein Weg (bis 25 m) an einer Autobahn/Rampe?</summary>
     static bool StubAtMajor(List<RoadEntry> roads, double[] p)
