@@ -258,8 +258,13 @@ public static class Overlaps
                         continue;
                     }
                 }
+                // an Rampen bis an die Randlinie (weiße Linie) der Fahrspuren: beide Ecken des Endes außerhalb der Spuren
+                // (Autobahn: wie bisher in den Seitenstreifen)
+                bool toLine = near.All(o => o.Runs.All(x => x.Highway is "motorway_link" or "trunk_link" && LaneHalf(x) > 0));
                 foreach (var o in near)
-                    need = MathF.Max(need, NeededTrim(r, atStart, o, -(o.Runs.All(x => x.Highway is "motorway_link" or "trunk_link") ? SteepOverlapLink : SteepOverlap), halfWidth, step: 0.1f, crossing: end?.Kind == "cut"));
+                    need = MathF.Max(need, toLine
+                        ? NeededTrimToLine(r, atStart, o, hw, end?.Kind == "cut")
+                        : NeededTrim(r, atStart, o, -(o.Runs.All(x => x.Highway is "motorway_link" or "trunk_link") ? SteepOverlapLink : SteepOverlap), halfWidth, step: 0.1f, crossing: end?.Kind == "cut"));
                 if (need > MaxTrim || ArcLength(r) < need + 3)
                 {
                     // zu kurz: ganz weglassen statt auf der Fahrbahn liegen lassen – nur wenn das
@@ -270,7 +275,7 @@ public static class Overlaps
                 CutEnd(r, atStart, need);
                 LiftEnd(r, atStart, near, perpendicular: !shallow, lift: StubLift);
                 DropShortSegments(r, 1.28);
-                SquareEndReach(r, atStart, near[0], halfWidth);
+                if (!toLine) SquareEndReach(r, atStart, near[0], halfWidth);
                 SplitAtEdge(r, atStart, near[0], halfWidth, StubLift);
                 Pin(r, atStart);
                 fitted.Add((r, atStart));
@@ -333,24 +338,32 @@ public static class Overlaps
         // Punkte gesperrter Zufahrten auf der Autobahnfahrbahn (Ende, Randpunkt) höchstens StubLift über
         // deren Oberfläche (linear zwischen den Stützpunkten der Autobahn); vorher übernahm der Randpunkt die
         // Höhe des Zufahrtsverlaufs und lag einige Zentimeter über der Fahrbahn
-        foreach (var (r, _) in fitted)
+        foreach (var (r, fAtStart) in fitted)
             foreach (var pt in r.Points)
             {
+                bool isEnd = pt == (fAtStart ? r.Points[0] : r.Points[^1]);
+                if (Environment.GetEnvironmentVariable("OSM2ETS_CLAMPDBG") == r.Id) Console.Error.WriteLine($"CLAMP {r.Id} ({pt[0]:0.0},{pt[2]:0.0}) y {pt[1]:0.00} end {isEnd}");
                 var p = P(pt);
                 foreach (var o in major)
                 {
                     if (o == r) continue;
+                    // nur der nächste Abschnitt (sonst liefert ein Nachbarabschnitt mit t = 0/1 eine falsche Höhe)
+                    int bi = -1; float bd = float.MaxValue, bt = 0;
                     for (int i = 0; i + 1 < o.Points.Count; i++)
                     {
                         var a = P(o.Points[i]); var b = P(o.Points[i + 1]);
                         var ab = b - a; float l2 = ab.LengthSquared(); if (l2 < 1e-6f) continue;
                         float t = Math.Clamp(Vector2.Dot(p - a, ab) / l2, 0, 1);
-                        var run = o.Runs.FirstOrDefault(x => x.From <= i && i < x.To) ?? o.Runs[0];
-                        if (Vector2.Distance(p, a + ab * t) > halfWidth(run) + MathF.Abs(CenterOf(run)) + 1f) continue;
-                        double h = o.Points[i][1] + (o.Points[i + 1][1] - o.Points[i][1]) * t;
-                        if (Math.Abs(pt[1] - h) > 1.5) continue;       // Brücke/Tunnel
-                        if (pt[1] > h + StubLift) { pt[1] = h + StubLift; StubPointsLowered++; }
+                        float dd = Vector2.Distance(p, a + ab * t);
+                        if (dd < bd) { bd = dd; bi = i; bt = t; }
                     }
+                    if (bi < 0) continue;
+                    var run = o.Runs.FirstOrDefault(x => x.From <= bi && bi < x.To) ?? o.Runs[0];
+                    if (bd > halfWidth(run) + MathF.Abs(CenterOf(run)) + 1f) continue;
+                    double h = o.Points[bi][1] + (o.Points[bi + 1][1] - o.Points[bi][1]) * bt;
+                    if (Math.Abs(pt[1] - h) > 1.5) continue;       // Brücke/Tunnel
+                    // das Ende selbst genau auf StubLift (auch anheben: an der Randlinie liegt es im Seitenstreifen)
+                    if (pt[1] > h + StubLift || isEnd && pt[1] < h + StubLift) { pt[1] = h + StubLift; StubPointsLowered++; }
                 }
             }
         // an beiden Enden an Autobahn/Rampe angepasst: Verbindung zwischen zwei Fahrbahnen des Netzes –
@@ -382,7 +395,52 @@ public static class Overlaps
     /// <summary>Endstück flacher Zufahrten so viel (m) über der Autobahn (sonst scheint Gelände durch).</summary>
     public const float TransitionLift = 0.005f;
     /// <summary>Gesperrte Zufahrten enden so hoch (m) relativ zur Autobahnfahrbahn (negativ: knapp darunter, ragt nicht heraus).</summary>
-    public const float StubLift = -0.01f;
+    public const float StubLift = 0.02f;
+    /// <summary>Halber Abstand (m) der Randlinien der Fahrspuren von der Straßenlinie, ≤ 0 unbekannt.</summary>
+    public static Func<RunEntry, float> LaneHalf = _ => 0;
+    /// <summary>Gemessen an den Vorlagenmodellen (ETS2 1.61, siehe mapping.jsonc); Spuren mittig auf der Linie.</summary>
+    public static float LaneHalfOf(string roadType) => roadType switch
+    {
+        "ger2" => 2.45f, "ger13" => 4.55f, "ger16" or "ger17" => 6.8f, "ger18" => 9.05f, _ => 0f,
+    };
+
+    /// <summary>
+    /// Kürzung, bis beide Ecken des quer abgeschnittenen Endes (halbe Breite <paramref name="hw"/>) außerhalb der
+    /// Fahrspuren von <paramref name="o"/> liegen (an der Randlinie). Bei „cut“-Enden jenseits der Fahrbahn
+    /// auch bis hinter eine Querung.
+    /// </summary>
+    private static float NeededTrimToLine(RoadEntry r, bool atStart, RoadEntry o, float hw, bool crossing)
+    {
+        var pts = atStart ? r.Points : Enumerable.Reverse(r.Points).ToList();
+        bool In(Vector2 p)
+        {
+            for (int i = 0; i + 1 < o.Points.Count; i++)
+            {
+                var run = o.Runs.FirstOrDefault(x => x.From <= i && i < x.To) ?? o.Runs[0];
+                if (DistPointSeg(p, P(o.Points[i]), P(o.Points[i + 1])) < LaneHalf(run) - Tolerance) return true;
+            }
+            return false;
+        }
+        float acc = 0; bool touched = false;
+        for (int i = 0; i + 1 < pts.Count; i++)
+        {
+            var a = P(pts[i]); var b = P(pts[i + 1]);
+            float len = Vector2.Distance(a, b);
+            if (len < 1e-4f) continue;
+            var d = (b - a) / len; var n = new Vector2(-d.Y, d.X);
+            for (float t = 0; t < len; t += 0.1f)
+            {
+                var p = a + d * t;
+                bool tc = In(p + n * hw) || In(p - n * hw) || In(p);
+                if (tc) touched = true;
+                else if (touched || !crossing) return acc + t;
+                else if (acc + t > CrossLook) return 0;
+            }
+            acc += len;
+            if (acc > MaxTrim + 1) return acc;
+        }
+        return touched ? acc : 0;
+    }
     public static int StubPointsLowered;
     /// <summary>Höchste Steigung (Anteil) beim Angleichen eines Zufahrtsendes an die Autobahnhöhe.</summary>
     public const double LiftGrade = 0.05;

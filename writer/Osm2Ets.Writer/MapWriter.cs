@@ -277,6 +277,7 @@ public static class MapWriter
         // gesperrte Zufahrten erst jetzt (Lage der Autobahn steht), danach Stile neu auflösen
         Overlaps.InsideEnds.Clear();
         Overlaps.LoweredRoads = 0;
+        Overlaps.LaneHalf = run => Overlaps.LaneHalfOf(mapping.Resolve(run).RoadType);
         if (Overlaps.TrimStubs(valid, pairs, run => mapping.Resolve(run).Width / 2, warnings) > 0)
         {
             styles.Clear();
