@@ -1381,6 +1381,8 @@ public static class Junctions
             bool r2 = roadTypeAt(list[best.A].R, list[best.A].AtStart) == "ger29"
                    && roadTypeAt(list[best.B].R, list[best.B].AtStart) == "ger29";
             var def = list.Count == 3 ? (r2 ? TR2 : TR1) : (r2 ? XR2 : XR1);
+            // Feldweg-Einmündung als eigenes T-Prefab (OSM2ETS_FIELD_T=fr): fr_r1_x_ger_r1_minim_dirt_t
+            if (list.Count == 3 && !r2 && FieldT is not null && list.Any(e => FieldArms.Contains(e.R))) def = FieldT;
             if (UnTNodes.Contains(node) && list.Count == 3)
             {
                 int wide = Enumerable.Range(0, 3).FirstOrDefault(i => Class21(runs[i]) == 2, -1);
@@ -1569,6 +1571,10 @@ public static class Junctions
         ? new("2y01o", "/prefab2/fork_temp/ger/ger_r1_dirt_x_r1_end.ppd", "gravel", "ger_1")
         : new("ger_2i03k", "/prefab2/fork_temp/ger/ger_road_dirt_x_r1_end.ppd", "blke_1", "ger_1");
     public const float FieldTransLength = 10f;
+    /// <summary>T-Einmündung Landstraße × deutscher Schotterweg (Knoten 0 = Weg, 1/2 durchgehend, Arme 11,8/10 m);
+    /// nur mit OSM2ETS_FIELD_T=fr – Looks nur französisch (gray_fr), dann ohne Übergang.</summary>
+    public static readonly Def? FieldT = Environment.GetEnvironmentVariable("OSM2ETS_FIELD_T") == "fr"
+        ? new(new("fr_42037", "/prefab2/cross_temp/fr/fr_r1_x_ger_r1_minim_dirt_t.ppd", "gravel", "gray_fr"), [1, 2], [0]) : null;
 
     /// <summary>
     /// Feldweg (highway=track, zweirichtungs, mindestens 25 m) an einem Knoten, an dem sonst genau eine durchgehende
