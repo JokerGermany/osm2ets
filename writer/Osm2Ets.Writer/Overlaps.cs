@@ -105,6 +105,12 @@ public static class Overlaps
                     // Höhe festhalten: die Anpassung am anderen Ende (TrimStubs) reicht bei kurzen Wegen bis hierher
                     Pin(br.R, br.AtStart);
                     Ramps.Add(br.R);
+                    // Knotenlage (Mitte der anderen Fahrbahnen) für das Freihalten von deren Straßengelände
+                    {
+                        var ep = P(br.AtStart ? br.R.Points[0] : br.R.Points[^1]);
+                        var nodePt = others.SelectMany(o => new[] { o.Points[0], o.Points[^1] }).Select(P).MinBy(q => Vector2.Distance(q, ep));
+                        RampJoins.Add((br.R, br.AtStart, nodePt, others));
+                    }
                     var cutN = new EndInfo { Kind = "trimmed", OsmNode = node };
                     if (br.AtStart) br.R.Start = cutN; else br.R.End = cutN;
                     warnings.Add($"Info: Abzweig {br.R.Id} an Knoten {node} (ohne Prefab) bis an den Fahrbahnrand geführt");
@@ -670,6 +676,8 @@ public static class Overlaps
     public static int EdgeSplits;
     /// <summary>Abzweige an Kreuzungen ohne Prefab, deren Höhe nach TrimStubs gleichmäßig geführt wird.</summary>
     private static readonly HashSet<RoadEntry> Ramps = [];
+    /// <summary>An Kreuzungen ohne Prefab angeschlossene Abzweige: Ende, Knoten, andere Fahrbahnen.</summary>
+    public static readonly List<(RoadEntry Road, bool AtStart, Vector2 Node, List<RoadEntry> Others)> RampJoins = [];
     private static readonly List<(RoadEntry Road, bool AtStart)> fitted = [];
     /// <summary>Gesperrte Wege, die an beiden Enden an Autobahn/Rampe anschließen.</summary>
     public static readonly HashSet<RoadEntry> Through = [];

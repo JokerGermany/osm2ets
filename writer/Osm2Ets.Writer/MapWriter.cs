@@ -360,9 +360,34 @@ public static class MapWriter
         if (Environment.GetEnvironmentVariable("OSM2ETS_DEBUG") is not null) Console.Error.WriteLine(Stat("vor"));
         TerrainClearance.HardLimited = 0;
         int terrainClamped = TerrainClearance.Apply(valid, styles, obstacles);
+        int rampTerrainCleared = 0;
         foreach (var (ie, ist) in Overlaps.InsideEnds)
             if (styles.TryGetValue(ie, out var ss) && ss.Length > 0)
             { int k = ist ? 0 : ss.Length - 1; ss[k] = ss[k] with { TerrainLeft = 0, TerrainRight = 0 }; }
+        // Abzweige an Kreuzungen ohne Prefab: das Straßengelände der anderen Fahrbahnen am Knoten bedeckte
+        // sonst den Abzweig (Wand, nicht befahrbar) – auf seiner Seite weglassen (Füllgelände übernimmt)
+        foreach (var (rr, rst, node, others) in Overlaps.RampJoins)
+        {
+            if (rr.Points.Count < 2) continue;
+            var inner = rr.Points[rst ? Math.Min(2, rr.Points.Count - 1) : Math.Max(0, rr.Points.Count - 3)];
+            var toward = new Vector2((float)inner[0], (float)inner[2]) - node;
+            foreach (var o in others)
+            {
+                if (!styles.TryGetValue(o, out var os) || os.Length == 0) continue;
+                for (int i = 0; i + 1 < o.Points.Count && i < os.Length; i++)
+                {
+                    var a = new Vector2((float)o.Points[i][0], (float)o.Points[i][2]);
+                    var b = new Vector2((float)o.Points[i + 1][0], (float)o.Points[i + 1][2]);
+                    if (Vector2.Distance(a, node) > 0.5f && Vector2.Distance(b, node) > 0.5f) continue;
+                    var dv = b - a; if (dv.LengthSquared() < 1e-4f) continue; dv = Vector2.Normalize(dv);
+                    var rightN = new Vector2(-dv.Y, dv.X);
+                    os[i] = Vector2.Dot(toward, rightN) >= 0 ? os[i] with { TerrainRight = 0 } : os[i] with { TerrainLeft = 0 };
+                    rampTerrainCleared++;
+                }
+            }
+        }
+        Overlaps.RampJoins.Clear();
+        if (rampTerrainCleared > 0) warnings.Add($"Info: Straßengelände an {rampTerrainCleared} Seiten an Abzweigen ohne Prefab weggelassen");
         if (TerrainClearance.HardLimited > 0) warnings.Add($"Info: Straßengelände an {TerrainClearance.HardLimited} Seiten schmaler als 2 m (fremder Fahrbahnrand näher)");
         if (TerrainClearance.Share) terrainClamped += TerrainClearance.ClampCurves(valid, styles);
         if (Environment.GetEnvironmentVariable("OSM2ETS_DEBUG") is not null) Console.Error.WriteLine(Stat("clear"));
