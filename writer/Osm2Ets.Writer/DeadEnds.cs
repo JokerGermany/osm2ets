@@ -28,7 +28,7 @@ internal static class DeadEnds
     {
         var placed = new List<Placed>();
         var done = new HashSet<INode>();
-        Networks = 0; Secret = 0;
+        Networks = 0;
         var entryOf = new Dictionary<IMapItem, (RoadEntry E, bool AtStart)>();
         foreach (var r in roads)
         {
@@ -45,6 +45,11 @@ internal static class DeadEnds
         foreach (var r in roads)
             if (r.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link") && first.TryGetValue(r, out var f0))
                 stack.Push(f0);
+        if (SecretStubs)
+            foreach (var r in roads)
+                if (r.Runs.Any(x => x.Access is not null) && first.TryGetValue(r, out var fs) && last.TryGetValue(r, out var ls)
+                    && (fs.Node.BackwardItem is null && StubAtMajor(roads, r.Points[0]) || ls.ForwardNode.ForwardItem is null && StubAtMajor(roads, r.Points[^1])))
+                    stack.Push(fs);
         while (stack.Count > 0)
         {
             var it = stack.Pop();
@@ -101,7 +106,7 @@ internal static class DeadEnds
             foreach (var atStart in new[] { true, false })
             {
                 var run = atStart ? r.Runs[0] : r.Runs[^1];
-                if (run.Access is null) continue;
+                if (run.Access is null || SecretStubs) continue;
                 var road = atStart ? fi : la;
                 var node = atStart ? fi.Node : la.ForwardNode;
                 var other = (IMapItem?)(atStart ? node.BackwardItem : node.ForwardItem);
@@ -136,34 +141,6 @@ internal static class DeadEnds
                 var item = Buildings.Add(map, new Vector3(a2.X, p.Y, a2.Y), new Vector3(b2.X, p.Y, b2.Y), Scheme);
                 item.Stretch = 1f;
                 placed.Add(new Placed(item.Uid, r.Id, atStart ? "start" : "end", (atStart ? r.Start : r.End)?.OsmNode, run.OsmWays, p.X, p.Y, p.Z));
-            }
-        }
-        // Geheimwege (gesperrte Wege, access=no|private, und Wege bis zur nächsten Straße der Karte): Sperre an
-        // jeder Einmündung ins befahrbare Netz, quer über den Geheimweg – nicht mehr irgendwo an seinem Ende
-        foreach (var r in roads)
-        {
-            if (!first.TryGetValue(r, out var fi) || !last.TryGetValue(r, out var la)) continue;
-            foreach (var atStart in new[] { true, false })
-            {
-                var run = atStart ? r.Runs[0] : r.Runs[^1];
-                if (run.Access is null || run.Bridge || run.Tunnel) continue;
-                var node = atStart ? fi.Node : la.ForwardNode;
-                var other = (IMapItem?)(atStart ? node.BackwardItem : node.ForwardItem);
-                bool open = other is Prefab || other is Road && entryOf.TryGetValue(other, out var eo)
-                            && (eo.AtStart ? eo.E.Runs[0] : eo.E.Runs[^1]).Access is null;
-                if (!open || !done.Add(node)) continue;
-                var p = node.Position;
-                var q = atStart ? fi.ForwardNode.Position : la.Node.Position;
-                var d = Vector2.Normalize(new Vector2(q.X - p.X, q.Z - p.Z));
-                if (float.IsNaN(d.X)) continue;
-                var n = new Vector2(-d.Y, d.X);
-                var sj = styles[r][atStart ? 0 : ^1];
-                float half = sj.Width / 2 + Extra;
-                var at = new Vector2(p.X, p.Z) + d * SecretInset;
-                var item = Buildings.Add(map, new Vector3(at.X + n.X * half, p.Y, at.Y + n.Y * half), new Vector3(at.X - n.X * half, p.Y, at.Y - n.Y * half), Scheme);
-                item.Stretch = 1f;
-                placed.Add(new Placed(item.Uid, r.Id, atStart ? "start" : "end", (atStart ? r.Start : r.End)?.OsmNode, run.OsmWays, p.X, p.Y, p.Z));
-                Secret++;
             }
         }
         foreach (var r in roads)
@@ -268,6 +245,8 @@ internal static class DeadEnds
                     var r = st2.Pop();
                     if (!vis.Add(r)) continue;
                     if (++seen > 300 || r.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link")) { escape = true; break; }
+                    // Geheimweg bis an die Autobahn: darüber kommt man hinaus
+                    if (SecretStubs && r.Runs.Any(x => x.Access is not null) && (StubAtMajor(roads, r.Points[0]) || StubAtMajor(roads, r.Points[^1]))) { escape = true; break; }
                     foreach (var atS in new[] { true, false })
                     {
                         var e = atS ? r.Start : r.End;
@@ -337,13 +316,32 @@ internal static class DeadEnds
 
     /// <summary>Sperre auch vor Sackgassen-Netzen (aus: OSM2ETS_DEAD_END_NO_NETWORK=1).</summary>
     public static bool UseNetworks = Environment.GetEnvironmentVariable("OSM2ETS_DEAD_END_NO_NETWORK") != "1";
-    public static int Networks, Secret;
-    /// <summary>Sperre am Anfang eines Geheimwegs: so weit hinter der Einmündung (hinter dem Schild „Durchfahrt verboten“).</summary>
-    public const float SecretInset = 6f;
+    public static int Networks;
+    /// <summary>Gesperrte Zufahrten sind Geheimwege (befahrbar, ohne Navi/KI): keine Sperre auf ihnen; das Netz dahinter
+    /// gilt als erreichbar, seine Sackgassen bekommen ihre Sperren an der Kreuzung (aus: OSM2ETS_STUB_BARRIERS=1).</summary>
+    public static bool SecretStubs = Environment.GetEnvironmentVariable("OSM2ETS_STUB_BARRIERS") != "1";
     /// <summary>Halbe Breite der Sperre zwischen zwei direkt aneinandergesetzten Prefabs (m).</summary>
     private const float SnapHalf = 5f;
     /// <summary>Prefabs, die selbst ein Ziel sind (Tankstellen): ein Netz, das eine erreicht, ist keine Sackgasse.</summary>
     private static readonly HashSet<string> Destinations = [Junctions.GASR.Prefab.Unit, Junctions.GASB.Prefab.Unit];
+
+    /// <summary>Endet ein Weg (bis 25 m) an einer Autobahn/Rampe?</summary>
+    static bool StubAtMajor(List<RoadEntry> roads, double[] p)
+    {
+        var q = new Vector2((float)p[0], (float)p[2]);
+        foreach (var r in roads)
+        {
+            if (!r.Runs.Any(x => x.Highway is "motorway" or "motorway_link")) continue;
+            for (int i = 1; i < r.Points.Count; i++)
+            {
+                var a = new Vector2((float)r.Points[i - 1][0], (float)r.Points[i - 1][2]); var b = new Vector2((float)r.Points[i][0], (float)r.Points[i][2]);
+                var ab = b - a; float l2 = ab.LengthSquared();
+                float t = l2 > 0 ? Math.Clamp(Vector2.Dot(q - a, ab) / l2, 0, 1) : 0;
+                if (Vector2.Distance(q, a + ab * t) <= 25f) return true;
+            }
+        }
+        return false;
+    }
 
     public static void WriteSidecar(string path, List<Placed> placed)
     {

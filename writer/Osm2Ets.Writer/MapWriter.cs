@@ -785,7 +785,7 @@ public static class MapWriter
         if (sigSet > 0) warnings.Add($"Info: {sigSet} Kreuzungen mit Ampel");
         foreach (var m in sigMissing) warnings.Add($"Ampel in OSM, aber Prefab ohne Ampelplätze: {m}");
         DeadEndsPlaced = DeadEnds.Apply(map, valid, styles, firstItem, lastItem);
-        if (DeadEndsPlaced.Count > 0) warnings.Add($"Info: {DeadEndsPlaced.Count} Sperrbaken an Straßenenden, die ins Nichts führen (davon {DeadEnds.Networks} vor Sackgassen-Netzen, {DeadEnds.Secret} an Einmündungen von Geheimwegen)");
+        if (DeadEndsPlaced.Count > 0) warnings.Add($"Info: {DeadEndsPlaced.Count} Sperrbaken an Straßenenden, die ins Nichts führen (davon {DeadEnds.Networks} vor Sackgassen-Netzen)");
         var towns = new List<Cities.City>();
         if (mapping.SpeedLimits is { } sls)
         {
