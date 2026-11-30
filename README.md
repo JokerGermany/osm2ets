@@ -467,7 +467,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   accesses as before).
 - Closed ways (access=no/private): at every entry from the rest of the network (also at branches cut back at
   the road edge and at stubs ending freely at the motorway edge: there beside the motorway, facing its traffic,
-  clear of the access, 3 m outside the edge, face against the motorway direction) a "no vehicles" sign (German sign 250; no German model exists, "no vehicles be" looks the
+  along the access 3 m outside the edge, 1.5 m beside it, facing the motorway) a "no vehicles" sign (German sign 250; no German model exists, "no vehicles be" looks the
   same) stands 4 m into the way on the right (`speed_limits.no_through_traffic` in `mapping.jsonc`, empty = off).
 - Junction without prefab (stub too short for an arm): the branch is not trimmed free but led 0.5 m into the
   model edge of the other road at its height, with an even grade in between (drivable).

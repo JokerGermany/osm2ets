@@ -18,8 +18,8 @@ public static class AccessSigns
 
     /// <summary>Abstand (m) des Schilds an Autobahn-Stummeln außerhalb von Rand + Seitenabstand.</summary>
     public const float MotorwayOffset = 3f;
-    /// <summary>Abstand (m) des Schilds vom Rand des Stummels (zusätzlich zum Seitenabstand).</summary>
-    public const float StubGap = 3f;
+    /// <summary>Abstand (m) des Schilds vom Rand des Stummels.</summary>
+    public const float StubGap = 1.5f;
     public static int Apply(Map map, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles, SpeedLimitSpec spec)
     {
         if (spec.NoThroughTraffic is not { } model) return 0;
@@ -48,10 +48,28 @@ public static class AccessSigns
                     var outward = Vector2.Normalize(pe - foot);
                     if (float.IsNaN(outward.X)) continue;
                     var stub = styles[r][atStart ? 0 : ^1];
-                    var pos2 = foot + outward * (edge + spec.Clearance + MotorwayOffset) - tg * (stub.Width / 2 + spec.Clearance + StubGap);
-                    float y = (float)p[1];
+                    // Punkt auf dem Stummel, der MotorwayOffset m außerhalb von Rand + Seitenabstand liegt
+                    // (dem Verlauf des Stummels folgen, er kann gebogen sein)
+                    float want = edge + spec.Clearance + MotorwayOffset;
+                    var sp = atStart ? r.Points : Enumerable.Reverse(r.Points).ToList();
+                    Vector3 at = V(sp[0]); Vector2 sdir = Vector2.Zero;
+                    for (int k2 = 0; k2 + 1 < sp.Count; k2++)
+                    {
+                        var a2 = V(sp[k2]); var b2 = V(sp[k2 + 1]);
+                        float da = Vector2.Dot(new Vector2(a2.X, a2.Z) - foot, outward), db = Vector2.Dot(new Vector2(b2.X, b2.Z) - foot, outward);
+                        sdir = Vector2.Normalize(new Vector2(b2.X - a2.X, b2.Z - a2.Z));
+                        if (db >= want) { at = Vector3.Lerp(a2, b2, Math.Clamp((want - da) / MathF.Max(db - da, 1e-3f), 0, 1)); break; }
+                        at = b2;
+                    }
+                    if (float.IsNaN(sdir.X) || sdir == Vector2.Zero) sdir = outward;
+                    // seitlich StubGap m neben dem Weg, auf der Seite stromauf der Autobahn (-tg)
+                    var side = new Vector2(-sdir.Y, sdir.X);
+                    if (Vector2.Dot(side, tg) > 0) side = -side;
+                    var pos2 = new Vector2(at.X, at.Z) + side * (stub.Width / 2 + StubGap);
+                    float y = at.Y;
                     var sg = Sign.Add(map, new Vector3(pos2.X, y, pos2.Y), model);
-                    sg.Node.Rotation = MathEx.GetNodeRotation(new Vector3(-tg.X, 0, -tg.Y));
+                    // Bildseite zur Autobahn (wie bei den übrigen Schildern: Richtung = Blickrichtung des Betrachters)
+                    sg.Node.Rotation = MathEx.GetNodeRotation(new Vector3(outward.X, 0, outward.Y));
                     sg.ItemFile = ItemFile.Base;
                     sg.ViewDistance = spec.ViewDistance;
                     n++;

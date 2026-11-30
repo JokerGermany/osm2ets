@@ -471,7 +471,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   (`OSM2ETS_STUB_BARRIERS=1`: Sperren wie bisher auf den Zufahrten).
 - Gesperrte Wege (access=no/private): an jeder Einfahrt vom übrigen Netz (auch an am Fahrbahnrand gekürzten
   Abzweigen und an Stichwegen, die frei am Autobahnrand enden: dort neben der Autobahn, quer zu ihr und
-  mit Abstand vor der Zufahrt, 3 m außerhalb des Rands, Bildseite gegen die Fahrtrichtung der Autobahn, von der Autobahn aus sichtbar) steht 3 m im Weg rechts ein Schild „Durchfahrt verboten“ (Zeichen 250; mangels deutschem Modell
+  an der Zufahrt 3 m außerhalb des Rands, 1,5 m neben ihr, Bildseite zur Autobahn, von der Autobahn aus sichtbar) steht 3 m im Weg rechts ein Schild „Durchfahrt verboten“ (Zeichen 250; mangels deutschem Modell
   „no vehicles be“, gleiches Bild; `speed_limits.no_through_traffic` in `mapping.jsonc`, leer = aus).
 - Kreuzung ohne Prefab (Stichweg zu kurz für einen Arm): der Abzweig wird nicht frei gekürzt, sondern bis
   0,5 m in den Modellrand der anderen Straße geführt und auf deren Höhe gebracht; dazwischen gleichmäßige Steigung (befahrbar).
