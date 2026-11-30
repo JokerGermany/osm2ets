@@ -797,8 +797,12 @@ public static class MapWriter
             var pr = Viewshed.Prune(map, vsPrune);
             if (pr.Count > 0) warnings.Add("Info: von keiner Straße sichtbar, gelöscht: " + string.Join(", ", pr.Select(kv => $"{kv.Value} {kv.Key}")));
         }
-        if (Reachability.Apply(map, valid.Where(e => e.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link") && firstItem.ContainsKey(e)).Select(e => (IMapItem)firstItem[e]).Concat(Overlaps.Through.Where(firstItem.ContainsKey).Select(e => (IMapItem)firstItem[e])), Overlaps.RampLinks.Where(l => firstItem.ContainsKey(l.A) && firstItem.ContainsKey(l.B)).Select(l => ((IMapItem)firstItem[l.A], (IMapItem)firstItem[l.B]))) is int unreach and > 0)
+        if (Reachability.Apply(map, valid.Where(e => e.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link") && firstItem.ContainsKey(e)).Select(e => (IMapItem)firstItem[e]).Concat(Overlaps.Through.Where(firstItem.ContainsKey).Select(e => (IMapItem)firstItem[e])), RampItemLinks(firstItem, lastItem)) is int unreach and > 0)
             warnings.Add($"Info: {unreach} nicht erreichbare Straßenstücke/Prefabs (auch geheime) nicht auf der Karte");
+        {
+            int sl = SecretLinks.Apply(map, RampItemLinks(firstItem, lastItem));
+            if (sl > 0) warnings.Add($"Info: {sl} Sichtstraßen-Stücke als Anschluss von Geheimwegen ans Kartennetz ebenfalls Geheimstraße");
+        }
         // Das Spiel lehnt „GPS meiden“ an Geheimstraßen ab („Secret road item with 'GPS avoid' flag set!
         // Please remove 'GPS avoid' from road item“); das Navi nutzt Geheimstraßen ohnehin nicht.
         // Erst hier: die Erreichbarkeit nimmt unerreichbaren Wegen das Geheim-Flag wieder
@@ -1221,6 +1225,22 @@ public static class MapWriter
     internal static Cities.Result? CitiesPlaced;
 
     /// <summary>Fehlersuche: Punkte der Straßen aus OSM2ETS_RPROBE (Ids, Komma) je Schritt auf stderr.</summary>
+    /// <summary>Abzweig an Kreuzung ohne Prefab und andere Fahrbahn: jeweils die einander nächsten Endstücke.</summary>
+    static List<(IMapItem A, IMapItem B)> RampItemLinks(Dictionary<RoadEntry, Road> firstItem, Dictionary<RoadEntry, Road> lastItem)
+    {
+        var res = new List<(IMapItem, IMapItem)>();
+        foreach (var (a, b) in Overlaps.RampLinks)
+        {
+            var ca = new[] { firstItem.GetValueOrDefault(a), lastItem.GetValueOrDefault(a) }.OfType<Road>().ToList();
+            var cb = new[] { firstItem.GetValueOrDefault(b), lastItem.GetValueOrDefault(b) }.OfType<Road>().ToList();
+            if (ca.Count == 0 || cb.Count == 0) continue;
+            static float D(Road x, Road y) => new[] { x.Node.Position, x.ForwardNode.Position }
+                .SelectMany(p => new[] { y.Node.Position, y.ForwardNode.Position }, (p, q) => System.Numerics.Vector3.Distance(p, q)).Min();
+            var best = ca.SelectMany(x => cb, (x, y) => (x, y)).MinBy(t => D(t.x, t.y));
+            res.Add((best.x, best.y));
+        }
+        return res;
+    }
     static void RProbe(string stage, List<RoadEntry> roads)
     {
         if (Environment.GetEnvironmentVariable("OSM2ETS_RPROBE") is not { } ids) return;

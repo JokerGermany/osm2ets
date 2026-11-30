@@ -290,12 +290,13 @@ public static class Overlaps
             for (int i = 1; i < r.Points.Count; i++) acc[i] = total += Dist(r.Points[i - 1], r.Points[i]);
             if (total < 1) continue;
             double y0 = r.Points[0][1], y1 = r.Points[^1][1];
-            // zum Anschluss hin flacher (halbe mittlere Steigung), zum anderen Ende steiler (1,5-fach)
+            // am Anschluss eben auf Höhe der Straße, zum anderen Ende hin steiler (Böschung zur Autobahn):
+            // quadratisch, unten doppelte mittlere Steigung
             double yJ = joinAtStart ? y0 : y1, yO = joinAtStart ? y1 : y0;
             for (int i = 1; i < r.Points.Count - 1; i++)
             {
                 double u = joinAtStart ? acc[i] / total : 1 - acc[i] / total;
-                r.Points[i][1] = yJ + (yO - yJ) * (0.5 * u + 0.5 * u * u);
+                r.Points[i][1] = yJ + (yO - yJ) * (u * u);
             }
         }
         Ramps.Clear();
