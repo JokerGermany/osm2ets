@@ -1573,6 +1573,8 @@ public static class Junctions
     public const float FieldTransLength = 10f;
     /// <summary>Abstand (m) der beiden T-Einmündungen einer Kreuzung mit zwei Feldwegen (Durchgangsknoten ±10 m).</summary>
     public const float FieldPairGap = 20f;
+    /// <summary>Halbe Länge eines Feldweg-T-Prefabs längs der Landstraße (m) und Mindestabstand (m) zu Brücke/Tunnel/Einbahn.</summary>
+    public const float FieldPairArm = 10f, FieldPairClear = 20f;
     /// <summary>
     /// T-Einmündung Landstraße × Feldweg als ein Prefab (Knoten 0 = Feldweg, 1/2 durchgehend, Arme 11,8/10 m).
     /// Standard wie in der SCS-Karte (Deutschland): at_2i02y „at r1 x r1 t minim field tmpl“, Variante blke_2,
@@ -1585,6 +1587,44 @@ public static class Junctions
         "fr" => new(new("fr_42037", "/prefab2/cross_temp/fr/fr_r1_x_ger_r1_minim_dirt_t.ppd", "gravel", "gray_fr"), [1, 2], [0]),
         _ => new(new("at_2i02y", "/prefab2/cross_temp/at/at_r1_x_r1_t_minim_field_tmpl.ppd", "blke_2", "ger_1"), [1, 2], [0]),
     };
+
+    /// <summary>Feldweg-Ende vom Knoten an einen neuen Knoten (Lage np) setzen: Punkte im Umkreis des alten Knotens
+    /// entfallen, zuerst 12 m quer zur Landstraße (Richtung tAway ohne Anteil längs am), dann der bisherige Verlauf.</summary>
+    private static void MoveTrack((RoadEntry R, bool AtStart) mv, double[] np, long nn, Vector2 tAway, Vector2 am)
+    {
+        var tp = mv.AtStart ? mv.R.Points : Enumerable.Reverse(mv.R.Points).ToList();
+        var p0 = new Vector2((float)tp[0][0], (float)tp[0][2]);
+        var pn = new Vector2((float)np[0], (float)np[2]);
+        float r = Vector2.Distance(p0, pn);
+        int k = 1;
+        while (k < tp.Count - 1 && Vector2.Distance(new Vector2((float)tp[k][0], (float)tp[k][2]), p0) < r) k++;
+        var keep = new List<double[]> { new[] { np[0], np[1], np[2] } };
+        var side = tAway - Vector2.Dot(tAway, am) * am;
+        if (side.LengthSquared() > 1e-4f)
+        {
+            side = Vector2.Normalize(side);
+            var q = pn + side * 12f;
+            if (Vector2.Distance(q, new Vector2((float)tp[k][0], (float)tp[k][2])) > 4f)
+                keep.Add([q.X, np[1] + (tp[k][1] - np[1]) * 0.3, q.Y]);
+        }
+        int shift = keep.Count - k;                                   // neuer Index = alter Index + shift
+        keep.AddRange(tp.Skip(k));
+        int cnt = tp.Count;
+        var runs = mv.AtStart ? mv.R.Runs : mv.R.Runs.Select(x => x.Span(cnt - 1 - x.To, cnt - 1 - x.From)).Reverse().ToList();
+        runs = runs.Select(x => x.Span(Math.Max(0, x.From + shift), Math.Max(1, x.To + shift))).Where(x => x.To > x.From).ToList();
+        if (runs.Count > 0) runs[0] = runs[0].Span(0, runs[0].To);
+        if (!mv.AtStart)
+        {
+            keep.Reverse();
+            int c2 = keep.Count;
+            runs = runs.Select(x => x.Span(c2 - 1 - x.To, c2 - 1 - x.From)).Reverse().ToList();
+        }
+        mv.R.Points = keep;
+        mv.R.Runs = runs;
+        var ne = new EndInfo { Kind = "node", OsmNode = nn };
+        if (mv.AtStart) mv.R.Start = ne; else mv.R.End = ne;
+        mv.R.LengthM = Interchanges.ArcLengthOf(mv.R);
+    }
 
     /// <summary>
     /// Feldweg (highway=track, zweirichtungs, mindestens 25 m) an einem Knoten, an dem sonst genau eine durchgehende
@@ -1606,7 +1646,7 @@ public static class Junctions
             or "residential" or "primary" && (x.Lanes is null or <= 2);
         // Kreuzung Landstraße × zwei Feldwege auf beiden Seiten: wie in der SCS-Karte zwei T-Prefabs hintereinander –
         // Knoten teilen: ein Landstraßenarm wird FieldPairGap m nach dem Knoten geteilt, der zweite Feldweg setzt dort an
-        int pairs = 0;
+        int pairs = 0, shifted = 0;
         if (FieldT is not null)
             foreach (var (node, l) in ends.ToList())
             {
@@ -1620,71 +1660,56 @@ public static class Junctions
                 float c0 = a0.X * t0.Y - a0.Y * t0.X, c1 = a0.X * t1.Y - a0.Y * t1.X;
                 if (c0 * c1 >= 0) continue;                                       // nicht auf beiden Seiten
                 if (MathF.Abs(Vector2.Dot(t0, a0)) > MathF.Cos(40 * MathF.PI / 180) || MathF.Abs(Vector2.Dot(t1, a0)) > MathF.Cos(40 * MathF.PI / 180)) continue;
-                // längeren Landstraßenarm teilen; der Feldweg, der eher in seine Richtung zeigt, wandert mit
-                // Arm ohne Brücke/Tunnel auf den ersten FieldPairGap + 15 m (dort sitzt das zweite T-Prefab)
-                bool Free((RoadEntry R, bool AtStart) e)
+                // Abstand (m) ab dem Knoten bis zur ersten Brücke/zum Tunnel/zur Einbahn auf einem Arm (höchstens 200)
+                double Clear((RoadEntry R, bool AtStart) e)
                 {
-                    if (Interchanges.ArcLengthOf(e.R) < FieldPairGap + 15) return false;
-                    const double clear = FieldPairGap + 35;   // zweites Prefab + Abstand zu Brückenwiderlager/Tunnelportal
                     var p = e.AtStart ? e.R.Points : Enumerable.Reverse(e.R.Points).ToList();
                     double acc = 0;
-                    for (int i = 0; i + 1 < p.Count && acc < clear; i++)
+                    for (int i = 0; i + 1 < p.Count && acc < 200; i++)
                     {
                         int seg = e.AtStart ? i : p.Count - 2 - i;
                         var run = e.R.Runs.FirstOrDefault(x => x.From <= seg && seg < x.To);
-                        if (run is null || run.Bridge || run.Tunnel || run.Oneway) return false;
+                        if (run is null || run.Bridge || run.Tunnel || run.Oneway) return acc;
                         acc += Math.Sqrt(Math.Pow(p[i + 1][0] - p[i][0], 2) + Math.Pow(p[i + 1][2] - p[i][2], 2));
                     }
-                    return true;
+                    return Math.Min(acc, 200);
                 }
-                // beide Arme frei: die zwei Prefabs rücken beim Einpassen oft auch zur anderen Seite (Brücke am Arm
-                // gegenüber lag sonst unter dem Prefab)
-                var cand = m.Where(Free).OrderByDescending(e => Interchanges.ArcLengthOf(e.R)).ToList();
-                if (cand.Count < 2) continue;
-                var mm = cand[0];
+                // Teilen auf dem Arm mit mehr freier Strecke; liegt auf dem anderen Arm eine Brücke o. Ä. nah am Knoten,
+                // rücken beide T-Prefabs um shift m davon weg (der Feldweg-Knoten folgt): erstes T bei shift, zweites
+                // bei shift + FieldPairGap. Abstand der Prefabs zur Brücke mindestens FieldPairClear.
+                var mm = Clear(m[0]) >= Clear(m[1]) ? m[0] : m[1];
+                var other = mm == m[0] ? m[1] : m[0];
+                double shift = Math.Max(0, FieldPairClear + FieldPairArm - Clear(other));
+                if (Clear(mm) < shift + FieldPairGap + FieldPairArm + FieldPairClear) continue;
+                if (Interchanges.ArcLengthOf(mm.R) < shift + FieldPairGap + 15) continue;
                 var am = Away(mm.R, mm.AtStart);
-                var mv = Vector2.Dot(t0, am) >= Vector2.Dot(t1, am) ? tr[0] : tr[1];
-                if (Interchanges.ArcLengthOf(mv.R) < FieldPairGap + 25) continue;
+                var mvFar = Vector2.Dot(t0, am) >= Vector2.Dot(t1, am) ? tr[0] : tr[1];   // wandert ans zweite T
+                var mvNear = mvFar == tr[0] ? tr[1] : tr[0];
+                if (Interchanges.ArcLengthOf(mvFar.R) < shift + FieldPairGap + 25) continue;
+                if (shift > 0 && Interchanges.ArcLengthOf(mvNear.R) < shift + 25) continue;
                 if (!mm.AtStart) Connector.Reverse(mm.R);
-                long nn = -node;                                                  // neuer Knoten (negativ: nicht aus OSM)
-                var far = SplitAtArc(mm.R, FieldPairGap, nn);
-                if (far is null) continue;
-                roads.Add(far);
-                var np = mm.R.Points[^1];
-                // Feldweg: Punkte im Umkreis des alten Knotens entfernen, Ende auf den neuen Knoten
-                var tp = mv.AtStart ? mv.R.Points : Enumerable.Reverse(mv.R.Points).ToList();
-                var p0 = new Vector2((float)tp[0][0], (float)tp[0][2]);
-                int k = 1;
-                while (k < tp.Count - 1 && Vector2.Distance(new Vector2((float)tp[k][0], (float)tp[k][2]), p0) < FieldPairGap) k++;
-                var keep = new List<double[]> { new[] { np[0], np[1], np[2] } };
-                // erst quer zur Landstraße vom neuen Knoten weg (wie der Feldweg am alten Knoten), dann weiter
-                var tAway = mv == tr[0] ? t0 : t1;
-                var side = tAway - Vector2.Dot(tAway, am) * am;
-                if (side.LengthSquared() > 1e-4f)
+                long n1 = -(node * 4 + 1), n2 = -(node * 4 + 2);                 // neue Knoten (negativ: nicht aus OSM)
+                double[]? p1 = null;
+                if (shift > 0)
                 {
-                    side = Vector2.Normalize(side);
-                    var q = new Vector2((float)np[0], (float)np[2]) + side * 12f;
-                    if (Vector2.Distance(q, new Vector2((float)tp[k][0], (float)tp[k][2])) > 4f)
-                        keep.Add([q.X, np[1] + (tp[k][1] - np[1]) * 0.3, q.Y]);
+                    var mid = SplitAtArc(mm.R, shift, n1);
+                    if (mid is null) continue;
+                    roads.Add(mid);
+                    p1 = mm.R.Points[^1];
+                    var far2 = SplitAtArc(mid, FieldPairGap, n2);
+                    if (far2 is null) continue;
+                    roads.Add(far2);
+                    MoveTrack(mvNear, p1, n1, mvNear == tr[0] ? t0 : t1, am);
+                    MoveTrack(mvFar, mid.Points[^1], n2, mvFar == tr[0] ? t0 : t1, am);
                 }
-                int shift = keep.Count - k;                                   // neuer Index = alter Index + shift
-                keep.AddRange(tp.Skip(k));
-                int cnt = tp.Count;
-                // Runs: auf die neue Punktfolge abbilden (in Richtung „Anfang am Knoten“)
-                var runs = mv.AtStart ? mv.R.Runs : mv.R.Runs.Select(x => x.Span(cnt - 1 - x.To, cnt - 1 - x.From)).Reverse().ToList();
-                runs = runs.Select(x => x.Span(Math.Max(0, x.From + shift), Math.Max(1, x.To + shift))).Where(x => x.To > x.From).ToList();
-                if (runs.Count > 0) runs[0] = runs[0].Span(0, runs[0].To);
-                if (!mv.AtStart)
+                else
                 {
-                    keep.Reverse();
-                    int c2 = keep.Count;
-                    runs = runs.Select(x => x.Span(c2 - 1 - x.To, c2 - 1 - x.From)).Reverse().ToList();
+                    var far = SplitAtArc(mm.R, FieldPairGap, n2);
+                    if (far is null) continue;
+                    roads.Add(far);
+                    MoveTrack(mvFar, mm.R.Points[^1], n2, mvFar == tr[0] ? t0 : t1, am);
                 }
-                mv.R.Points = keep;
-                mv.R.Runs = runs;
-                var ne = new EndInfo { Kind = "node", OsmNode = nn };
-                if (mv.AtStart) mv.R.Start = ne; else mv.R.End = ne;
-                mv.R.LengthM = Interchanges.ArcLengthOf(mv.R);
+                if (shift > 0) shifted++;
                 pairs++;
             }
         if (pairs > 0)
@@ -1694,7 +1719,7 @@ public static class Junctions
                 foreach (var st in new[] { true, false })
                     if ((st ? r.Start : r.End) is { Kind: "node", OsmNode: long id })
                         (ends.TryGetValue(id, out var l) ? l : ends[id] = []).Add((r, st));
-            warnings.Add($"Info: {pairs} Kreuzungen Landstraße × zwei Feldwege in zwei T-Einmündungen geteilt ({FieldPairGap:0} m Abstand)");
+            warnings.Add($"Info: {pairs} Kreuzungen Landstraße × zwei Feldwege in zwei T-Einmündungen geteilt ({FieldPairGap:0} m Abstand), {shifted} davon von einer Brücke/einem Tunnel weggerückt");
         }
         int n = 0;
         foreach (var (node, l) in ends)

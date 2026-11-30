@@ -534,8 +534,9 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   `ger_road_dirt_x_r1_end`, 10 m, variant blke_1), plus `OSM2ETS_FIELD_NARROW=1` for the narrow
   `ger_r1_dirt_x_r1_end` (`2y01o`, variant gravel).
   Where a track crosses the country road (one track on each side), two T prefabs sit back to back as in the SCS
-  map: both road arms free of bridges/tunnels for 35 m, the longer one for 55 m; it is split 20 m after the node and the track on that side
-  starts there, across the road.
+  map: the arm with more free length (no bridge/tunnel/one-way) is split 20 m after the node and the track on that
+  side starts there, across the road. If the other arm has a bridge or similar closer than 30 m, both T prefabs move
+  away from it (at least 20 m clearance) and both tracks start at the new nodes.
 - Truck parking (`amenity=parking` as area; not `access=private|no|permit|customers`, not underground/multi-storey/rooftop,
   not `hgv=no`): at least 25 m long and 15 m wide (main/cross direction) and 375 m² and with a map road (not motorway)
   inside or within 15 m of the edge, a `hud_parking` trigger ("Parking - Large vehicles", inset 1 m): parking
