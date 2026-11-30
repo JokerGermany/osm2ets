@@ -23,12 +23,12 @@ public static class ParkingTriggers
 
     public static List<string> Placed = [];
     public static List<string> Skipped = [];
+    /// <summary>Straßen am Parkplatz (innen oder bis MaxRoadDist): Ziel für die Sackgassen-Netze (DeadEnds).</summary>
+    public static HashSet<RoadEntry> Roads = [];
 
     public static int Apply(Map map, List<AreaEntry> areas, List<RoadEntry> roads, Func<double, double, double>? heightAt, List<LandcoverEntry>? landcover = null)
     {
-        Placed = []; Skipped = [];
-        var roadPts = roads.Where(r => !r.Runs.All(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link"))
-            .SelectMany(r => r.Points).Select(p => new Vector2((float)p[0], (float)p[2])).ToList();
+        Placed = []; Skipped = []; Roads = [];
         int n = 0;
         foreach (var a in areas.Where(a => a.Kind is "parking" or "parking_hgv"))
         {
@@ -50,7 +50,9 @@ public static class ParkingTriggers
             string id = $"w{a.OsmWay}";
             if (area < MinArea || len < MinLength || wid < MinWidth) continue;
             // erreichbar: eine Straße der Karte (keine Autobahn) innen oder höchstens MaxRoadDist vom Rand
-            bool reach = roadPts.Any(p => Inside(poly, p) || DistToPoly(poly, p) <= MaxRoadDist);
+            var at = roads.Where(r => !r.Runs.All(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link")
+                && r.Points.Any(q => { var p = new Vector2((float)q[0], (float)q[2]); return Inside(poly, p) || DistToPoly(poly, p) <= MaxRoadDist; })).ToList();
+            bool reach = at.Count > 0;
             if (!reach) { Skipped.Add($"{id} ({len:0} × {wid:0} m, keine Straße in {MaxRoadDist:0} m)"); continue; }
             // nach innen versetzt (Ecken entlang der Winkelhalbierenden, gekappt)
             var ins = new List<Vector3>();
@@ -68,6 +70,7 @@ public static class ParkingTriggers
                 float y = heightAt is null ? 0 : (float)heightAt(p2.X, p2.Y);
                 ins.Add(new Vector3(p2.X, y, p2.Y));
             }
+            Roads.UnionWith(at);
             var tr = Trigger.Add(map, ins);
             tr.Actions.Add(new TriggerAction { Name = new Token("hud_parking") });
             // Rastplatz-Symbol auf Karte/Navi (Kartenüberlagerung „Parking“) in der Mitte des Platzes

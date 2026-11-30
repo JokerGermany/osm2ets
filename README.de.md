@@ -538,6 +538,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   (keine Autobahn) innen oder höchstens 15 m vom Rand ein Auslöser `hud_parking` („Parking - Large vehicles“,
   1 m nach innen versetzt): Parkplatz-Symbol/Rastmöglichkeit. Die Pipeline bindet solche Plätze bis `industry.parking_max_m` (500 m Weg) von der Strecke über den
   kürzesten Weg aus öffentlichen Straßen an; weiter entfernte bleiben weg (das Protokoll nennt sie).
+  Netze mit einem solchen Parkplatz gelten für die Sperrbaken als Ziel (wie eine Tankstelle): keine Sperre
+  vor ihnen, dafür an ihren offenen Enden.
   In der Mitte das Rastplatz-Symbol für Karte/Navi (Kartenüberlagerung „Parking“).
   Die Fläche bekommt das Geländematerial Schotter („generic gravel 01 01“), damit der Platz sichtbar ist.
 - Tankstellen (`amenity=fuel`): Die Wege auf dem Gelände werden durch ein Tankstellen-Prefab ersetzt

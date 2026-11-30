@@ -816,14 +816,15 @@ public static class MapWriter
         var (sigSet, sigMissing) = TrafficSignals.Apply(map, input.Areas.Where(a => a.Kind == "traffic_signals").ToList());
         if (sigSet > 0) warnings.Add($"Info: {sigSet} Kreuzungen mit Ampel");
         foreach (var m in sigMissing) warnings.Add($"Ampel in OSM, aber Prefab ohne Ampelplätze: {m}");
-        DeadEndsPlaced = DeadEnds.Apply(map, valid, styles, firstItem, lastItem);
-        if (DeadEndsPlaced.Count > 0) warnings.Add($"Info: {DeadEndsPlaced.Count} Sperrbaken an Straßenenden, die ins Nichts führen (davon {DeadEnds.Networks} vor Sackgassen-Netzen)");
+        // vor den Sperrbaken: Netze mit einem Lkw-Parkplatz sind keine Sackgassen
         {
             int np = ParkingTriggers.Apply(map, input.Areas, valid,
                 input.TerrainGrid is { Nx: > 1, Nz: > 1 } tgp ? (x, z) => tgp.HeightAt((float)x, (float)z) : null, input.Landcover);
             if (np > 0) warnings.Add($"Info: {np} Lkw-Parkplätze (Auslöser hud_parking): {string.Join(", ", ParkingTriggers.Placed)}");
             if (ParkingTriggers.Skipped.Count > 0) warnings.Add($"Info: Parkplätze groß genug, aber ohne Straße der Karte (Zufahrt länger als industry.parking_max_m): {string.Join(", ", ParkingTriggers.Skipped)}");
         }
+        DeadEndsPlaced = DeadEnds.Apply(map, valid, styles, firstItem, lastItem);
+        if (DeadEndsPlaced.Count > 0) warnings.Add($"Info: {DeadEndsPlaced.Count} Sperrbaken an Straßenenden, die ins Nichts führen (davon {DeadEnds.Networks} vor Sackgassen-Netzen)");
         var towns = new List<Cities.City>();
         if (mapping.SpeedLimits is { } sls)
         {

@@ -213,6 +213,10 @@ internal static class DeadEnds
                     var next = (IMapItem?)(ReferenceEquals(far.BackwardItem, rd) ? far.ForwardItem : far.BackwardItem);
                     if (next is Prefab pfj) { if (reach.Contains(pfj)) { junction = far; inner = from; junctionPrefab = pfj; } break; }
                     if (next is null) break;
+                    // dahinter die Straße eines Lkw-Parkplatzes (Ziel): Sperre schon hier, nicht erst vor dem Parkplatz
+                    if (entryOf.TryGetValue(next, out var en) && ParkingTriggers.Roads.Contains(en.E)
+                        && !(entryOf.TryGetValue(rd, out var ec) && ParkingTriggers.Roads.Contains(ec.E)))
+                    { junction = far; inner = from; break; }
                     from = far; cur = (IMapItem)next;
                 }
                 if (junction is null || inner is null) continue;
@@ -293,6 +297,8 @@ internal static class DeadEnds
                         if (Environment.GetEnvironmentVariable("OSM2ETS_DEADDBG") == e0?.Id) Console.Error.WriteLine($"DEAD {e0?.Id} escape via {r.Id} seen {seen}");
                         escape = true; break;
                     }
+                    // Lkw-Parkplatz (Rastmöglichkeit): Ziel wie eine Tankstelle
+                    if (ParkingTriggers.Roads.Contains(r)) { escape = true; break; }
                     // Geheimweg bis an die Autobahn: darüber kommt man hinaus
                     if (SecretStubs && r.Runs.Any(x => x.Access is not null) && first.TryGetValue(r, out var f9) && last.TryGetValue(r, out var l9)
                         && (StubAtMajor(roads, r.Points[0]) || StubAtMajor(roads, r.Points[^1]))) { escape = true; break; }
