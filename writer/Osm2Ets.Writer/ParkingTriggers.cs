@@ -1,0 +1,98 @@
+using System.Numerics;
+using TruckLib;
+using TruckLib.ScsMap;
+
+namespace Osm2Ets.Writer;
+
+/// <summary>
+/// Lkw-Parkplätze: über ausreichend große, per Straße erreichbare OSM-Parkplätze (amenity=parking, Fläche; die
+/// Pipeline filtert private/unterirdische/Parkhäuser und hgv=no) ein Auslöser mit der Spielaktion
+/// <c>hud_parking</c> („Parking - Large vehicles“, def/world/trigger_action.sii) – dort erscheint das
+/// Parkplatz-Symbol (Rastmöglichkeit).
+/// </summary>
+public static class ParkingTriggers
+{
+    /// <summary>Mindestfläche (m²) und Mindestlänge in Hauptrichtung (m) für einen Sattelzug mit Rangierraum.</summary>
+    public const double MinArea = 1500, MinLength = 25;
+    /// <summary>Ausdrücklich für Lkw (hgv=yes|designated): kleinere Mindestfläche.</summary>
+    public const double MinAreaHgv = 800;
+    /// <summary>Höchstabstand (m) einer Straße der Karte vom Parkplatzrand.</summary>
+    public const double MaxRoadDist = 15;
+    /// <summary>Auslöser so weit (m) nach innen versetzt.</summary>
+    public const float Inset = 1f;
+
+    public static List<string> Placed = [];
+    public static List<string> Skipped = [];
+
+    public static int Apply(Map map, List<AreaEntry> areas, List<RoadEntry> roads, Func<double, double, double>? heightAt)
+    {
+        Placed = []; Skipped = [];
+        var roadPts = roads.Where(r => !r.Runs.All(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link"))
+            .SelectMany(r => r.Points).Select(p => new Vector2((float)p[0], (float)p[2])).ToList();
+        int n = 0;
+        foreach (var a in areas.Where(a => a.Kind is "parking" or "parking_hgv"))
+        {
+            var poly = a.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToList();
+            if (poly.Count > 1 && Vector2.Distance(poly[0], poly[^1]) < 0.01f) poly.RemoveAt(poly.Count - 1);
+            if (poly.Count < 3) continue;
+            double area = 0;
+            for (int i = 0; i < poly.Count; i++) { var p = poly[i]; var q = poly[(i + 1) % poly.Count]; area += (double)p.X * q.Y - (double)q.X * p.Y; }
+            bool ccw = area > 0; area = Math.Abs(area) / 2;
+            // Hauptrichtung (Hauptachse der Punktwolke) und Länge darin
+            var c = new Vector2(poly.Average(p => p.X), poly.Average(p => p.Y));
+            double sxx = 0, szz = 0, sxz = 0;
+            foreach (var p in poly) { var d = p - c; sxx += d.X * d.X; szz += d.Y * d.Y; sxz += d.X * d.Y; }
+            double ang = 0.5 * Math.Atan2(2 * sxz, sxx - szz);
+            var ax = new Vector2((float)Math.Cos(ang), (float)Math.Sin(ang));
+            double len = poly.Max(p => Vector2.Dot(p - c, ax)) - poly.Min(p => Vector2.Dot(p - c, ax));
+            string id = $"w{a.OsmWay}";
+            if (area < (a.Kind == "parking_hgv" ? MinAreaHgv : MinArea) || len < MinLength) continue;
+            // erreichbar: eine Straße der Karte (keine Autobahn) innen oder höchstens MaxRoadDist vom Rand
+            bool reach = roadPts.Any(p => Inside(poly, p) || DistToPoly(poly, p) <= MaxRoadDist);
+            if (!reach) { Skipped.Add($"{id} ({area:0} m², keine Straße in {MaxRoadDist:0} m)"); continue; }
+            // nach innen versetzt (Ecken entlang der Winkelhalbierenden, gekappt)
+            var ins = new List<Vector3>();
+            for (int i = 0; i < poly.Count; i++)
+            {
+                var prev = poly[(i - 1 + poly.Count) % poly.Count]; var cur = poly[i]; var next = poly[(i + 1) % poly.Count];
+                var d1 = Vector2.Normalize(cur - prev); var d2 = Vector2.Normalize(next - cur);
+                // nach innen: bei CCW (x rechts, z unten → im Bild Uhrzeigersinn) links der Richtung
+                Vector2 In(Vector2 d) => ccw ? new Vector2(-d.Y, d.X) : new Vector2(d.Y, -d.X);
+                var bis = In(d1) + In(d2);
+                float bl = bis.Length();
+                var off = bl > 1e-3f ? bis / bl * MathF.Min(Inset / MathF.Max(bl / 2, 0.35f), 3 * Inset) : Vector2.Zero;
+                var p2 = cur + off;
+                if (!Inside(poly, p2)) p2 = cur;
+                float y = heightAt is null ? 0 : (float)heightAt(p2.X, p2.Y);
+                ins.Add(new Vector3(p2.X, y, p2.Y));
+            }
+            var tr = Trigger.Add(map, ins);
+            tr.Actions.Add(new TriggerAction { Name = new Token("hud_parking") });
+            Placed.Add($"{id} ({area:0} m², {len:0} m)");
+            n++;
+        }
+        return n;
+    }
+
+    static bool Inside(List<Vector2> poly, Vector2 p)
+    {
+        bool c = false;
+        for (int i = 0, j = poly.Count - 1; i < poly.Count; j = i++)
+            if ((poly[i].Y > p.Y) != (poly[j].Y > p.Y) &&
+                p.X < (poly[j].X - poly[i].X) * (p.Y - poly[i].Y) / (poly[j].Y - poly[i].Y) + poly[i].X) c = !c;
+        return c;
+    }
+
+    static double DistToPoly(List<Vector2> poly, Vector2 p)
+    {
+        double best = double.MaxValue;
+        for (int i = 0; i < poly.Count; i++)
+        {
+            var a = poly[i]; var b = poly[(i + 1) % poly.Count];
+            var ab = b - a; float l2 = ab.LengthSquared();
+            float t = l2 < 1e-6f ? 0 : Math.Clamp(Vector2.Dot(p - a, ab) / l2, 0, 1);
+            best = Math.Min(best, Vector2.Distance(p, a + ab * t));
+        }
+        return best;
+    }
+}

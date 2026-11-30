@@ -166,7 +166,8 @@ STATION_KINDS = ("fuel", "services", "rest_area")
 
 
 def read_stations(path: str) -> list[tuple[str, str, list[int]]]:
-    """Tankstellen (amenity=fuel), Rastanlagen (highway=services|rest_area) und Ampeln
+    """Tankstellen (amenity=fuel), Rastanlagen (highway=services|rest_area), Parkplätze (amenity=parking,
+    öffentlich, ebenerdig, Lkw nicht verboten; parking_hgv bei hgv=yes|designated) und Ampeln
     (Knoten highway=traffic_signals):
     [(ID "w…"/"n…", Art, Knoten-IDs)] – geschlossene Wege als Umriss, Knoten als Punkt."""
     out = []
@@ -174,6 +175,11 @@ def read_stations(path: str) -> list[tuple[str, str, list[int]]]:
     for o in fp:
         t = o.tags
         kind = "fuel" if t.get("amenity") == "fuel" else t.get("highway") if t.get("highway") in ("services", "rest_area") else None
+        if kind is None and o.is_way() and t.get("amenity") == "parking" \
+                and t.get("access") not in ("private", "no", "permit") \
+                and t.get("parking") not in ("underground", "multi-storey", "rooftop") and t.get("hgv") != "no":
+            # Parkplatz (Fläche): der Writer setzt bei ausreichender Größe einen Lkw-Parkplatz-Auslöser
+            kind = "parking_hgv" if t.get("hgv") in ("yes", "designated") else "parking"
         if kind is None and o.is_node() and t.get("highway") == "traffic_signals":
             kind = "traffic_signals"
         if kind is None:
@@ -184,7 +190,7 @@ def read_stations(path: str) -> list[tuple[str, str, list[int]]]:
             refs = [n.ref for n in o.nodes]
             if len(refs) >= 4 and refs[0] == refs[-1]:
                 out.append((f"w{o.id}", kind, refs))
-    log.info("%d Tankstellen/Rastanlagen/Ampeln gelesen", len(out))
+    log.info("%d Tankstellen/Rastanlagen/Parkplätze/Ampeln gelesen", len(out))
     return out
 
 

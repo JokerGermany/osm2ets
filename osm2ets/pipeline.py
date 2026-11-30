@@ -544,6 +544,8 @@ def _stations(input_path: str, projector, scale_h: float, bbox) -> list[dict]:
             continue
         xy = projector.forward(np.array([p[0] for p in ll]), np.array([p[1] for p in ll])) / scale_h
         pts = [[round(float(x), 2), round(float(-y), 2)] for x, y in xy]
+        if kind in ("parking", "parking_hgv") and len(pts) == 1:   # Parkplatz nur als Fläche
+            continue
         if len(pts) == 1 and kind != "traffic_signals":   # Ampel bleibt ein Punkt
             (x, z), = pts
             pts = [[x - 5, z - 5], [x + 5, z - 5], [x + 5, z + 5], [x - 5, z + 5], [x - 5, z - 5]]

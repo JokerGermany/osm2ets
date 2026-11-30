@@ -818,6 +818,12 @@ public static class MapWriter
         foreach (var m in sigMissing) warnings.Add($"Ampel in OSM, aber Prefab ohne Ampelplätze: {m}");
         DeadEndsPlaced = DeadEnds.Apply(map, valid, styles, firstItem, lastItem);
         if (DeadEndsPlaced.Count > 0) warnings.Add($"Info: {DeadEndsPlaced.Count} Sperrbaken an Straßenenden, die ins Nichts führen (davon {DeadEnds.Networks} vor Sackgassen-Netzen)");
+        {
+            int np = ParkingTriggers.Apply(map, input.Areas, valid,
+                input.TerrainGrid is { Nx: > 1, Nz: > 1 } tgp ? (x, z) => tgp.HeightAt((float)x, (float)z) : null);
+            if (np > 0) warnings.Add($"Info: {np} Lkw-Parkplätze (Auslöser hud_parking): {string.Join(", ", ParkingTriggers.Placed)}");
+            if (ParkingTriggers.Skipped.Count > 0) warnings.Add($"Info: Parkplätze groß genug, aber nicht erreichbar: {string.Join(", ", ParkingTriggers.Skipped)}");
+        }
         var towns = new List<Cities.City>();
         if (mapping.SpeedLimits is { } sls)
         {
@@ -888,7 +894,7 @@ public static class MapWriter
         int countryNets = Country.Apply(map, input.Profile);
         if (countryNets > 0) warnings.Add($"Info: Land {Country.Id} an {countryNets} Netzen gesetzt (Grenzknoten)");
         else warnings.Add("Info: kein Land gesetzt (Profil ohne Länder-ID oder OSM2ETS_COUNTRY_ID=0) – länderabhängige Modelle wie Ampeln fehlen");
-        if (AreaCheck.Run(map, input.Areas.Where(a => a.Kind is not ("fuel" or "services" or "rest_area" or "traffic_signals")).ToList()) is { } ac)
+        if (AreaCheck.Run(map, input.Areas.Where(a => a.Kind is not ("fuel" or "services" or "rest_area" or "traffic_signals" or "parking" or "parking_hgv")).ToList()) is { } ac)
             warnings.Add($"Info: Lage zu area:highway: {ac.Points} Spurpunkte an Autobahnflächen, {ac.Outside} mehr als {AreaCheck.Tol:0} m außerhalb" +
                          $" ({100.0 * ac.Outside / Math.Max(ac.Points, 1):0.0} %), höchstens {ac.Max:0.0} m" +
                          (ac.Spots.Count > 0 ? "; Stellen: " + string.Join(", ", ac.Spots.Take(6).Select(sp => $"({sp.At.X:0},{sp.At.Y:0}) {sp.N}× bis {sp.Max:0.0} m")) : ""));

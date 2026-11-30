@@ -526,6 +526,10 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - Sidewalks from OSM `sidewalk=left/right/both` (also `sidewalk:left/right/both=yes`): German 3 m
   sidewalk `ger_sw_3m_a` as road edge on that side (not on motorways/trunks; `separate`/`no`: none).
   Takes precedence over `shoulder`.
+- Truck parking (`amenity=parking` as area; not `access=private|no|permit`, not underground/multi-storey/rooftop,
+  not `hgv=no`): from 1500 m² and 25 m length (800 m² with `hgv=yes|designated`) and with a map road (not motorway)
+  inside or within 15 m of the edge, a `hud_parking` trigger ("Parking - Large vehicles", inset 1 m): parking
+  icon / rest option. Large enough but unreachable places are listed in the log.
 - Fuel stations (`amenity=fuel`): the station's own service ways are replaced by a station prefab
   (fuelling only works at prefab refuel points). `gas_small_road_01_ger` where a straight two-lane
   road (≥ 188 m without junction) runs past; otherwise `gas_universal_03_balt` (category dlc_balt)
