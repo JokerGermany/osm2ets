@@ -100,6 +100,9 @@ extras:
   #     nicht im Navi) bis zu dieser Länge (Echtmeter), auch wenn die Stufe solche Wege
   #     sonst ausschließt. 0 = aus.
   restricted_stub_m: 300
+  #     Erreicht ein gesperrter Weg innerhalb dieser Länge (Echtmeter, auch über Wege, die sonst nicht in
+  #     der Karte sind) eine Straße der Karte, wird der ganze Weg bis dorthin als Geheimweg übernommen.
+  restricted_secret_m: 500
   # 4. Straßenenden weiterführen: Wo die Auswahl endet, OSM aber weitergeht, die
   #    anschließenden Straßen so weit (Spielmeter; bei 1:1 = Echtmeter) mitnehmen – an weiteren Abzweigen nur
   #    geradeaus. Danach endet die Straße offen. 0 = aus.

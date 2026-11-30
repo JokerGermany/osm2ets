@@ -28,7 +28,7 @@ internal static class DeadEnds
     {
         var placed = new List<Placed>();
         var done = new HashSet<INode>();
-        Networks = 0;
+        Networks = 0; Secret = 0;
         var entryOf = new Dictionary<IMapItem, (RoadEntry E, bool AtStart)>();
         foreach (var r in roads)
         {
@@ -136,6 +136,34 @@ internal static class DeadEnds
                 var item = Buildings.Add(map, new Vector3(a2.X, p.Y, a2.Y), new Vector3(b2.X, p.Y, b2.Y), Scheme);
                 item.Stretch = 1f;
                 placed.Add(new Placed(item.Uid, r.Id, atStart ? "start" : "end", (atStart ? r.Start : r.End)?.OsmNode, run.OsmWays, p.X, p.Y, p.Z));
+            }
+        }
+        // Geheimwege (gesperrte Wege, access=no|private, und Wege bis zur nächsten Straße der Karte): Sperre an
+        // jeder Einmündung ins befahrbare Netz, quer über den Geheimweg – nicht mehr irgendwo an seinem Ende
+        foreach (var r in roads)
+        {
+            if (!first.TryGetValue(r, out var fi) || !last.TryGetValue(r, out var la)) continue;
+            foreach (var atStart in new[] { true, false })
+            {
+                var run = atStart ? r.Runs[0] : r.Runs[^1];
+                if (run.Access is null || run.Bridge || run.Tunnel) continue;
+                var node = atStart ? fi.Node : la.ForwardNode;
+                var other = (IMapItem?)(atStart ? node.BackwardItem : node.ForwardItem);
+                bool open = other is Prefab || other is Road && entryOf.TryGetValue(other, out var eo)
+                            && (eo.AtStart ? eo.E.Runs[0] : eo.E.Runs[^1]).Access is null;
+                if (!open || !done.Add(node)) continue;
+                var p = node.Position;
+                var q = atStart ? fi.ForwardNode.Position : la.Node.Position;
+                var d = Vector2.Normalize(new Vector2(q.X - p.X, q.Z - p.Z));
+                if (float.IsNaN(d.X)) continue;
+                var n = new Vector2(-d.Y, d.X);
+                var sj = styles[r][atStart ? 0 : ^1];
+                float half = sj.Width / 2 + Extra;
+                var at = new Vector2(p.X, p.Z) + d * SecretInset;
+                var item = Buildings.Add(map, new Vector3(at.X + n.X * half, p.Y, at.Y + n.Y * half), new Vector3(at.X - n.X * half, p.Y, at.Y - n.Y * half), Scheme);
+                item.Stretch = 1f;
+                placed.Add(new Placed(item.Uid, r.Id, atStart ? "start" : "end", (atStart ? r.Start : r.End)?.OsmNode, run.OsmWays, p.X, p.Y, p.Z));
+                Secret++;
             }
         }
         foreach (var r in roads)
@@ -309,7 +337,9 @@ internal static class DeadEnds
 
     /// <summary>Sperre auch vor Sackgassen-Netzen (aus: OSM2ETS_DEAD_END_NO_NETWORK=1).</summary>
     public static bool UseNetworks = Environment.GetEnvironmentVariable("OSM2ETS_DEAD_END_NO_NETWORK") != "1";
-    public static int Networks;
+    public static int Networks, Secret;
+    /// <summary>Sperre am Anfang eines Geheimwegs: so weit hinter der Einmündung (hinter dem Schild „Durchfahrt verboten“).</summary>
+    public const float SecretInset = 6f;
     /// <summary>Halbe Breite der Sperre zwischen zwei direkt aneinandergesetzten Prefabs (m).</summary>
     private const float SnapHalf = 5f;
     /// <summary>Prefabs, die selbst ein Ziel sind (Tankstellen): ein Netz, das eine erreicht, ist keine Sackgasse.</summary>

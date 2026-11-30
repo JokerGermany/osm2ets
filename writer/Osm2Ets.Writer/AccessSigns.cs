@@ -13,7 +13,7 @@ namespace Osm2Ets.Writer;
 /// </summary>
 public static class AccessSigns
 {
-    public const float Into = 4f, Snap = 1.5f;
+    public const float Into = 3f, Snap = 1.5f;
     static bool Closed(RunEntry r) => r.Access is "no" or "private";
 
     public static int Apply(Map map, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles, SpeedLimitSpec spec)

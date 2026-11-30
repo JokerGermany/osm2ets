@@ -1201,7 +1201,8 @@ static void RestrictedWaysHidden()
     var p = At(0); var t = At(100);
     var normal = cfg.Resolve(MakeRun(0, 1, "residential"));
     Check(p.RoadType == normal.RoadType, $"Typ {p.RoadType}, erwartet {normal.RoadType}");
-    Check(!p.ShowInUiMap && p.GpsAvoid && !p.AiVehicles, $"Privatstraße: ui_map {p.ShowInUiMap}, gps_avoid {p.GpsAvoid}, ai {p.AiVehicles}");
+    // Geheimstraße: das Spiel verbietet dort „GPS meiden“, das Navi nutzt sie ohnehin nicht
+    Check(!p.ShowInUiMap && p.Secret && !p.GpsAvoid && !p.AiVehicles, $"Privatstraße: ui_map {p.ShowInUiMap}, secret {p.Secret}, gps_avoid {p.GpsAvoid}, ai {p.AiVehicles}");
     // Geheimstraße ohne „GPS meiden“ (sonst Fehler im Spiel: Secret road item with 'GPS avoid' flag set)
     Check(t.Secret && !t.ShowInUiMap && !t.GpsAvoid, $"gesperrter Feldweg: secret {t.Secret}, ui_map {t.ShowInUiMap}, gps_avoid {t.GpsAvoid}");
 }

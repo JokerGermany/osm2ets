@@ -243,10 +243,30 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
                 if e.highway in ("motorway", "motorway_link"):
                     mw.update(e.node_ids())
             # eigenes Netz nur aus den gesperrten Wegen: ganze Kanten werden als Teilstücke übernommen
-            net3 = Network(stub_ways, profile)
+            # Wege außerhalb der Karte nahe der gesperrten Wege: für Geheimwege bis zu einer Straße der Karte
+            secret_m = float(ext.get("restricted_secret_m", 0))
+            open_ways = []
+            if secret_m > 0:
+                from array import array as _arr2
+                from .osmread import Way as _Way2
+                snodes = {n for w in stub_ways for n in w.nodes}
+                sxy = [xy[n] for n in snodes if n in xy]
+                if sxy:
+                    import numpy as _np
+                    S = _np.array(sxy)
+                    lo, hi = S.min(axis=0) - secret_m, S.max(axis=0) + secret_m
+                    for e in net2.edges:
+                        if e.role is not None:
+                            continue
+                        ids = e.node_ids()
+                        if not any(n in xy and (lo <= _np.array(xy[n])).all() and (_np.array(xy[n]) <= hi).all() for n in ids):
+                            continue
+                        open_ways.append(_Way2(id=e.way.id, nodes=_arr2("q", ids), tags={**e.way.tags, "access": "secret"}))
+            net3 = Network(stub_ways + open_ways, profile)
+            open_ids = {id(w) for w in open_ways}
             for e in net3.edges:
-                e.role = "blocked"
-            sloc = read_node_locations(input_path, {n for w in stub_ways for n in w.nodes if n > 0} | set(detach.values()))
+                e.role = "open" if id(e.way) in open_ids else "blocked"
+            sloc = read_node_locations(input_path, {n for w in stub_ways + open_ways for n in w.nodes if n > 0} | set(detach.values()))
             for fid, orig in detach.items():
                 if orig in sloc:
                     sloc[fid] = sloc[orig]
@@ -259,6 +279,9 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
             for e in net2.edges:
                 if e.role not in (None, "taken"):
                     goal.update(e.node_ids())
+            if secret_m > 0:
+                from .extras import secret_paths
+                secret_paths(net3, local_xy(sloc), set(detach), goal, secret_m)
             stub_stats = restricted_stubs(net3, local_xy(sloc), sloc, set(detach), stub_len,
                                           goal_nodes=goal, goal_extra_m=stub_len)
             stub_stats["locations"].update(sloc)

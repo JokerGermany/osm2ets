@@ -195,6 +195,57 @@ def escape_lanes(net, network_nodes: set) -> dict:
     return {"edges": len(marked)}
 
 
+def secret_paths(net, xy: dict, start_nodes: set, goal_nodes: set, max_m: float) -> int:
+    """Gesperrte Zufahrten, die innerhalb von ``max_m`` (Echtmeter) über gesperrte Wege (Rolle 'blocked') und
+    danach beliebige andere Wege (Rolle 'open') eine Straße der Karte (``goal_nodes``) erreichen: kürzeste Wege
+    von den Anschlussknoten ``start_nodes`` dorthin bekommen die Rolle 'connector' (ganze Kanten). Die übrigen
+    Kanten bleiben unverändert. Rückgabe: Anzahl übernommener Kanten."""
+    import heapq
+    from .network import ROLE_CONNECTOR
+    if max_m <= 0:
+        return 0
+    dist: dict = {}
+    prev: dict = {}
+    heap = []
+    for n in start_nodes:
+        dist[n] = 0.0
+        heap.append((0.0, n))
+    heapq.heapify(heap)
+    hits = []
+    while heap:
+        d, n = heapq.heappop(heap)
+        if d > dist.get(n, math.inf):
+            continue
+        if n in goal_nodes and n not in start_nodes:
+            hits.append(n)
+            continue
+        for ei, _ in net.adjacency.get(n, ()):
+            e = net.edges[ei]
+            if e.role not in ("blocked", "open"):
+                continue
+            if e.role == "open" and n in start_nodes:
+                continue                      # erst über einen gesperrten Weg
+            ids = e.node_ids(reverse=(e.v == n and e.u != n))
+            if any(i not in xy for i in ids):
+                continue
+            far = ids[-1]
+            nd = d + sum(math.dist(xy[a], xy[b]) for a, b in zip(ids, ids[1:]))
+            if nd <= max_m and nd < dist.get(far, math.inf):
+                dist[far] = nd
+                prev[far] = (n, ei)
+                heapq.heappush(heap, (nd, far))
+    take = set()
+    for n in hits:
+        while n in prev:
+            n, ei = prev[n]
+            take.add(ei)
+    # nur Pfade, die wirklich über einen gesperrten Weg laufen
+    for ei in take:
+        net.edges[ei].role = ROLE_CONNECTOR
+    log.info("Gesperrte Zufahrten bis %d m an Straßen der Karte: %d Ziele, %d Kanten als Geheimweg", max_m, len(hits), len(take))
+    return len(take)
+
+
 def restricted_stubs(net, xy: dict, loc: dict, start_nodes: set, length_m: float,
                      id_start: int = -1_500_000_000, goal_nodes: frozenset = frozenset(),
                      goal_extra_m: float = 0.0) -> dict:

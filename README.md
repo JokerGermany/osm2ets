@@ -401,7 +401,7 @@ This is an approximation from OSM tags, not a survey.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 125 tests, synthetic networks
+python3 -m pytest                                   # 126 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
 dotnet run --project writer/Osm2Ets.Writer.Tests    # 67 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses
 ```
@@ -460,6 +460,10 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   kinked by over 20° behind the prefab; `OSM2ETS_NO_TIGHTSPLIT=1`: off). Minor roads close beside a
   road of a higher class run in a wider arc until 5 m are free between the model edges; at a plain node joining two roads (no prefab, tracks do not count) the shift carries through instead of fading out towards the end
   (`OSM2ETS_NO_PARALLEL=1`: off).
+- Secret roads: when a closed access reaches a road of the map within 500 m (`extras.restricted_secret_m`; also
+  over ways otherwise not in the map), the whole way up to there is taken over. All closed ways are secret roads
+  (no navigation, no AI traffic); the dead-end barriers stand 6 m into the secret road at every junction with the
+  drivable network (behind the sign) instead of at its end.
 - Closed ways (access=no/private): at every entry from the rest of the network (also at branches cut back at
   the road edge) a "no vehicles" sign (German sign 250; no German model exists, "no vehicles be" looks the
   same) stands 4 m into the way on the right (`speed_limits.no_through_traffic` in `mapping.jsonc`, empty = off).

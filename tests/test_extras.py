@@ -216,3 +216,22 @@ def test_short_gap_after_cut_end_is_closed(profile):
     assert close_end_gaps(net, dict(ends), {4}, xy) == 0          # an Knoten 3 endet nichts
     assert close_end_gaps(net, ends, {3}, xy) == 1                # Sichtstück ab Knoten 3: Lücke 30 m
     assert far[2].role == "connector" and not ends["partial"]
+
+
+def test_secret_paths_reach_map_over_other_ways():
+    """Gesperrter Weg (blocked) ab Knoten 1, danach ein Feldweg (open) bis zur Straße der Karte (Knoten 9):
+    beide werden übernommen; ein offener Weg direkt am Anschluss und ein zu weites Ziel nicht."""
+    from types import SimpleNamespace as NS
+    from osm2ets.extras import secret_paths
+
+    def edge(i, nodes, role):
+        return NS(idx=i, u=nodes[0], v=nodes[-1], role=role, node_ids=lambda reverse=False, n=nodes: n[::-1] if reverse else list(n))
+    edges = [edge(0, [1, 2], "blocked"), edge(1, [2, 3, 9], "open"), edge(2, [1, 7], "open"), edge(3, [3, 8], "open")]
+    adj = {}
+    for e in edges:
+        for k, n in enumerate((e.u, e.v)):
+            adj.setdefault(n, []).append((e.idx, k))
+    net = NS(edges=edges, adjacency=adj)
+    xy = {1: (0, 0), 2: (100, 0), 3: (200, 0), 9: (300, 0), 7: (0, 50), 8: (900, 0)}
+    assert secret_paths(net, xy, {1}, {7, 8, 9}, 500) == 2
+    assert [e.role for e in edges] == ["connector", "connector", "open", "open"]

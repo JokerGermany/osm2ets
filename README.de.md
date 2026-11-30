@@ -404,7 +404,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 125 Tests, synthetische Netze
+python3 -m pytest                                   # 126 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
 dotnet run --project writer/Osm2Ets.Writer.Tests    # 67 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe
 ```
@@ -464,8 +464,12 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   1–2 m am alten Knoten durch die Mittenverschiebung und ein Knick von gut 20° hinter dem Prefab;
   `OSM2ETS_NO_TIGHTSPLIT=1`: aus). Nebenstraßen dicht neben einer Straße höherer Klasse laufen in
   größerem Bogen, bis 5 m zwischen den Modellrändern frei sind; an einem einfachen Knoten zweier Straßen (ohne Prefab, Feldwege zählen nicht) läuft die Verschiebung durch, statt zum Ende hin auszuklingen (`OSM2ETS_NO_PARALLEL=1`: aus).
+- Geheimwege: Erreicht eine gesperrte Zufahrt innerhalb von 500 m (`extras.restricted_secret_m`; auch über Wege,
+  die sonst nicht in der Karte sind) eine Straße der Karte, wird der ganze Weg bis dorthin übernommen. Alle
+  gesperrten Wege sind Geheimstraßen (kein Navi, kein KI-Verkehr); die Sperrbaken stehen an jeder Einmündung
+  ins befahrbare Netz 6 m im Geheimweg (hinter dem Schild) statt an dessen Ende.
 - Gesperrte Wege (access=no/private): an jeder Einfahrt vom übrigen Netz (auch an am Fahrbahnrand gekürzten
-  Abzweigen) steht 4 m im Weg rechts ein Schild „Durchfahrt verboten“ (Zeichen 250; mangels deutschem Modell
+  Abzweigen) steht 3 m im Weg rechts ein Schild „Durchfahrt verboten“ (Zeichen 250; mangels deutschem Modell
   „no vehicles be“, gleiches Bild; `speed_limits.no_through_traffic` in `mapping.jsonc`, leer = aus).
 - Ampeln: Hat OSM am Kreuzungsknoten oder an der Haltlinie davor (bis 12 m außerhalb des Prefabs)
   `highway=traffic_signals`, bekommt das Kreuzungs-Prefab das Ampelprofil, das seine Ampelplätze in der
