@@ -474,7 +474,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   an der Zufahrt 3 m außerhalb des Rands, 1,5 m neben ihr, Bildseite zur Autobahn, von der Autobahn aus sichtbar) steht 3 m im Weg rechts ein Schild „Durchfahrt verboten“ (Zeichen 250; mangels deutschem Modell
   „no vehicles be“, gleiches Bild; `speed_limits.no_through_traffic` in `mapping.jsonc`, leer = aus).
 - Gesperrte Zufahrten enden 2 cm über der Autobahnfahrbahn; an Rampen (ger2/ger13/ger16–18, Spurbreiten aus den
-  Vorlagenmodellen) reichen sie nur bis an die Randlinie der Fahrspuren (beide Ecken des Endes außerhalb), an
+  Vorlagenmodellen) reichen sie nur bis an die Randlinie der Fahrspuren (beide Ecken des Endes außerhalb; Spuren je Seite der
+  ETS2-Linie, z. B. ger2 4,65 m links / 0,25 m rechts), an
   Autobahnen wie bisher in den Seitenstreifen. Alle ihre Punkte auf der Fahrbahn liegen höchstens 2 cm darüber
   (Höhe linear auf dem nächsten Abschnitt der Autobahn).
 - Gesperrte Zufahrt, deren abgeschnittenes Ende knapp jenseits einer Autobahnfahrbahn liegt (Weg quert sie): bis

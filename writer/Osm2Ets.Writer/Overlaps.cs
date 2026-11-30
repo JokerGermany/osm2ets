@@ -396,12 +396,13 @@ public static class Overlaps
     public const float TransitionLift = 0.005f;
     /// <summary>Gesperrte Zufahrten enden so hoch (m) relativ zur Autobahnfahrbahn (negativ: knapp darunter, ragt nicht heraus).</summary>
     public const float StubLift = 0.02f;
-    /// <summary>Halber Abstand (m) der Randlinien der Fahrspuren von der Straßenlinie, ≤ 0 unbekannt.</summary>
-    public static Func<RunEntry, float> LaneHalf = _ => 0;
-    /// <summary>Gemessen an den Vorlagenmodellen (ETS2 1.61, siehe mapping.jsonc); Spuren mittig auf der Linie.</summary>
-    public static float LaneHalfOf(string roadType) => roadType switch
+    /// <summary>Randlinien der Fahrspuren links/rechts der ETS2-Linie (m, nach LaneCentering), (0,0) unbekannt.</summary>
+    public static Func<RunEntry, (float L, float R)> LaneExt = _ => (0, 0);
+    public static float LaneHalf(RunEntry run) { var (l, r) = LaneExt(run); return (l + r) / 2; }
+    /// <summary>Gemessen an den Vorlagenmodellen (ETS2 1.61, siehe mapping.jsonc), x des Modells: −L … +R.</summary>
+    public static (float L, float R) LaneExtOf(string roadType) => roadType switch
     {
-        "ger2" => 2.45f, "ger13" => 4.55f, "ger16" or "ger17" => 6.8f, "ger18" => 9.05f, _ => 0f,
+        "ger2" => (4.65f, 0.25f), "ger13" => (4.45f, 4.65f), "ger16" or "ger17" => (8.94f, 4.66f), "ger18" => (8.95f, 9.15f), _ => (0f, 0f),
     };
 
     /// <summary>
@@ -417,7 +418,13 @@ public static class Overlaps
             for (int i = 0; i + 1 < o.Points.Count; i++)
             {
                 var run = o.Runs.FirstOrDefault(x => x.From <= i && i < x.To) ?? o.Runs[0];
-                if (DistPointSeg(p, P(o.Points[i]), P(o.Points[i + 1])) < LaneHalf(run) - Tolerance) return true;
+                var a = P(o.Points[i]); var b = P(o.Points[i + 1]);
+                var ab = b - a; float l2 = ab.LengthSquared(); if (l2 < 1e-6f) continue;
+                float t = Vector2.Dot(p - a, ab) / l2;
+                if (t < -0.02f || t > 1.02f) continue;
+                float side = Vector2.Dot(p - (a + ab * Math.Clamp(t, 0, 1)), Right(a, b));
+                var (l, r) = LaneExt(run);
+                if (side > -l + Tolerance && side < r - Tolerance) return true;
             }
             return false;
         }

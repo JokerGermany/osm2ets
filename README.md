@@ -470,7 +470,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   along the access 3 m outside the edge, 1.5 m beside it, facing the motorway) a "no vehicles" sign (German sign 250; no German model exists, "no vehicles be" looks the
   same) stands 4 m into the way on the right (`speed_limits.no_through_traffic` in `mapping.jsonc`, empty = off).
 - Closed accesses end 2 cm above the motorway surface; at links (ger2/ger13/ger16-18, lane widths from the template
-  models) they reach only to the lanes' edge line (both end corners outside), at motorways into the shoulder as
+  models) they reach only to the lanes' edge line (both end corners outside; lanes per side of the ETS2
+  line, e.g. ger2 4.65 m left / 0.25 m right), at motorways into the shoulder as
   before. All their points on the carriageway are at most 2 cm above it (height linear on the nearest segment).
 - A closed access whose cut end lies just beyond a motorway carriageway (the way crosses it): trimmed back to
   behind the crossing (searching up to 12 m from the end) instead of lying across the carriageway.
