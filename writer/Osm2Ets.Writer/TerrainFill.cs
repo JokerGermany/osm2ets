@@ -15,6 +15,8 @@ namespace Osm2Ets.Writer;
 /// </summary>
 public static class TerrainFill
 {
+    /// <summary>Stücke kürzer als ihre Schrittweite, auf feinere Schritte gesetzt.</summary>
+    public static int ShortPieces;
     public const float RowSpacing = 40f;   // Abstand der Reihen (m)
     /// <summary>So weit neben der Fahrbahn bleibt das Füllgelände weg (Rest überlappt das Straßengelände).</summary>
     public const float MaskTerrain = 2f;
@@ -112,7 +114,7 @@ public static class TerrainFill
         CoverLimit = cover;
         placedFill.Clear();
         // Zellen mit Prefab-Spuren: Füllstücke dort mit feinem Raster (siehe Emit)
-        PrefabCells.Clear(); FinePieces = 0; ZonePieces = 0;
+        PrefabCells.Clear(); FinePieces = 0; ZonePieces = 0; ShortPieces = 0;
         DebugCount?.Clear();
         FineWaterCells.Clear();
         if (FinePrefabLanes is not null)
@@ -675,13 +677,18 @@ public static class TerrainFill
             bool fine = FineNearPrefabs && NearPrefab(pa.X, pb.X, z - l, z + r);
             bool water2 = WaterZonePiece && ZoneStep2 && InCells(FineWaterCells, pa.X, pb.X, z - l, z + r);
             t.StepSize = ZonePiece && ZoneStep2 && (!WaterZonePiece || water2) ? StepSize.Meters2 : fine || WaterZonePiece ? StepSize.Meters4 : StepSize.Meters16;
+            // Stück kürzer als die Schrittweite: das Spiel zeichnet es als schwarze Fläche („Terrain item is
+            // too short“) – feinere Schritte
+            int shapeStep = fine ? 4 : 16;
+            if (t.StepSize == StepSize.Meters16 && plen < 16) { t.StepSize = plen < 4 ? StepSize.Meters2 : StepSize.Meters4; shapeStep = plen < 4 ? 2 : 4; ShortPieces++; }
+            else if (t.StepSize == StepSize.Meters4 && plen < 4) { t.StepSize = StepSize.Meters2; shapeStep = 2; ShortPieces++; }
             if (fine) FinePieces++;
             if (ZonePiece) ZonePieces++;
             t.Recalculate();
             if (Shape)
             {
-                if (ShapeSide(t.Left.Terrain, grid, pa, pb, l, -1, fine ? 4 : 16) < 0) Mismatch++;
-                if (ShapeSide(t.Right.Terrain, grid, pa, pb, r, +1, fine ? 4 : 16) < 0) Mismatch++;
+                if (ShapeSide(t.Left.Terrain, grid, pa, pb, l, -1, shapeStep) < 0) Mismatch++;
+                if (ShapeSide(t.Right.Terrain, grid, pa, pb, r, +1, shapeStep) < 0) Mismatch++;
             }
             if (DebugCount is not null)
             {
