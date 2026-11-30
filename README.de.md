@@ -541,6 +541,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Netze mit einem solchen Parkplatz gelten für die Sperrbaken als Ziel (wie eine Tankstelle): keine Sperre
   vor ihnen, dafür an ihren offenen Enden (Ziel sind nur Netzstraßen, keine Sichtstraßen am Platz). Abzweige von
   einer durchgehenden Straße und frei gekürzte Abzweige (nächste Straße bis 8 m) werden wie Arme an Knoten geprüft.
+  Läuft ein solcher Abzweig am Parkplatz entlang, steht die Sperre erst dort, wo er ihn verlässt (2 m dahinter).
   In der Mitte das Rastplatz-Symbol für Karte/Navi (Kartenüberlagerung „Parking“).
   Die Fläche bekommt das Geländematerial Schotter („generic gravel 01 01“), damit der Platz sichtbar ist.
 - Tankstellen (`amenity=fuel`): Die Wege auf dem Gelände werden durch ein Tankstellen-Prefab ersetzt

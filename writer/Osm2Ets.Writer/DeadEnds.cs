@@ -23,6 +23,26 @@ internal static class DeadEnds
 
     public sealed record Placed(ulong Uid, string Road, string End, long? OsmNode, List<long> OsmWays, float X, float Y, float Z);
 
+    /// <summary>Punkt, Richtung (vom Ende weg) und Höhe in Bogenlänge <paramref name="arc"/> ab dem Ende.</summary>
+    static (Vector2 P, Vector2 D, float Y) AtArc(RoadEntry r, bool atStart, float arc)
+    {
+        var pts = atStart ? r.Points : Enumerable.Reverse(r.Points).ToList();
+        float acc = 0;
+        for (int i = 0; i + 1 < pts.Count; i++)
+        {
+            var a = new Vector2((float)pts[i][0], (float)pts[i][2]); var b = new Vector2((float)pts[i + 1][0], (float)pts[i + 1][2]);
+            float len = Vector2.Distance(a, b);
+            if (len < 1e-4f) continue;
+            if (acc + len >= arc || i + 2 == pts.Count)
+            {
+                float t = Math.Clamp((arc - acc) / len, 0, 1);
+                return (Vector2.Lerp(a, b, t), (b - a) / len, (float)(pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t));
+            }
+            acc += len;
+        }
+        var p0 = pts[0]; return (new Vector2((float)p0[0], (float)p0[2]), Vector2.UnitX, (float)p0[1]);
+    }
+
     public static List<Placed> Apply(Map map, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles,
                                      Dictionary<RoadEntry, Road> first, Dictionary<RoadEntry, Road> last)
     {
@@ -399,8 +419,15 @@ internal static class DeadEnds
                 if (float.IsNaN(d.X)) continue;
                 var sj = styles[e0][s0 ? 0 : ^1];
                 float half = sj.Width / 2 + Extra;
-                var n = new Vector2(-d.Y, d.X);
                 var at2 = new Vector2(p.X, p.Z) + d * PlainInset;
+                // läuft der Abzweig am Lkw-Parkplatz entlang: Sperre erst, wo er ihn verlässt
+                float leave = ParkingTriggers.LeaveArc(e0, s0, 3f);
+                if (leave > PlainInset)
+                {
+                    var (lp, ld, ly) = AtArc(e0, s0, leave + 2f);
+                    at2 = lp; d = ld; p = new Vector3(lp.X, ly, lp.Y);
+                }
+                var n = new Vector2(-d.Y, d.X);
                 var item = Buildings.Add(map, new Vector3(at2.X + n.X * half, p.Y, at2.Y + n.Y * half), new Vector3(at2.X - n.X * half, p.Y, at2.Y - n.Y * half), Scheme);
                 item.Stretch = 1f;
                 placed.Add(new Placed(item.Uid, e0.Id, s0 ? "start" : "end", (s0 ? e0.Start : e0.End)?.OsmNode, (s0 ? e0.Runs[0] : e0.Runs[^1]).OsmWays, p.X, p.Y, p.Z));

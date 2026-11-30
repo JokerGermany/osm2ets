@@ -534,6 +534,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   Networks with such a parking place count as a destination for the dead-end barriers (like a fuel station): no
   barrier in front of them, but at their open ends (only network roads count, not sight-only roads at the place).
   Branches off a through road and trimmed branches (nearest road within 8 m) are checked like arms at nodes.
+  If such a branch runs along the parking place, the barrier stands where it leaves it (2 m beyond).
   A rest symbol for map/GPS (map overlay "Parking") in the middle.
   The area gets the gravel terrain material ("generic gravel 01 01") so the place is visible.
 - Fuel stations (`amenity=fuel`): the station's own service ways are replaced by a station prefab
