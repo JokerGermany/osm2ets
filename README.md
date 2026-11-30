@@ -532,7 +532,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   icon / rest option. The pipeline connects such places up to `industry.parking_max_m` (500 m by road) from the route over the
   shortest public roads; farther ones are left out (listed in the log).
   Networks with such a parking place count as a destination for the dead-end barriers (like a fuel station): no
-  barrier in front of them, but at their open ends.
+  barrier in front of them, but at their open ends (only network roads count, not sight-only roads at the place).
+  Branches off a through road and trimmed branches (nearest road within 8 m) are checked like arms at nodes.
   A rest symbol for map/GPS (map overlay "Parking") in the middle.
   The area gets the gravel terrain material ("generic gravel 01 01") so the place is visible.
 - Fuel stations (`amenity=fuel`): the station's own service ways are replaced by a station prefab

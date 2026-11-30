@@ -70,7 +70,9 @@ public static class ParkingTriggers
                 float y = heightAt is null ? 0 : (float)heightAt(p2.X, p2.Y);
                 ins.Add(new Vector3(p2.X, y, p2.Y));
             }
-            Roads.UnionWith(at);
+            // Ziel für die Sperrbaken nur über Netzstraßen – eine Sichtstraße (role visible), die am Platz vorbei
+            // ins Nichts führt, ist kein Weg zum Parkplatz
+            Roads.UnionWith(at.Where(r => r.Role != "visible"));
             var tr = Trigger.Add(map, ins);
             tr.Actions.Add(new TriggerAction { Name = new Token("hud_parking") });
             // Rastplatz-Symbol auf Karte/Navi (Kartenüberlagerung „Parking“) in der Mitte des Platzes

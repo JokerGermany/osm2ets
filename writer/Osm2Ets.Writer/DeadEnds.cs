@@ -312,6 +312,7 @@ internal static class DeadEnds
                     }
                 }
                 visOut?.UnionWith(vis);
+                if (Environment.GetEnvironmentVariable("OSM2ETS_DEADDBG") == e0?.Id) Console.Error.WriteLine($"DEAD {e0?.Id} at {pf?.Model} escape {escape} seen {seen} vis {string.Join(",", vis.Select(v => v.Id).Take(30))}");
                 return (escape, inner);
             }
             foreach (var pf in reach.OfType<Prefab>())
@@ -337,6 +338,8 @@ internal static class DeadEnds
             {
                 var at = list.Select(e => (E: e, AtStart: e.Start?.OsmNode == on && e.Start?.Kind is "node" or "trimmed"))
                              .Where(x => (x.AtStart ? x.E.Start : x.E.End)?.Kind is "node" or "trimmed" && (x.AtStart ? x.E.Start : x.E.End)?.OsmNode == on).ToList();
+                if (Environment.GetEnvironmentVariable("OSM2ETS_DEADNODE") == on.ToString())
+                    Console.Error.WriteLine($"DEADNODE {on} at {string.Join(",", at.Select(x => x.E.Id + (x.AtStart ? "s" : "e") + (PrefabAt(x.E, x.AtStart) is null ? "" : "P") + ((x.AtStart ? first : last).TryGetValue(x.E, out var itd) && reach.Contains(itd) ? "R" : "")))}");
                 if (at.Count < 3 || at.Any(x => PrefabAt(x.E, x.AtStart) is not null)) continue;
                 if (!at.Any(x => (x.AtStart ? first : last).TryGetValue(x.E, out var it) && reach.Contains(it))) continue;
                 foreach (var (e0, s0) in at)
@@ -349,6 +352,41 @@ internal static class DeadEnds
                     if (!esc) plain.Add((e0, s0, vis));
                 }
             }
+            // Abzweig von einer durchgehenden Straße (deren Stücke am Knoten zu einer Straße zusammengefasst sind,
+            // der Knoten liegt in ihrer Mitte): Arm wie oben prüfen
+            var midPts = new Dictionary<(int, int), List<RoadEntry>>();
+            foreach (var r in roads)
+                for (int i = 1; i + 1 < r.Points.Count; i++)
+                {
+                    var key = ((int)Math.Round(r.Points[i][0]), (int)Math.Round(r.Points[i][2]));
+                    (midPts.TryGetValue(key, out var ml) ? ml : midPts[key] = []).Add(r);
+                }
+            foreach (var e0 in roads)
+                foreach (var s0 in new[] { true, false })
+                {
+                    var en = s0 ? e0.Start : e0.End;
+                    if (en?.Kind is not ("node" or "trimmed") || en.OsmNode is not long on) continue;
+                    if (MapWriter.IsRail(e0) || e0.Runs.Any(x => x.Access is not null)) continue;
+                    if (!(s0 ? first : last).ContainsKey(e0) || PrefabAt(e0, s0) is not null) continue;
+                    var p0 = s0 ? e0.Points[0] : e0.Points[^1];
+                    var key = ((int)Math.Round(p0[0]), (int)Math.Round(p0[2]));
+                    if (Environment.GetEnvironmentVariable("OSM2ETS_DEADDBG") == e0.Id)
+                        Console.Error.WriteLine($"DEADMID {e0.Id} ({p0[0]:0.0},{p0[2]:0.0}) near {string.Join(",", roads.Where(t => t != e0 && t.Points.Any(q => Math.Abs(q[0] - p0[0]) < 3 && Math.Abs(q[2] - p0[2]) < 3)).Select(t => t.Id + ":" + t.Points.FindIndex(q => Math.Abs(q[0] - p0[0]) < 3 && Math.Abs(q[2] - p0[2]) < 3) + "/" + t.Points.Count + (t.Start?.OsmNode == on || t.End?.OsmNode == on ? "end" : "")))}");
+                    // Abzweig an einer Kreuzung ohne Prefab (TrimBranches): ohne gemeinsamen Knoten mit der anderen Fahrbahn
+                    var main = en.Kind == "trimmed" ? Overlaps.RampLinks.Where(l => l.A == e0).Select(l => l.B).FirstOrDefault() : null;
+                    if (main is null && midPts.TryGetValue(key, out var thr))
+                        main = thr.FirstOrDefault(t => t != e0 && t.Points.Skip(1).SkipLast(1).Any(q => Math.Abs(q[0] - p0[0]) < 0.5 && Math.Abs(q[2] - p0[2]) < 0.5));
+                    // frei gekürzter Abzweig (Lücke zur anderen Fahrbahn, über Gelände befahrbar): nächste Straße bis 8 m
+                    if (main is null && en.Kind == "trimmed")
+                        main = roads.Where(t => t != e0 && !MapWriter.IsRail(t))
+                            .Select(t => (t, d: t.Points.Min(q => Math.Sqrt((q[0] - p0[0]) * (q[0] - p0[0]) + (q[2] - p0[2]) * (q[2] - p0[2])))))
+                            .Where(x => x.d < 8).OrderBy(x => x.d).Select(x => x.t).FirstOrDefault();
+                    if (main is null || !first.TryGetValue(main, out var mf) || !reach.Contains(mf) && !(last.TryGetValue(main, out var ml2) && reach.Contains(ml2))) continue;
+                    if (plain.Any(x => x.E == e0)) continue;
+                    var vis = new HashSet<RoadEntry>();
+                    var (esc, _) = Explore(null, e0, on, null, vis);
+                    if (!esc) plain.Add((e0, s0, vis));
+                }
             foreach (var (e0, s0, _) in plain)
             {
                 if (deadVis.Contains(e0) || plain.Any(o => o.E != e0 && o.Vis.Contains(e0))) continue;   // liegt selbst im Sackgassen-Netz
