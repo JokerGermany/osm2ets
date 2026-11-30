@@ -12,10 +12,10 @@ namespace Osm2Ets.Writer;
 /// </summary>
 public static class ParkingTriggers
 {
-    /// <summary>Mindestfläche (m²) und Mindestlänge in Hauptrichtung (m) für einen Sattelzug mit Rangierraum.</summary>
-    public const double MinArea = 1500, MinLength = 25;
-    /// <summary>Ausdrücklich für Lkw (hgv=yes|designated): kleinere Mindestfläche.</summary>
-    public const double MinAreaHgv = 800;
+    /// <summary>Mindestmaße (m) in Haupt- und Querrichtung: ein Sattelzug (rund 17 × 2,6 m) mit Rangierraum.</summary>
+    public const double MinLength = 25, MinWidth = 15;
+    /// <summary>Mindestfläche (m²) = Rechteck aus den Mindestmaßen (schließt schmale, schräge Formen aus).</summary>
+    public const double MinArea = MinLength * MinWidth;
     /// <summary>Höchstabstand (m) einer Straße der Karte vom Parkplatzrand.</summary>
     public const double MaxRoadDist = 15;
     /// <summary>Auslöser so weit (m) nach innen versetzt.</summary>
@@ -45,11 +45,13 @@ public static class ParkingTriggers
             double ang = 0.5 * Math.Atan2(2 * sxz, sxx - szz);
             var ax = new Vector2((float)Math.Cos(ang), (float)Math.Sin(ang));
             double len = poly.Max(p => Vector2.Dot(p - c, ax)) - poly.Min(p => Vector2.Dot(p - c, ax));
+            var ay = new Vector2(-ax.Y, ax.X);
+            double wid = poly.Max(p => Vector2.Dot(p - c, ay)) - poly.Min(p => Vector2.Dot(p - c, ay));
             string id = $"w{a.OsmWay}";
-            if (area < (a.Kind == "parking_hgv" ? MinAreaHgv : MinArea) || len < MinLength) continue;
+            if (area < MinArea || len < MinLength || wid < MinWidth) continue;
             // erreichbar: eine Straße der Karte (keine Autobahn) innen oder höchstens MaxRoadDist vom Rand
             bool reach = roadPts.Any(p => Inside(poly, p) || DistToPoly(poly, p) <= MaxRoadDist);
-            if (!reach) { Skipped.Add($"{id} ({area:0} m², keine Straße in {MaxRoadDist:0} m)"); continue; }
+            if (!reach) { Skipped.Add($"{id} ({len:0} × {wid:0} m, keine Straße in {MaxRoadDist:0} m)"); continue; }
             // nach innen versetzt (Ecken entlang der Winkelhalbierenden, gekappt)
             var ins = new List<Vector3>();
             for (int i = 0; i < poly.Count; i++)
@@ -68,7 +70,7 @@ public static class ParkingTriggers
             }
             var tr = Trigger.Add(map, ins);
             tr.Actions.Add(new TriggerAction { Name = new Token("hud_parking") });
-            Placed.Add($"{id} ({area:0} m², {len:0} m)");
+            Placed.Add($"{id} ({area:0} m², {len:0} × {wid:0} m)");
             n++;
         }
         return n;
