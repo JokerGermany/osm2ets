@@ -1574,7 +1574,7 @@ public static class Junctions
     /// <summary>Abstand (m) der beiden T-Einmündungen einer Kreuzung mit zwei Feldwegen (Durchgangsknoten ±10 m).</summary>
     public const float FieldPairGap = 20f;
     /// <summary>Halbe Länge eines Feldweg-T-Prefabs längs der Landstraße (m) und Mindestabstand (m) zu Brücke/Tunnel/Einbahn.</summary>
-    public const float FieldPairArm = 10f, FieldPairClear = 20f;
+    public const float FieldPairArm = 10f, FieldPairClear = BridgeLead;
     /// <summary>
     /// T-Einmündung Landstraße × Feldweg als ein Prefab (Knoten 0 = Feldweg, 1/2 durchgehend, Arme 11,8/10 m).
     /// Standard wie in der SCS-Karte (Deutschland): at_2i02y „at r1 x r1 t minim field tmpl“, Variante blke_2,
@@ -1680,6 +1680,8 @@ public static class Junctions
                 var mm = Clear(m[0]) >= Clear(m[1]) ? m[0] : m[1];
                 var other = mm == m[0] ? m[1] : m[0];
                 double shift = Math.Max(0, FieldPairClear + FieldPairArm - Clear(other));
+                // das Straßenstück zwischen altem Knoten und erstem T braucht mindestens 15 m (Arm eines Feldweg-T)
+                if (shift > 0) shift = Math.Max(shift, 15);
                 if (Clear(mm) < shift + FieldPairGap + FieldPairArm + FieldPairClear) continue;
                 if (Interchanges.ArcLengthOf(mm.R) < shift + FieldPairGap + 15) continue;
                 var am = Away(mm.R, mm.AtStart);

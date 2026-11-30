@@ -536,7 +536,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   Where a track crosses the country road (one track on each side), two T prefabs sit back to back as in the SCS
   map: the arm with more free length (no bridge/tunnel/one-way) is split 20 m after the node and the track on that
   side starts there, across the road. If the other arm has a bridge or similar closer than 30 m, both T prefabs move
-  away from it (at least 20 m clearance) and both tracks start at the new nodes.
+  away from it (at least 14 m of road to the bridge as at other junctions, shift at least 15 m) and both tracks start at the new nodes.
 - Truck parking (`amenity=parking` as area; not `access=private|no|permit|customers`, not underground/multi-storey/rooftop,
   not `hgv=no`): at least 25 m long and 15 m wide (main/cross direction) and 375 m² and with a map road (not motorway)
   inside or within 15 m of the edge, a `hud_parking` trigger ("Parking - Large vehicles", inset 1 m): parking

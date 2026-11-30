@@ -543,7 +543,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Kreuzt ein Feldweg die Landstraße (je ein Feldweg auf beiden Seiten), entstehen wie in der SCS-Karte zwei
   T-Prefabs direkt hintereinander: der Arm mit mehr freier Strecke (ohne Brücke/Tunnel/Einbahn) wird 20 m nach dem Knoten geteilt, der
   Feldweg in seine Richtung setzt dort quer an. Liegt auf dem anderen Arm eine Brücke o. Ä. näher als 30 m, rücken
-  beide T-Prefabs davon weg (Abstand mindestens 20 m), beide Feldwege setzen an den neuen Knoten an.
+  beide T-Prefabs davon weg (mindestens 14 m Straße bis zur Brücke wie an anderen Kreuzungen, Verschiebung mindestens 15 m), beide Feldwege setzen an den neuen Knoten an.
 - Lkw-Parkplätze (`amenity=parking` als Fläche; nicht `access=private|no|permit|customers`, nicht Tief-/Parkhaus/Dach,
   nicht `hgv=no`): mindestens 25 m lang und 15 m breit (Haupt-/Querrichtung) und 375 m² groß und mit einer Straße der Karte
   (keine Autobahn) innen oder höchstens 15 m vom Rand ein Auslöser `hud_parking` („Parking - Large vehicles“,
