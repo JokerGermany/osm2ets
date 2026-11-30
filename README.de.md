@@ -478,6 +478,9 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   das Straßengelände der anderen Straße entfällt am Knoten auf der Seite des Abzweigs (es lag sonst als Wand darüber).
   Läuft der Anschluss eines Geheimwegs an das Kartennetz über Sichtstraßen (nicht auf der Karte), wird der kürzeste
   solche Anschluss (bis 600 m) ebenfalls Geheimstraße.
+  Führt der Abzweig zur Autobahn (anderes Ende an ihren Rand geführt) und liegt die Straße am Knoten 0,2–3 m
+  höher als die Autobahn, wird sie dort auf Autobahnhöhe gesenkt (über 60 m auslaufend): das 30-m-Höhenmodell
+  verschmiert Hügel/Böschungen zwischen den Fahrbahnen und hebt die Straße sonst an.
   Der Abzweig endet 1 cm unter der Oberfläche der anderen Fahrbahn und gilt für die Kartenanzeige als mit ihr verbunden.
 - Ampeln: Hat OSM am Kreuzungsknoten oder an der Haltlinie davor (bis 12 m außerhalb des Prefabs)
   `highway=traffic_signals`, bekommt das Kreuzungs-Prefab das Ampelprofil, das seine Ampelplätze in der

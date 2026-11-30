@@ -276,6 +276,7 @@ public static class MapWriter
         int separated = CarriagewaySeparation.Apply(valid, styles);
         // gesperrte Zufahrten erst jetzt (Lage der Autobahn steht), danach Stile neu auflösen
         Overlaps.InsideEnds.Clear();
+        Overlaps.LoweredRoads = 0;
         if (Overlaps.TrimStubs(valid, pairs, run => mapping.Resolve(run).Width / 2, warnings) > 0)
         {
             styles.Clear();
@@ -288,6 +289,7 @@ public static class MapWriter
             }
             if (Overlaps.Through.Count > 0) warnings.Add($"Info: {Overlaps.Through.Count} gesperrte Wege zwischen zwei Fahrbahnen als Geheimstraße ohne Sperren");
         }
+        if (Overlaps.LoweredRoads > 0) warnings.Add($"Info: {Overlaps.LoweredRoads} Straßen am Abzweig zur Autobahn auf Autobahnhöhe gesenkt (Höhenmodell verschmiert die Böschung)");
         // Brückenkörper (Railing mit Widerlagern) für Paare paralleler Autobahnbrücken über Straßen:
         // nach dem Auseinanderrücken (Abstand der Linien), Brücke des Trägers als ein Stück
         {

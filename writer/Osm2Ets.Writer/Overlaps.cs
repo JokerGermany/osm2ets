@@ -293,6 +293,36 @@ public static class Overlaps
             // am Anschluss eben auf Höhe der Straße, zum anderen Ende hin steiler (Böschung zur Autobahn):
             // quadratisch, unten doppelte mittlere Steigung
             double yJ = joinAtStart ? y0 : y1, yO = joinAtStart ? y1 : y0;
+            // mit der Autobahn verbunden (anderes Ende an ihren Rand geführt) und die Straße am Knoten höher:
+            // das Höhenmodell (30 m) verschmiert Böschungen/Hügel zwischen den Fahrbahnen und hebt die
+            // Straße an – Straße am Knoten auf Autobahnhöhe senken, über BlendLength auslaufend
+            if (fitted.Any(f => f.Road == r && f.AtStart != joinAtStart)
+                && RampJoins.FirstOrDefault(j => j.Road == r) is { Road: not null } join)
+            {
+                double lower = yJ - RampLift - yO;
+                if (lower > MinDrop && lower <= MaxDrop)
+                {
+                    foreach (var o in join.Others)
+                    {
+                        if (o.Runs.Any(x => x.Bridge || x.Tunnel) || o.Points.Count < 2) continue;
+                        bool st = Vector2.Distance(P(o.Points[0]), join.Node) <= Vector2.Distance(P(o.Points[^1]), join.Node);
+                        var pts = st ? o.Points : Enumerable.Reverse(o.Points).ToList();
+                        double len = 0; for (int i = 1; i < pts.Count; i++) len += Dist(pts[i - 1], pts[i]);
+                        double blend = Math.Min(BlendLength, len);
+                        double s0 = 0;
+                        for (int i = 0; i < pts.Count; i++)
+                        {
+                            if (i > 0) s0 += Dist(pts[i - 1], pts[i]);
+                            if (s0 >= blend) break;
+                            double w = 1 - s0 / blend; w = w * w * (3 - 2 * w);
+                            pts[i][1] -= lower * w;
+                        }
+                        LoweredRoads++;
+                    }
+                    yJ -= lower;
+                    if (joinAtStart) r.Points[0][1] = yJ; else r.Points[^1][1] = yJ;
+                }
+            }
             for (int i = 1; i < r.Points.Count - 1; i++)
             {
                 double u = joinAtStart ? acc[i] / total : 1 - acc[i] / total;
@@ -685,6 +715,11 @@ public static class Overlaps
     public static int EdgeSplits;
     /// <summary>Abzweige an Kreuzungen ohne Prefab, deren Höhe nach TrimStubs gleichmäßig geführt wird.</summary>
     private static readonly Dictionary<RoadEntry, bool> Ramps = [];
+    /// <summary>Straße am Abzweig zur Autobahn höchstens so viel (m) senken; darüber gilt der Höhenunterschied als echt.</summary>
+    public const double MaxDrop = 3.0, MinDrop = 0.2;
+    /// <summary>Über so viele Meter läuft die Absenkung der Straße aus.</summary>
+    public const double BlendLength = 60.0;
+    public static int LoweredRoads;
     /// <summary>So hoch (m) relativ zur anderen Fahrbahn endet ein Abzweig (negativ: knapp darunter) an einer Kreuzung ohne Prefab.</summary>
     public const float RampLift = -0.01f;
     /// <summary>An Kreuzungen ohne Prefab angeschlossene Abzweige: Ende, Knoten, andere Fahrbahnen.</summary>
