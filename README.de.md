@@ -533,7 +533,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
 - Gehwege nach OSM `sidewalk=left/right/both` (auch `sidewalk:left/right/both=yes`): deutscher
   3-m-Gehweg `ger_sw_3m_a` als Straßenrand auf der angegebenen Seite (nicht an Autobahn/Kraftfahrstraße;
   `separate`/`no`: kein Gehweg). Hat Vorrang vor `shoulder`.
-- Lkw-Parkplätze (`amenity=parking` als Fläche; nicht `access=private|no|permit`, nicht Tief-/Parkhaus/Dach,
+- Lkw-Parkplätze (`amenity=parking` als Fläche; nicht `access=private|no|permit|customers`, nicht Tief-/Parkhaus/Dach,
   nicht `hgv=no`): ab 1500 m² und 25 m Länge (bei `hgv=yes|designated` ab 800 m²) und mit einer Straße der Karte
   (keine Autobahn) innen oder höchstens 15 m vom Rand ein Auslöser `hud_parking` („Parking - Large vehicles“,
   1 m nach innen versetzt): Parkplatz-Symbol/Rastmöglichkeit. Zu große, aber nicht erreichbare Plätze nennt das Protokoll.

@@ -176,7 +176,7 @@ def read_stations(path: str) -> list[tuple[str, str, list[int]]]:
         t = o.tags
         kind = "fuel" if t.get("amenity") == "fuel" else t.get("highway") if t.get("highway") in ("services", "rest_area") else None
         if kind is None and o.is_way() and t.get("amenity") == "parking" \
-                and t.get("access") not in ("private", "no", "permit") \
+                and t.get("access") not in ("private", "no", "permit", "customers") \
                 and t.get("parking") not in ("underground", "multi-storey", "rooftop") and t.get("hgv") != "no":
             # Parkplatz (Fläche): der Writer setzt bei ausreichender Größe einen Lkw-Parkplatz-Auslöser
             kind = "parking_hgv" if t.get("hgv") in ("yes", "designated") else "parking"
