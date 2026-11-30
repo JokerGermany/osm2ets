@@ -104,7 +104,7 @@ public static class Overlaps
                     SplitAtEdge(br.R, br.AtStart, main, halfWidth, RampLift);
                     // Höhe festhalten: die Anpassung am anderen Ende (TrimStubs) reicht bei kurzen Wegen bis hierher
                     Pin(br.R, br.AtStart);
-                    Ramps.Add(br.R);
+                    Ramps[br.R] = br.AtStart;
                     // Knotenlage (Mitte der anderen Fahrbahnen) für das Freihalten von deren Straßengelände
                     {
                         var ep = P(br.AtStart ? br.R.Points[0] : br.R.Points[^1]);
@@ -283,14 +283,20 @@ public static class Overlaps
         pinned.Clear();
         // an einer Kreuzung ohne Prefab angeschlossene Abzweige: Höhe zwischen den beiden Enden
         // gleichmäßig führen (sonst Stufe dort, wo die Anpassungen beider Enden aufeinandertreffen)
-        foreach (var r in Ramps)
+        foreach (var (r, joinAtStart) in Ramps)
         {
             if (r.Points.Count < 3 || r.Runs.Any(x => x.Bridge || x.Tunnel)) continue;
             double total = 0; var acc = new double[r.Points.Count];
             for (int i = 1; i < r.Points.Count; i++) acc[i] = total += Dist(r.Points[i - 1], r.Points[i]);
             if (total < 1) continue;
             double y0 = r.Points[0][1], y1 = r.Points[^1][1];
-            for (int i = 1; i < r.Points.Count - 1; i++) r.Points[i][1] = y0 + (y1 - y0) * acc[i] / total;
+            // zum Anschluss hin flacher (halbe mittlere Steigung), zum anderen Ende steiler (1,5-fach)
+            double yJ = joinAtStart ? y0 : y1, yO = joinAtStart ? y1 : y0;
+            for (int i = 1; i < r.Points.Count - 1; i++)
+            {
+                double u = joinAtStart ? acc[i] / total : 1 - acc[i] / total;
+                r.Points[i][1] = yJ + (yO - yJ) * (0.5 * u + 0.5 * u * u);
+            }
         }
         Ramps.Clear();
         // an beiden Enden an Autobahn/Rampe angepasst: Verbindung zwischen zwei Fahrbahnen des Netzes –
@@ -677,9 +683,9 @@ public static class Overlaps
     }
     public static int EdgeSplits;
     /// <summary>Abzweige an Kreuzungen ohne Prefab, deren Höhe nach TrimStubs gleichmäßig geführt wird.</summary>
-    private static readonly HashSet<RoadEntry> Ramps = [];
-    /// <summary>So hoch (m) über der anderen Fahrbahn endet ein Abzweig an einer Kreuzung ohne Prefab.</summary>
-    public const float RampLift = 0.08f;
+    private static readonly Dictionary<RoadEntry, bool> Ramps = [];
+    /// <summary>So hoch (m) relativ zur anderen Fahrbahn endet ein Abzweig (negativ: knapp darunter) an einer Kreuzung ohne Prefab.</summary>
+    public const float RampLift = -0.01f;
     /// <summary>An Kreuzungen ohne Prefab angeschlossene Abzweige: Ende, Knoten, andere Fahrbahnen.</summary>
     public static readonly List<(RoadEntry Road, bool AtStart, Vector2 Node, List<RoadEntry> Others)> RampJoins = [];
     /// <summary>Abzweig und andere Fahrbahn an Kreuzungen ohne Prefab: ohne gemeinsamen Knoten, aber befahrbar verbunden.</summary>
