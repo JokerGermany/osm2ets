@@ -51,7 +51,7 @@ v1–v46 (siehe Commits).
 
 ### Flächiges Gelände
 
-Mit `--dem` enthält das Zwischenformat ein `terrain_grid` (10-m-Zellen, bodennah gefiltert,
+Mit `--dem` enthält das Zwischenformat ein `terrain_grid` (10-m-Zellen; Oberflächenmodelle bodennah gefiltert,
 bis 24 m neben einer Straße auf Straßenhöhe, bis 110 m weich ins Gelände). Der Writer füllt
 den Raum zwischen den Straßen mit Terrain-Items in West-Ost-Reihen (40 m, dazu feinere Reihen
 bis 1 m für Reste an Straßen). Höhenpunkte folgen dem Raster quer über jeden Streifen. Die
@@ -188,7 +188,7 @@ osmium extract -b 11.48,50.02,11.62,50.06 bayern-latest.osm.pbf -o test.osm.pbf
 
 ```sh
 osm2ets build -i test.osm.pbf -o build/test --lod L1 \
-    [--bbox minLon,minLat,maxLon,maxLat] [--dem gelaende.tif] [--scale 1] [--origin lon,lat]
+    [--bbox minLon,minLat,maxLon,maxLat] [--dem gelaende.tif …] [--dtm dgm.tif …] [--scale 1] [--origin lon,lat]
 ```
 
 Ergebnis: `roads.ets.json`, `roads.geojson` und `roads.report.txt`. Die GeoJSON-Datei
@@ -197,11 +197,34 @@ Attribute – in QGIS nach `role` einfärben (`core` = Kernnetz, `link` = Rampe,
 `connector` = Anschlussstraße) oder nach `bridge`/`tunnel`. Der Bericht nennt u. a.
 die größte Lageabweichung von OSM und alle höhenfreien Kreuzungen mit zu wenig Abstand.
 
-Geländemodell: z. B. die freien Kacheln des Copernicus DEM GLO-30 (1° × 1°, GeoTIFF). Für
+Höhenmodell: z. B. die freien Kacheln des Copernicus DEM GLO-30 (1° × 1°, GeoTIFF). Für
 weitergegebene Karten ist die Namensnennung Pflicht (siehe Copernicus-Lizenz). GLO-30 ist ein
 Oberflächenmodell (DSM): Wald und Gebäude heben es um mehrere Meter an, die Pipeline gleicht
-das nur teilweise aus (unteres Perzentil, Glättung). Besser geeignet ist ein Geländemodell
-(DGM), z. B. das bayerische DGM1 (seit 2023 frei verfügbar; Lizenz vor Verwendung prüfen).
+das nur teilweise aus (unteres Perzentil, kräftige Glättung) – Terrassen, Dämme und enge Täler
+gehen dabei verloren. Besser ist ein Geländemodell (DGM, „DTM“), in Bayern das DGM1 der
+Bayerischen Vermessungsverwaltung (1 m, frei unter CC BY 4.0):
+
+```sh
+osm2ets dgm-bayern -i test.osm.pbf -o dgm_bayern.tif        # --res 2 (Standard), --margin 1000
+osm2ets build -i test.osm.pbf -o build/test --lod L1 --dem dgm_bayern.tif
+```
+
+`dgm-bayern` bestimmt die 1-km-Kacheln (EPSG:25832, Name = Ost-/Nordwert in km, z. B.
+`681_5542.tif`) für den Ausschnitt aus dem Kopf der OSM-Datei (oder `--bbox`) plus Rand, lädt
+fehlende von `download1.bayernwolke.de` in einen Zwischenordner (`<out>.kacheln`, Vorhandenes
+wird nicht neu geladen), setzt sie zusammen, mittelt auf `--res` Meter und schreibt ein GeoTIFF
+mit dem Tag `OSM2ETS_DEM_KIND=dtm`. Braucht Internet und `rasterio`; Kacheln außerhalb Bayerns
+gibt es nicht (bleiben leer). Für das Testgebiet Bayreuth-Nord sind es mit 1000 m Rand 182
+Kacheln (mit `--margin 500` 132).
+
+`build` erkennt ein Geländemodell am Tag oder per `--dtm datei` und filtert es nur leicht:
+Straßen ohne unteres Perzentil (nur geglättet), Geländeraster Gauß 8 m (`dtm_terrain_sigma_m`)
+statt Perzentil über 60 m und Gauß 40 m. Raster feiner als 2 m werden beim Lesen gemittelt.
+Mehrere Modelle (`--dem`/`--dtm` mehrfach) gelten in der angegebenen Reihenfolge: an jeder
+Stelle die erste Quelle mit Werten, an ihrem Rand (Landesgrenze, Lücke, Dateiende) über
+`dem_blend_m` (300 m) weich in die nächste – z. B. `--dem dgm_bayern.tif --dem glo30.tif`.
+Namensnennung für weitergegebene Karten: „Datenquelle: Bayerische Vermessungsverwaltung –
+www.geodaten.bayern.de“, Lizenz CC BY 4.0, verändert (gemittelt, geglättet).
 
 ### 3. Straßentypen festlegen
 
@@ -369,8 +392,8 @@ Der frühere Mechanismus „Anschlussstraßen bis zur nächsten Kreuzung“
 
 Berechnet auf einem gemeinsamen Graphen aller Straßen; an einem OSM-Knoten haben alle Straßen dieselbe Höhe.
 
-1. Gelände entlang der Straße aus dem Geländemodell (`--dem`, GeoTIFF/VRT): bodennahes Perzentil
-   (25 %), dann geglättet (120 m; Autobahn 200 m, Kraftfahrstraße 180 m, Rampen 140 m; unter
+1. Gelände entlang der Straße aus dem Höhenmodell (`--dem`/`--dtm`, GeoTIFF/VRT): bei Oberflächen-
+   modellen bodennahes Perzentil (25 %), dann geglättet (Geländemodelle nur geglättet) (120 m; Autobahn 200 m, Kraftfahrstraße 180 m, Rampen 140 m; unter
    Brücken wird überbrückt, damit die Enden nicht ins Tal gezogen werden). Steigung netzweit
    auf `terrain_max_grade` (6 %) begrenzt. Ohne Modell liegt alles auf Höhe 0.
 2. Parallele Richtungsfahrbahnen von Autobahnen/Kraftfahrstraßen bis 25 m Abstand liegen gleich
@@ -414,7 +437,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 127 Tests, synthetische Netze
+python3 -m pytest                                   # 134 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
 dotnet run --project writer/Osm2Ets.Writer.Tests    # 72 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen
 ```
@@ -962,3 +985,8 @@ Straßen), Karte 62 MB. `OSM2ETS_FILL_ALL=1` füllt wieder alles und löscht nic
   Eine daraus erzeugte Karte braucht diese Namensnennung. Ob eine verteilte ETS2-Karte
   als „Produced Work" oder als abgeleitete Datenbank (dann Share-Alike) gilt, ist hier
   nicht verbindlich geklärt.
+- Höhen: je nach verwendetem Modell, z. B. Copernicus DEM GLO-30 (© DLR e.V. 2010–2014 und
+  © Airbus Defence and Space GmbH 2014–2018, Copernicus-Programm) oder DGM1 Bayern
+  („Datenquelle: Bayerische Vermessungsverwaltung – www.geodaten.bayern.de“, CC BY 4.0, mit dem
+  Hinweis, dass die Daten verändert wurden). `osm2ets dgm-bayern` schreibt Quelle und Lizenz als
+  Tags ins GeoTIFF.

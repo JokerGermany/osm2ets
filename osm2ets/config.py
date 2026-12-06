@@ -90,6 +90,10 @@ class Profile:
     forests: dict = field(default_factory=dict)
     landcover: dict = field(default_factory=dict)
     water: dict = field(default_factory=dict)
+    # Geländemodell (DGM): Glättung des Geländerasters in Spielmetern (Oberflächenmodelle: fest 60 m
+    # Perzentil + 40 m Gauß) und Breite des Übergangs zwischen mehreren Höhenmodellen (Echtmeter)
+    dtm_terrain_sigma_m: float = 8.0
+    dem_blend_m: float = 300.0
 
     def lod(self, name: str) -> LodConfig:
         try:
@@ -318,6 +322,8 @@ def parse_profile(data: dict, source: str = "<profil>") -> Profile:
         terrain_max_grade=_float(ele, "terrain_max_grade", "elevation", default=0.06),
         max_bridge_levels=int(_float(ele, "max_bridge_levels", "elevation", default=4)),
         min_bridge_length_m=_float(ele, "min_bridge_length_m", "elevation", default=8.0, positive=False),
+        dtm_terrain_sigma_m=_float(ele, "dtm_terrain_sigma_m", "elevation", default=8.0, positive=False),
+        dem_blend_m=_float(ele, "dem_blend_m", "elevation", default=300.0, positive=False),
         implied_oneway=_str_set(net.get("implied_oneway", ["motorway", "motorway_link"]), "network.implied_oneway"),
         exclude_access=_str_set(net.get("exclude_access", []), "network.exclude_access"),
         exclude_service=_str_set(net.get("exclude_service", []), "network.exclude_service"),

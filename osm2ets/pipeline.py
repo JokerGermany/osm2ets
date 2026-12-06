@@ -13,7 +13,7 @@ import numpy as np
 
 from . import __version__
 from .config import Profile, validate_geometry
-from .elevation import DemSampler, align_partner_points, apply_elevation
+from .elevation import align_partner_points, apply_elevation, dem_label, open_dem
 from .geometry import NO_NODE, Projector, build_runs, chain_pieces, clip_piece, densify, finalize_piece
 from .network import Network, build_chains
 from .osmread import read_areas, read_node_locations, read_stations, read_ways
@@ -46,7 +46,9 @@ def with_overrides(profile: Profile, scale: Optional[float] = None, vertical_sca
     return p
 
 
-def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path: Optional[str] = None) -> dict:
+def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=None) -> dict:
+    """``dem_path``: ein Höhenmodell (Pfad) oder mehrere mit Vorrang in Reihenfolge, je Pfad oder
+    (Pfad, Art) mit Art ``"dtm"`` (Geländemodell) bzw. ``"dsm"`` (Oberflächenmodell)."""
     lod = profile.lod(lod_name)
     if bbox is not None:
         minlon, minlat, maxlon, maxlat = bbox
@@ -236,8 +238,9 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
                 pr0 = Projector(profile.crs, profile.origin_lonlat)
                 ll = np.array(list(vis_loc.values()), float)
                 pxy = pr0.forward(ll[:, 0], ll[:, 1])
-                dem0 = DemSampler(dem_path, pr0, (float(pxy[:, 0].min()), float(pxy[:, 1].min()),
-                                                   float(pxy[:, 0].max()), float(pxy[:, 1].max())))
+                dem0 = open_dem(dem_path, pr0, (float(pxy[:, 0].min()), float(pxy[:, 1].min()),
+                                                 float(pxy[:, 0].max()), float(pxy[:, 1].max())),
+                                blend_m=profile.dem_blend_m)
 
                 def height(lon, lat, _pr=pr0, _dem=dem0):
                     return _dem.sample(_pr.forward(np.asarray(lon, float), np.asarray(lat, float)))
@@ -398,7 +401,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
         all_xy = np.concatenate([p.dense.xy for p in pieces])
         bounds = (float(all_xy[:, 0].min()), float(all_xy[:, 1].min()),
                   float(all_xy[:, 0].max()), float(all_xy[:, 1].max()))
-        dem = DemSampler(dem_path, projector, bounds)
+        dem = open_dem(dem_path, projector, bounds, blend_m=profile.dem_blend_m)
     elevation_stats = apply_elevation(pieces, profile, dem)
     elevation_stats["aligned_points"] = aligned
     if vis_stats and vis_near > 0:
@@ -507,7 +510,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
             "vertical_scale": profile.scale_v,
             "axes": "x = Osten, y = Höhe, z = Süden (Norden = -z), Spielmeter",
         },
-        "elevation": {"source": f"dem:{Path(dem_path).name}" if dem_path else "none"},
+        "elevation": {"source": dem_label(dem_path, dem)},
         "roads": roads,
         "junctions": junctions,
         "terrain_grid": terrain_grid,

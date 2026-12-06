@@ -2,10 +2,11 @@
 """Geländeraster für flächiges Gelände zwischen den Straßen.
 
 Ergebnis (im Zwischenformat unter ``terrain_grid``): regelmäßiges Raster in
-Spielkoordinaten mit Höhen in Spielmetern. Das Oberflächenmodell (z. B.
-Copernicus, mit Bäumen und Gebäuden) wird bodennah gefiltert und geglättet; nahe
-an Straßen geht die Höhe weich in die Straßenhöhe über, damit das Gelände an den
-Geländestreifen der Straßen anschließt. Brücken und Tunnel zählen dabei nicht.
+Spielkoordinaten mit Höhen in Spielmetern. Ein Oberflächenmodell (z. B.
+Copernicus, mit Bäumen und Gebäuden) wird bodennah gefiltert und kräftig
+geglättet, ein Geländemodell (DGM) nur leicht; nahe an Straßen geht die Höhe weich
+in die Straßenhöhe über, damit das Gelände an den Geländestreifen der Straßen
+anschließt. Brücken und Tunnel zählen dabei nicht.
 """
 from __future__ import annotations
 
@@ -29,12 +30,29 @@ def build_grid(roads: list[dict], dem, profile, cell: float = 10.0, margin: floa
     X, Z = np.meshgrid(gx, gz)                      # [nz, nx]
     # Spiel → projiziert (echt): x = x·Maßstab, y(Nord) = −z·Maßstab
     xy = np.column_stack([X.ravel() * profile.scale_h, -Z.ravel() * profile.scale_h])
-    h = dem.sample(xy).reshape(nz, nx) / profile.scale_v
+    if hasattr(dem, "sample_with_kind"):
+        h, dtm_w = dem.sample_with_kind(xy)
+    else:  # einfache Abtaster (Tests)
+        h, dtm_w = dem.sample(xy), np.zeros(len(xy))
+    h = h.reshape(nz, nx) / profile.scale_v
+    dtm_w = dtm_w.reshape(nz, nx)
 
-    # bodennah: 25-%-Perzentil über ~60 m, dann glätten
-    size = max(3, int(round(60.0 / cell)) | 1)
-    h = ndimage.percentile_filter(h, 25, size=size)
-    h = ndimage.gaussian_filter(h, sigma=max(1.0, 40.0 / cell))
+    h_dsm = h_dtm = None
+    if (dtm_w < 1.0).any():
+        # Oberflächenmodell: bodennah (25-%-Perzentil über ~60 m), dann kräftig glätten
+        size = max(3, int(round(60.0 / cell)) | 1)
+        h_dsm = ndimage.percentile_filter(h, 25, size=size)
+        h_dsm = ndimage.gaussian_filter(h_dsm, sigma=max(1.0, 40.0 / cell))
+    if dtm_w.any():
+        # Geländemodell: nur leicht glätten – Terrassen, Dämme und Täler bleiben erhalten
+        sigma_m = float(getattr(profile, "dtm_terrain_sigma_m", 8.0))
+        h_dtm = ndimage.gaussian_filter(h, sigma=max(0.3, sigma_m / cell)) if sigma_m > 0 else h
+    if h_dtm is None:
+        h = h_dsm
+    elif h_dsm is None:
+        h = h_dtm
+    else:
+        h = dtm_w * h_dtm + (1.0 - dtm_w) * h_dsm
 
     # Straßenhöhen (ohne Bauwerke) dicht abtasten, je Straße getrennt
     per_road = []

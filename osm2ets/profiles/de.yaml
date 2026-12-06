@@ -64,6 +64,13 @@ elevation:
   # meist Durchlässe über Gräben. Liegt doch eine Straße darunter, hebt die
   # Kreuzungsprüfung die Brücke trotzdem an.
   min_bridge_length_m: 8.0
+  # Nur für Geländemodelle (DGM, z. B. `osm2ets dgm-bayern` oder --dtm): Glättung des
+  # Geländerasters (Gauß, Spielmeter). Oberflächenmodelle wie Copernicus werden fest mit
+  # einem 25-%-Perzentil über 60 m und Gauß 40 m geglättet (Bäume, Gebäude).
+  dtm_terrain_sigma_m: 8.0
+  # Mehrere Höhenmodelle (--dtm/--dem mehrfach): Breite des Übergangs am Rand einer Quelle
+  # (Echtmeter), damit an Landesgrenzen oder Lücken keine Stufe entsteht.
+  dem_blend_m: 300.0
 
 network:
   # Klassen, die ohne oneway-Tag als Einbahn gelten (Richtungsfahrbahnen).

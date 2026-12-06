@@ -51,7 +51,7 @@ v1–v46 (see commits).
 
 ### Area-wide terrain
 
-With `--dem` the intermediate file carries a `terrain_grid` (10 m cells, ground-filtered,
+With `--dem` the intermediate file carries a `terrain_grid` (10 m cells; surface models ground-filtered,
 at road height up to 24 m from a road, blended into the terrain up to 110 m). The writer
 fills the space between roads with ETS2 terrain items in west–east rows (40 m, plus finer
 rows down to 1 m for leftovers next to roads). Vertex offsets follow the grid across each
@@ -185,7 +185,7 @@ osmium extract -b 11.48,50.02,11.62,50.06 bayern-latest.osm.pbf -o test.osm.pbf
 
 ```sh
 osm2ets build -i test.osm.pbf -o build/test --lod L1 \
-    [--bbox minLon,minLat,maxLon,maxLat] [--dem terrain.tif] [--scale 1] [--origin lon,lat]
+    [--bbox minLon,minLat,maxLon,maxLat] [--dem terrain.tif …] [--dtm dgm.tif …] [--scale 1] [--origin lon,lat]
 ```
 
 Output: `roads.ets.json`, `roads.geojson` and `roads.report.txt`. The GeoJSON file shows
@@ -195,11 +195,34 @@ connecting road) or by `bridge`/`tunnel`. Among other things the report lists th
 largest positional deviation from OSM and all grade-separated crossings with too little
 clearance.
 
-Terrain model: e.g. the free Copernicus DEM GLO-30 tiles (1° × 1°, GeoTIFF). Attribution
+Elevation model: e.g. the free Copernicus DEM GLO-30 tiles (1° × 1°, GeoTIFF). Attribution
 is required for distributed maps (see the Copernicus licence). GLO-30 is a surface model
 (DSM): forest and buildings raise it by several metres, which the pipeline only partly
-compensates (low percentile, smoothing). A bare-earth model (DTM) such as the Bavarian DGM1
-(free since 2023; check the licence before use) is better suited.
+compensates (low percentile, strong smoothing) – terraces, embankments and narrow valleys are
+lost on the way. A bare-earth model (DTM) is better; in Bavaria the DGM1 of the Bavarian
+surveying administration (1 m, free under CC BY 4.0):
+
+```sh
+osm2ets dgm-bayern -i test.osm.pbf -o dgm_bayern.tif        # --res 2 (default), --margin 1000
+osm2ets build -i test.osm.pbf -o build/test --lod L1 --dem dgm_bayern.tif
+```
+
+`dgm-bayern` determines the 1 km tiles (EPSG:25832, name = easting/northing in km, e.g.
+`681_5542.tif`) for the extent from the OSM file header (or `--bbox`) plus a margin, downloads
+missing ones from `download1.bayernwolke.de` into a cache folder (`<out>.kacheln`, existing
+tiles are not downloaded again), mosaics them, averages to `--res` metres and writes a GeoTIFF
+tagged `OSM2ETS_DEM_KIND=dtm`. Needs internet access and `rasterio`; there are no tiles outside
+Bavaria (they stay empty). For the Bayreuth-Nord test area that is 182 tiles with a 1000 m
+margin (132 with `--margin 500`).
+
+`build` recognises a DTM by the tag or via `--dtm file` and filters it only lightly: roads
+without the low percentile (smoothing only), terrain grid Gaussian 8 m (`dtm_terrain_sigma_m`)
+instead of a 60 m percentile and 40 m Gaussian. Rasters finer than 2 m are averaged on read.
+Several models (`--dem`/`--dtm` repeated) apply in the given order: at each point the first
+source with data, blending softly into the next over `dem_blend_m` (300 m) at its edge (state
+border, gap, end of file) – e.g. `--dem dgm_bayern.tif --dem glo30.tif`. Attribution for
+distributed maps: "Datenquelle: Bayerische Vermessungsverwaltung – www.geodaten.bayern.de",
+licence CC BY 4.0, modified (averaged, smoothed).
 
 ### 3. Choose road types
 
@@ -367,8 +390,8 @@ still be configured in a profile, but is off in profile `de`.
 
 Computed on a shared graph of all roads; at an OSM node all roads have the same height.
 
-1. Terrain along the road from the terrain model (`--dem`, GeoTIFF/VRT): ground-biased
-   percentile (25 %), then smoothed (120 m; motorway 200 m, trunk 180 m, ramps 140 m;
+1. Terrain along the road from the elevation model (`--dem`/`--dtm`, GeoTIFF/VRT): for surface
+   models a ground-biased percentile (25 %), then smoothed (bare-earth models smoothing only) (120 m; motorway 200 m, trunk 180 m, ramps 140 m;
    bridges are bridged over so their ends are not pulled into the valley). Grade limited
    network-wide to `terrain_max_grade` (6 %). Without a model everything is at height 0.
 2. Parallel carriageways of motorways/trunk roads within 25 m are tied to the same height
@@ -411,7 +434,7 @@ This is an approximation from OSM tags, not a survey.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 127 tests, synthetic networks
+python3 -m pytest                                   # 134 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
 dotnet run --project writer/Osm2Ets.Writer.Tests    # 72 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies
 ```
@@ -921,3 +944,8 @@ anywhere (crests, bridges, free camera).
 - Map data: © OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright). A map
   generated from it needs this attribution. Whether a distributed ETS2 map counts as a
   "Produced Work" or a derivative database (then share-alike) is not settled here.
+- Heights: depending on the model used, e.g. Copernicus DEM GLO-30 (© DLR e.V. 2010–2014 and
+  © Airbus Defence and Space GmbH 2014–2018, Copernicus programme) or DGM1 Bayern
+  ("Datenquelle: Bayerische Vermessungsverwaltung – www.geodaten.bayern.de", CC BY 4.0, with a
+  note that the data was modified). `osm2ets dgm-bayern` writes source and licence as tags into
+  the GeoTIFF.
