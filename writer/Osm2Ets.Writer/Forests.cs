@@ -288,6 +288,8 @@ public static class Forests
                     if (Vector2.DistanceSquared(p, a + t * ab) < r * r) return true;
                 }
             float pc = trunk ? TrunkPrefabClear : PrefabClear;
+            // Firmen-Depots (eigene Gebäude und Hof, keine Fahrspuren in der .ppd)
+            if (Junctions.InDepot(p, trunk ? 2f : 4f)) return true;
             if (lanes.TryGetValue(k, out var ll))
                 foreach (var q in ll) if (Vector2.DistanceSquared(p, q) < pc * pc) return true;
             float bc = trunk ? 1f : BuildingClear;

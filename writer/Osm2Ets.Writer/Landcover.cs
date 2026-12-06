@@ -39,6 +39,7 @@ public static class Landcover
         ["heath"] = "80",           // grass droughty main
         ["scrub"] = "24",           // dirty grass
         ["bare"] = "0",             // dirt
+        ["parking"] = "share_37",   // generic gravel 01 01 – Lkw-Parkplatz (ParkingTriggers)
         ["farmland"] = "",          // je Acker aus FieldLooks
     };
     /// <summary>Arten mit Reihen: Material an der Längsseite ausgerichtet.</summary>
