@@ -38,6 +38,8 @@ public sealed class IntermediateFile
     public List<PlaceEntry> Places { get; set; } = [];
     /// <summary>Waldwände nur so weit (Spielmeter) neben den Straßen der Karte (Profil: forests.near_m).</summary>
     public double ForestNearM { get; set; } = 300;
+    /// <summary>Angebundene Firmenflächen (Gewerbe/Industrie/Handel mit Gebäude): der Writer setzt dort ein Depot.</summary>
+    public List<CompanyEntry> Companies { get; set; } = [];
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -158,6 +160,27 @@ public sealed class BuildingEntry
     /// <summary>Einheitsvektor [x, z] von der Mitte zur nächsten OSM-Straße (auch außerhalb der Karte),
     /// null, wenn keine nahe ist – dann zählt die nächste Fahrbahn der Karte.</summary>
     public double[]? Street { get; set; }
+}
+
+/// <summary>Firmenfläche (landuse=commercial|industrial|retail mit Firmengebäude) in Spielkoordinaten [x, z]:
+/// Namen/Marken (erst die Fläche, dann Gebäude und Punkte darin), Kategorie-Tags (Werte ";"-getrennt),
+/// Firmengebäude [x, z, Fläche m², building], Weglänge der Zufahrt von der Strecke.</summary>
+public sealed class CompanyEntry
+{
+    public long OsmWay { get; set; }
+    public string Landuse { get; set; } = "";
+    public List<double[]> Points { get; set; } = [];
+    public List<string> Names { get; set; } = [];
+    public Dictionary<string, string> Tags { get; set; } = [];
+    public double ReachM { get; set; }
+    public List<CompanyBuilding> Buildings { get; set; } = [];
+}
+
+public sealed class CompanyBuilding
+{
+    public double[] Center { get; set; } = [0, 0];
+    public double Area { get; set; }
+    public string Building { get; set; } = "yes";
 }
 
 /// <summary>Fahrbahnfläche (area:highway=…) als Umriss in Spielkoordinaten [x, z].</summary>

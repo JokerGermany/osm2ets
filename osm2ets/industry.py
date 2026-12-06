@@ -73,6 +73,109 @@ class Target:
     nodes: list = field(default_factory=list)   # Umriss (Knoten-IDs) oder ein Knoten
     poly: list = field(default_factory=list)    # [(x, y)] in Metern (lokal)
     service: bool = False                       # Rast-/Tankanlage
+    reach: float | None = None                  # Weglänge vom Netz (m), wenn angebunden (connect)
+
+
+# Firmen (Writer: Depot-Prefab mit Firmen-Item): Gewerbe-, Industrie- und Handelsflächen mit mindestens einem
+# Gebäude, das kein Wohnhaus oder Nebengebäude ist
+COMPANY_LANDUSE = {"commercial", "industrial", "retail"}
+NOT_COMPANY_BUILDING = {"house", "residential", "apartments", "detached", "semidetached_house", "terrace",
+                        "bungalow", "dormitory", "garage", "garages", "carport", "shed", "hut", "cabin", "roof",
+                        "static_caravan", "houseboat", "kiosk", "toilets", "transformer_tower", "bunker", "ruins",
+                        "construction", "no", "allotment_house", "tent", "container"}
+# Kategorie-Schlüssel, die der Writer für die Wahl der Firma auswertet
+COMPANY_CATEGORY_KEYS = ("industrial", "shop", "craft", "office", "man_made", "product", "amenity", "building")
+COMPANY_NAME_KEYS = ("brand", "operator", "name")
+
+
+@dataclass
+class CompanyArea:
+    target: Target
+    landuse: str
+    ring: list                                   # [(lon, lat)] Außenring
+    names: list = field(default_factory=list)    # Marke/Betreiber/Name: erst die Fläche, dann Gebäude/Punkte darin
+    tags: dict = field(default_factory=dict)     # Kategorie-Schlüssel -> Werte (";"-getrennt, ohne Doppelte)
+    buildings: list = field(default_factory=list)  # [(lon, lat, Fläche m², building)] Firmengebäude darin
+
+
+def _poi(t) -> bool:
+    return any(k in t for k in COMPANY_NAME_KEYS) and any(k in t for k in ("shop", "craft", "office", "industrial",
+                                                                         "man_made", "company", "amenity"))
+
+
+def _ring_area_m2(ll) -> float:
+    lat0 = sum(p[1] for p in ll) / len(ll)
+    xy = [_local(lo, la, lat0) for lo, la in ll]
+    return abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(xy, xy[1:]))) / 2
+
+
+def read_company_areas(path: str) -> list[CompanyArea]:
+    """Firmenflächen (geschlossene Wege landuse=commercial|industrial|retail) mit mindestens einem
+    Firmengebäude darin; dazu Namen/Marken und Kategorie-Tags der Fläche, ihrer Gebäude und der Punkte
+    (shop/craft/office/industrial/…) darin. Multipolygon-Relationen werden (noch) nicht ausgewertet."""
+    areas, blds, pois = [], [], []
+
+    class _H(osmium.SimpleHandler):
+        def node(self, n):
+            if _poi(n.tags) and n.location.valid():
+                pois.append(((n.location.lon, n.location.lat), dict(n.tags)))
+
+        def way(self, w):
+            t = w.tags
+            lu = t.get("landuse")
+            b = t.get("building")
+            if lu not in COMPANY_LANDUSE and b is None and not _poi(t):
+                return
+            if len(w.nodes) < 4 or w.nodes[0].ref != w.nodes[-1].ref:
+                return
+            try:
+                ll = [(n.lon, n.lat) for n in w.nodes]
+            except osmium.InvalidLocationError:
+                return
+            if lu in COMPANY_LANDUSE:
+                areas.append((w.id, dict(t), [n.ref for n in w.nodes], ll))
+            if b is not None and b not in NOT_COMPANY_BUILDING:
+                blds.append((ll, dict(t)))
+            elif _poi(t):
+                pois.append(((sum(p[0] for p in ll[:-1]) / (len(ll) - 1), sum(p[1] for p in ll[:-1]) / (len(ll) - 1)), dict(t)))
+
+    _H().apply_file(path, locations=True)
+    out: list[CompanyArea] = []
+    for wid, t, refs, ll in areas:
+        lat0 = sum(p[1] for p in ll) / len(ll)
+        poly = [_local(lo, la, lat0) for lo, la in ll]
+        xs = [p[0] for p in ll]; ys = [p[1] for p in ll]
+        lo0, lo1, la0, la1 = min(xs), max(xs), min(ys), max(ys)
+
+        def inside(pt):
+            return lo0 <= pt[0] <= lo1 and la0 <= pt[1] <= la1 and _inside(_local(pt[0], pt[1], lat0), poly)
+
+        inner = []
+        for bl, bt in blds:
+            c = (sum(p[0] for p in bl[:-1]) / (len(bl) - 1), sum(p[1] for p in bl[:-1]) / (len(bl) - 1))
+            if inside(c):
+                inner.append((c[0], c[1], round(_ring_area_m2(bl), 1), bt.get("building"), bt))
+        if not inner:
+            continue
+        ca = CompanyArea(Target(f"w{wid}", "company", refs), t["landuse"], ll)
+        found = [t] + [x[4] for x in sorted(inner, key=lambda x: -x[2])] + [pt for c, pt in pois if inside(c)]
+        for ft in found:
+            for k in COMPANY_NAME_KEYS:
+                v = ft.get(k)
+                if v and v not in ca.names:
+                    ca.names.append(v)
+            for k in COMPANY_CATEGORY_KEYS:
+                v = ft.get(k)
+                if v and (k != "building" or v not in ("yes",)):
+                    vals = ca.tags.setdefault(k, [])
+                    if v not in vals:
+                        vals.append(v)
+        ca.names = ca.names[:12]
+        ca.tags = {k: ";".join(v) for k, v in ca.tags.items()}
+        ca.buildings = [(x[0], x[1], x[2], x[3]) for x in inner]
+        out.append(ca)
+    log.info("Firmenflächen mit Gebäude: %d (von %d Flächen)", len(out), len(areas))
+    return out
 
 
 def read_targets(path: str) -> tuple[list[Target], set[int]]:
@@ -134,8 +237,9 @@ def _near(pt, poly, tol) -> bool:
 
 def connect(net, network_nodes: set[int], targets: list[Target], loc: dict, classes: frozenset,
             max_dist: float, inside: float, point_radius: float = 80.0, edge_tol: float = 40.0,
-            no_start: set[int] | None = None, area_cap: float = 5000.0) -> dict:
-    """Markiert Kanten als Zufahrt (Rolle 'connector'). Gibt Kennzahlen zurück."""
+            no_start: set[int] | None = None, area_cap: float = 5000.0, via_roles: frozenset = frozenset()) -> dict:
+    """Markiert Kanten als Zufahrt (Rolle 'connector'). Gibt Kennzahlen zurück. via_roles: Kanten mit
+    diesen Rollen (z. B. schon markierte Zufahrten) zählen für den Weg mit, ohne neu markiert zu werden."""
     from .network import ROLE_CONNECTOR
 
     if not loc or not targets:
@@ -155,7 +259,7 @@ def connect(net, network_nodes: set[int], targets: list[Target], loc: dict, clas
 
     usable = {}
     for e in net.edges:
-        if e.role is None and e.highway in classes:
+        if (e.role is None or e.role in via_roles) and e.highway in classes:
             L = edge_len(e)
             if L is not None:
                 usable[e.idx] = L
@@ -234,6 +338,7 @@ def connect(net, network_nodes: set[int], targets: list[Target], loc: dict, clas
         connected += 1
         mark(n)
         t = targets[ti]
+        t.reach = d
         if len(t.poly) > 1:
             # ganzes Gebiet: alle Zufahrtsstraßen im/am Umriss, die vom Eintritt aus
             # zusammenhängend erreichbar sind (höchstens area_cap Meter)
@@ -264,7 +369,8 @@ def connect(net, network_nodes: set[int], targets: list[Target], loc: dict, clas
                         best, bd = m, dm
             mark(best)
     for ei in marked:
-        net.edges[ei].role = ROLE_CONNECTOR
+        if net.edges[ei].role is None:
+            net.edges[ei].role = ROLE_CONNECTOR
     log.info("Zufahrten: %d von %d Zielen angebunden, %d Kanten (nutzbar %d, erreicht %d Knoten, Start %d)", connected, len(targets), len(marked), len(usable), len(dist), len(network_nodes))
     return {"targets": len(targets), "connected": connected, "edges": len(marked)}
 

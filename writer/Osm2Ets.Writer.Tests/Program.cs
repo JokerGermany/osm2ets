@@ -43,6 +43,11 @@ var tests = new List<(string Name, Action Body)>
     ("Füllgelände am Hang: grobes Quad stößt nicht durch die Prefab-Fahrbahn", SettleKeepsFillBelowPrefab),
     ("Tankstelle an gerader Landstraße: Durchfahrts-Prefab, Geländewege entfallen", FuelInline),
     ("Tankstelle ohne lange Straße: Prefab mit Zufahrt und Einmündung mit Platz für das Kreuzungs-Prefab", FuelSingleAccess),
+    ("Firmen: Originalfirma und Kategorie aus OSM-Namen und -Tags", DepotKinds),
+    ("Firmen: Depot mit Einmündung vor der Fläche, nahe dem Firmengebäude", DepotWithTee),
+    ("Firmen: Depot am freien Ende der Zufahrt aus OSM", DepotAtRoadEnd),
+    ("Firmen: Feldweg auf der Fläche weicht dem Depot", DepotTrimsPath),
+    ("Firmen: je Stadt jede Firma und jedes Depot-Prefab nur einmal, Variante zur Firma", DepotCompaniesPerCity),
     ("Wechsel 1+1 → 2+1 ohne Platz für den Übergang: Linie läuft gerade durch, kein S-Bogen", PlainLaneChangeKeepsLine),
     ("Kreuzung mit Fußweg und Feldweg daneben: Wege gelöst, kurzer Arm verbunden, Prefab geplant", MinorWaysDoNotBlockJunction),
     ("Gelände am Prefab-Anschluss: Spurpunkt am Knoten sperrt nur jenseits der Knotenlinie", PrefabLaneBoundAtNode),
@@ -1913,6 +1918,183 @@ static void FuelInline()
     Check(n == 1 && plans.Count(p => p.Def == Junctions.GASR) == 1, $"kein Tankstellen-Prefab geplant ({n}, {string.Join(" | ", w)})");
     Check(!roads.Contains(svc) && roads.Count == 2, $"Geländeweg nicht ersetzt oder Straße nicht verbunden ({roads.Count} Straßen)");
     Junctions.Stations = [];
+}
+
+// Depot-.ppd zum Testen (wie grocery_warehouse_01_at): Umriss 60 × 80 m (x −30..30, z 0..80) als Kartenpolygon,
+// Knoten 0 innen, Knoten 1 = Eingang am Rand z = 0 (Richtung ins Depot), CompanyPoint am Eingang
+static TruckLib.Models.Ppd.PrefabDescriptor DepotPpd()
+{
+    var ppd = new TruckLib.Models.Ppd.PrefabDescriptor();
+    ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = new Vector3(-15, 0, 40), Direction = Vector3.UnitZ });
+    ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = new Vector3(-15, 0, 0), Direction = Vector3.UnitZ });
+    Vector3[] c = [new(-30, 0, 0), new(30, 0, 0), new(30, 0, 80), new(-30, 0, 80)];
+    for (int i = 0; i < 4; i++)
+    {
+        var mp = new TruckLib.Models.Ppd.MapPoint { Position = c[i], RoadSize = TruckLib.Models.Ppd.RoadSize.Polygon };
+        mp.Neighbors.Add((i + 1) % 4); mp.Neighbors.Add((i + 3) % 4);
+        ppd.MapPoints.Add(mp);
+    }
+    ppd.SpawnPoints.Add(new TruckLib.Models.Ppd.SpawnPoint { Position = new Vector3(-15, 0, 4), Rotation = Quaternion.Identity, Type = TruckLib.Models.Ppd.SpawnPointType.CompanyPoint });
+    ppd.SpawnPoints.Add(new TruckLib.Models.Ppd.SpawnPoint { Position = new Vector3(10, 0, 60), Rotation = Quaternion.Identity, Type = TruckLib.Models.Ppd.SpawnPointType.Trailer });
+    return ppd;
+}
+
+// nur das Lager steht zur Verfügung (die übrigen Depots „fehlen“)
+static TruckLib.Models.Ppd.PrefabDescriptor DepotPpdOf(string path) =>
+    path.Contains("grocery_warehouse") ? DepotPpd() : throw new FileNotFoundException(path);
+
+static CompanyEntry DepotSite(double x0, double x1, double z0, double z1, (double X, double Z) building, params string[] names) => new()
+{
+    OsmWay = 77, Landuse = "commercial", ReachM = 10, Names = names.ToList(),
+    Points = [[x0, z0], [x1, z0], [x1, z1], [x0, z1], [x0, z0]],
+    Buildings = [new CompanyBuilding { Center = [building.X, building.Z], Area = 900, Building = "industrial" }],
+};
+
+static bool InPoly(Vector2 p, IReadOnlyList<Vector2> poly)
+{
+    bool c = false;
+    for (int i = 0, j = poly.Count - 1; i < poly.Count; j = i++)
+        if ((poly[i].Y > p.Y) != (poly[j].Y > p.Y) && p.X < (poly[j].X - poly[i].X) * (p.Y - poly[i].Y) / (poly[j].Y - poly[i].Y) + poly[i].X) c = !c;
+    return c;
+}
+
+static void DepotKinds()
+{
+    static CompanyEntry C(string landuse, string name, params (string K, string V)[] tags) =>
+        new() { Landuse = landuse, Names = [name], Tags = tags.ToDictionary(t => t.K, t => t.V) };
+    var krone = Junctions.KindOf(C("industrial", "Fahrzeugwerk Bernard Krone GmbH & Co. KG"));
+    Check(krone.Kind == "krone" && krone.Brand == "krone_t", $"Krone: {krone}");
+    Check(Junctions.KindOf(C("commercial", "Scania Vertrieb und Service")).Brand == "scania_dlr", "Scania nicht erkannt");
+    Check(Junctions.KindOf(C("commercial", "Volvo Group Truck Center")).Brand == "volvo_dlr", "Volvo-Lkw nicht erkannt");
+    Check(Junctions.KindOf(C("commercial", "Volvo Autohaus Meier")).Brand is null, "Pkw-Autohaus als Volvo-Lkw-Händler");
+    Check(Junctions.KindOf(C("commercial", "Gasthof Krone")).Brand is null, "Gasthof als Krone-Werk");
+    Check(Junctions.KindOf(C("commercial", "Posped Logistik")).Brand == "posped", "Posped nicht erkannt");
+    Check(Junctions.KindOf(C("commercial", "Lidl", ("shop", "supermarket"))).Kind == "retail", "Supermarkt nicht als Handel");
+    Check(Junctions.KindOf(C("industrial", "Müller Bau GmbH")).Kind == "construction", "Baufirma nicht erkannt");
+    Check(Junctions.KindOf(C("commercial", "OBI Baumarkt", ("shop", "doityourself"))).Kind == "retail", "Baumarkt als Baufirma");
+    Check(Junctions.KindOf(C("industrial", "Basell Polyolefine GmbH")).Kind == "chemical", "Chemiewerk nicht erkannt");
+    var food = Junctions.KindOf(C("industrial", "Molkerei Weiß"));
+    Check(food.Kind == "warehouse" && food.Flavor == "food", $"Molkerei: {food}");
+    Check(Junctions.KindOf(C("commercial", "Spedition Huber")).Flavor == "logistics", "Spedition nicht als Logistik");
+    Check(Junctions.KindOf(new CompanyEntry { Landuse = "retail" }).Kind == "retail", "landuse=retail nicht als Handel");
+}
+
+static void DepotWithTee()
+{
+    // Gemeindestraße 600 m W–O bei z 0, Gewerbefläche südlich (z 10..170), Halle bei (20, 90)
+    var r = MakeRoad("r", [[-300, 0, 0], [0, 0, 0], [300, 0, 0]], new RunEntry { From = 0, To = 2, Highway = "unclassified", Role = "connector" });
+    r.Start = TNode(1); r.End = TNode(2);
+    var roads = new List<RoadEntry> { r };
+    Junctions.Reset();
+    Junctions.Stations = [];
+    Junctions.CompanySites = [DepotSite(-120, 120, 10, 170, (20, 90))];
+    try
+    {
+        var w = new List<string>();
+        int n = Junctions.PrepareDepots(roads, DepotPpdOf, null, w);
+        var plans = Junctions.Find(roads, (_, _) => "ger1", []);
+        var dep = plans.SingleOrDefault(p => Junctions.IsDepot(p.Def));
+        var tee = plans.SingleOrDefault(p => p.Def == Junctions.TR1);
+        Check(n == 1 && dep is not null && tee is not null, $"Depot/Einmündung nicht geplant ({string.Join(" | ", w)}; {plans.Count} Pläne)");
+        var d = Junctions.DepotPlans.Single();
+        Check(d.Def.Prefab.Unit == "at_0j005", $"Depot {d.Def.Prefab.Unit}");
+        Check(d.Zone.All(v => v.X >= -120.5f && v.X <= 120.5f && v.Y >= 9.5f && v.Y <= 170.5f), "Depot ragt über die Fläche");
+        Check(d.Zone.Min(v => v.Y) >= Junctions.DepotAccess - 0.5f, $"Depot {d.Zone.Min(v => v.Y):0.0} m hinter der Straße (Zufahrt {Junctions.DepotAccess} m)");
+        var c = d.Zone.Aggregate(Vector2.Zero, (a, v) => a + v) / d.Zone.Length;
+        Check(Vector2.Distance(c, new Vector2(20, 90)) < 40, $"Depotmitte ({c.X:0}, {c.Y:0}) weit von der Halle");
+        Check(d.Access!.End?.OsmNode == d.Node && Math.Abs(d.Access.Points[^1][2] - Junctions.DepotAccess) < 0.5, "Zufahrt endet nicht am Eingang");
+        Check(dep!.Arms.Length == 1 && dep.Arms[0].Road == d.Access, "Depot-Plan ohne die Zufahrt als Arm");
+    }
+    finally { Junctions.CompanySites = []; Junctions.DepotPlans.Clear(); }
+}
+
+static void DepotAtRoadEnd()
+{
+    // Zufahrt aus OSM (Service) endet nach 70 m auf der Fläche: Depot geradeaus an ihrem Ende, keine neue Einmündung
+    var r = MakeRoad("r", [[-300, 0, 0], [0, 0, 0]], new RunEntry { From = 0, To = 1, Highway = "unclassified", Role = "connector" });
+    r.Start = TNode(1); r.End = TNode(3);
+    var r2 = MakeRoad("r2", [[0, 0, 0], [300, 0, 0]], new RunEntry { From = 0, To = 1, Highway = "unclassified", Role = "connector" });
+    r2.Start = TNode(3); r2.End = TNode(2);
+    var svc = MakeRoad("s", [[0, 0, 0], [0, 0, 35], [0, 0, 70]], new RunEntry { From = 0, To = 2, Highway = "service", Role = "connector" });
+    svc.Start = TNode(3); svc.End = TNode(4);
+    var roads = new List<RoadEntry> { r, r2, svc };
+    Junctions.Reset();
+    Junctions.Stations = [];
+    Junctions.CompanySites = [DepotSite(-70, 70, 10, 170, (0, 120))];
+    try
+    {
+        var w = new List<string>();
+        int n = Junctions.PrepareDepots(roads, DepotPpdOf, null, w);
+        var d = Junctions.DepotPlans.SingleOrDefault();
+        Check(n == 1 && d is not null, $"kein Depot ({string.Join(" | ", w)})");
+        Check(d!.Access == svc && svc.End?.OsmNode == d.Node, "Depot nicht am Ende der Zufahrt");
+        Check(roads.Count == 3, $"neue Einmündung gebaut ({roads.Count} Straßen)");
+        Check(d.Zone.Min(v => v.Y) >= 69.5f, $"Depot beginnt vor dem Ende der Zufahrt (z {d.Zone.Min(v => v.Y):0.0})");
+        var plans = Junctions.Find(roads, (_, _) => "ger1", []);
+        Check(plans.Count(p => Junctions.IsDepot(p.Def)) == 1, "kein Depot-Plan");
+    }
+    finally { Junctions.CompanySites = []; Junctions.DepotPlans.Clear(); }
+}
+
+static void DepotTrimsPath()
+{
+    // Feldweg quer über die Fläche (N–S bei x 0): das Depot darf darüber, der Weg endet davor bzw. dahinter
+    var r = MakeRoad("r", [[-300, 0, 0], [0, 0, 0], [300, 0, 0]], new RunEntry { From = 0, To = 2, Highway = "unclassified", Role = "connector" });
+    r.Start = TNode(1); r.End = TNode(2);
+    var track = MakeRoad("t", Enumerable.Range(0, 11).Select(i => new[] { 0.0, 0, 8 + i * 25.0 }).ToArray(),
+        new RunEntry { From = 0, To = 10, Highway = "track", Role = "visible" });
+    track.Start = new EndInfo { Kind = "cut" }; track.End = new EndInfo { Kind = "cut" };
+    var roads = new List<RoadEntry> { r, track };
+    Junctions.Reset();
+    Junctions.Stations = [];
+    Junctions.CompanySites = [DepotSite(-70, 70, 10, 170, (0, 70))];
+    try
+    {
+        var w = new List<string>();
+        int n = Junctions.PrepareDepots(roads, DepotPpdOf, null, w);
+        var d = Junctions.DepotPlans.SingleOrDefault();
+        Check(n == 1 && d is not null, $"kein Depot ({string.Join(" | ", w)})");
+        var zone = d!.Zone.ToList();
+        var inside = roads.Where(x => x != d.Access).SelectMany(x => x.Points).Count(p => InPoly(new Vector2((float)p[0], (float)p[2]), zone));
+        Check(inside == 0, $"{inside} Wegpunkte im Depot");
+        Check(roads.Any(x => x.Runs.All(u => u.Highway == "track")), "Feldweg ganz entfernt (Reste ab 10 m bleiben)");
+        Check(w.Any(x => x.Contains("gekürzt")), "Kürzung nicht gemeldet");
+    }
+    finally { Junctions.CompanySites = []; Junctions.DepotPlans.Clear(); }
+}
+
+static void DepotCompaniesPerCity()
+{
+    // zwei gleiche Lager nahe derselben Stadt: das zweite gehört zur nächsten Stadt (ein Prefab je Stadt)
+    var map = new Map();
+    var ppd = DepotPpd();
+    var gw = Junctions.DepotCatalog.First(d => d.Prefab.Unit == "at_0j005");
+    var a = Prefab.Add(map, new Vector3(0, 0, 0), "at_0j005", ppd);
+    var b = Prefab.Add(map, new Vector3(300, 0, 0), "at_0j005", ppd);
+    Check(a.SlaveItems.OfType<Company>().Count() == 1, "TruckLib legt kein Firmen-Item an (CompanyPoint)");
+    var site = new CompanyEntry { OsmWay = 1, Landuse = "commercial" };
+    Junctions.DepotPlans.Clear();
+    Junctions.DepotPlans.Add(new Junctions.DepotPlan { Site = site, Def = gw, Placed = a, Zone = [new(0, 0), new(60, 0), new(60, 80)] });
+    Junctions.DepotPlans.Add(new Junctions.DepotPlan { Site = site, Def = gw, Placed = b, Zone = [new(300, 0), new(360, 0), new(360, 80)] });
+    var cities = new Cities.Result();
+    cities.Placed.Add(("o2_nah", new Cities.City("Nah", "village", 500, new Vector2(100, 0), "osm")));
+    cities.Placed.Add(("o2_fern", new Cities.City("Fern", "village", 500, new Vector2(5000, 0), "osm")));
+    try
+    {
+        var w = new List<string>();
+        int n = Junctions.AssignCompanies(map, cities, w);
+        var ca = a.SlaveItems.OfType<Company>().Single(); var cb = b.SlaveItems.OfType<Company>().Single();
+        Check(n == 2 && Junctions.CompanyDefs.Count == 2, $"{n} Firmen, {Junctions.CompanyDefs.Count} company_def");
+        Check(ca.CityName.ToString() == "o2_nah" && cb.CityName.ToString() == "o2_fern",
+              $"Städte {ca.CityName}/{cb.CityName}: dasselbe Depot-Prefab zweimal in einer Stadt");
+        Check(ca.CompanyName.ToString() is "stokes" or "eurogoodies" && cb.CompanyName.ToString() is "stokes" or "eurogoodies",
+              $"Firmen {ca.CompanyName}/{cb.CompanyName} (Posped nur als Originalfirma)");
+        Check(a.Variant.ToString() == gw.Companies.First(c => c.Token == ca.CompanyName.ToString()).Variant, $"Variante {a.Variant} passt nicht zu {ca.CompanyName}");
+        var def = Junctions.CompanyDefFile("stokes", "o2_nah", "at_0j005", "osm_test");
+        Check(def.Contains("company_def : .o2_nah {") && def.Contains("city: o2_nah") && def.Contains("prefab: at_0j005")
+              && def.Contains("(Karte osm_test, erzeugt von osm2ets)"), def);
+    }
+    finally { Junctions.DepotPlans.Clear(); }
 }
 
 static void FuelSingleAccess()

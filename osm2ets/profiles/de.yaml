@@ -222,6 +222,10 @@ industry:
   max_distance_m: 300
   # So weit wird noch ins Gebiet hineingefahren (Platz für ein Firmen-Prefab)
   inside_m: 150
+  # Firmen: Gewerbe-/Industrie-/Handelsflächen (landuse=commercial|industrial|retail) mit mindestens
+  # einem Gebäude (kein Wohnhaus/Nebengebäude) bis zu dieser Weglänge (Echtmeter) von der Strecke werden
+  # samt Zufahrt aufgenommen; der Writer setzt dort ein SCS-Depot mit Firma (Aufträge). 0 = aus.
+  company_max_m: 500
 
 # Detailstufen: jede Stufe enthält die vorige (Kern = Straßenklassen der Stufe,
 # Rampen nur, wenn sie das Kernnetz berühren) plus die Zusätze oben (extras, industry).

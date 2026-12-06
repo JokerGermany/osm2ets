@@ -45,7 +45,8 @@ v1–v46 (siehe Commits).
 | Wasserflächen (Teiche, Becken, Seen, Schwimmbecken, Flussflächen): abgesenkter Grund, ebenes durchsichtiges Wasser | umgesetzt, im Spiel noch nicht geprüft |
 | Wasserläufe (Flüsse, Kanäle, Bäche, Gräben als Linie): Rinne mit Böschung, fließendes durchsichtiges Wasser | umgesetzt, im Spiel noch nicht geprüft |
 | Stufen, die aufeinander aufbauen (L1 laden, L2 dazupacken …) | geplant, noch nicht umgesetzt |
-| Bewuchs/Landnutzung, Städte, Firmen | noch nicht |
+| Firmen (Aufträge): SCS-Depot auf Gewerbe-/Industrie-/Handelsflächen mit Gebäude, Originalfirma nach OSM-Name | umgesetzt, im Spiel noch nicht geprüft |
+| Bewuchs/Landnutzung, Städte | noch nicht |
 | Ganz Deutschland | nicht getestet (Laufzeit, Speicher, Editor-Grenzen unbekannt) |
 
 ### Flächiges Gelände
@@ -267,6 +268,12 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
    `highway=services|rest_area`, `amenity=parking` mit `hgv=yes|designated`) werden
    ebenso angebunden, aber auch direkt von der Autobahnfahrbahn aus und über alle Zu- und
    Abfahrten, damit die Schleife befahrbar bleibt.
+   **Firmenflächen** (`landuse=commercial|industrial|retail` als geschlossener Weg mit mindestens
+   einem Gebäude, das kein Wohnhaus/Nebengebäude ist) bis `industry.company_max_m` (500 m Weg, auch
+   über schon angebundene Zufahrten) von der Strecke werden samt Zufahrt aufgenommen und mit Namen,
+   Marken, Kategorie-Tags (`shop`, `industrial`, `craft`, `office`, `man_made`, `product`, `amenity`,
+   `building`) und Firmengebäuden ins Zwischenformat geschrieben (`companies[]`); der Writer setzt dort
+   ein Depot (siehe unten).
 2. **Kurze Verbindungen gleicher Stufe**: ein Weg über andere Straßen, höchstens 500 m
    lang, der zwei Straßen der Stufe verbindet, z. B. das Stück Bundesstraße zwischen zwei
    Autobahnrampen in L1. Schleifen, die an beiden Enden an einer Autobahn- oder
@@ -397,6 +404,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
   `outer`/`inner` [x, z] (Bodenbedeckung mit Reihen zusätzlich `angle`, Äcker `crop`); `trees[]` (`pos`, `leaf`, `genus`, `height`) und `tree_rows[]` (`points`) –
   siehe die Abschnitte zu Wäldern, Geländematerial und Wasser. `waterways[]`: Wasserläufe mit `osm`, `kind`,
   `name`, `width` und `points` [x, z] (siehe Wasserläufe).
+- `companies[]`: Firmenflächen mit `osm_way`, `landuse`, `points` [x, z] (Außenring), `names` (Name/Marke/Betreiber
+  der Fläche, dann der Gebäude und Punkte darin), `tags` (Kategorie-Schlüssel → Werte, `;`-getrennt), `reach_m`
+  (Weglänge der Zufahrt) und `buildings[]` (`center`, `area`, `building`) – siehe Firmen.
 - `junctions[]`: Knoten mit allen angrenzenden Straßenenden und deren Richtung –
   Grundlage für die geplanten Kreuzungs-Prefabs.
 - `qa.low_clearance_crossings`: höhenfreie Kreuzungen mit < 4,5 m Abstand.
@@ -404,9 +414,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 126 Tests, synthetische Netze
+python3 -m pytest                                   # 127 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 67 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 72 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -562,6 +572,44 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Straßenende, 26 m bis zu einem Wechsel 2+1, 45 m bis zur nächsten Kreuzung); sonst bleibt alles wie in OSM.
   `OSM2ETS_NO_FUEL=1` bzw. `OSM2ETS_NO_FUEL_BALT=1` schalten das ab.
 - Knotenrollen und Richtungen kommen aus den `.ppd`-Dateien, Varianten/Looks aus den `.pmd`.
+
+### Firmen (Aufträge)
+
+Auf jede angebundene Firmenfläche (`companies[]`) setzt der Writer ein Depot-Prefab des Grundspiels mit
+Firmen-Item, damit dort Fracht abgeholt und abgeliefert werden kann:
+
+- **Firma:** zuerst die Originalfirma, wenn Name, Marke oder Betreiber auf der Fläche (oder an Gebäuden/Punkten
+  darin) zu einer SCS-Firma passt: Krone (`krone_t`, Krone-Werk, setzt das Krone-DLC voraus), Feldbinder
+  (`feldbinder`/`feldbinder_t`, Feldbinder-DLC), Posped, DAF/Volvo/Scania (Lkw-Händler; Volvo nur mit Lkw-Bezug im
+  Namen). Sonst nach Kategorie: Handel (`landuse=retail`, `shop=supermarket|…`, Supermarktketten) → Supermarkt
+  (Kaarfor, SellPlan, EuroGoodies), Bau (`…bau`, Strabag, Züblin …) → Baumaschinen-Service bzw. Baustelle
+  (Sanbuilders), Chemie (`…chemie`, Basell, BASF …) → Chemiewerk (WGCC, NBFC), sonst Großhandelslager
+  (Stokes; EuroGoodies bei Lebensmitteln). Passt das Lager nicht, wird der kleinere Supermarkt versucht.
+- **Prefabs** (Grundspiel, deutsche/österreichische Ausführung; Umriss = größtes Kartenpolygon der `.ppd`):
+  Großhandelslager `at_0j005` (60 × 80 m), Supermarkt `at_0j00a`/`at_0j00a1` (60 × 67 m, Eingang auf
+  verschiedenen Seiten), Baumaschinen-Service `at_0j00c`/`at_0j00c1` (76 × 129 m), Baustelle `d_con_1a001`
+  (86 × 90 m), Chemiewerk `d_che_plant3` (105 × 94 m), Krone-Werk `07005`, Feldbinder-Werke `de_2x003`/`de_2x004`,
+  Händler `dealer3`/`dealer27`/`dealer29`. Die Prefab-Variante bringt die Schilder der Firma.
+- **Lage:** Einmündung (T-Prefab wie bei der Tankstelle) an einer Zweirichtungsstraße 1+1 vor oder auf der
+  Fläche, Depot 20 m dahinter quer zur Straße; oder geradeaus am freien Ende einer Zufahrt aus OSM (bis 30 m
+  verlängert, Vorrang 15 m). Das Depot liegt zu mindestens 75 % auf der Fläche, Straßenachsen bleiben 6 m
+  (Feld-/Fußwege 2 m) außerhalb, nicht auf Tank- und Rastanlagen, Gelände darunter höchstens 5 m Unterschied
+  und im Mittel höchstens 3 m neben der Zufahrtshöhe. Wertung: Abstand der Depotmitte zum größten
+  Firmengebäude, je 10 % außerhalb der Fläche 20 m dazu, Einmündung an einer Bundesstraße (`primary`) +40 m,
+  Landes-/Staatsstraße (`secondary`) +20 m, Kreisstraße (`tertiary`) +10 m.
+- **Wege auf der Fläche** weichen dem Depot: Feld-, Fuß- und Radwege sowie Service-/Erschließungs-/Wohnstraßen
+  mit freiem Ende auf der Fläche werden vor dem Depot gekürzt; Stummel solcher Straßen unter 60 m entfallen.
+- **Umgebung:** OSM-Gebäude (3 m Abstand), Bäume und Parkplatz-Auslöser im Depot entfallen; das Gelände
+  schließt mit Böschungen an den Hof an (Depotfläche zählt wie Prefab-Spuren). Das Depot ist für die
+  Sperrbaken ein Ziel (wie eine Tankstelle).
+- **Firma und Stadt:** TruckLib legt das Firmen-Item mit dem Prefab an (CompanyPoint der `.ppd`); Firma und
+  Stadt setzt der Writer, sobald die Städte stehen: nächste Stadt der Karte, in der die Firma und das
+  Depot-Prefab noch frei sind (SCS: eine `company_def` je Firma und Stadt, jedes Depot-Prefab einmal je Stadt).
+  Dazu schreibt er `def/company/<firma>/editor/<stadt>.sii` (`company_def` mit Stadt und Prefab) neben
+  `def/city.<karte>.sii`; Firmen und Fracht selbst kommen aus dem Spiel. Alte Dateien eines früheren Laufs
+  für dieselbe Karte werden vorher entfernt.
+- `OSM2ETS_NO_DEPOTS=1` schaltet die Depots ab, `industry.company_max_m: 0` schon die Aufnahme der Flächen.
+  `OSM2ETS_DEPOTDBG=1` (bzw. `2`) nennt die Gründe, warum Stellen verworfen wurden.
 
 ## Gebäude (SCS-Modelle)
 

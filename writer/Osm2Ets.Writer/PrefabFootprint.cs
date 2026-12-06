@@ -17,7 +17,57 @@ public static class PrefabFootprint
     public static int Unfitted;
 
     public static void Register(Prefab pf, PrefabDescriptor ppd) => Ppd[pf] = ppd;
-    public static void Reset() { Ppd.Clear(); Unfitted = 0; }
+    public static void Reset() { Ppd.Clear(); Areas.Clear(); Unfitted = 0; }
+
+    /// <summary>
+    /// Flächen-Prefabs ohne Fahrspuren in der .ppd (Firmen-Depots): Umriss in der Welt. Ihr Inneres zählt
+    /// für das Gelände wie Spurpunkte (alle <see cref="AreaStep"/> m, Höhe = Prefab-Ebene − JunctionDrop):
+    /// Füll- und Straßengelände bleiben unter dem Hof und schließen mit Böschungen an seinen Rand an.
+    /// </summary>
+    private static readonly List<(Prefab Pf, List<Vector2> Zone)> Areas = [];
+    public const float AreaStep = 4f;
+    public static void RegisterArea(Prefab pf, List<Vector2> zone) => Areas.Add((pf, zone));
+
+    private static List<Vector3> AreaPoints(Map map)
+    {
+        var res = new List<Vector3>();
+        foreach (var (pf, zone) in Areas)
+        {
+            if (!map.MapItems.ContainsKey(pf.Uid) || zone.Count < 3) continue;
+            var (h0, g, o) = Plane(pf);
+            float H(Vector2 p) => h0 + Vector2.Dot(g, p - o) - JunctionDrop;
+            float x0 = zone.Min(v => v.X), x1 = zone.Max(v => v.X), z0 = zone.Min(v => v.Y), z1 = zone.Max(v => v.Y);
+            for (float x = x0 + AreaStep / 2; x < x1; x += AreaStep)
+                for (float z = z0 + AreaStep / 2; z < z1; z += AreaStep)
+                {
+                    var p = new Vector2(x, z);
+                    if (InPoly(p, zone)) res.Add(new Vector3(p.X, H(p), p.Y));
+                }
+            // Rand alle 2 m, 1 m nach innen (der Rand selbst ist Zaun/Böschung des Modells)
+            var c = zone.Aggregate(Vector2.Zero, (a, v) => a + v) / zone.Count;
+            for (int k = 0; k < zone.Count; k++)
+            {
+                var a = zone[k]; var b = zone[(k + 1) % zone.Count];
+                int n = Math.Max(1, (int)(Vector2.Distance(a, b) / 2f));
+                for (int j = 0; j < n; j++)
+                {
+                    var p = a + (b - a) * ((float)j / n);
+                    var q = p + Vector2.Normalize(c - p) * 1f;
+                    res.Add(new Vector3(q.X, H(q), q.Y));
+                }
+            }
+        }
+        return res;
+    }
+
+    private static bool InPoly(Vector2 p, List<Vector2> poly)
+    {
+        bool c = false;
+        for (int i = 0, j = poly.Count - 1; i < poly.Count; j = i++)
+            if ((poly[i].Y > p.Y) != (poly[j].Y > p.Y) &&
+                p.X < (poly[j].X - poly[i].X) * (p.Y - poly[i].Y) / (poly[j].Y - poly[i].Y) + poly[i].X) c = !c;
+        return c;
+    }
     public static PrefabDescriptor? Descriptor(Prefab pf) => Ppd.TryGetValue(pf, out var d) ? d : null;
 
     /// <summary>
@@ -94,6 +144,7 @@ public static class PrefabFootprint
                 res.Add((new Vector3(p.X, h0 + Vector2.Dot(g, p - o) + ly - ny - drop, p.Y), bn, ba));
             }
         }
+        foreach (var p in AreaPoints(map)) res.Add((p, default, default));
         return res;
     }
 
@@ -121,6 +172,7 @@ public static class PrefabFootprint
             foreach (var (p, ly) in pts)
                 res.Add(new Vector3(p.X, h0 + Vector2.Dot(g, p - o) + ly - ny - drop, p.Y));
         }
+        res.AddRange(AreaPoints(map));
         return res;
     }
 
@@ -321,6 +373,13 @@ public static class PrefabFootprint
 
     private static Vector2 Rot(float ang, Vector2 v) =>
         new(v.X * MathF.Cos(ang) - v.Y * MathF.Sin(ang), v.X * MathF.Sin(ang) + v.Y * MathF.Cos(ang));
+
+    /// <summary>Lokale .ppd-Punkte (x, z) eines gesetzten Prefabs in Weltkoordinaten (null, wenn die Knoten nicht passen).</summary>
+    public static List<Vector2>? ToWorld(Prefab pf, PrefabDescriptor ppd, IEnumerable<Vector2> local)
+    {
+        if (!Fit(pf, ppd, out var rot, out var tr)) return null;
+        return local.Select(v => Rot(rot, v) + tr).ToList();
+    }
 
     /// <summary>Knotenzuordnung zuerst nach Prefab.Origin (aus: OSM2ETS_FIT_NO_ORIGIN=1).</summary>
     public static bool UseOriginShift = Environment.GetEnvironmentVariable("OSM2ETS_FIT_NO_ORIGIN") is null;

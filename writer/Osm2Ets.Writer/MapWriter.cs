@@ -78,9 +78,10 @@ public static class MapWriter
         // Anschlussstellen mit Prefabs (nur wenn Prefab-Daten verfügbar sind)
         // Modelle mittig auf die OSM-Linie setzen, dann Gegenfahrbahnen höchstens berühren lassen
         Junctions.Stations = input.Areas.Where(a => a.Kind is "fuel" or "services" or "rest_area").ToList();
+        Junctions.CompanySites = input.Companies;
         var plain21 = new HashSet<long>();
         Junctions.Plain21.Clear();
-        if (prefabs is not null) { Junctions.PrepareSlips(valid, warnings); Junctions.PrepareFuel(valid, warnings); Junctions.PrepareFieldTees(valid, warnings); Junctions.DetachMinorWays(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.PrepareFork21(valid, warnings); int lc = Junctions.SplitLaneChanges21(valid); if (lc > 0) warnings.Add($"Info: {lc} Wechsel 2+1 ↔ Landstraße innerhalb einer OSM-Linie geteilt (Übergangs-Prefab)"); Junctions.PrepareUnT(valid, warnings); plain21 = Junctions.PlainLaneChanges(valid, warnings); }
+        if (prefabs is not null) { Junctions.PrepareSlips(valid, warnings); Junctions.PrepareFuel(valid, warnings); Junctions.PrepareDepots(valid, prefabs.Get, input.TerrainGrid, warnings); Junctions.PrepareFieldTees(valid, warnings); Junctions.DetachMinorWays(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.PrepareFork21(valid, warnings); int lc = Junctions.SplitLaneChanges21(valid); if (lc > 0) warnings.Add($"Info: {lc} Wechsel 2+1 ↔ Landstraße innerhalb einer OSM-Linie geteilt (Übergangs-Prefab)"); Junctions.PrepareUnT(valid, warnings); plain21 = Junctions.PlainLaneChanges(valid, warnings); }
         if (Environment.GetEnvironmentVariable("OSM2ETS_NOCENTER") is null) LaneCentering.Apply(valid, mapping.Resolve, plain21);
         if (LaneCentering.Shifted > 0) warnings.Add($"Info: {LaneCentering.Shifted} Straßen seitlich versetzt (Modell mittig auf OSM-Linie)");
         if (plain21.Count > 0) warnings.Add($"Info: {plain21.Count} Wechsel 2+1 ↔ Landstraße ohne Übergangs-Prefab (kein Platz, Knick oder Brückenende); an {LaneCentering.Kept} davon mit kurzer Landstraße läuft die Linie gerade durch, die zusätzliche Spur kommt außen hinzu");
@@ -634,6 +635,7 @@ public static class MapWriter
         }
         // Neigung aller Prefab-Knoten aus der Prefab-Ebene (das Spiel setzt Prefabs nach dem Ursprungsknoten)
         PrefabFootprint.FixPitch(map);
+        if (prefabs is not null) Junctions.FinishDepots(map, prefabs.Get, junctionPlans, warnings);
         if (PrefabFootprint.PitchFixed > 0) warnings.Add($"Info: Neigung von {PrefabFootprint.PitchFixed} Prefab-Knoten an die Prefab-Lage angepasst");
         if (prefabs is not null)
             warnings.Insert(0, $"Info: Kreuzungen mit Prefabs: {junctionPlans.Count} geplant, {junctionsSet} gesetzt, {Junctions.BridgeShifted} von Brücken weggerückt, {Interchanges.OsmAux} Zusatzspuren mit OSM-Länge, {Overlaps.Transitions} gesperrte Zufahrten schräg an den Autobahnrand geführt, {junctionPlans.Count(q => q.Placed is not null && q.Grade != 0)} Übergänge nach dem Gefälle geneigt, {FieldTransPlaced} Feldweg-Übergänge (Schotter → Landstraße)");
@@ -915,6 +917,13 @@ public static class MapWriter
             warnings.Add($"Info: Städte auf der Weltkarte: {cr.Placed.Count} ({cr.Placed.Count(t => t.City.Source == "osm")} aus OSM-Orten, {cr.Placed.Count(t => t.City.Source != "osm")} nur aus Ortstafeln" +
                          (cr.Placed.Count > 0 ? ": " + string.Join(", ", cr.Placed.Take(40).Select(t => t.City.Name)) : "") +
                          $"); {cr.Far} weiter als {cs.NearRoad:0} m von einer Straße der Karte, {cr.Duplicate} Namen doppelt");
+        }
+        // Firmen der Depots: Stadt und Firma (braucht die Städte)
+        if (Junctions.DepotPlans.Count > 0)
+        {
+            int nc = Junctions.AssignCompanies(map, CitiesPlaced, warnings);
+            warnings.Insert(0, $"Info: Firmen: {nc} Depots mit Firma von {input.Companies.Count} angebundenen Firmenflächen ({Junctions.DepotPlans.Count} Depots geplant, {Junctions.DepotPlans.Count(d => d.Placed is not null)} gesetzt)" +
+                               (nc > 0 ? ": " + string.Join(", ", Junctions.DepotPlans.Where(d => d.Company is not null).Select(d => $"{d.Company} ({d.City})")) : ""));
         }
         // ohne Geländeraster: Waldwände auf Höhe 0 (Tests)
         if (forestResult is null && Forests.Enabled && input.TerrainGrid is null &&

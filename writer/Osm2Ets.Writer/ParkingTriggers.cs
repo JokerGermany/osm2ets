@@ -73,6 +73,7 @@ public static class ParkingTriggers
             double wid = poly.Max(p => Vector2.Dot(p - c, ay)) - poly.Min(p => Vector2.Dot(p - c, ay));
             string id = $"w{a.OsmWay}";
             if (area < MinArea || len < MinLength || wid < MinWidth) continue;
+            if (Junctions.InDepot(c)) { Skipped.Add($"{id} (im Firmen-Depot)"); continue; }
             // erreichbar: eine Straße der Karte (keine Autobahn) innen oder höchstens MaxRoadDist vom Rand
             var at = roads.Where(r => !r.Runs.All(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link")
                 && r.Points.Any(q => { var p = new Vector2((float)q[0], (float)q[2]); return Inside(poly, p) || DistToPoly(poly, p) <= MaxRoadDist; })).ToList();

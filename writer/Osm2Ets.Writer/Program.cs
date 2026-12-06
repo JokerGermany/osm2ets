@@ -152,6 +152,32 @@ public static class Program
             File.WriteAllText(defPath, Cities.DefFile(cities, citySpec, name), new System.Text.UTF8Encoding(false));
             Console.WriteLine($"Städte:    {defPath} ({cities.Placed.Count} Stadt-Definitionen)");
         }
+        {
+            // Firmen je Stadt: def/company/<firma>/editor/<stadt>.sii (Fracht und Firmen selbst kommen aus dem Spiel).
+            // Vorher die Dateien eines früheren Laufs für diese Karte entfernen (nur unsere, an der Kopfzeile erkannt).
+            var defDir = o.GetValueOrDefault("--def-out") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outDir))!, "def");
+            var coDir = Path.Combine(defDir, "company");
+            if (Directory.Exists(coDir))
+                foreach (var f in Directory.EnumerateFiles(coDir, "*.sii", SearchOption.AllDirectories).ToList())
+                    if (File.ReadLines(f).Take(3).Any(l => l.Contains($"(Karte {name}, erzeugt von osm2ets)")))
+                    {
+                        File.Delete(f);
+                        var dir = Path.GetDirectoryName(f)!;
+                        while (dir.Length > coDir.Length && !Directory.EnumerateFileSystemEntries(dir).Any()) { Directory.Delete(dir); dir = Path.GetDirectoryName(dir)!; }
+                    }
+            if (Directory.Exists(coDir) && !Directory.EnumerateFileSystemEntries(coDir).Any()) Directory.Delete(coDir);
+        }
+        if (Junctions.CompanyDefs.Count > 0)
+        {
+            var defDir = o.GetValueOrDefault("--def-out") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outDir))!, "def");
+            foreach (var (co, city, prefab) in Junctions.CompanyDefs)
+            {
+                var dir = Path.Combine(defDir, "company", co, "editor");
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, $"{city}.sii"), Junctions.CompanyDefFile(co, city, prefab, name), new System.Text.UTF8Encoding(false));
+            }
+            Console.WriteLine($"Firmen:    {Path.Combine(defDir, "company")} ({Junctions.CompanyDefs.Count} company_def)");
+        }
         int layerFiles = o.ContainsKey("--no-layer-files") ? 0 : MapWriter.EnsureLayerFiles(sectorDir);
 
         Console.WriteLine($"Geschrieben: {mbd}");

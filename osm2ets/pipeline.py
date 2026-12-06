@@ -123,6 +123,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
         stub_ways = moved
     use_stubs = bool(stub_ways)
     industry_stats = links_stats = escape_stats = services_stats = ends_stats = vis_stats = None
+    company_areas: list = []
     stub_stats = None
     if use_ind or use_links or use_escape or use_ends or use_vis or use_stubs:
         from .extras import escape_lanes, local_xy, same_level_links
@@ -144,6 +145,11 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
         if use_ind:
             from .industry import read_targets
             targets, tnodes = read_targets(input_path)
+            if float(ind.get("company_max_m", 0)) > 0:
+                from .industry import read_company_areas
+                company_areas = read_company_areas(input_path)
+                for ca in company_areas:
+                    tnodes.update(ca.target.nodes)
         cand = set(tnodes) | nn
         for e in net2.edges:
             if e.role is None:
@@ -198,6 +204,13 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
                 big = [t for t in rest if parking_size_ok(t, loc)]
                 industry_stats["parking"] = connect(net2, starts, big, loc, ind["highway"], park_m, 0.0, edge_tol=15.0,
                                                     no_start=on_major)
+            # Firmen (Gewerbe-/Industrie-/Handelsfläche mit Gebäude) bis company_max_m von der Strecke samt
+            # Zufahrt; der Writer setzt dort ein Depot-Prefab mit Firmen-Item
+            co_m = float(ind.get("company_max_m", 0))
+            if co_m > 0 and company_areas:
+                industry_stats["companies"] = connect(net2, starts, [ca.target for ca in company_areas], loc,
+                                                      ind["highway"], co_m, 0.0, edge_tol=15.0, no_start=on_major,
+                                                      area_cap=0.0, via_roles=frozenset({"connector"}))
             # Rast- und Tankanlagen: auch direkt von der Autobahn aus, alle Zu- und Abfahrten
             starts2 = set(nn)
             for e in net2.edges:
@@ -452,6 +465,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
     stats["city_limits"] = city_stats
     from .citylimits import place_entries
     places, stats["places"] = place_entries(input_path, profile, projector)
+    companies = _companies(company_areas, projector, profile.scale_h)
     stats["elevation"] = elevation_stats
     stats["elevation"]["implicit_bridges"] = implicit
     stats["industry_access"] = industry_stats
@@ -508,12 +522,32 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path:
         "waterways": waterways,
         "city_limits": city_limits,
         "places": places,
+        "companies": companies,
         "stats": stats,
         "qa": {"min_clearance_m": MIN_CLEARANCE_M, "low_clearance_crossings": low[:200],
                "dropped_short_pieces": dropped_info[:200]},
         "_projector": projector,  # nur intern (für GeoJSON), wird nicht serialisiert
         "_pieces": kept,
     }
+
+
+def _companies(company_areas: list, projector, scale_h: float) -> list[dict]:
+    """Angebundene Firmenflächen in Spielkoordinaten [x, z] (z = Süden) samt Namen, Kategorie-Tags und
+    Firmengebäuden – der Writer wählt daraus Firma und Depot-Prefab."""
+    out = []
+
+    def game(ll):
+        xy = projector.forward(np.array([p[0] for p in ll]), np.array([p[1] for p in ll])) / scale_h
+        return [[round(float(x), 2), round(float(-y), 2)] for x, y in xy]
+
+    for ca in company_areas:
+        if ca.target.reach is None:
+            continue
+        out.append({"osm_way": int(ca.target.id[1:]), "landuse": ca.landuse, "points": game(ca.ring),
+                    "names": ca.names, "tags": ca.tags, "reach_m": round(float(ca.target.reach), 1),
+                    "buildings": [{"center": p, "area": a, "building": b or "yes"} for p, (_, _, a, b) in
+                                  zip(game([(x[0], x[1]) for x in ca.buildings]), ca.buildings)]})
+    return out
 
 
 def _areas(input_path: str, projector, scale_h: float, bbox) -> list[dict]:

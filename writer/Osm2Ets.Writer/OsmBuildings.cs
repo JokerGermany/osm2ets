@@ -78,6 +78,7 @@ internal static class OsmBuildings
     public const float BankDist = 20f;       // näher am Fahrbahnrand nur, wenn die Straße etwa auf
     public const float BankHeight = 2f;      //   Geländehöhe liegt (sonst steht das Haus in der Böschung)
     public const float PrefabGap = 8f;       // Abstand zu Prefab-Spurpunkten
+    public const float DepotGap = 3f;        // Abstand zum Umriss eines Firmen-Depots (eigene Gebäude)
     public const float MaxBuried = 3f;       // so tief darf die Bergseite im Gelände stecken
     public const int MaxTiles = 8;
     public const int MaxRows = 4;
@@ -321,7 +322,7 @@ internal static class OsmBuildings
                     float hq = terrain?.Invoke(q.X, q.Y) ?? float.NaN;
                     if (float.IsNaN(hq)) hq = float.IsNaN(nq.Y) ? 0 : nq.Y;
                     if (nq.Edge < RoadGap || (nq.Edge < BankDist && MathF.Abs(nq.Y - hq) > BankHeight)) { onRoad++; skip = true; if (Debug) Console.Error.WriteLine($"BROAD {b.Kind} {b.Osm} rand {nq.Edge:0.0} m, Höhe Fahrbahn−Gelände {nq.Y - hq:0.0} m"); break; }
-                    if (NearLane(q) || prefabDisks.Any(d => Vector2.DistanceSquared(d.C, q) < d.R * d.R)) { onPrefab++; skip = true; if (Debug) Console.Error.WriteLine($"BPREFAB {b.Kind} {b.Osm}"); break; }
+                    if (NearLane(q) || prefabDisks.Any(d => Vector2.DistanceSquared(d.C, q) < d.R * d.R) || Junctions.InDepot(q, DepotGap)) { onPrefab++; skip = true; if (Debug) Console.Error.WriteLine($"BPREFAB {b.Kind} {b.Osm}"); break; }
                     hmin = MathF.Min(hmin, hq); hmax = MathF.Max(hmax, hq);
                 }
                 tiles.Add((tc, 0));

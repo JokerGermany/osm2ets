@@ -14,7 +14,7 @@ namespace Osm2Ets.Writer;
 ///   X  r2: ger_r2_no_offset_x_r1_narrow_tmpl    Knoten 1/3 = r2, 0/2 = r1
 /// Variantennamen aus den .pmd-Dateien (r1: "clean", r2: "default"), Look "ger_1".
 /// </summary>
-public static class Junctions
+public static partial class Junctions
 {
     public sealed record Def(Interchanges.PrefabDef Prefab, ushort[] Through, ushort[] Side);
 
@@ -159,9 +159,9 @@ public static class Junctions
             }
             JoinAt(roads, node);
             UnTRoads.Add(roads.Contains(a) ? a : b);
-            // Tankstellen-Zufahrt: Seitenknoten der Universal-Einmündung 22,46 m von der Achse (T-Prefab 18 m) –
+            // Tankstellen- und Depot-Zufahrt: Seitenknoten der Universal-Einmündung 22,46 m von der Achse (T-Prefab 18 m) –
             // Zufahrt so viel länger, sonst rückte die Einmündung beim Anschluss an die Tankstelle von der Straße weg
-            foreach (var (_, acc) in PendingGasB)
+            foreach (var acc in PendingGasB.Select(g => g.Access).Concat(DepotPlans.Where(d => d.Tee).Select(d => d.Access).OfType<RoadEntry>()))
                 if (acc.Start?.OsmNode == t && acc.Points.Count >= 2)
                 {
                     var a0 = acc.Points[0]; var a1 = acc.Points[^1];
@@ -1553,6 +1553,14 @@ public static class Junctions
             var anc = MapWriter.ToVector(acc.Points[^1]);
             plans.Add(new Plan { OsmNode = node, Anchor = anc, Def = GASB, Arms = [new Arm(acc, Away(acc, false))], ForceNodes = [0] });
         }
+        // Firmen-Depots: ein Arm (die Zufahrt) am Eingangsknoten, Depot geradeaus dahinter
+        foreach (var d in DepotPlans)
+        {
+            if (d.Access is not { } acc || !roads.Contains(acc)) continue;
+            bool st = acc.Start?.OsmNode == d.Node;
+            var anc = MapWriter.ToVector(st ? acc.Points[0] : acc.Points[^1]);
+            plans.Add(new Plan { OsmNode = d.Node, Anchor = anc, Def = d.Def.JDef, Arms = [new Arm(acc, Away(acc, st))], ForceNodes = [d.Def.Entrance] });
+        }
         return plans;
     }
 
@@ -1993,6 +2001,7 @@ public static class Junctions
         if (p.Def == FSPLIT || p.Def == FJOIN || p.Def == SPLIT2) return (pos[0] + pos[1] + pos[2]) / 3;
         if (p.Def == GASR) return (pos[0] + pos[1]) / 2;
         if (p.Def == GASB) return pos[0];
+        if (DepotOf(p.Def) is { } dd) return pos[dd.Entrance];
         if (p.Def == FORK21 || p.Def == DROP21 || p.Def == HATCH11)
         {
             // längs: Mitte des Übergangs; quer: auf der Achse der Landstraße (Knoten 1). Die 2+1-Seite
@@ -2103,6 +2112,7 @@ public static class Junctions
         ushort[]? bestNodes = null; float bestRot = 0;
         // Tankstelle mit einer Zufahrt: Knoten 0 an die Zufahrt, Anlage geradeaus dahinter
         if (p.Def == GASB) { bestNodes = [0]; bestRot = Wrap(Ang(p.Arms[0].Away) - Ang(Out(0))); }
+        else if (DepotOf(p.Def) is { } dep) { bestNodes = [dep.Entrance]; bestRot = Wrap(Ang(p.Arms[0].Away) - Ang(Out(dep.Entrance))); }
         else
         foreach (var flip in new[] { false, true })
             foreach (var perm in sidePerms)
@@ -2285,6 +2295,9 @@ public static class Junctions
         // Tankstelle mit einer Zufahrt, direkt am Kreuzungs-Prefab: Ursprung auf Knoten 1 (ohne Spuren,
         // dort hängt keine Straße)
         if (p.Def == GASB && p.SnapArm >= 0) p.Origin = 1;
+        // Firmen-Depot: Ursprung immer auf einem Knoten ohne Straße – dann darf die Zufahrt in beiden
+        // Richtungen anschließen (auch direkt an der Einmündung)
+        else if (DepotOf(p.Def) is { } dep2) p.Origin = (ushort)(dep2.Entrance == 0 ? 1 : 0);
         else if (p.SnapArm >= 0 && p.SnapArm == originArm)
         {
             int alt = Enumerable.Range(0, p.Arms.Length).FirstOrDefault(i => i != p.SnapArm &&
@@ -2540,7 +2553,7 @@ public static class Junctions
             foreach (var p in plans)
             {
                 int i = Array.FindIndex(p.Arms, a => a.Road == r);
-                if (i < 0 || p.NodeOf[i] != p.Origin || p.Def == TTURN || p.Def == FORK21 || p.Def == DROP21 || p.Def == HATCH11 || p.Def == GASR || p.Def == GASB) continue;
+                if (i < 0 || p.NodeOf[i] != p.Origin || p.Def == TTURN || p.Def == FORK21 || p.Def == DROP21 || p.Def == HATCH11 || p.Def == GASR || p.Def == GASB || IsDepot(p.Def)) continue;
                 int j = Enumerable.Range(0, p.Arms.Length).FirstOrDefault(k => k != i && k != p.SnapArm
                     && !Fixed.Contains(p.Arms[k].Road) && !Dropped.Contains(p.Arms[k].Road) && !involved.Contains(p.Arms[k].Road)
                     && p.Arms[k].Road.Runs.All(x => !x.Oneway), -1);

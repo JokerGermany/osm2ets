@@ -1,0 +1,839 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+using System.Globalization;
+using System.Numerics;
+using System.Text;
+using System.Text.RegularExpressions;
+using TruckLib;
+using TruckLib.Models.Ppd;
+using TruckLib.ScsMap;
+
+namespace Osm2Ets.Writer;
+
+/// <summary>
+/// Firmen (Aufträge abholen und abliefern) auf OSM-Gewerbe-, Industrie- und Handelsflächen mit Gebäude
+/// (<see cref="IntermediateFile.Companies"/>): ein Depot-Prefab des Grundspiels mit Einmündung und kurzer
+/// Zufahrt an einer Straße vor der Fläche – wie die Tankstelle <see cref="GASB"/>. Die Firma richtet sich
+/// nach OSM: zuerst die Originalfirma, wenn Name, Marke oder Betreiber zu einer SCS-Firma passt (Krone,
+/// Feldbinder, Posped, DAF, Volvo, Scania), sonst die Kategorie (Handel, Bau, Chemie, Lager/Logistik).
+/// Das Depot muss großteils auf der Fläche liegen, frei von Straßen und Tank-/Rastanlagen, auf ebenem
+/// Gelände; unter den passenden Stellen gewinnt die, deren Mitte dem größten Firmengebäude am nächsten
+/// ist (dort sitzt die Firma in OSM). Das Firmen-Item (Company) legt TruckLib mit dem Prefab an (Punkt
+/// CompanyPoint der .ppd); Firma, Stadt und Prefab-Variante (Firmenschilder) setzt
+/// <see cref="AssignCompanies"/>, sobald die Städte stehen – je Stadt jede Firma und jedes Depot-Prefab
+/// nur einmal (SCS: company_def je Firma und Stadt, ein Prefab je Stadt).
+/// </summary>
+public static partial class Junctions
+{
+    /// <summary>Firma eines Depots: Token, Prefab-Variante mit ihren Schildern; <c>Generic</c> = auch ohne
+    /// Namen in OSM wählbar (sonst nur als Originalfirma).</summary>
+    public sealed record DepotCompany(string Token, string Variant, bool Generic = true);
+
+    /// <summary>Depot-Prefab: Eingangsknoten (an ihm hängt die Zufahrt), Art, Firmen; <c>Dlc</c>: die Firma
+    /// ist nur mit diesem DLC definiert.</summary>
+    public sealed record DepotDef(string Name, Interchanges.PrefabDef Prefab, ushort Entrance, string Kind,
+                                  DepotCompany[] Companies, string? Dlc = null)
+    {
+        public Def JDef { get; } = new(Prefab, [Entrance], []);
+    }
+
+    /// <summary>
+    /// Depots des Grundspiels (ETS2 1.5x, .ppd/.pmd vermessen): Umriss = größtes Kartenpolygon der .ppd,
+    /// Eingang = Knoten am Rand neben dem CompanyPoint, Varianten aus der .pmd (deutsche Schilder, wo es
+    /// sie gibt). Supermarkt und Baumaschinen-Service gibt es mit zwei Prefab-Namen (Eingang auf einer
+    /// anderen Seite) – so passen zwei davon in eine Stadt.
+    /// </summary>
+    public static readonly DepotDef[] DepotCatalog =
+    [
+        // Großhandelslager 60 × 80 m, Einfahrt an der Schmalseite
+        new("Großhandelslager", new("at_0j005", "/prefab2/depot/grocery_warehouse/grocery_warehouse_01_at.ppd", "default", "default"), 1, "warehouse",
+            [new("stokes", "at_stokes"), new("eurogoodies", "at_goodies"), new("posped", "at_posped", false)]),
+        // kleiner Supermarkt 60 × 67 m
+        new("Supermarkt", new("at_0j00a", "/prefab2/depot/supermarket/supermarket_small_01_at.ppd", "default", "default"), 0, "retail",
+            [new("kaarfor", "de_kaarfor_1"), new("sellplan", "de_sellpl_1"), new("eurogoodies", "at_goodies_1")]),
+        new("Supermarkt", new("at_0j00a1", "/prefab2/depot/supermarket/supermarket_small_01_at_b.ppd", "default", "default"), 2, "retail",
+            [new("kaarfor", "de_kaarfor_2"), new("sellplan", "de_sellpl_2"), new("eurogoodies", "at_goodies_2")]),
+        // Baumaschinen-Service 76 × 129 m (Sanbuilders)
+        new("Baumaschinen-Service", new("at_0j00c", "/prefab2/depot/heavy_machinery_service/heavy_machinery_service_01_at.ppd", "default", "default"), 1, "construction",
+            [new("sanbuild_hms", "at_sanbuild")]),
+        new("Baumaschinen-Service", new("at_0j00c1", "/prefab2/depot/heavy_machinery_service/heavy_machinery_service_01_at_1.ppd", "default", "default"), 0, "construction",
+            [new("sanbuild_hms", "at_sanbuild")]),
+        // Baustelle mit Baugrube 86 × 90 m
+        new("Baustelle", new("d_con_1a001", "/prefab2/depot/construction_site/construction_site_basement_01_de.ppd", "default", "default"), 0, "construction",
+            [new("sanbuild_bas", "de_san")]),
+        // Chemiewerk 105 × 94 m
+        new("Chemiewerk", new("d_che_plant3", "/prefab2/depot/chemical_plant/chemical_plant_de.ppd", "default", "default"), 0, "chemical",
+            [new("wgcc", "de_wgcc"), new("nbfc", "de_nbfc")]),
+        // Originalfirmen (nur nach OSM-Name/-Marke)
+        new("Krone-Werk", new("07005", "/prefab2/depot/krone_factory/krone_factory_01_de.ppd", "default", "default"), 0, "krone",
+            [new("krone_t", "default", false)], "dlc_krone"),
+        new("Feldbinder-Werk", new("de_2x003", "/prefab2/depot/feldbinder_factory/feldbinder_factory_01_de.ppd", "default", "default"), 0, "feldbinder",
+            [new("feldbinder", "default", false)], "dlc_feldbinder"),
+        new("Feldbinder-Werk", new("de_2x004", "/prefab2/depot/feldbinder_factory/feldbinder_factory_02_de.ppd", "default", "default"), 0, "feldbinder",
+            [new("feldbinder_t", "de_feld", false)], "dlc_feldbinder"),
+        new("DAF-Händler", new("dealer3", "/prefab2/truck_dealer/daf/daf_truck_dealer_mid.ppd", "var1", "default"), 1, "daf",
+            [new("daf_dlr", "var1", false)]),
+        new("Volvo-Händler", new("dealer27", "/prefab2/truck_dealer/volvo/volvo_truck_dealer_big_02_company.ppd", "var1", "default"), 0, "volvo",
+            [new("volvo_dlr", "var1", false)]),
+        new("Scania-Händler", new("dealer29", "/prefab2/truck_dealer/scania/scania_truck_dealer_big_02_company.ppd", "var1", "default"), 0, "scania",
+            [new("scania_dlr", "var1", false)]),
+    ];
+
+    private static HashSet<Def>? depotJDefs;
+    private static HashSet<Def> DepotJDefs => depotJDefs ??= DepotCatalog.Select(d => d.JDef).ToHashSet();
+    public static bool IsDepot(Def d) => DepotJDefs.Contains(d);
+    private static DepotDef? DepotOf(Def d) => DepotCatalog.FirstOrDefault(x => x.JDef == d);
+
+    public static bool UseDepots = Environment.GetEnvironmentVariable("OSM2ETS_NO_DEPOTS") is null;
+    /// <summary>Achse der Straße → Eingangsknoten des Depots (m; wie <see cref="GasAccess"/>).</summary>
+    public const float DepotAccess = 20f;
+    /// <summary>Straßenachsen bleiben so weit (m) außerhalb des Depotumrisses.</summary>
+    public const float DepotRoadClear = 6f;
+    /// <summary>Gekürzte Zufahrten (keine Feldwege), die danach frei enden und kürzer sind (m), entfallen ganz.</summary>
+    public const float DepotStub = 60f;
+    /// <summary>Feld-, Fuß- und Radwege (schmal) bleiben so weit (m) außerhalb.</summary>
+    public const float DepotPathClear = 2f;
+    /// <summary>So viel des Depotumrisses muss auf der OSM-Fläche liegen.</summary>
+    public const float DepotInside = 0.75f;
+    /// <summary>Geländeunterschied unter dem Depot höchstens (m), Abstand der Geländemitte zur Zufahrtshöhe höchstens (m).</summary>
+    public const float DepotMaxRelief = 5f, DepotMaxOffset = 3f;
+    private static long synthDepot = -1_700_000;
+
+    /// <summary>Firmenflächen aus dem Zwischenformat (setzt MapWriter).</summary>
+    public static List<CompanyEntry> CompanySites = [];
+
+    public sealed class DepotPlan
+    {
+        public required CompanyEntry Site;
+        public required DepotDef Def;
+        public string? Brand;                // Originalfirma (Token) nach OSM-Name/-Marke
+        public string Why = "";              // Begründung der Wahl (Info)
+        public string Flavor = "";           // "food", "logistics" – Vorrang unter den Firmen des Depots
+        public string Kind = "";             // Art der Fläche (KindOf)
+        public long Node;                    // Ende der Zufahrt = Eingangsknoten
+        public RoadEntry? Access;
+        public bool Tee;                     // Zufahrt mit neuer Einmündung (sonst Ende einer OSM-Straße)
+        public Vector2[] Zone = [];          // Umriss in der Welt (geplant, nach dem Setzen aus dem Prefab)
+        public float Y;
+        public Plan? Plan;
+        public Prefab? Placed;
+        public string? Company, City;
+    }
+
+    public static readonly List<DepotPlan> DepotPlans = [];
+    /// <summary>Umrisse der gesetzten Depots in der Welt (Gebäude, Bäume, Parkplätze halten Abstand).</summary>
+    public static readonly List<List<Vector2>> DepotZones = [];
+    /// <summary>company_def-Einträge für def/company/&lt;firma&gt;/editor/&lt;stadt&gt;.sii.</summary>
+    public static readonly List<(string Company, string City, string Prefab)> CompanyDefs = [];
+
+    /// <summary>Depotform aus der .ppd: Umriss (größtes Kartenpolygon), Eingang, Richtung aus dem Depot heraus.</summary>
+    public sealed record DepotShape(Vector2[] Outline, Vector2 Entrance, Vector2 Out, Vector2 Center);
+
+    public static DepotShape? ShapeOf(PrefabDescriptor ppd, ushort entrance)
+    {
+        if (entrance >= ppd.Nodes.Count) return null;
+        var mp = ppd.MapPoints;
+        bool Poly(int i) => mp[i].RoadSize == RoadSize.Polygon;
+        var seen = new HashSet<int>();
+        Vector2[]? best = null; float bestA = 0;
+        for (int i = 0; i < mp.Count; i++)
+        {
+            if (!Poly(i) || seen.Contains(i)) continue;
+            var loop = new List<int> { i }; seen.Add(i);
+            int prev = -1, cur = i;
+            while (true)
+            {
+                int nxt = -1;
+                foreach (int k in mp[cur].Neighbors)
+                    if (k >= 0 && k < mp.Count && k != prev && Poly(k)) { nxt = k; break; }
+                if (nxt < 0 || nxt == i || seen.Contains(nxt)) break;
+                loop.Add(nxt); seen.Add(nxt); prev = cur; cur = nxt;
+            }
+            if (loop.Count < 3) continue;
+            var pts = loop.Select(k => new Vector2(mp[k].Position.X, mp[k].Position.Z)).ToArray();
+            float a = MathF.Abs(SignedArea(pts));
+            if (a > bestA) { bestA = a; best = pts; }
+        }
+        if (best is null) return null;
+        var nd = ppd.Nodes[entrance];
+        var e = new Vector2(nd.Position.X, nd.Position.Z);
+        var c = best.Aggregate(Vector2.Zero, (s, v) => s + v) / best.Length;
+        var dir = new Vector2(nd.Direction.X, nd.Direction.Z);
+        if (dir.LengthSquared() < 1e-6f) return null;
+        dir = Vector2.Normalize(dir);
+        // .ppd-Richtung zeigt ins Depot (wie bei den Kreuzungen) – sonst passt die Knotenlogik nicht
+        if (Vector2.Dot(c - e, dir) <= 0) return null;
+        return new DepotShape(best, e, -dir, c);
+    }
+
+    private static float SignedArea(IReadOnlyList<Vector2> p)
+    {
+        float a = 0;
+        for (int i = 0; i < p.Count; i++) { var u = p[i]; var v = p[(i + 1) % p.Count]; a += u.X * v.Y - v.X * u.Y; }
+        return a / 2;
+    }
+
+    private static Vector2 Rot(float ang, Vector2 v) =>
+        new(v.X * MathF.Cos(ang) - v.Y * MathF.Sin(ang), v.X * MathF.Sin(ang) + v.Y * MathF.Cos(ang));
+
+    // ------------------------------------------------------------------ Wahl der Firma
+
+    private static Regex R(string p) => new(p, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Originalfirmen: OSM-Name/-Marke/-Betreiber → Art des Depots (<see cref="DepotDef.Kind"/>) und Firma.</summary>
+    private static readonly (Regex Re, string Kind, string Company)[] Brands =
+    [
+        (R(@"\bbernard krone\b|\bkrone\b.{0,40}\b(nutzfahrzeug\w*|trailer|fahrzeugwerk|fahrzeugbau)\b|\b(nutzfahrzeug\w*|trailer|fahrzeugwerk)\b.{0,40}\bkrone\b"), "krone", "krone_t"),
+        (R(@"\bfeldbinder\b"), "feldbinder", "feldbinder"),
+        (R(@"\bposped\b"), "warehouse", "posped"),
+        (R(@"\bdaf\b"), "daf", "daf_dlr"),
+        (R(@"\bscania\b"), "scania", "scania_dlr"),
+        (R(@"\bvolvo\b.{0,40}\b(trucks?|lkw|nutzfahrzeug\w*|group)\b|\b(trucks?|lkw|nutzfahrzeug\w*)\b.{0,40}\bvolvo\b"), "volvo", "volvo_dlr"),
+    ];
+    private static readonly Regex ChemRe = R(@"chemi|chemical|basell|\bbasf\b|evonik|wacker|lanxess|covestro|\blinde\b|air liquide|raffinerie|refinery|mineral[öo]l|tanklager");
+    private static readonly Regex BauRe = R(@"(hoch|tief|stra(ß|ss)en|ingenieur|gleis|br(ü|ue)cken|kanal|erd|holz|stahl|metall|garten|landschafts)?bau(unternehm\w*|gesellschaft|firma|betrieb|hof|stoff\w*|zentrum|\s*gmbh|\s*ag\b|\b)|\bstrabag\b|z(ü|ue)blin|hochtief|\bb(ö|oe)gl\b|\bporr\b|bilfinger|leonhard weiss|kieswerk|betonwerk|asphalt|schotterwerk");
+    private static readonly Regex MarketRe = R(@"\b(aldi|lidl|rewe|edeka|e ?center|kaufland|netto|penny|norma|globus|marktkauf|tegut|famila|nahkauf|v-markt|hit|real|metro|selgros|denn'?s|alnatura)\b");
+    private static readonly Regex FoodRe = R(@"k(ä|ae)serei|molkerei|brauerei|lebensmittel|b(ä|ae)ckerei|fleisch|getr(ä|ae)nke|food|frischdienst|obst|gem(ü|ue)se|milch|nahrung|s(ü|ue)(ß|ss)waren|m(ü|ue)hle|tiefk(ü|ue)hl|kaufland|edeka|rewe|lidl|aldi");
+    private static readonly Regex LogRe = R(@"logisti|spedition|transport|lager|distribution|fracht|cargo|paket|\bpost\b|\bdhl\b|\bups\b|\bdpd\b|hermes|\bgls\b|amazon|umschlag|warehouse|depot|verteilzentrum");
+    private static readonly HashSet<string> RetailShops = ["supermarket", "convenience", "department_store", "general", "doityourself", "hardware", "mall", "beverages", "chemist", "discount", "furniture", "garden_centre", "wholesale"];
+
+    /// <summary>Art des Depots nach OSM: Originalfirma, sonst Kategorie, sonst Flächenart; dazu die Vorliebe
+    /// unter den Firmen (Lebensmittel/Logistik) und eine Begründung.</summary>
+    public static (string Kind, string? Brand, string Flavor, string Why) KindOf(CompanyEntry c)
+    {
+        var text = string.Join(" | ", c.Names);
+        string Tag(string k) => c.Tags.TryGetValue(k, out var v) ? v : "";
+        var all = text + " | " + string.Join(" | ", c.Tags.Values);
+        string flavor = FoodRe.IsMatch(all) ? "food" : LogRe.IsMatch(all) ? "logistics" : "";
+        foreach (var (re, kind, co) in Brands)
+            if (c.Names.FirstOrDefault(re.IsMatch) is { } hit) return (kind, co, flavor, $"„{hit}“ = SCS-Firma {co}");
+        var ind = Tag("industrial"); var shop = Tag("shop"); var craft = Tag("craft");
+        if (ChemRe.IsMatch(text) || ind.Contains("chemical") || ind.Contains("oil") || ind.Contains("refinery"))
+            return ("chemical", null, flavor, "Chemie" + Hint(text, ChemRe));
+        if (BauRe.IsMatch(text) || ind.Contains("construction") || ind.Contains("building_materials") || craft.Contains("builder") || craft.Contains("construction"))
+            return ("construction", null, flavor, "Bau" + Hint(text, BauRe));
+        bool retail = c.Landuse == "retail" || shop.Split(';').Any(RetailShops.Contains) || MarketRe.IsMatch(text);
+        if (retail) return ("retail", null, "", c.Landuse == "retail" ? "landuse=retail" : "Handel" + (shop != "" ? $" (shop={shop})" : Hint(text, MarketRe)));
+        return ("warehouse", null, flavor, $"landuse={c.Landuse}" + (flavor != "" ? $", {(flavor == "food" ? "Lebensmittel" : "Logistik")}" : ""));
+
+        static string Hint(string t, Regex re) => re.Match(t) is { Success: true } m ? $" („{m.Value}“)" : "";
+    }
+
+    /// <summary>Depots in der Reihenfolge, in der sie für eine Art versucht werden.</summary>
+    private static IEnumerable<DepotDef> OptionsFor(string kind, string? brand)
+    {
+        if (brand is not null)
+            foreach (var d in DepotCatalog.Where(d => d.Kind == kind && d.Companies.Any(c => c.Token == brand))) yield return d;
+        string[] kinds = kind switch
+        {
+            "retail" => ["retail", "warehouse"],
+            "construction" => ["construction", "warehouse"],
+            "chemical" => ["chemical", "warehouse"],
+            // Lager passt nicht: kleinerer Supermarkt (EuroGoodies) – Eingang an anderer Stelle
+            _ => ["warehouse", "retail"],
+        };
+        foreach (var k in kinds)
+            foreach (var d in DepotCatalog.Where(d => d.Kind == k)) yield return d;
+    }
+
+    // ------------------------------------------------------------------ Lage
+
+    /// <summary>
+    /// Wählt für jede Firmenfläche Depot und Stelle, teilt die Straße davor für die Einmündung und legt
+    /// die Zufahrt an (Plan entsteht in <see cref="Find"/> wie bei <see cref="GASB"/>).
+    /// </summary>
+    public static int PrepareDepots(List<RoadEntry> roads, Func<string, PrefabDescriptor> ppdOf, TerrainGridEntry? dem, List<string> warnings)
+    {
+        DepotPlans.Clear(); DepotZones.Clear(); CompanyDefs.Clear();
+        if (!UseDepots || CompanySites.Count == 0) return 0;
+        var shapes = new Dictionary<DepotDef, DepotShape>();
+        foreach (var d in DepotCatalog)
+        {
+            try
+            {
+                if (ShapeOf(ppdOf(d.Prefab.PpdPath), d.Entrance) is { } s) shapes[d] = s;
+                else warnings.Add($"Info: Depot {d.Prefab.Unit} ({d.Name}): kein Umriss/Eingang in der .ppd – nicht verwendet");
+            }
+            catch (FileNotFoundException) { warnings.Add($"Info: Depot {d.Prefab.Unit} ({d.Name}): .ppd fehlt ({d.Prefab.PpdPath}) – nicht verwendet"); }
+        }
+        // Straßenachsen dicht abgetastet (Raster 50 m) samt Umrissen der schon gewählten Depots
+        var grid = BuildGrid(roads);
+        var stations = Stations.Select(a => a.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToList()).Where(q => q.Count >= 3).ToList();
+        int placed = 0;
+        foreach (var site in CompanySites.OrderBy(s => s.ReachM))
+        {
+            var poly = site.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToList();
+            if (poly.Count < 3) continue;
+            var (kind, brand, flavor, why) = KindOf(site);
+            string name = $"Firmenfläche w{site.OsmWay}";
+            // größtes Firmengebäude (nicht auf Tank-/Rastanlagen), sonst die Mitte der Fläche
+            var main = site.Buildings.OrderByDescending(b => b.Area).Select(b => new Vector2((float)b.Center[0], (float)b.Center[1]))
+                .Where(c => !stations.Any(st => Inside(c, st))).DefaultIfEmpty(Centroid(poly)).First();
+            DepotPlan? plan = null;
+            var tried = new List<string>();
+            foreach (var def in OptionsFor(kind, brand).Distinct())
+            {
+                if (!shapes.TryGetValue(def, out var shape)) continue;
+                tried.Add(def.Prefab.Unit);
+                if (BestDepotSpot(roads, poly, shape, main, grid, stations, dem) is not { } spot) continue;
+                RoadEntry access;
+                long node = synthDepot--;
+                string how;
+                if (spot.End)
+                {
+                    // Depot am freien Ende einer Straße (Zufahrt aus OSM), ggf. geradeaus verlängert
+                    access = spot.Host;
+                    var pts = access.Points;
+                    var endPt = spot.AtStart ? pts[0] : pts[^1];
+                    if (spot.Ext > 0.5f)
+                    {
+                        double[] ext = [endPt[0] + spot.Side.X * spot.Ext, endPt[1], endPt[2] + spot.Side.Y * spot.Ext];
+                        if (spot.AtStart)
+                        {
+                            pts.Insert(0, ext);
+                            foreach (var x in access.Runs) { if (x.From > 0) x.From++; x.To++; }
+                        }
+                        else
+                        {
+                            pts.Add(ext);
+                            access.Runs[^1].To = pts.Count - 1;
+                        }
+                        access.LengthM = Interchanges.ArcLengthOf(access);
+                    }
+                    var info = new EndInfo { Kind = "node", OsmNode = node };
+                    if (spot.AtStart) access.Start = info; else access.End = info;
+                    how = $"am Ende von {access.Id}" + (spot.Ext > 0.5f ? $" ({spot.Ext:0} m verlängert)" : "");
+                }
+                else
+                {
+                    var host = spot.Host;
+                    long at = synthDepot--;
+                    FuelTees.Add(at);
+                    var p = PointAlong(host, true, (float)spot.S);
+                    var hostRun = RunAtArc(host, spot.S);
+                    var far = SplitAtArc(host, spot.S, at);
+                    if (far is null) continue;
+                    far.Id = host.Id + "d"; roads.Add(far);
+                    var run = hostRun.Span(0, 2);
+                    run.Oneway = false; run.Bridge = false; run.Tunnel = false; run.Layer = 0; run.Ref = null;
+                    run.Lanes = null; run.LanesForward = null; run.LanesBackward = null; run.OsmLanes = null;
+                    run.Sidewalk = null; run.Shoulder = null; run.Access = null; run.Service = null; run.Width = null;
+                    run.OsmWays = [];
+                    float y = spot.Y; var side = spot.Side;
+                    access = new RoadEntry
+                    {
+                        Id = $"depot{site.OsmWay}", Chain = host.Chain, Piece = 0, Role = host.Role,
+                        Start = new EndInfo { Kind = "node", OsmNode = at }, End = new EndInfo { Kind = "node", OsmNode = node },
+                        Points = [[p.X, y, p.Y], [p.X + side.X * DepotAccess / 2, y, p.Y + side.Y * DepotAccess / 2], [p.X + side.X * DepotAccess, y, p.Y + side.Y * DepotAccess]],
+                        Runs = [run],
+                    };
+                    access.LengthM = DepotAccess;
+                    roads.Add(access);
+                    how = $"mit Einmündung an {host.Id} und {DepotAccess:0} m Zufahrt";
+                }
+                plan = new DepotPlan { Site = site, Def = def, Brand = def.Companies.Any(c => c.Token == brand) ? brand : null, Why = why, Flavor = flavor, Kind = kind,
+                                       Node = node, Access = access, Tee = !spot.End, Zone = spot.Zone, Y = spot.Y };
+                DepotPlans.Add(plan);
+                // Wege auf der Fläche, die dem Depot weichen, kürzen; Raster neu (nächste Depots halten Abstand)
+                int trimmed = TrimForDepot(roads, spot.Zone.ToList(), r => Yields(r, poly, roads), warnings);
+                // Feld-/Fußwege über Einmündung und Zufahrt
+                {
+                    var e0 = spot.Zone.Length > 0 ? spot.EntranceAt : default;
+                    var from = e0 - spot.Side * (spot.End ? spot.Ext : DepotAccess);
+                    if (!spot.End || spot.Ext > 0.5f)
+                        trimmed += TrimForDepot(roads, Corridor(from, e0, spot.End ? 5f : DepotTeeHalf),
+                                                r => r.Runs.All(IsMinorWay) && r != access, warnings);
+                }
+                grid = BuildGrid(roads);
+                if (trimmed > 0) how += $", {trimmed} Wege auf der Fläche gekürzt";
+                warnings.Add($"Info: {name} ({why}): Depot {def.Prefab.Unit} „{def.Name}“ {how}" +
+                             $" (Mitte {Vector2.Distance(Centroid(spot.Zone), main):0} m vom größten Gebäude, {spot.Inside:P0} auf der Fläche)" +
+                             (brand is not null && plan.Brand is null ? $" – Originalfirma {brand} passt nicht auf die Fläche" : "") +
+                             (def.Dlc is { } dlc ? $" – Firma setzt {dlc} voraus" : ""));
+                placed++;
+                break;
+            }
+            if (plan is null)
+                warnings.Add($"Info: {name} ({why}): kein Depot – {(tried.Count == 0 ? "keine Depot-.ppd" : $"kein Platz für {string.Join("/", tried.Distinct())} an einer Straße 1+1 vor der Fläche oder am Ende einer Zufahrt (mind. {DepotInside:P0} auf der Fläche, frei von Straßen, Gelände eben)")}");
+        }
+        return placed;
+
+    }
+
+    private const float GridCell = 50f;
+
+    /// <summary>Abtastpunkte (alle 2 m) aller Straßenachsen mit ihrem Mindestabstand zum Depot und der
+    /// Straße; dazu die Umrisse der schon gewählten Depots (ohne Straße).</summary>
+    private static Dictionary<(int, int), List<(Vector2 P, float Clear, RoadEntry? Road)>> BuildGrid(List<RoadEntry> roads)
+    {
+        var g = new Dictionary<(int, int), List<(Vector2, float, RoadEntry?)>>();
+        void Put(Vector2 q, float clear, RoadEntry? r)
+        {
+            var k = ((int)MathF.Floor(q.X / GridCell), (int)MathF.Floor(q.Y / GridCell));
+            if (!g.TryGetValue(k, out var l)) g[k] = l = [];
+            l.Add((q, clear, r));
+        }
+        foreach (var r in roads)
+            for (int i = 0; i + 1 < r.Points.Count; i++)
+            {
+                var a = P(r.Points[i]); var b = P(r.Points[i + 1]);
+                var run = r.Runs.FirstOrDefault(x => x.From <= i && i < x.To) ?? r.Runs[^1];
+                float clear = IsMinorWay(run) ? DepotPathClear : DepotRoadClear;
+                int n = Math.Max(1, (int)(Vector2.Distance(a, b) / 2f));
+                for (int k = 0; k <= n; k++) Put(a + (b - a) * ((float)k / n), clear, r);
+            }
+        foreach (var d in DepotPlans)
+            for (int k = 0; k < d.Zone.Length; k++)
+            {
+                var a = d.Zone[k]; var b = d.Zone[(k + 1) % d.Zone.Length];
+                int n = Math.Max(1, (int)(Vector2.Distance(a, b) / 2f));
+                for (int j = 0; j < n; j++) Put(a + (b - a) * ((float)j / n), DepotRoadClear, null);
+            }
+        return g;
+    }
+
+    /// <summary>
+    /// Weg auf der Firmenfläche, der dem Depot weichen darf: Feld-, Fuß- und Radwege, sonst Service-,
+    /// Erschließungs- und Wohnstraßen (keine Brücke/Tunnel) mit einem freien Ende auf der Fläche (bis 15 m
+    /// davor) – Zufahrten, die in OSM auf das Gelände führen. Nicht: Strecke, Anschluss- und Zufahrtsstraßen
+    /// zu Prefabs (Tankstelle, andere Depots).
+    /// </summary>
+    private static bool Yields(RoadEntry r, List<Vector2> poly, List<RoadEntry> roads)
+    {
+        if (r.Closed || r.Points.Count < 2 || r.Role is "core" or "link") return false;
+        if (PendingGasB.Any(g => g.Access == r) || PendingGasR.Any(g => g.A0 == r || g.A1 == r) || DepotPlans.Any(d => d.Access == r)) return false;
+        if (r.Runs.All(IsMinorWay)) return true;
+        if (r.Runs.Any(x => x.Bridge || x.Tunnel || x.Highway is not ("service" or "unclassified" or "residential" or "living_street" or "road" or "track"))) return false;
+        foreach (var atStart in new[] { true, false })
+        {
+            var e = atStart ? r.Start : r.End;
+            bool free = e is null || e.Kind == "cut" || e.Kind == "node" && e.OsmNode is long id
+                && !roads.Any(o => o != r && (o.Start?.OsmNode == id || o.End?.OsmNode == id));
+            var pe = P(atStart ? r.Points[0] : r.Points[^1]);
+            if (free && (Inside(pe, poly) || DistToPoly(pe, poly) < 15)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Kürzt die weichenden Wege, die durch den Depotumriss (samt Mindestabstand) laufen: die Abschnitte
+    /// darin entfallen, die Reste enden frei ("cut"). Reste kürzer als 10 m entfallen ganz, ebenso Reste von
+    /// Straßen (keine Feld-/Fußwege) ohne Anschluss oder als Stummel unter <see cref="DepotStub"/> m.
+    /// Zurück: Zahl der betroffenen Wege.
+    /// </summary>
+    private static int TrimForDepot(List<RoadEntry> roads, List<Vector2> zone, Func<RoadEntry, bool> yields, List<string> warnings)
+    {
+        int n = 0;
+        var freed = new HashSet<long>();
+        foreach (var r in roads.ToList())
+        {
+            if (!roads.Contains(r) || !yields(r)) continue;
+            float clear = r.Runs.All(IsMinorWay) ? DepotPathClear : DepotRoadClear;
+            bool In(Vector2 q) => Inside(q, zone) || DistToPoly(q, zone) < clear;
+            double len = Interchanges.ArcLengthOf(r);
+            if (len < 0.5) continue;
+            // Abschnitte im Depot (Bogenlängen, 1-m-Schritte)
+            var iv = new List<(double A, double B)>();
+            double? a0 = null;
+            for (double t = 0; t <= len + 1e-6; t += 1)
+            {
+                bool inside = In(PointAlong(r, true, (float)Math.Min(t, len)));
+                if (inside && a0 is null) a0 = Math.Max(0, t - 1);
+                if (!inside && a0 is { } a) { iv.Add((a, t)); a0 = null; }
+            }
+            if (a0 is { } a1) iv.Add((a1, len));
+            if (iv.Count == 0) continue;
+            n++;
+            if (DepotDebug) Console.Error.WriteLine($"DEPOTTRIM {r.Id} {string.Join(",", r.Runs.Select(x => x.Highway).Distinct())} len {len:0} im Depot " + string.Join(" ", iv.Select(x => $"{x.A:0}–{x.B:0}")));
+            Densify(r, 2);
+            // von hinten nach vorn: hinteren Rest abtrennen, Abschnitt im Depot verwerfen
+            var keep = new List<RoadEntry>();
+            RoadEntry? cur = r;
+            foreach (var (a, b) in iv.OrderByDescending(x => x.A))
+            {
+                if (cur is null) break;
+                double cl = Interchanges.ArcLengthOf(cur);
+                if (b < cl - 0.5)
+                {
+                    var tail = SplitAtArc(cur, b, synthDepot--);
+                    if (tail is not null) { tail.Start = new EndInfo { Kind = "cut" }; tail.Id = r.Id + "k" + keep.Count; keep.Add(tail); }
+                    cur.End = new EndInfo { Kind = "cut" };
+                }
+                else if (cur.End?.OsmNode is long en) freed.Add(en);
+                if (a > 0.5)
+                {
+                    var mid = SplitAtArc(cur, a, synthDepot--);
+                    cur.End = new EndInfo { Kind = "cut" };
+                    if (mid is null) { /* zu kurz zum Teilen: Rest bleibt */ }
+                }
+                else
+                {
+                    if (cur.Start?.OsmNode is long sn) freed.Add(sn);
+                    roads.Remove(cur); cur = null;
+                }
+            }
+            if (cur is not null) keep.Add(cur);
+            bool minor = r.Runs.All(IsMinorWay);
+            foreach (var k in keep)
+            {
+                bool startFree = k.Start is null || k.Start.Kind == "cut", endFree = k.End is null || k.End.Kind == "cut";
+                bool isolated = startFree && endFree;
+                // Stummel einer Zufahrt, die jetzt am Depotzaun endet: weg (Feldwege dürfen bleiben)
+                double kl = Interchanges.ArcLengthOf(k);
+                if (DepotDebug) Console.Error.WriteLine($"DEPOTTRIM   Rest {k.Id} {kl:0} m frei {startFree}/{endFree}");
+                if (kl < 10 || !minor && (isolated || kl < DepotStub && (startFree || endFree)))
+                {
+                    roads.Remove(k);
+                    foreach (var e in new[] { k.Start, k.End }) if (e?.OsmNode is long id) freed.Add(id);
+                }
+                else if (!roads.Contains(k)) roads.Add(k);
+            }
+        }
+        // Knoten mit nur noch zwei Straßen verbinden – nicht an Zufahrten zu Tankstelle oder Depot
+        foreach (var id in freed)
+        {
+            var at = roads.Where(x => x.Start?.OsmNode == id || x.End?.OsmNode == id).ToList();
+            if (at.Any(x => PendingGasB.Any(g => g.Access == x) || DepotPlans.Any(d => d.Access == x))) continue;
+            JoinAt(roads, id);
+        }
+        return n;
+    }
+
+    private static RunEntry RunAtArc(RoadEntry r, double s)
+    {
+        double acc = 0;
+        for (int i = 0; i + 1 < r.Points.Count; i++)
+        {
+            double d = Dist(r.Points[i], r.Points[i + 1]);
+            if (acc + d >= s) return r.Runs.FirstOrDefault(x => x.From <= i && i < x.To) ?? r.Runs[^1];
+            acc += d;
+        }
+        return r.Runs[^1];
+    }
+
+    private static Vector2 Centroid(IReadOnlyList<Vector2> p) => p.Aggregate(Vector2.Zero, (s, v) => s + v) / p.Count;
+
+    private sealed record Spot(RoadEntry Host, double S, bool End, bool AtStart, float Ext, Vector2 Side, Vector2[] Zone, float Y, float Score)
+    {
+        public float Inside { get; init; }
+        public Vector2 EntranceAt { get; init; }
+    }
+
+    /// <summary>Einmündung lieber an kleinen Straßen (m Zuschlag zur Wertung): Bundesstraße (primary) 40,
+    /// Landes-/Staatsstraße (secondary) 20, Kreisstraße (tertiary) 10.</summary>
+    private static float HostPenalty(RoadEntry r, double sx, bool end)
+    {
+        if (end) return 0;
+        var hw = RunAtArc(r, sx).Highway;
+        return hw switch { "primary" => 40, "secondary" => 20, "tertiary" => 10, _ => 0 };
+    }
+
+    /// <summary>Freies Straßenende vor dem Depot: so weit (m) darf die Straße geradeaus verlängert werden.</summary>
+    private static readonly float[] DepotEndExt = [0, 5, 10, 15, 20, 30];
+    /// <summary>Vorrang (m) für ein Depot am freien Ende einer Zufahrt vor einer neuen Einmündung.</summary>
+    private const float DepotEndBonus = 15f;
+
+    /// <summary>
+    /// Beste Stelle für ein Depot. (1) Einmündung an einer Zweirichtungsstraße 1+1 (Platz für das T-Prefab
+    /// wie bei der Tankstelle), Depot <see cref="DepotAccess"/> m dahinter quer zur Straße. (2) Freies Ende
+    /// einer Straße (Zufahrt aus OSM endet an/auf der Fläche): Depot geradeaus am Ende, die Straße bis
+    /// <see cref="DepotEndExt"/> m verlängert. Das Depot liegt zu mindestens <see cref="DepotInside"/> auf
+    /// der Fläche, keine Straßenachse näher als <see cref="DepotRoadClear"/> m an seinem Umriss (bei (1) auch
+    /// 4,5 m weiter weg – Universal-Einmündung), nicht auf Tank-/Rastanlagen, Gelände darunter höchstens
+    /// <see cref="DepotMaxRelief"/> m unterschiedlich und im Mittel höchstens <see cref="DepotMaxOffset"/> m
+    /// neben der Zufahrtshöhe. Wertung: Abstand der Depotmitte zum größten Firmengebäude (bei (2) abzüglich
+    /// <see cref="DepotEndBonus"/>).
+    /// </summary>
+    private static Spot? BestDepotSpot(
+        List<RoadEntry> roads, List<Vector2> poly, DepotShape shape, Vector2 main,
+        Dictionary<(int, int), List<(Vector2 P, float Clear, RoadEntry? Road)>> grid, List<List<Vector2>> stations, TerrainGridEntry? dem)
+    {
+        var yieldsCache = new Dictionary<RoadEntry, bool>();
+        bool Yield(RoadEntry? x) => x is not null && (yieldsCache.TryGetValue(x, out var y) ? y : yieldsCache[x] = Yields(x, poly, roads));
+        var ends = new Dictionary<long, List<RoadEntry>>();
+        foreach (var r in roads)
+            foreach (var e in new[] { r.Start, r.End })
+                if (e?.OsmNode is long id) (ends.TryGetValue(id, out var l) ? l : ends[id] = []).Add(r);
+        float Need(EndInfo? e)
+        {
+            if (e?.OsmNode is not long id || !ends.TryGetValue(id, out var l)) return GasNeedFree;
+            int full = l.Count(r => r.Runs.All(x => !IsMinorWay(x)));
+            return l.Count >= 3 && full >= 3 ? GasNeedPrefab : GasNeedFree;
+        }
+        // Fläche: Rahmen und Abtastpunkte des Depots (lokal, 6-m-Raster im Umriss)
+        float px0 = poly.Min(v => v.X), px1 = poly.Max(v => v.X), pz0 = poly.Min(v => v.Y), pz1 = poly.Max(v => v.Y);
+        var local = new List<Vector2>();
+        {
+            var ol = shape.Outline.ToList();
+            float x0 = ol.Min(v => v.X), x1 = ol.Max(v => v.X), z0 = ol.Min(v => v.Y), z1 = ol.Max(v => v.Y);
+            for (float x = x0 + 3; x < x1; x += 6)
+                for (float z = z0 + 3; z < z1; z += 6)
+                    if (Inside(new Vector2(x, z), ol)) local.Add(new Vector2(x, z));
+        }
+        float reach = shape.Outline.Max(v => Vector2.Distance(v, shape.Entrance)) + DepotAccess + 10;
+        Spot? best = null;
+        float bestScore = float.MaxValue;
+        var why = DepotDebug ? new Dictionary<string, int>() : null;
+        string cur = "";
+        void No(string k)
+        {
+            if (why is not null) why[k] = why.GetValueOrDefault(k) + 1;
+            if (DepotDebug2 && cur != "") Console.Error.WriteLine($"DEPOTTRY {cur}: {k}");
+        }
+
+        // Depot mit dem Eingang an e, aus dem Depot heraus Richtung outW; prüft und wertet
+        void Try(RoadEntry r, double sx, bool end, bool atStart, float ext, Vector2 e, Vector2 outW, float y, float bonus, Vector2? alsoAt)
+        {
+            float th = Ang(outW) - Ang(shape.Out);
+            cur = DepotDebug2 ? $"{r.Id} s={sx:0} end={end} ext={ext:0} e=({e.X:0},{e.Y:0}) out=({outW.X:0.00},{outW.Y:0.00})" : "";
+            Vector2 W(Vector2 v, Vector2 at) => at + Rot(th, v - shape.Entrance);
+            var zone = shape.Outline.Select(v => W(v, e)).ToArray();
+            float score = Vector2.Distance(Centroid(zone), main) - bonus + HostPenalty(r, sx, end);
+            if (score >= bestScore) { No("schlechter"); return; }
+            int inside = 0;
+            var samples = local.Select(v => W(v, e)).ToList();
+            foreach (var s in samples) if (Inside(s, poly)) inside++;
+            if (samples.Count == 0 || inside < DepotInside * samples.Count) { No($"nicht auf der Fläche ({(samples.Count == 0 ? 0 : 100 * inside / samples.Count)} %)"); return; }
+            // was über die Fläche hinausragt, zählt wie Abstand (je 10 % 20 m)
+            score += 200f * (1 - (float)inside / samples.Count);
+            if (score >= bestScore) { No("schlechter"); return; }
+            // frei von Straßen; am Straßenende zählt die eigene Zufahrt bis zum Eingang nicht
+            float skip = end ? ext + DepotRoadClear + 2 : 0;
+            bool Ignore(RoadEntry? x) => x != r && Yield(x);
+            if (RoadHit(zone, grid, e, skip, outW, Ignore) || alsoAt is { } a2 && RoadHit(shape.Outline.Select(v => W(v, a2)).ToArray(), grid, e, skip, outW, Ignore))
+            { No("Straße im Depot"); return; }
+            // Einmündung und Zufahrt: keine andere Straße kreuzt (Feld-/Fußwege werden gekürzt)
+            var from = e + outW * (end ? ext : DepotAccess);
+            if ((!end || ext > 0.5f) && CorridorHit(Corridor(from, e, end ? 5f : DepotTeeHalf), grid, x => x == r || Yield(x)))
+            { No("Straße kreuzt die Zufahrt"); return; }
+            if (stations.Any(st => samples.Any(s => Inside(s, st)) || st.Any(v => Inside(v, zone.ToList())))) { No("Tank-/Rastanlage"); return; }
+            if (dem is not null)
+            {
+                var hs = samples.Select(s => dem.HeightAt(s.X, s.Y)).Where(h => !float.IsNaN(h)).ToList();
+                if (hs.Count > 0 && (hs.Max() - hs.Min() > DepotMaxRelief || MathF.Abs(hs.Average() - y) > DepotMaxOffset))
+                { No($"Gelände (Spanne {hs.Max() - hs.Min():0} m, Mitte {hs.Average() - y:+0;-0} m)"); return; }
+            }
+            bestScore = score; best = new Spot(r, sx, end, atStart, ext, -outW, zone, y, score) { Inside = (float)inside / samples.Count, EntranceAt = e };
+        }
+
+        foreach (var r in roads)
+        {
+            if (r.Closed || r.Points.Count < 2) continue;
+            // nur Straßen an der Fläche (bis zur Depottiefe davor)
+            if (!r.Points.Any(q => { var v = P(q); return v.X > px0 - reach && v.X < px1 + reach && v.Y > pz0 - reach && v.Y < pz1 + reach; })) continue;
+            double len = Interchanges.ArcLengthOf(r);
+            // (2) freies Ende (keine andere Straße, kein Prefab) an oder auf der Fläche
+            foreach (var atStart in new[] { true, false })
+            {
+                var e = atStart ? r.Start : r.End;
+                var run = atStart ? r.Runs[0] : r.Runs[^1];
+                bool free = e is null || e.Kind == "cut" || e.Kind == "node" && e.OsmNode is long id && ends.TryGetValue(id, out var l) && l.Count == 1;
+                if (!free || len < 15 || run.Oneway || run.Bridge || run.Tunnel || IsMinorWay(run) || run.Access is not null
+                    || run.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link") continue;
+                var pe = P(atStart ? r.Points[0] : r.Points[^1]);
+                if (!Inside(pe, poly) && DistToPoly(pe, poly) > 25) { No($"Ende {r.Id} weit von der Fläche ({DistToPoly(pe, poly):0} m)"); continue; }
+                var dirOut = -AwayWithin(r, atStart, 15);
+                if (dirOut.LengthSquared() < 0.5f) continue;
+                dirOut = Vector2.Normalize(dirOut);
+                float y = (float)(atStart ? r.Points[0][1] : r.Points[^1][1]);
+                foreach (var ext in DepotEndExt)
+                    Try(r, 0, true, atStart, ext, pe + dirOut * ext, -dirOut, y, DepotEndBonus, null);
+            }
+            // (1) Einmündung
+            if (r.Runs.Any(x => x.Oneway || x.Bridge || x.Tunnel || IsMinorWay(x))) continue;
+            var cum = new double[r.Points.Count];
+            for (int i = 1; i < r.Points.Count; i++) cum[i] = cum[i - 1] + Dist(r.Points[i - 1], r.Points[i]);
+            float needA = Need(r.Start), needB = Need(r.End);
+            for (double sx = needA; sx <= len - needB; sx += 2)
+            {
+                var run = r.Runs.FirstOrDefault(x => cum[x.From] <= sx && sx <= cum[x.To]);
+                if (run is null || Class21(run) != 1 || run.Highway == "service") { No($"Straße {r.Id}: kein 1+1/Service"); continue; }
+                bool ok = true;
+                foreach (var x in r.Runs)
+                {
+                    if (Class21(x) == 1) continue;
+                    double d = sx < cum[x.From] ? cum[x.From] - sx : sx > cum[x.To] ? sx - cum[x.To] : 0;
+                    if (d < GasNeedChange) { ok = false; break; }
+                }
+                if (!ok) { No("Spurwechsel"); continue; }
+                var p = PointAlong(r, true, (float)sx);
+                if (!Inside(p, poly) && DistToPoly(p, poly) > 40) { No("weit von der Fläche"); continue; }
+                var q = PointAlong(r, true, (float)Math.Min(len, sx + 2)) - PointAlong(r, true, (float)Math.Max(0, sx - 2));
+                if (q.LengthSquared() < 1) continue;
+                var nrm = Vector2.Normalize(new Vector2(-q.Y, q.X));
+                float y = HeightAt(r, true, (float)sx);
+                foreach (var side in new[] { nrm, -nrm })
+                    Try(r, sx, false, false, 0, p + side * DepotAccess, -side, y, 0, p + side * (DepotAccess + UnSideArm - TrSideArm));
+            }
+        }
+        if (why is not null) Console.Error.WriteLine($"DEPOTDBG {shape.Outline.Length} Ecken: " + string.Join("; ", why.OrderByDescending(kv => kv.Value).Take(12).Select(kv => $"{kv.Key} {kv.Value}")));
+        return best;
+    }
+
+    public static bool DepotDebug = Environment.GetEnvironmentVariable("OSM2ETS_DEPOTDBG") is not null;
+    public static bool DepotDebug2 = Environment.GetEnvironmentVariable("OSM2ETS_DEPOTDBG") == "2";
+
+    /// <summary>Liegt eine Straßenachse im Umriss oder näher als <see cref="DepotRoadClear"/> m daran? Punkte bis
+    /// <paramref name="skip"/> m vor dem Eingang <paramref name="e"/> (Richtung <paramref name="outW"/>) zählen nicht.</summary>
+    private static bool RoadHit(Vector2[] zone, Dictionary<(int, int), List<(Vector2 P, float Clear, RoadEntry? Road)>> grid, Vector2 e, float skip, Vector2 outW,
+                                Func<RoadEntry?, bool> ignore)
+    {
+        const float cell = GridCell;
+        float x0 = zone.Min(v => v.X) - DepotRoadClear, x1 = zone.Max(v => v.X) + DepotRoadClear;
+        float z0 = zone.Min(v => v.Y) - DepotRoadClear, z1 = zone.Max(v => v.Y) + DepotRoadClear;
+        var zl = zone.ToList();
+        for (int gx = (int)MathF.Floor(x0 / cell); gx <= (int)MathF.Floor(x1 / cell); gx++)
+            for (int gz = (int)MathF.Floor(z0 / cell); gz <= (int)MathF.Floor(z1 / cell); gz++)
+                if (grid.TryGetValue((gx, gz), out var l))
+                    foreach (var (q, qc, qr) in l)
+                    {
+                        if (q.X < x0 || q.X > x1 || q.Y < z0 || q.Y > z1) continue;
+                        if (ignore(qr)) continue;
+                        if (skip > 0)
+                        {
+                            var d = q - e;
+                            float along = Vector2.Dot(d, outW);
+                            if (along > -1f && along < skip && MathF.Abs(outW.X * d.Y - outW.Y * d.X) < 3f) continue;
+                        }
+                        if (Inside(q, zl) || DistToPoly(q, zl) < qc)
+                        {
+                            if (DepotDebug2) Console.Error.WriteLine($"DEPOTHIT ({q.X:0.0},{q.Y:0.0}) {(Inside(q, zl) ? "innen" : $"{DistToPoly(q, zl):0.0} m")}");
+                            return true;
+                        }
+                    }
+        return false;
+    }
+
+    /// <summary>Halbe Breite (m) des Bereichs um Einmündung und Zufahrt, den kein anderer Weg kreuzen darf
+    /// (Durchgangsarme des T-Prefabs etwa ±18 m längs der Straße).</summary>
+    public const float DepotTeeHalf = 20f;
+
+    /// <summary>Rechteck um die Strecke a → b mit der halben Breite <paramref name="half"/>.</summary>
+    private static List<Vector2> Corridor(Vector2 a, Vector2 b, float half)
+    {
+        var d = b - a;
+        if (d.LengthSquared() < 1e-4f) d = Vector2.UnitX;
+        var n = Vector2.Normalize(new Vector2(-d.Y, d.X)) * half;
+        return [a - n, a + n, b + n, b - n];
+    }
+
+    /// <summary>Liegt ein Abtastpunkt einer anderen Straße im Rechteck?</summary>
+    private static bool CorridorHit(List<Vector2> rect, Dictionary<(int, int), List<(Vector2 P, float Clear, RoadEntry? Road)>> grid, Func<RoadEntry?, bool> ignore)
+    {
+        float x0 = rect.Min(v => v.X), x1 = rect.Max(v => v.X), z0 = rect.Min(v => v.Y), z1 = rect.Max(v => v.Y);
+        for (int gx = (int)MathF.Floor(x0 / GridCell); gx <= (int)MathF.Floor(x1 / GridCell); gx++)
+            for (int gz = (int)MathF.Floor(z0 / GridCell); gz <= (int)MathF.Floor(z1 / GridCell); gz++)
+                if (grid.TryGetValue((gx, gz), out var l))
+                    foreach (var (q, _, qr) in l)
+                        if (q.X >= x0 && q.X <= x1 && q.Y >= z0 && q.Y <= z1 && qr is not null && !ignore(qr) && Inside(q, rect)) return true;
+        return false;
+    }
+
+    // ------------------------------------------------------------------ nach dem Setzen
+
+    /// <summary>Gesetzte Depots: Umriss aus der Lage des Prefabs (Zone für Gebäude/Bäume/Parkplätze).</summary>
+    public static void FinishDepots(Map map, Func<string, PrefabDescriptor> ppdOf, List<Plan> plans, List<string> warnings)
+    {
+        DepotZones.Clear();
+        foreach (var d in DepotPlans)
+        {
+            d.Plan = plans.FirstOrDefault(p => p.OsmNode == d.Node && IsDepot(p.Def));
+            d.Placed = d.Plan?.Placed;
+            if (d.Placed is null || !map.MapItems.ContainsKey(d.Placed.Uid))
+            {
+                d.Placed = null;
+                warnings.Add($"Info: Firmenfläche w{d.Site.OsmWay}: Depot {d.Def.Prefab.Unit} nicht gesetzt (Kreuzungs-Prefab fehlgeschlagen) – Zufahrt endet frei");
+                continue;
+            }
+            var ppd = ppdOf(d.Def.Prefab.PpdPath);
+            if (ShapeOf(ppd, d.Def.Entrance) is { } shape && PrefabFootprint.ToWorld(d.Placed, ppd, shape.Outline) is { } world)
+                d.Zone = world.ToArray();
+            DepotZones.Add(d.Zone.ToList());
+            PrefabFootprint.RegisterArea(d.Placed, d.Zone.ToList());
+        }
+        if (Environment.GetEnvironmentVariable("OSM2ETS_DEPOTJSON") is { } dj)
+            File.WriteAllText(dj, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                zones = DepotPlans.Select(d => d.Zone.Select(v => new[] { v.X, v.Y }).ToArray()).ToArray(),
+                sites = DepotPlans.Select(d => d.Site.OsmWay).ToArray(),
+                units = DepotPlans.Select(d => d.Def.Prefab.Unit).ToArray(),
+            }));
+    }
+
+    /// <summary>Liegt der Punkt in einem Depot (oder näher als <paramref name="margin"/> m daran)?</summary>
+    public static bool InDepot(Vector2 q, float margin = 0)
+    {
+        foreach (var z in DepotZones)
+        {
+            if (z.Count < 3) continue;
+            if (Inside(q, z) || (margin > 0 && DistToPoly(q, z) < margin)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Firma und Stadt je gesetztem Depot: Stadt = nächste der Karte, in der Firma und Depot-Prefab noch
+    /// frei sind (SCS: eine company_def je Firma und Stadt, jedes Depot-Prefab einmal je Stadt). Unter den
+    /// Firmen des Depots die Originalfirma, sonst nach Vorliebe (Lebensmittel → EuroGoodies, Logistik →
+    /// Stokes) und so, dass sich die Firmen abwechseln. Setzt Firmen-Item und Prefab-Variante.
+    /// </summary>
+    public static int AssignCompanies(Map map, Cities.Result? cities, List<string> warnings)
+    {
+        CompanyDefs.Clear();
+        int n = 0;
+        var placedCities = cities?.Placed ?? [];
+        var usedCo = new HashSet<(string, string)>();
+        var usedPf = new HashSet<(string, string)>();
+        var count = new Dictionary<string, int>();
+        foreach (var d in DepotPlans.Where(x => x.Placed is not null))
+        {
+            var pf = d.Placed!;
+            var item = pf.SlaveItems.OfType<Company>().FirstOrDefault();
+            string site = $"Firmenfläche w{d.Site.OsmWay}";
+            if (item is null) { warnings.Add($"Info: {site}: Depot {d.Def.Prefab.Unit} ohne Firmen-Item (kein CompanyPoint) – keine Aufträge"); continue; }
+            var center = Centroid(d.Zone.Length > 0 ? d.Zone : [new(pf.Nodes[0].Position.X, pf.Nodes[0].Position.Z)]);
+            var cos = d.Def.Companies.Where(c => d.Brand is not null ? c.Token == d.Brand : c.Generic)
+                .OrderBy(c => Prefer(c.Token, d.Def.Kind != "retail" || d.Kind == "retail" ? d.Flavor : "food")).ThenBy(c => count.GetValueOrDefault(c.Token)).ToList();
+            (DepotCompany Co, string City)? pick = null;
+            foreach (var (token, _) in placedCities.OrderBy(t => Vector2.Distance(t.City.At, center)))
+            {
+                if (usedPf.Contains((d.Def.Prefab.Unit, token))) continue;
+                var co = cos.FirstOrDefault(c => !usedCo.Contains((c.Token, token)));
+                if (co is null) continue;
+                pick = (co, token); break;
+            }
+            if (pick is null)
+            {
+                warnings.Add($"Info: {site}: keine Stadt der Karte frei für {string.Join("/", cos.Select(c => c.Token))} mit {d.Def.Prefab.Unit} – Depot ohne Firma");
+                map.Delete(item);
+                pf.SlaveItems.Remove(item);
+                continue;
+            }
+            var (pc, city) = pick.Value;
+            usedCo.Add((pc.Token, city)); usedPf.Add((d.Def.Prefab.Unit, city));
+            count[pc.Token] = count.GetValueOrDefault(pc.Token) + 1;
+            item.CompanyName = new Token(pc.Token);
+            item.CityName = new Token(city);
+            pf.Variant = new Token(pc.Variant);
+            d.Company = pc.Token; d.City = city;
+            CompanyDefs.Add((pc.Token, city, d.Def.Prefab.Unit));
+            var cname = placedCities.First(t => t.Token == city).City.Name;
+            warnings.Add($"Info: {site}: Firma {pc.Token} in {cname} ({city}), Depot {d.Def.Prefab.Unit} Variante {pc.Variant}" + (d.Brand is not null ? " – Originalfirma laut OSM" : ""));
+            n++;
+        }
+        return n;
+
+        static int Prefer(string token, string flavor) => (flavor, token) switch
+        {
+            ("food", "eurogoodies") => 0,
+            ("logistics", "stokes") => 0,
+            _ => 1,
+        };
+    }
+
+    /// <summary>Inhalt von def/company/&lt;firma&gt;/editor/&lt;stadt&gt;.sii.</summary>
+    public static string CompanyDefFile(string company, string city, string prefab, string mapName) =>
+        "SiiNunit\n{\n" +
+        $"# Firma {company} in {city} (Karte {mapName}, erzeugt von osm2ets)\n" +
+        $"company_def : .{city} {{\n\tcity: {city}\n\tprefab: {prefab}\n}}\n" +
+        "}\n";
+}

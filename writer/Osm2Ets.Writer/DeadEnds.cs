@@ -507,7 +507,7 @@ internal static class DeadEnds
     /// <summary>Sperre an einem einfachen Knoten: so weit in den Arm hinein (Platz für die Straße daneben).</summary>
     private const float PlainInset = 6f;
     /// <summary>Prefabs, die selbst ein Ziel sind (Tankstellen): ein Netz, das eine erreicht, ist keine Sackgasse.</summary>
-    private static readonly HashSet<string> Destinations = [Junctions.GASR.Prefab.Unit, Junctions.GASB.Prefab.Unit];
+    private static readonly HashSet<string> Destinations = [Junctions.GASR.Prefab.Unit, Junctions.GASB.Prefab.Unit, .. Junctions.DepotCatalog.Select(d => d.Prefab.Unit)];
 
     /// <summary>Hängt das genannte Ende der Straße an einer anderen Straße oder einem Prefab?</summary>
     static bool Joined(RoadEntry r, bool atStart, Road first, Road last) =>

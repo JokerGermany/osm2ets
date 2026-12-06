@@ -235,3 +235,36 @@ def test_secret_paths_reach_map_over_other_ways():
     xy = {1: (0, 0), 2: (100, 0), 3: (200, 0), 9: (300, 0), 7: (0, 50), 8: (900, 0)}
     assert secret_paths(net, xy, {1}, {7, 8, 9}, 500) == 2
     assert [e.role for e in edges] == ["connector", "connector", "open", "open"]
+
+
+def test_company_area_with_building_exported_with_names(tmp_path, profile):
+    # Rampe endet an einer Gemeindestraße; daneben Gewerbefläche mit Halle und Supermarkt (Marke), eine
+    # Industriefläche nur mit Wohnhaus (keine Firma) und eine Gewerbefläche 2 km weiter (zu weit)
+    nodes = {1: _pt(-3000, 0), 2: _pt(-200, 0), 3: _pt(3000, 0),
+             21: _pt(0, -150), 31: _pt(60, -150), 32: _pt(150, -150),
+             40: _pt(160, -260), 41: _pt(360, -260), 42: _pt(360, -160), 43: _pt(160, -160),
+             44: _pt(200, -240), 45: _pt(260, -240), 46: _pt(260, -200), 47: _pt(200, -200),
+             48: (*_pt(300, -220), {"shop": "supermarket", "brand": "EDEKA", "name": "EDEKA Müller"}),
+             50: _pt(-100, -300), 51: _pt(-20, -300), 52: _pt(-20, -200), 53: _pt(-100, -200),
+             54: _pt(-80, -280), 55: _pt(-60, -280), 56: _pt(-60, -260), 57: _pt(-80, -260),
+             60: _pt(2000, -2000), 61: _pt(2100, -2000), 62: _pt(2100, -1900), 63: _pt(2000, -1900),
+             64: _pt(2020, -1980), 65: _pt(2080, -1980), 66: _pt(2080, -1920), 67: _pt(2020, -1920)}
+    ways = [(1, [1, 2, 3], {"highway": "motorway", "oneway": "no", "ref": "A 9"}),
+            (2, [2, 21], {"highway": "motorway_link", "oneway": "no"}),
+            (3, [21, 31, 32], {"highway": "unclassified"}),
+            (4, [40, 41, 42, 43, 40], {"landuse": "commercial", "name": "Gewerbepark Ost"}),
+            (5, [44, 45, 46, 47, 44], {"building": "warehouse", "operator": "Spedition Huber"}),
+            (6, [50, 51, 52, 53, 50], {"landuse": "industrial"}),
+            (7, [54, 55, 56, 57, 54], {"building": "house"}),
+            (8, [60, 61, 62, 63, 60], {"landuse": "commercial"}),
+            (9, [64, 65, 66, 67, 64], {"building": "industrial"})]
+    model = build(str(write_osm(tmp_path / "co.osm", nodes, ways)), profile, "L1")
+    cos = {c["osm_way"]: c for c in model["companies"]}
+    assert set(cos) == {4}                      # Wohnhaus zählt nicht, 2 km weiter ist zu weit
+    c = cos[4]
+    assert c["landuse"] == "commercial" and 140 < c["reach_m"] < 160   # Rampenende → Gebiet
+    assert c["names"][:3] == ["Gewerbepark Ost", "Spedition Huber", "EDEKA"]
+    assert "EDEKA Müller" in c["names"]
+    assert c["tags"]["shop"] == "supermarket" and c["tags"]["building"] == "warehouse"
+    assert len(c["buildings"]) == 1 and c["buildings"][0]["building"] == "warehouse"
+    assert 2200 < c["buildings"][0]["area"] < 2600   # 60 × 40 m

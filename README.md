@@ -45,7 +45,8 @@ v1–v46 (see commits).
 | Water areas (ponds, basins, lakes, pools, river areas): lowered bed, flat transparent water | implemented, not yet checked in game |
 | Watercourses (rivers, canals, streams, ditches mapped as lines): channel with banks, flowing transparent water | implemented, not yet checked in game |
 | Levels that build on each other (load L1, add L2 …) | planned, not yet implemented |
-| Vegetation/land use, cities, companies | not yet |
+| Companies (jobs): SCS depot on commercial/industrial/retail areas with a building, original company from the OSM name | implemented, not yet checked in game |
+| Vegetation/land use, cities | not yet |
 | All of Germany | not tested (run time, memory, editor limits unknown) |
 
 ### Area-wide terrain
@@ -267,6 +268,12 @@ In addition, in every level (`extras` and `industry` in the profile):
    (`amenity=fuel`, `highway=services|rest_area`, `amenity=parking` with
    `hgv=yes|designated`) are connected the same way, but also directly from the motorway
    carriageway and through all entries and exits, so the loop stays drivable.
+   **Company areas** (`landuse=commercial|industrial|retail` as a closed way with at least one
+   building that is not a house or outbuilding) up to `industry.company_max_m` (500 m by road, also
+   over accesses already connected) from the route are included with their access and written to the
+   intermediate format with names, brands, category tags (`shop`, `industrial`, `craft`, `office`,
+   `man_made`, `product`, `amenity`, `building`) and company buildings (`companies[]`); the writer
+   places a depot there (see below).
 2. **Short links within the level**: a path over other roads, at most 500 m long, that
    connects two roads of the level – e.g. the piece of federal road between two motorway
    ramps in L1. Loops attached to a motorway or expressway carriageway at both ends are
@@ -395,15 +402,18 @@ This is an approximation from OSM tags, not a survey.
   [x, z] (land cover with rows also `angle`, fields `crop`); `trees[]` (`pos`, `leaf`, `genus`, `height`) and `tree_rows[]` (`points`) – see the sections
   on forests, terrain material and water. `waterways[]`: watercourses with `osm`, `kind`, `name`, `width` and
   `points` [x, z] (see Watercourses).
+- `companies[]`: company areas with `osm_way`, `landuse`, `points` [x, z] (outer ring), `names` (name/brand/operator
+  of the area, then of the buildings and points inside), `tags` (category key → values, `;`-separated), `reach_m`
+  (length of the access) and `buildings[]` (`center`, `area`, `building`) – see Companies.
 - `junctions[]`: nodes with all adjoining road ends and their directions.
 - `qa.low_clearance_crossings`: grade-separated crossings with < 4.5 m clearance.
 
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 126 tests, synthetic networks
+python3 -m pytest                                   # 127 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 67 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 72 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -555,6 +565,43 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   fits (20 m to a road end, 26 m to a 2+1 change, 45 m to another junction); otherwise unchanged.
   `OSM2ETS_NO_FUEL=1` / `OSM2ETS_NO_FUEL_BALT=1` disable them.
 - Node roles and directions come from the `.ppd` files, variants/looks from the `.pmd`.
+
+### Companies (jobs)
+
+On every connected company area (`companies[]`) the writer places a base-game depot prefab with a
+company item, so cargo can be picked up and delivered there:
+
+- **Company:** first the original company when a name, brand or operator on the area (or on buildings/points
+  inside it) matches an SCS company: Krone (`krone_t`, Krone factory, needs the Krone DLC), Feldbinder
+  (`feldbinder`/`feldbinder_t`, Feldbinder DLC), Posped, DAF/Volvo/Scania (truck dealers; Volvo only with a truck
+  reference in the name). Otherwise by category: retail (`landuse=retail`, `shop=supermarket|…`, supermarket
+  chains) → supermarket (Kaarfor, SellPlan, EuroGoodies), construction (`…bau`, Strabag, Züblin …) → heavy
+  machinery service or construction site (Sanbuilders), chemicals (`…chemie`, Basell, BASF …) → chemical plant
+  (WGCC, NBFC), else grocery warehouse (Stokes; EuroGoodies for food). If the warehouse does not fit, the smaller
+  supermarket is tried.
+- **Prefabs** (base game, German/Austrian style; outline = largest map polygon of the `.ppd`): grocery warehouse
+  `at_0j005` (60 × 80 m), supermarket `at_0j00a`/`at_0j00a1` (60 × 67 m, entrance on different sides), heavy
+  machinery service `at_0j00c`/`at_0j00c1` (76 × 129 m), construction site `d_con_1a001` (86 × 90 m), chemical
+  plant `d_che_plant3` (105 × 94 m), Krone factory `07005`, Feldbinder factories `de_2x003`/`de_2x004`, dealers
+  `dealer3`/`dealer27`/`dealer29`. The prefab variant carries the company's signs.
+- **Position:** a T junction (as for the fuel station) on a two-way 1+1 road in front of or on the area, the
+  depot 20 m behind it, across the road; or straight on at the free end of an OSM access road (extended by up to
+  30 m, 15 m preference). The depot lies at least 75 % on the area, road centre lines stay 6 m (tracks/paths 2 m)
+  outside, not on fuel/service areas, terrain below varies at most 5 m and its mean is at most 3 m off the access
+  height. Score: distance from the depot centre to the largest company building, plus 20 m per 10 % outside the
+  area, junction on a federal road (`primary`) +40 m, state road (`secondary`) +20 m, district road (`tertiary`) +10 m.
+- **Ways on the area** give way to the depot: tracks, foot and cycle paths, and service/access/residential
+  roads with a free end on the area are cut back before the depot; stubs of such roads under 60 m are removed.
+- **Surroundings:** OSM buildings (3 m margin), trees and parking triggers inside the depot are dropped; the
+  terrain meets the yard with banks (the depot area counts like prefab lanes). The depot is a destination for the
+  dead-end barriers (like a fuel station).
+- **Company and city:** TruckLib creates the company item with the prefab (CompanyPoint of the `.ppd`); the writer
+  sets company and city once the cities exist: the nearest city of the map where the company and the depot prefab
+  are still free (SCS: one `company_def` per company and city, each depot prefab once per city). It writes
+  `def/company/<company>/editor/<city>.sii` (`company_def` with city and prefab) next to `def/city.<map>.sii`;
+  companies and cargo themselves come from the game. Files of an earlier run for the same map are removed first.
+- `OSM2ETS_NO_DEPOTS=1` turns the depots off, `industry.company_max_m: 0` already the inclusion of the areas.
+  `OSM2ETS_DEPOTDBG=1` (or `2`) lists why positions were rejected.
 
 ## Buildings (SCS models)
 
