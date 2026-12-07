@@ -333,7 +333,19 @@ internal static class DeadEnds
                 {
                     var arm = (IMapItem?)(ReferenceEquals(nd.ForwardItem, q) ? nd.BackwardItem : nd.ForwardItem);
                     if (arm is Road && entryOf.TryGetValue(arm, out var ea))
-                        yield return (nd, ea.E, ea.AtStart, ea.AtStart ? ea.E.Start?.OsmNode : ea.E.End?.OsmNode);
+                    {
+                        // Straße aus einem Stück: an welchem Ende hängt das Prefab? (v348: Depot-Einmündung am Ende
+                        // eines geteilten Stücks galt als dessen Anfang – Netzprüfung lief in die falsche Richtung)
+                        bool atS = ea.AtStart;
+                        if (first.TryGetValue(ea.E, out var fa) && last.TryGetValue(ea.E, out var la) && ReferenceEquals(fa, la))
+                        {
+                            var p0 = ea.E.Points[0]; var p1 = ea.E.Points[^1];
+                            float d0 = (nd.Position.X - (float)p0[0]) * (nd.Position.X - (float)p0[0]) + (nd.Position.Z - (float)p0[2]) * (nd.Position.Z - (float)p0[2]);
+                            float d1 = (nd.Position.X - (float)p1[0]) * (nd.Position.X - (float)p1[0]) + (nd.Position.Z - (float)p1[2]) * (nd.Position.Z - (float)p1[2]);
+                            atS = d0 <= d1;
+                        }
+                        yield return (nd, ea.E, atS, atS ? ea.E.Start?.OsmNode : ea.E.End?.OsmNode);
+                    }
                 }
             }
             // Prefab direkt an Prefab (ohne Straße dazwischen)
@@ -378,7 +390,32 @@ internal static class DeadEnds
                 }
                 return depotRoad[r] = found;
             }
-            (bool Escape, HashSet<Prefab> Inner) Explore(Prefab? pf, RoadEntry? e0, long? near, Prefab? q0, HashSet<RoadEntry>? visOut = null)
+            // Depot an der Straße erst hinter dem Arm-Knoten (vom Prefab weg)? Das Prefab selbst (z. B. die
+            // Einmündung zur Firma) zählt nicht – der Rest der Straße dahinter kann trotzdem ins Nichts führen
+            bool DepotBeyond(RoadEntry r, INode arm)
+            {
+                if (!first.TryGetValue(r, out var f) || !last.TryGetValue(r, out var l)) return false;
+                var cur = (IMapItem?)(arm.ForwardItem is Road ? arm.ForwardItem : arm.BackwardItem);
+                INode from = arm;
+                for (int i = 0; i < 2000 && cur is Road rd; i++)
+                {
+                    var far = ReferenceEquals(rd.Node, from) ? rd.ForwardNode : rd.Node;
+                    if (NearDepot(far)) return true;
+                    if (i > 0 && (ReferenceEquals(rd, l) || ReferenceEquals(rd, f))) break;
+                    if (i == 0 && (ReferenceEquals(rd, l) && ReferenceEquals(far, l.ForwardNode) || ReferenceEquals(rd, f) && ReferenceEquals(far, f.Node))) break;
+                    var next = (IMapItem?)(ReferenceEquals(far.ForwardItem, rd) ? far.BackwardItem : far.ForwardItem);
+                    if (next is Prefab tp)
+                    {
+                        var exit = tp.Nodes.FirstOrDefault(nd => !ReferenceEquals(nd, far) && (nd.ForwardItem is Road || nd.BackwardItem is Road));
+                        if (exit is null) break;
+                        next = (IMapItem?)(ReferenceEquals(exit.ForwardItem, tp) ? exit.BackwardItem : exit.ForwardItem);
+                        far = exit;
+                    }
+                    from = far; cur = next;
+                }
+                return false;
+            }
+            (bool Escape, HashSet<Prefab> Inner) Explore(Prefab? pf, RoadEntry? e0, long? near, Prefab? q0, HashSet<RoadEntry>? visOut = null, INode? armNode = null)
             {
                 bool escape = false; int seen = 0;
                 var inner = new HashSet<Prefab>();
@@ -413,7 +450,7 @@ internal static class DeadEnds
                     // Lkw-Parkplatz (Rastmöglichkeit): Ziel wie eine Tankstelle
                     if (ParkingTriggers.Roads.Contains(r)) { escape = true; break; }
                     // Einmündung zu Firmen-Depot oder Garage mitten in der Straße: Ziel
-                    if (HasDepot(r)) { escape = true; break; }
+                    if (r == e0 && armNode is not null && pf is not null && pf.Nodes.Any(NearDepot) ? DepotBeyond(r, armNode) : HasDepot(r)) { escape = true; break; }
                     // Geheimweg bis an die Autobahn: darüber kommt man hinaus
                     if (SecretStubs && r.Runs.Any(x => x.Access is not null) && first.TryGetValue(r, out var f9) && last.TryGetValue(r, out var l9)
                         && (StubAtMajor(roads, r.Points[0]) || StubAtMajor(roads, r.Points[^1]))) { escape = true; break; }
@@ -435,7 +472,7 @@ internal static class DeadEnds
                 foreach (var (nd, e0, s0, near) in Arms(pf))
                 {
                     var tv = new HashSet<RoadEntry>();
-                    var (esc, inner) = Explore(pf, e0, near, null, tv);
+                    var (esc, inner) = Explore(pf, e0, near, null, tv, nd);
                     if (!esc) { dead.Add((pf, nd, e0, s0, near, inner)); deadVis.UnionWith(tv); }
                 }
                 foreach (var nd in pf.Nodes)
