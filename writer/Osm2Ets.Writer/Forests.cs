@@ -86,6 +86,11 @@ public static class Forests
     /// der .pmg, Meter), Blattwerk, Gattungen (genus), für die es gilt; GenusOnly: nur über die Gattung und in
     /// Obstwiesen (Obstbäume sollen keine anderen Laubbäume vertreten).</summary>
     public sealed record TreeModel(string Token, string Name, float Top, float Crown, string Leaf, string[] Genera, bool GenusOnly = false);
+
+    /// <summary>Box eines Baummodells im Modellraum für die Begrenzungskörper (<see cref="Kdop"/>): Krone als
+    /// Radius, mit 30 % Reserve.</summary>
+    private static (Vector3 Min, Vector3 Max) TreeBox(TreeModel m) =>
+        (new Vector3(-1.3f * m.Crown, -1f, -1.3f * m.Crown), new Vector3(1.3f * m.Crown, 1.15f * m.Top + 1f, 1.3f * m.Crown));
     /// <summary>Vermessen aus den Spieldateien (ETS2 1.61, Look und Variante je „default“).</summary>
     public static readonly TreeModel[] TreeModels =
     [
@@ -509,6 +514,7 @@ public static class Forests
             if (found is not { } fp) { blocked++; continue; }
             if (fp != p) { shifted++; p = fp; y = heightAt is null ? 0f : heightAt(p.X, p.Y); }
             var item = Model.Add(map, new Vector3(p.X, y, p.Y), m.Token, "default", "default");
+            Kdop.ModelBoxes[item] = TreeBox(m);
             float yaw = (Hash(t.Osm + "/yaw") % 3600) / 3600f * MathF.Tau;
             item.Node.Rotation = Quaternion.CreateFromYawPitchRoll(yaw, 0, 0);
             item.Scale = new Vector3(scale);
@@ -548,6 +554,7 @@ public static class Forests
                     float y = heightAt is null ? 0f : heightAt(p.X, p.Y);
                     if (!float.IsFinite(y)) { orchardBlocked++; continue; }
                     var item = Model.Add(map, new Vector3(p.X, y, p.Y), m.Token, "default", "default");
+                    Kdop.ModelBoxes[item] = TreeBox(m);
                     item.Node.Rotation = Quaternion.CreateFromYawPitchRoll((h % 3600) / 3600f * MathF.Tau, 0, 0);
                     item.Scale = new Vector3(scale);
                     item.ViewDistance = 400;
