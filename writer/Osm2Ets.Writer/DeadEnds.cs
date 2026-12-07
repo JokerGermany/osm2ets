@@ -401,6 +401,9 @@ internal static class DeadEnds
                         continue;
                     }
                     var r = st2.Pop();
+                    // Fuß-/Rad-/Reitwege sind für Lkw kein Ausweg (v347: Hofweg an der Stokes-Zufahrt galt über
+                    // den Fußweg daneben als erreichbar, die Sperre landete auf der Anliegerstraße)
+                    if (r != e0 && r.Runs.All(x => x.Highway is "footway" or "path" or "cycleway" or "bridleway" or "pedestrian" or "steps")) continue;
                     if (!vis.Add(r)) continue;
                     if (++seen > 300 || r.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link"))
                     {
@@ -505,32 +508,18 @@ internal static class DeadEnds
                 var nd = s0 ? first[e0].Node : last[e0].ForwardNode;
                 if (!done.Add(nd)) continue;
                 var rd0 = s0 ? first[e0] : last[e0];
-                // Straße, die am anderen Ende nur noch in Feld-/Fußwege übergeht: bis dorthin befahrbar lassen,
-                // die Sperre steht am Übergang (v346: Sperre vor dem Feldweg-Netz an der Stokes-Zufahrt gehört
-                // ans Ende der Anliegerstraße, nicht an ihren Anfang)
-                bool sideS = s0;
-                var farEnd = s0 ? e0.End : e0.Start;
-                if (Environment.GetEnvironmentVariable("OSM2ETS_DEADDBG") == e0.Id)
-                    Console.Error.WriteLine($"DEADFAR {e0.Id} s0 {s0} far {farEnd?.Kind}/{farEnd?.OsmNode} minor {e0.Runs.Any(Junctions.IsMinorWay)} pf {PrefabAt(e0, !s0)?.Model} others {(farEnd?.OsmNode is long fx && byNode.TryGetValue(fx, out var fxl) ? string.Join(",", fxl.Select(o => o.Id + ":" + string.Join("/", o.Runs.Select(u => u.Highway + (u.FieldArm ? "F" : ""))))) : "-")}");
-                if (!e0.Runs.Any(Junctions.IsMinorWay) && farEnd?.Kind is "node" or "trimmed" && farEnd.OsmNode is long fo
-                    && PrefabAt(e0, !s0) is null && byNode.TryGetValue(fo, out var fl)
-                    && fl.Any(o => o != e0) && fl.Where(o => o != e0).All(o => o.Runs.All(Junctions.IsMinorWay)))
-                {
-                    var ndF = s0 ? last[e0].ForwardNode : first[e0].Node;
-                    if (done.Add(ndF)) { nd = ndF; rd0 = s0 ? last[e0] : first[e0]; sideS = !s0; }
-                }
                 var p = nd.Position;
                 var q = ReferenceEquals(rd0.Node, nd) ? rd0.ForwardNode.Position : rd0.Node.Position;
                 var d = Vector2.Normalize(new Vector2(q.X - p.X, q.Z - p.Z));
                 if (float.IsNaN(d.X)) continue;
-                var sj = styles[e0][sideS ? 0 : ^1];
+                var sj = styles[e0][s0 ? 0 : ^1];
                 float half = sj.Width / 2 + Extra;
                 var at2 = new Vector2(p.X, p.Z) + d * Inset;   // dann hinter die anderen Fahrbahnen schieben (unten)
                 // läuft der Abzweig am Lkw-Parkplatz entlang: Sperre erst, wo er ihn verlässt
-                float leave = ParkingTriggers.LeaveArc(e0, sideS, 6f);
+                float leave = ParkingTriggers.LeaveArc(e0, s0, 6f);
                 if (leave > PlainInset)
                 {
-                    var (lp, ld, ly) = AtArc(e0, sideS, leave + 2f);
+                    var (lp, ld, ly) = AtArc(e0, s0, leave + 2f);
                     at2 = lp; d = ld; p = new Vector3(lp.X, ly, lp.Y);
                 }
                 var n = new Vector2(-d.Y, d.X);
@@ -543,7 +532,7 @@ internal static class DeadEnds
                 }
                 var item = Buildings.Add(map, new Vector3(at2.X + n.X * half, p.Y, at2.Y + n.Y * half), new Vector3(at2.X - n.X * half, p.Y, at2.Y - n.Y * half), Scheme);
                 item.Stretch = 1f;
-                placed.Add(new Placed(item.Uid, e0.Id, sideS ? "start" : "end", (sideS ? e0.Start : e0.End)?.OsmNode, (sideS ? e0.Runs[0] : e0.Runs[^1]).OsmWays, p.X, p.Y, p.Z));
+                placed.Add(new Placed(item.Uid, e0.Id, s0 ? "start" : "end", (s0 ? e0.Start : e0.End)?.OsmNode, (s0 ? e0.Runs[0] : e0.Runs[^1]).OsmWays, p.X, p.Y, p.Z));
                 Networks++;
             }
             var swallowed = new HashSet<Prefab>(dead.SelectMany(x => x.Inner));

@@ -543,8 +543,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   outside the level) and networks that, also via visible-only stubs and further junctions, reach
   neither a motorway nor a fuel station. When a whole junction lies in such a network, the barrier
   stands in front of it instead of at its arms (`OSM2ETS_DEAD_END_NO_NETWORK=1`: open ends only; `OSM2ETS_NO_DEAD_ENDS=1`:
-  no barriers). If the arm is a road whose other end only leads into tracks or footpaths, the road
-  stays drivable and the barrier stands at its end, where the tracks begin.
+  no barriers). Footways, cycleways and bridleways do not count as a way out.
 - T junction with a left-turn lane (OSM `lanes:forward`/`lanes:backward` 2/1 on one arm, side road
   on the left): `ger r1 turn x r1 t tmpl`. Its opposite arm gets the road with hatched centre
   `ger26` ("ger road 1 plus 1 tmpl") and, after 20 m, the 60 m transition
