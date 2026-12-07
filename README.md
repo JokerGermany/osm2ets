@@ -437,7 +437,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 134 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 73 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 74 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -609,11 +609,12 @@ company item, so cargo can be picked up and delivered there:
   machinery service `at_0j00c`/`at_0j00c1` (76 × 129 m), construction site `d_con_1a001` (86 × 90 m), chemical
   plant `d_che_plant3` (105 × 94 m), Krone factory `07005`, Feldbinder factories `de_2x003`/`de_2x004`, dealers
   `dealer3`/`dealer27`/`dealer29`. The prefab variant carries the company's signs.
-- **Position:** a T junction (as for the fuel station) on a two-way 1+1 road in front of or on the area, the
-  depot 20 m behind it, across the road; or straight on at the free end of an OSM access road (extended by up to
-  30 m, 15 m preference). The depot lies at least 75 % on the area, road centre lines stay 6 m (tracks/paths 2 m)
-  outside, not on fuel/service areas, terrain below varies at most 5 m and its mean is at most 3 m off the access
-  height. Score: distance from the depot centre to the largest company building, plus 20 m per 10 % outside the
+- **Position:** a T junction (as for the fuel station) on a two-way 1+1 road in front of or on the area –
+  service roads only as yard roads (junction on or within 15 m of the area), never railways –, the depot 20 m
+  behind it, across the road; or straight on at the free end of an OSM access road (extended by up to 30 m, 15 m
+  preference). The depot lies at least 75 % on the area, road centre lines stay 6 m (tracks/paths 2 m) outside,
+  not on fuel/service areas, terrain below varies at most 8 m (above 5 m every metre costs 10 m of score; the
+  terrain meets the flat yard with embankments) and its mean is at most 3 m off the access height. Score: distance from the depot centre to the largest company building, plus 20 m per 10 % outside the
   area, junction on a federal road (`primary`) +40 m, state road (`secondary`) +20 m, district road (`tertiary`) +10 m.
 - **Ways on the area** give way to the depot: tracks, foot and cycle paths, and service/access/residential
   roads with a free end on the area are cut back before the depot; stubs of such roads under 60 m are removed.
@@ -634,7 +635,9 @@ Without a garage the game presumably offers no starting city (headquarters), so 
 least one. The writer therefore places one garage `43001` ("Garage Medium 01", 75 × 101 m; the small and large
 variants carry "DO_NOT_USE" in their name) for the largest places (city before town before village, then the
 number of buildings within 1 km) on a field, a meadow (`landcover[]`) or a company area without a depot up to
-1.5 km from the place centre – position, access and checks as for depots, scored by the distance to the place.
+1.5 km from the place centre – position, access and checks as for depots (terrain varying up to 10 m, mean up to
+4 m off the access), scored by the distance to the place. Only places that become cities of the map (kind in
+`cities.size`, within `cities.near_road` of a road).
 At most 4 per map (`OSM2ETS_GARAGES=n`), at least 4 km apart. TruckLib creates the garage items (garage, buy
 point) and the fuel pump with the prefab; the writer sets the city: the place the garage was searched for, else
 the nearest city within 3 km without a garage (one per city). Unchecked: whether the game offers the garages as

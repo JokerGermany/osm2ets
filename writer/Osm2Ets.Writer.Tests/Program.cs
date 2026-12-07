@@ -49,6 +49,7 @@ var tests = new List<(string Name, Action Body)>
     ("Firmen: Feldweg auf der Fläche weicht dem Depot", DepotTrimsPath),
     ("Firmen: je Stadt jede Firma und jedes Depot-Prefab nur einmal, Variante zur Firma", DepotCompaniesPerCity),
     ("Garage: auf einem Acker am Dorf, Stadt für Garage und Kaufpunkt", GarageNearVillage),
+    ("Firmen: Depot seitlich an der Hofstraße, wenn es vor der Fläche nicht passt", DepotAtYardRoad),
     ("Wechsel 1+1 → 2+1 ohne Platz für den Übergang: Linie läuft gerade durch, kein S-Bogen", PlainLaneChangeKeepsLine),
     ("Kreuzung mit Fußweg und Feldweg daneben: Wege gelöst, kurzer Arm verbunden, Prefab geplant", MinorWaysDoNotBlockJunction),
     ("Gelände am Prefab-Anschluss: Spurpunkt am Knoten sperrt nur jenseits der Knotenlinie", PrefabLaneBoundAtNode),
@@ -2088,6 +2089,32 @@ static TruckLib.Models.Ppd.PrefabDescriptor GaragePpd()
     return ppd;
 }
 
+static void DepotAtYardRoad()
+{
+    // Gemeindestraße W–O bei z 0, Fläche nur 70 m tief (z 10..80, x −100..100): das Lager (80 m tief) passt nicht
+    // quer zur Straße. Hofstraße (service) von (0, 0) 75 m in die Fläche: Einmündung dort, Lager seitlich daneben.
+    var r1 = MakeRoad("r1", [[-300, 0, 0], [0, 0, 0]], new RunEntry { From = 0, To = 1, Highway = "unclassified", Role = "connector" });
+    var r2 = MakeRoad("r2", [[0, 0, 0], [300, 0, 0]], new RunEntry { From = 0, To = 1, Highway = "unclassified", Role = "connector" });
+    var svc = MakeRoad("s", [[0, 0, 0], [0, 0, 40], [0, 0, 75]], new RunEntry { From = 0, To = 2, Highway = "service", Role = "connector" });
+    r1.Start = TNode(1); r1.End = TNode(3); r2.Start = TNode(3); r2.End = TNode(2); svc.Start = TNode(3);
+    svc.End = new EndInfo { Kind = "cut" };
+    var roads = new List<RoadEntry> { r1, r2, svc };
+    Junctions.Reset();
+    Junctions.Stations = [];
+    var site = DepotSite(-100, 100, 10, 80, (60, 45));
+    Junctions.CompanySites = [site];
+    try
+    {
+        var w = new List<string>();
+        int n = Junctions.PrepareDepots(roads, DepotPpdOf, null, w);
+        var d = Junctions.DepotPlans.SingleOrDefault();
+        Check(n == 1 && d is not null && d.Tee, $"kein Depot an der Hofstraße ({string.Join(" | ", w)})");
+        Check(d!.Zone.All(v => v.X >= -100.5f && v.X <= 100.5f && v.Y >= 9.5f && v.Y <= 80.5f), "Depot ragt über die Fläche");
+        Check(d.Zone.Min(v => MathF.Abs(v.X)) >= Junctions.DepotAccess - 0.5f, "Depot nicht seitlich neben der Hofstraße");
+    }
+    finally { Junctions.CompanySites = []; Junctions.DepotPlans.Clear(); }
+}
+
 static void GarageNearVillage()
 {
     // Gemeindestraße 800 m W–O bei z 0, Dorf 300 m nördlich (z −300), Acker südlich der Straße (z 8..260)
@@ -2100,6 +2127,7 @@ static void GarageNearVillage()
     Junctions.GaragePlaces = [new PlaceEntry { Osm = 5, Name = "Testdorf", Place = "village", Position = [50, -300] }];
     Junctions.GarageFields = [new LandcoverEntry { Osm = "w900", Kind = "farmland", Outer = [[-300, 8], [300, 8], [300, 260], [-300, 260], [-300, 8]] }];
     Junctions.GarageBuildings = [];
+    Junctions.GarageCities = new CitySpec();   // Dorf 300 m neben der Straße: wird Stadt (near_road 400 m)
     try
     {
         var w = new List<string>();
@@ -2124,6 +2152,15 @@ static void GarageNearVillage()
         Check(ng == 1 && pf.SlaveItems.OfType<Garage>().All(x => x.CityName.ToString() == "o2_testdor"), "Garage ohne Stadt");
         Check(Junctions.AssignCompanies(map, cities, w) == 0, "Garage als Firmen-Depot behandelt");
 
+        // Ort 600 m von der Straße: wird keine Stadt, also auch keine Garage
+        Junctions.Reset();
+        Junctions.GaragePlaces = [new PlaceEntry { Osm = 6, Name = "Fernweiler", Place = "village", Position = [50, -600] }];
+        var r3 = MakeRoad("r3", [[-400, 0, 0], [0, 0, 0], [400, 0, 0]], new RunEntry { From = 0, To = 2, Highway = "unclassified", Role = "connector" });
+        r3.Start = TNode(21); r3.End = TNode(22);
+        int n3 = Junctions.PrepareDepots([r3], p => p.Contains("garage_medium") ? GaragePpd() : throw new FileNotFoundException(p), null, w);
+        Check(n3 == 0, "Garage für einen Ort, der keine Stadt wird (600 m von der Straße)");
+        Junctions.GaragePlaces = [new PlaceEntry { Osm = 5, Name = "Testdorf", Place = "village", Position = [50, -300] }];
+
         // nur ein Gleis am Acker: keine Garage (Gleise sind keine Zufahrt – v339 setzte eine Einmündung ins Gleis)
         var rail = MakeRoad("g", [[-400, 0, 0], [400, 0, 0]], new RunEntry { From = 0, To = 1, Highway = MapWriter.RailClass, Role = "rail" });
         rail.Role = "rail"; rail.Start = TNode(11); rail.End = TNode(12);
@@ -2131,7 +2168,7 @@ static void GarageNearVillage()
         int n2 = Junctions.PrepareDepots([rail], p => p.Contains("garage_medium") ? GaragePpd() : throw new FileNotFoundException(p), null, w);
         Check(n2 == 0 && Junctions.DepotPlans.Count == 0, "Garage mit Einmündung in ein Gleis");
     }
-    finally { Junctions.GaragePlaces = []; Junctions.GarageFields = []; Junctions.DepotPlans.Clear(); }
+    finally { Junctions.GaragePlaces = []; Junctions.GarageFields = []; Junctions.GarageCities = null; Junctions.DepotPlans.Clear(); }
 }
 
 static void DepotCompaniesPerCity()

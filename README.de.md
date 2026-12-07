@@ -440,7 +440,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ```sh
 python3 -m pytest                                   # 134 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 73 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 74 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -617,12 +617,14 @@ Firmen-Item, damit dort Fracht abgeholt und abgeliefert werden kann:
   (86 × 90 m), Chemiewerk `d_che_plant3` (105 × 94 m), Krone-Werk `07005`, Feldbinder-Werke `de_2x003`/`de_2x004`,
   Händler `dealer3`/`dealer27`/`dealer29`. Die Prefab-Variante bringt die Schilder der Firma.
 - **Lage:** Einmündung (T-Prefab wie bei der Tankstelle) an einer Zweirichtungsstraße 1+1 vor oder auf der
-  Fläche, Depot 20 m dahinter quer zur Straße; oder geradeaus am freien Ende einer Zufahrt aus OSM (bis 30 m
-  verlängert, Vorrang 15 m). Das Depot liegt zu mindestens 75 % auf der Fläche, Straßenachsen bleiben 6 m
-  (Feld-/Fußwege 2 m) außerhalb, nicht auf Tank- und Rastanlagen, Gelände darunter höchstens 5 m Unterschied
-  und im Mittel höchstens 3 m neben der Zufahrtshöhe. Wertung: Abstand der Depotmitte zum größten
-  Firmengebäude, je 10 % außerhalb der Fläche 20 m dazu, Einmündung an einer Bundesstraße (`primary`) +40 m,
-  Landes-/Staatsstraße (`secondary`) +20 m, Kreisstraße (`tertiary`) +10 m.
+  Fläche – Service-Wege nur als Hofstraße (Einmündung auf oder bis 15 m an der Fläche), Gleise nie –, Depot
+  20 m dahinter quer zur Straße; oder geradeaus am freien Ende einer Zufahrt aus OSM (bis 30 m verlängert,
+  Vorrang 15 m). Das Depot liegt zu mindestens 75 % auf der Fläche, Straßenachsen bleiben 6 m (Feld-/Fußwege
+  2 m) außerhalb, nicht auf Tank- und Rastanlagen, Gelände darunter höchstens 8 m Unterschied (über 5 m kostet
+  jeder Meter 10 m Wertung; das Gelände schließt mit Böschungen an den ebenen Hof an) und im Mittel höchstens
+  3 m neben der Zufahrtshöhe. Wertung: Abstand der Depotmitte zum größten Firmengebäude, je 10 % außerhalb der
+  Fläche 20 m dazu, Einmündung an einer Bundesstraße (`primary`) +40 m, Landes-/Staatsstraße (`secondary`)
+  +20 m, Kreisstraße (`tertiary`) +10 m.
 - **Wege auf der Fläche** weichen dem Depot: Feld-, Fuß- und Radwege sowie Service-/Erschließungs-/Wohnstraßen
   mit freiem Ende auf der Fläche werden vor dem Depot gekürzt; Stummel solcher Straßen unter 60 m entfallen.
 - **Umgebung:** OSM-Gebäude (3 m Abstand), Bäume und Parkplatz-Auslöser im Depot entfallen; das Gelände
@@ -643,8 +645,9 @@ Ohne Garage bietet das Spiel vermutlich keine Startstadt (Firmensitz) an – ein
 mindestens eine. Der Writer setzt deshalb für die größten Orte (Stadt vor Kleinstadt vor Dorf, dann Zahl der
 Gebäude im Umkreis von 1 km) je eine Garage `43001` („Garage Medium 01“, 75 × 101 m; die kleine und große
 Variante tragen im Spiel „DO_NOT_USE“ im Namen) auf einen Acker, eine Wiese (`landcover[]`) oder eine Firmenfläche
-ohne Depot bis 1,5 km vom Ortsmittelpunkt – Lage, Zufahrt und Prüfungen wie bei den Depots, Wertung nach dem
-Abstand zum Ort. Höchstens 4 je Karte (`OSM2ETS_GARAGES=n`), mindestens 4 km auseinander. TruckLib legt die
+ohne Depot bis 1,5 km vom Ortsmittelpunkt – Lage, Zufahrt und Prüfungen wie bei den Depots (Gelände bis 10 m
+Unterschied, im Mittel bis 4 m neben der Zufahrt), Wertung nach dem Abstand zum Ort. Nur Orte, die Stadt der
+Karte werden (Art in `cities.size`, bis `cities.near_road` an einer Straße). Höchstens 4 je Karte (`OSM2ETS_GARAGES=n`), mindestens 4 km auseinander. TruckLib legt die
 Garagen-Items (Garage, Kaufpunkt) und die Zapfsäule mit dem Prefab an; die Stadt setzt der Writer: den Ort, für den
 die Garage gesucht wurde, sonst die nächste Stadt bis 3 km ohne Garage (eine je Stadt). Ungeprüft: ob das Spiel
 die Garagen als Startstadt anbietet und wie das Gebäude je Ausbaustufe aussieht.
