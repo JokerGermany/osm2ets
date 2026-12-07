@@ -46,7 +46,7 @@ v1–v46 (see commits).
 | Watercourses (rivers, canals, streams, ditches mapped as lines): channel with banks, flowing transparent water | implemented, not yet checked in game |
 | Levels that build on each other (load L1, add L2 …) | planned, not yet implemented |
 | Companies (jobs): SCS depot on commercial/industrial/retail areas with a building, original company from the OSM name | implemented, not yet checked in game |
-| Garages (starting city, purchasable) on fields/meadows at the largest places | implemented, not yet checked in game |
+| Garages (starting city, purchasable) at hauliers (`company=transport`), for testing on fields at the largest places | implemented, not yet checked in game |
 | Vegetation/land use, cities | not yet |
 | All of Germany | not tested (run time, memory, editor limits unknown) |
 
@@ -435,9 +435,9 @@ This is an approximation from OSM tags, not a survey.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 134 tests, synthetic networks
+python3 -m pytest                                   # 135 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 74 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 75 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -632,16 +632,24 @@ company item, so cargo can be picked up and delivered there:
 ### Garages
 
 Without a garage the game presumably offers no starting city (headquarters), so a profile on the map needs at
-least one. The writer therefore places one garage `43001` ("Garage Medium 01", 75 × 101 m; the small and large
-variants carry "DO_NOT_USE" in their name) for the largest places (city before town before village, then the
-number of buildings within 1 km) on a field, a meadow (`landcover[]`) or a company area without a depot up to
-1.5 km from the place centre – position, access and checks as for depots (terrain varying up to 10 m, mean up to
-4 m off the access), scored by the distance to the place. Only places that become cities of the map (kind in
-`cities.size`, within `cities.near_road` of a road).
-At most 4 per map (`OSM2ETS_GARAGES=n`), at least 4 km apart. TruckLib creates the garage items (garage, buy
-point) and the fuel pump with the prefab; the writer sets the city: the place the garage was searched for, else
-the nearest city within 3 km without a garage (one per city). Unchecked: whether the game offers the garages as
-starting city and what the building looks like per upgrade level.
+least one. Prefab: `43001` ("Garage Medium 01", 75 × 101 m; the small and large variants carry "DO_NOT_USE" in
+their name). TruckLib creates the garage items (garage, buy point) and the fuel pump with the prefab.
+
+- **Hauliers:** garages stand where `company=transport` is set – as a point or area inside a company area
+  (it tags that area) or as a closed area of its own (also without `landuse` and buildings). One garage per city
+  (SCS: one per city): the city is the nearest future city of the map within 3 km (kind in `cities.size`, within
+  `cities.near_road` of a road). If it already has a garage or there is none, the haulier becomes a warehouse
+  (Stokes). Position and checks as for depots (terrain varying up to 10 m, mean up to 4 m off the access).
+- **Fallback for testing:** if the map has no haulier with room for a garage, the writer places one garage for
+  each of the largest future cities (city before town before village, then population, then buildings within
+  1 km) on a field, a meadow (`landcover[]`) or a company area without a depot up to 1.5 km from the place
+  centre, scored by the distance to the place; at most 4 per map (`OSM2ETS_GARAGES=n`), at least 4 km apart.
+  `OSM2ETS_GARAGE_FALLBACK=0` turns this off.
+- **City:** the place the garage was searched for, else the nearest city within 3 km without a garage; without a
+  city the garage items are removed (the prefab stays as scenery).
+
+Unchecked: whether the game offers the garages as starting city and what the building looks like per upgrade
+level.
 
 ## Buildings (SCS models)
 

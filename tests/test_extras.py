@@ -268,3 +268,28 @@ def test_company_area_with_building_exported_with_names(tmp_path, profile):
     assert c["tags"]["shop"] == "supermarket" and c["tags"]["building"] == "warehouse"
     assert len(c["buildings"]) == 1 and c["buildings"][0]["building"] == "warehouse"
     assert 2200 < c["buildings"][0]["area"] < 2600   # 60 × 40 m
+
+
+def test_transport_company_tag_and_own_area(tmp_path, profile):
+    """company=transport: als Punkt in einer Gewerbefläche färbt er deren Tags; als eigene geschlossene Fläche
+    (ohne landuse, ohne Gebäude) wird er selbst Firmenfläche (landuse "transport")."""
+    nodes = {1: _pt(-3000, 0), 2: _pt(-200, 0), 3: _pt(3000, 0), 21: _pt(0, -150), 31: _pt(200, -150), 32: _pt(400, -150),
+             40: _pt(160, -260), 41: _pt(260, -260), 42: _pt(260, -160), 43: _pt(160, -160),
+             44: _pt(190, -240), 45: _pt(230, -240), 46: _pt(230, -200), 47: _pt(190, -200),
+             48: (*_pt(240, -180), {"office": "company", "company": "transport", "name": "Spedition Meier"}),
+             60: _pt(300, -280), 61: _pt(420, -280), 62: _pt(420, -160), 63: _pt(300, -160), 70: _pt(200, -100)}
+    # Knoten 31 an der Gewerbefläche ist Kreuzung (Stichweg nach Norden): Zufahrten enden an Netzknoten
+    ways = [(1, [1, 2, 3], {"highway": "motorway", "oneway": "no", "ref": "A 9"}),
+            (2, [2, 21], {"highway": "motorway_link", "oneway": "no"}),
+            (3, [21, 31], {"highway": "unclassified"}),
+            (7, [31, 32], {"highway": "unclassified"}),
+            (8, [31, 70], {"highway": "residential"}),
+            (4, [40, 41, 42, 43, 40], {"landuse": "commercial"}),
+            (5, [44, 45, 46, 47, 44], {"building": "warehouse"}),
+            (6, [60, 61, 62, 63, 60], {"company": "transport", "office": "company", "name": "Logistik Schmidt"})]
+    model = build(str(write_osm(tmp_path / "tr.osm", nodes, ways)), profile, "L1")
+    cos = {c["osm_way"]: c for c in model["companies"]}
+    assert set(cos) == {4, 6}
+    assert cos[4]["tags"]["company"] == "transport" and "Spedition Meier" in cos[4]["names"]
+    assert cos[6]["landuse"] == "transport" and cos[6]["tags"]["company"] == "transport"
+    assert cos[6]["buildings"] == [] and cos[6]["names"] == ["Logistik Schmidt"]

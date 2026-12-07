@@ -218,6 +218,9 @@ public static partial class Junctions
         string flavor = FoodRe.IsMatch(all) ? "food" : LogRe.IsMatch(all) ? "logistics" : "";
         foreach (var (re, kind, co) in Brands)
             if (c.Names.FirstOrDefault(re.IsMatch) is { } hit) return (kind, co, flavor, $"„{hit}“ = SCS-Firma {co}");
+        // Spedition/Transportfirma (company=transport): Platz für die Garage des Spielers
+        if (Tag("company").Split(';').Any(v => v.Trim() == "transport"))
+            return ("garage", null, "logistics", "Spedition (company=transport)");
         var ind = Tag("industrial"); var shop = Tag("shop"); var craft = Tag("craft");
         if (ChemRe.IsMatch(text) || ind.Contains("chemical") || ind.Contains("oil") || ind.Contains("refinery"))
             return ("chemical", null, flavor, "Chemie" + Hint(text, ChemRe));
@@ -242,6 +245,8 @@ public static partial class Junctions
             "retail" => ["retail", "warehouse"],
             "construction" => ["construction", "warehouse"],
             "chemical" => ["chemical", "warehouse"],
+            // Spedition: Garage (eine je Stadt), sonst Lager (Logistik → Stokes)
+            "garage" => ["garage", "warehouse", "retail"],
             // Lager passt nicht: kleinerer Supermarkt (EuroGoodies) – Eingang an anderer Stelle
             _ => ["warehouse", "retail"],
         };
@@ -274,11 +279,23 @@ public static partial class Junctions
         var grid = BuildGrid(roads);
         var stations = Stations.Select(a => a.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToList()).Where(q => q.Count >= 3).ToList();
         int placed = 0;
+        var cityPlaces = CityPlaces(roads);
+        var garageAt = new HashSet<long>();      // Orte (OSM-Id), die schon eine Garage haben
         foreach (var site in CompanySites.OrderBy(s => s.ReachM))
         {
             var poly = site.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToList();
             if (poly.Count < 3) continue;
             var (kind, brand, flavor, why) = KindOf(site);
+            // Garage nur, wenn die nächste künftige Stadt (bis 3 km) noch keine hat
+            PlaceEntry? gcity = null;
+            if (kind == "garage")
+            {
+                var cen = Centroid(poly);
+                var near = cityPlaces.Where(t => Vector2.Distance(t.At, cen) < 3000f).OrderBy(t => Vector2.Distance(t.At, cen)).Select(t => t.P).FirstOrDefault();
+                if (near is null) why += " – keine Stadt der Karte bis 3 km, daher keine Garage";
+                else if (garageAt.Contains(near.Osm)) why += $" – {near.Name} hat schon eine Garage";
+                else gcity = near;
+            }
             string name = $"Firmenfläche w{site.OsmWay}";
             // größtes Firmengebäude (nicht auf Tank-/Rastanlagen), sonst die Mitte der Fläche
             var main = site.Buildings.OrderByDescending(b => b.Area).Select(b => new Vector2((float)b.Center[0], (float)b.Center[1]))
@@ -288,18 +305,23 @@ public static partial class Junctions
             foreach (var def in OptionsFor(kind, brand).Distinct())
             {
                 if (!shapes.TryGetValue(def, out var shape)) continue;
+                bool isGarage = def.Kind == "garage";
+                if (isGarage && gcity is null) continue;
                 tried.Add(def.Prefab.Unit);
-                if (BestDepotSpot(roads, poly, shape, main, grid, stations, dem, yardService: true, label: $"{name} {def.Prefab.Unit}") is not { } spot) continue;
+                if (BestDepotSpot(roads, poly, shape, main, grid, stations, dem, yardService: true, label: $"{name} {def.Prefab.Unit}",
+                                  maxRelief: isGarage ? GarageMaxRelief : DepotMaxRelief, maxOffset: isGarage ? GarageMaxOffset : DepotMaxOffset) is not { } spot) continue;
                 long node = synthDepot--;
                 if (MakeAccess(roads, spot, node, $"depot{site.OsmWay}", out var how) is not { } access) continue;
-                plan = new DepotPlan { Site = site, Def = def, Brand = def.Companies.Any(c => c.Token == brand) ? brand : null, Why = why, Flavor = flavor, Kind = kind,
+                plan = new DepotPlan { Site = site, Def = def, Brand = def.Companies.Any(c => c.Token == brand) ? brand : null, Why = why, Flavor = flavor,
+                                       Kind = isGarage ? "garage" : kind == "garage" ? "warehouse" : kind, PlaceName = isGarage ? gcity!.Name : null,
                                        Node = node, Access = access, Tee = !spot.End, Zone = spot.Zone, Y = spot.Y };
                 DepotPlans.Add(plan);
+                if (isGarage) garageAt.Add(gcity!.Osm);
                 // Wege auf der Fläche, die dem Depot weichen, kürzen; Raster neu (nächste Depots halten Abstand)
                 int trimmed = TrimAround(roads, spot, poly, access, warnings);
                 grid = BuildGrid(roads);
                 if (trimmed > 0) how += $", {trimmed} Wege auf der Fläche gekürzt";
-                warnings.Add($"Info: {name} ({why}): Depot {def.Prefab.Unit} „{def.Name}“ {how}" +
+                warnings.Add($"Info: {name} ({why}): {(isGarage ? $"Garage für {gcity!.Name}," : "Depot")} {def.Prefab.Unit} „{def.Name}“ {how}" +
                              $" (Mitte {Vector2.Distance(Centroid(spot.Zone), main):0} m vom größten Gebäude, {spot.Inside:P0} auf der Fläche)" +
                              (brand is not null && plan.Brand is null ? $" – Originalfirma {brand} passt nicht auf die Fläche" : "") +
                              (def.Dlc is { } dlc ? $" – Firma setzt {dlc} voraus" : ""));
@@ -309,7 +331,14 @@ public static partial class Junctions
             if (plan is null)
                 warnings.Add($"Info: {name} ({why}): kein Depot – {(tried.Count == 0 ? "keine Depot-.ppd" : $"kein Platz für {string.Join("/", tried.Distinct())} an einer Straße 1+1 vor der Fläche, an einer Hofstraße oder am Ende einer Zufahrt (mind. {DepotInside:P0} auf der Fläche, frei von Straßen, Gelände eben)")}");
         }
-        placed += PlaceGarages(roads, shapes, ref grid, stations, dem, warnings);
+        // Garagen gehören an Speditionen (company=transport). Gibt es dort keine, zum Testen Garagen auf Äckern an den
+        // größten Städten – ohne Garage bietet das Spiel vermutlich keine Startstadt an (OSM2ETS_GARAGE_FALLBACK=0: aus)
+        if (DepotPlans.Any(d => d.IsGarage))
+            warnings.Add($"Info: Garagen an {DepotPlans.Count(d => d.IsGarage)} Speditionen (company=transport); keine Ersatz-Garagen auf Äckern");
+        else if (GarageFallback)
+            placed += PlaceGarages(roads, shapes, ref grid, stations, dem, warnings);
+        else if (GaragePlaces.Count > 0)
+            warnings.Add("Info: keine Spedition (company=transport) mit Platz für eine Garage; Ersatz-Garagen abgeschaltet (OSM2ETS_GARAGE_FALLBACK=0)");
         return placed;
     }
 
@@ -395,6 +424,34 @@ public static partial class Junctions
     /// <summary>Wie <c>cities</c> der Zuordnung: Orte dieser Arten höchstens so weit (m) von einer Straße der Karte
     /// werden Städte – nur für sie lohnt eine Garage (ohne Stadt ist sie ohne Funktion). <c>null</c>: keine Städte.</summary>
     public static CitySpec? GarageCities;
+    /// <summary>Ohne Spedition (company=transport) Ersatz-Garagen auf Äckern an den größten Städten (zum Testen).</summary>
+    public static bool GarageFallback = Environment.GetEnvironmentVariable("OSM2ETS_GARAGE_FALLBACK") != "0";
+
+    /// <summary>Orte, die Stadt der Karte werden (wie Cities.Apply: Art in <c>cities.size</c>, bis <c>cities.near_road</c>
+    /// an einer Straße des Navi-Netzes), nach Rang (Stadt, Kleinstadt, Dorf), Einwohnern und Gebäuden im Umkreis von 1 km.</summary>
+    private static List<(PlaceEntry P, Vector2 At, int N)> CityPlaces(List<RoadEntry> roads)
+    {
+        if (GarageCities is not { } cs || GaragePlaces.Count == 0) return [];
+        static int Rank(string? k) => k switch { "city" => 0, "town" => 1, "village" => 2, _ => 9 };
+        var segs = new List<(Vector2 A, Vector2 B)>();
+        foreach (var r in roads)
+        {
+            if (r.Points.Count < 2 || MapWriter.IsRail(r) || r.Runs.All(IsMinorWay) || r.Runs.All(x => x.Access is not null)) continue;
+            for (int i = 1; i < r.Points.Count; i++) segs.Add((P(r.Points[i - 1]), P(r.Points[i])));
+        }
+        static float SegDist(Vector2 p, Vector2 a, Vector2 b)
+        {
+            var ab = b - a; float l2 = ab.LengthSquared();
+            float t = l2 < 1e-6f ? 0 : Math.Clamp(Vector2.Dot(p - a, ab) / l2, 0, 1);
+            return Vector2.Distance(p, a + ab * t);
+        }
+        var bld = GarageBuildings.Select(b => new Vector2((float)b.Center[0], (float)b.Center[1])).ToList();
+        return GaragePlaces.Where(p => p.Place is not null && cs.Size.ContainsKey(p.Place) && Rank(p.Place) < 9)
+            .Select(p => (P: p, At: new Vector2((float)p.Position[0], (float)p.Position[1])))
+            .Where(t => segs.Any(sg => SegDist(t.At, sg.A, sg.B) <= cs.NearRoad))
+            .Select(t => (t.P, t.At, N: bld.Count(b => Vector2.DistanceSquared(b, t.At) < 1e6f)))
+            .OrderBy(t => Rank(t.P.Place)).ThenByDescending(t => t.P.Population ?? 0).ThenByDescending(t => t.N).ThenBy(t => t.P.Osm).ToList();
+    }
     public const float GarageSpacing = 4000f, GarageRadius = 1500f;
     /// <summary>Garagenhof (75 × 101 m) darf mehr Gefälle haben als ein Depot (Böschungen ringsum): Spanne, Abstand zur Zufahrtshöhe (m).</summary>
     public const float GarageMaxRelief = 10f, GarageMaxOffset = 4f;
@@ -425,28 +482,7 @@ public static partial class Junctions
         }
         foreach (var s in CompanySites.Where(s => !used.Contains(s.OsmWay) && s.Points.Count >= 4))
             cands.Add((s, s.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToList()));
-        if (GarageCities is not { } cs) return 0;
-        static int Rank(string? k) => k switch { "city" => 0, "town" => 1, "village" => 2, _ => 9 };
-        // Straßen des Navi-Netzes (keine Gleise, Feld-/Fußwege oder gesperrten Wege) – wie Cities.Apply
-        var segs = new List<(Vector2 A, Vector2 B)>();
-        foreach (var r in roads)
-        {
-            if (r.Points.Count < 2 || MapWriter.IsRail(r) || r.Runs.All(IsMinorWay) || r.Runs.All(x => x.Access is not null)) continue;
-            for (int i = 1; i < r.Points.Count; i++) segs.Add((P(r.Points[i - 1]), P(r.Points[i])));
-        }
-        static float SegDist(Vector2 p, Vector2 a, Vector2 b)
-        {
-            var ab = b - a; float l2 = ab.LengthSquared();
-            float t = l2 < 1e-6f ? 0 : Math.Clamp(Vector2.Dot(p - a, ab) / l2, 0, 1);
-            return Vector2.Distance(p, a + ab * t);
-        }
-        bool NearRoad(Vector2 at) => segs.Any(sg => SegDist(at, sg.A, sg.B) <= cs.NearRoad);
-        var bld = GarageBuildings.Select(b => new Vector2((float)b.Center[0], (float)b.Center[1])).ToList();
-        var places = GaragePlaces.Where(p => p.Place is not null && cs.Size.ContainsKey(p.Place) && Rank(p.Place) < 9)
-            .Select(p => (P: p, At: new Vector2((float)p.Position[0], (float)p.Position[1])))
-            .Where(t => NearRoad(t.At))
-            .Select(t => (t.P, t.At, N: bld.Count(b => Vector2.DistanceSquared(b, t.At) < 1e6f)))
-            .OrderBy(t => Rank(t.P.Place)).ThenByDescending(t => t.P.Population ?? 0).ThenByDescending(t => t.N).ThenBy(t => t.P.Osm).ToList();
+        var places = CityPlaces(roads);
         var at = new List<Vector2>();
         int n = 0, tried = 0;
         foreach (var (pl, pos, nb) in places)
@@ -747,8 +783,16 @@ public static partial class Junctions
         {
             // Gleise sind keine Zufahrt (Einmündung oder Ende), bleiben aber Hindernis (Raster)
             if (r.Closed || r.Points.Count < 2 || MapWriter.IsRail(r)) continue;
-            // nur Straßen an der Fläche (bis zur Depottiefe davor)
-            if (!r.Points.Any(q => { var v = P(q); return v.X > px0 - reach && v.X < px1 + reach && v.Y > pz0 - reach && v.Y < pz1 + reach; })) continue;
+            // nur Straßen an der Fläche (bis zur Depottiefe davor) – je Abschnitt, nicht nur die Stützpunkte (lange
+            // gerade Abschnitte bis 500 m haben keinen Stützpunkt neben der Fläche)
+            bool nearArea = false;
+            for (int i = 1; i < r.Points.Count && !nearArea; i++)
+            {
+                var a = P(r.Points[i - 1]); var b = P(r.Points[i]);
+                nearArea = MathF.Max(a.X, b.X) > px0 - reach && MathF.Min(a.X, b.X) < px1 + reach
+                        && MathF.Max(a.Y, b.Y) > pz0 - reach && MathF.Min(a.Y, b.Y) < pz1 + reach;
+            }
+            if (!nearArea) continue;
             double len = Interchanges.ArcLengthOf(r);
             // (2) freies Ende (keine andere Straße, kein Prefab) an oder auf der Fläche
             foreach (var atStart in new[] { true, false })

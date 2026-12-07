@@ -83,8 +83,13 @@ NOT_COMPANY_BUILDING = {"house", "residential", "apartments", "detached", "semid
                         "bungalow", "dormitory", "garage", "garages", "carport", "shed", "hut", "cabin", "roof",
                         "static_caravan", "houseboat", "kiosk", "toilets", "transformer_tower", "bunker", "ruins",
                         "construction", "no", "allotment_house", "tent", "container"}
-# Kategorie-Schlüssel, die der Writer für die Wahl der Firma auswertet
-COMPANY_CATEGORY_KEYS = ("industrial", "shop", "craft", "office", "man_made", "product", "amenity", "building")
+# Kategorie-Schlüssel, die der Writer für die Wahl der Firma auswertet (company=transport: Spedition → Garage)
+COMPANY_CATEGORY_KEYS = ("industrial", "shop", "craft", "office", "company", "man_made", "product", "amenity", "building")
+
+
+def is_transport_company(t) -> bool:
+    """Spedition/Transportfirma (company=transport, auch in ;-Listen) – im Writer der Platz für eine Garage."""
+    return "transport" in [v.strip() for v in (t.get("company") or "").split(";")]
 COMPANY_NAME_KEYS = ("brand", "operator", "name")
 
 
@@ -99,6 +104,8 @@ class CompanyArea:
 
 
 def _poi(t) -> bool:
+    if is_transport_company(t):
+        return True
     return any(k in t for k in COMPANY_NAME_KEYS) and any(k in t for k in ("shop", "craft", "office", "industrial",
                                                                          "man_made", "company", "amenity"))
 
@@ -112,8 +119,10 @@ def _ring_area_m2(ll) -> float:
 def read_company_areas(path: str) -> list[CompanyArea]:
     """Firmenflächen (geschlossene Wege landuse=commercial|industrial|retail) mit mindestens einem
     Firmengebäude darin; dazu Namen/Marken und Kategorie-Tags der Fläche, ihrer Gebäude und der Punkte
-    (shop/craft/office/industrial/…) darin. Multipolygon-Relationen werden (noch) nicht ausgewertet."""
-    areas, blds, pois = [], [], []
+    (shop/craft/office/company/industrial/…) darin. Geschlossene Wege mit company=transport (Speditionen)
+    zählen auch ohne passendes landuse und ohne Gebäude darin als Fläche, wenn sie nicht schon in einer
+    Firmenfläche liegen. Multipolygon-Relationen werden (noch) nicht ausgewertet."""
+    areas, blds, pois, transport = [], [], [], []
 
     class _H(osmium.SimpleHandler):
         def node(self, n):
@@ -134,6 +143,8 @@ def read_company_areas(path: str) -> list[CompanyArea]:
                 return
             if lu in COMPANY_LANDUSE:
                 areas.append((w.id, dict(t), [n.ref for n in w.nodes], ll))
+            elif is_transport_company(t):
+                transport.append((w.id, dict(t), [n.ref for n in w.nodes], ll))
             if b is not None and b not in NOT_COMPANY_BUILDING:
                 blds.append((ll, dict(t)))
             elif _poi(t):
@@ -141,6 +152,19 @@ def read_company_areas(path: str) -> list[CompanyArea]:
 
     _H().apply_file(path, locations=True)
     out: list[CompanyArea] = []
+    # Speditionen als eigene Fläche nur, wenn ihre Mitte in keiner Firmenfläche liegt (sonst zählt ihr Tag dort)
+    def _in_any(c):
+        for _, _, _, ll in areas:
+            lat0 = sum(p[1] for p in ll) / len(ll)
+            if _inside(_local(c[0], c[1], lat0), [_local(lo, la, lat0) for lo, la in ll]):
+                return True
+        return False
+    own = set()
+    for wid, t, refs, ll in transport:
+        c = (sum(p[0] for p in ll[:-1]) / (len(ll) - 1), sum(p[1] for p in ll[:-1]) / (len(ll) - 1))
+        if not _in_any(c):
+            areas.append((wid, t, refs, ll))
+            own.add(wid)
     for wid, t, refs, ll in areas:
         lat0 = sum(p[1] for p in ll) / len(ll)
         poly = [_local(lo, la, lat0) for lo, la in ll]
@@ -155,9 +179,9 @@ def read_company_areas(path: str) -> list[CompanyArea]:
             c = (sum(p[0] for p in bl[:-1]) / (len(bl) - 1), sum(p[1] for p in bl[:-1]) / (len(bl) - 1))
             if inside(c):
                 inner.append((c[0], c[1], round(_ring_area_m2(bl), 1), bt.get("building"), bt))
-        if not inner:
+        if not inner and wid not in own:
             continue
-        ca = CompanyArea(Target(f"w{wid}", "company", refs), t["landuse"], ll)
+        ca = CompanyArea(Target(f"w{wid}", "company", refs), t.get("landuse") or "transport", ll)
         found = [t] + [x[4] for x in sorted(inner, key=lambda x: -x[2])] + [pt for c, pt in pois if inside(c)]
         for ft in found:
             for k in COMPANY_NAME_KEYS:

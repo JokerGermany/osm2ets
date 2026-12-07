@@ -50,6 +50,7 @@ var tests = new List<(string Name, Action Body)>
     ("Firmen: je Stadt jede Firma und jedes Depot-Prefab nur einmal, Variante zur Firma", DepotCompaniesPerCity),
     ("Garage: auf einem Acker am Dorf, Stadt für Garage und Kaufpunkt", GarageNearVillage),
     ("Firmen: Depot seitlich an der Hofstraße, wenn es vor der Fläche nicht passt", DepotAtYardRoad),
+    ("Garage: an der Spedition (company=transport), eine je Stadt, dann keine Ersatz-Garage", GarageAtTransportCompany),
     ("Wechsel 1+1 → 2+1 ohne Platz für den Übergang: Linie läuft gerade durch, kein S-Bogen", PlainLaneChangeKeepsLine),
     ("Kreuzung mit Fußweg und Feldweg daneben: Wege gelöst, kurzer Arm verbunden, Prefab geplant", MinorWaysDoNotBlockJunction),
     ("Gelände am Prefab-Anschluss: Spurpunkt am Knoten sperrt nur jenseits der Knotenlinie", PrefabLaneBoundAtNode),
@@ -2087,6 +2088,42 @@ static TruckLib.Models.Ppd.PrefabDescriptor GaragePpd()
                                      (TruckLib.Models.Ppd.SpawnPointType.GasStation, new Vector3(-31.9f, 0, -30.9f)) })
         ppd.SpawnPoints.Add(new TruckLib.Models.Ppd.SpawnPoint { Position = pos, Rotation = Quaternion.Identity, Type = t });
     return ppd;
+}
+
+static void GarageAtTransportCompany()
+{
+    // Gemeindestraße W–O bei z 0, Dorf 200 m nördlich; zwei Speditionen südlich (company=transport), ein Acker östlich
+    var r = MakeRoad("r", [[-700, 0, 0], [0, 0, 0], [700, 0, 0]], new RunEntry { From = 0, To = 2, Highway = "unclassified", Role = "connector" });
+    r.Start = TNode(1); r.End = TNode(2);
+    var roads = new List<RoadEntry> { r };
+    CompanyEntry Spedition(long id, double x0, double x1, double reach) => new()
+    {
+        OsmWay = id, Landuse = "commercial", ReachM = reach, Names = [$"Spedition {id}"],
+        Tags = new() { ["company"] = "transport", ["office"] = "company" },
+        Points = [[x0, 10], [x1, 10], [x1, 200], [x0, 200], [x0, 10]],
+        Buildings = [new CompanyBuilding { Center = [(x0 + x1) / 2, 100], Area = 900, Building = "industrial" }],
+    };
+    Junctions.Reset();
+    Junctions.Stations = [];
+    Junctions.CompanySites = [Spedition(1, -350, -150, 10), Spedition(2, 100, 300, 20)];
+    Junctions.GaragePlaces = [new PlaceEntry { Osm = 7, Name = "Spedidorf", Place = "village", Position = [0, -200] }];
+    Junctions.GarageFields = [new LandcoverEntry { Osm = "w901", Kind = "farmland", Outer = [[400, 8], [690, 8], [690, 260], [400, 260], [400, 8]] }];
+    Junctions.GarageBuildings = [];
+    Junctions.GarageCities = new CitySpec();
+    try
+    {
+        Check(Junctions.KindOf(Junctions.CompanySites[0]).Kind == "garage", "Spedition nicht als Garage erkannt");
+        var w = new List<string>();
+        int n = Junctions.PrepareDepots(roads, p => p.Contains("garage_medium") ? GaragePpd() : DepotPpdOf(p), null, w);
+        var gar = Junctions.DepotPlans.Where(d => d.IsGarage).ToList();
+        Check(gar.Count == 1 && gar[0].Site.OsmWay == 1 && gar[0].PlaceName == "Spedidorf",
+              $"Garagen: {string.Join(", ", gar.Select(g => $"w{g.Site.OsmWay} {g.PlaceName}"))} ({string.Join(" | ", w)})");
+        var dep = Junctions.DepotPlans.SingleOrDefault(d => d.Site.OsmWay == 2);
+        Check(dep is not null && !dep.IsGarage && dep.Def.Prefab.Unit == "at_0j005" && dep.Kind == "warehouse",
+              "zweite Spedition derselben Stadt nicht als Lager");
+        Check(!Junctions.DepotPlans.Any(d => d.Site.OsmWay == 901), "Ersatz-Garage auf dem Acker trotz Spedition");
+    }
+    finally { Junctions.CompanySites = []; Junctions.GaragePlaces = []; Junctions.GarageFields = []; Junctions.GarageCities = null; Junctions.DepotPlans.Clear(); }
 }
 
 static void DepotAtYardRoad()

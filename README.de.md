@@ -46,7 +46,7 @@ v1–v46 (siehe Commits).
 | Wasserläufe (Flüsse, Kanäle, Bäche, Gräben als Linie): Rinne mit Böschung, fließendes durchsichtiges Wasser | umgesetzt, im Spiel noch nicht geprüft |
 | Stufen, die aufeinander aufbauen (L1 laden, L2 dazupacken …) | geplant, noch nicht umgesetzt |
 | Firmen (Aufträge): SCS-Depot auf Gewerbe-/Industrie-/Handelsflächen mit Gebäude, Originalfirma nach OSM-Name | umgesetzt, im Spiel noch nicht geprüft |
-| Garagen (Startstadt, kaufbar) auf Äckern/Wiesen an den größten Orten | umgesetzt, im Spiel noch nicht geprüft |
+| Garagen (Startstadt, kaufbar) an Speditionen (`company=transport`), zum Testen auf Äckern an den größten Orten | umgesetzt, im Spiel noch nicht geprüft |
 | Bewuchs/Landnutzung, Städte | noch nicht |
 | Ganz Deutschland | nicht getestet (Laufzeit, Speicher, Editor-Grenzen unbekannt) |
 
@@ -438,9 +438,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 134 Tests, synthetische Netze
+python3 -m pytest                                   # 135 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 74 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 75 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -642,15 +642,24 @@ Firmen-Item, damit dort Fracht abgeholt und abgeliefert werden kann:
 ### Garagen
 
 Ohne Garage bietet das Spiel vermutlich keine Startstadt (Firmensitz) an – ein Profil auf der Karte braucht also
-mindestens eine. Der Writer setzt deshalb für die größten Orte (Stadt vor Kleinstadt vor Dorf, dann Zahl der
-Gebäude im Umkreis von 1 km) je eine Garage `43001` („Garage Medium 01“, 75 × 101 m; die kleine und große
-Variante tragen im Spiel „DO_NOT_USE“ im Namen) auf einen Acker, eine Wiese (`landcover[]`) oder eine Firmenfläche
-ohne Depot bis 1,5 km vom Ortsmittelpunkt – Lage, Zufahrt und Prüfungen wie bei den Depots (Gelände bis 10 m
-Unterschied, im Mittel bis 4 m neben der Zufahrt), Wertung nach dem Abstand zum Ort. Nur Orte, die Stadt der
-Karte werden (Art in `cities.size`, bis `cities.near_road` an einer Straße). Höchstens 4 je Karte (`OSM2ETS_GARAGES=n`), mindestens 4 km auseinander. TruckLib legt die
-Garagen-Items (Garage, Kaufpunkt) und die Zapfsäule mit dem Prefab an; die Stadt setzt der Writer: den Ort, für den
-die Garage gesucht wurde, sonst die nächste Stadt bis 3 km ohne Garage (eine je Stadt). Ungeprüft: ob das Spiel
-die Garagen als Startstadt anbietet und wie das Gebäude je Ausbaustufe aussieht.
+mindestens eine. Prefab: `43001` („Garage Medium 01“, 75 × 101 m; die kleine und große Variante tragen im Spiel
+„DO_NOT_USE“ im Namen). TruckLib legt die Garagen-Items (Garage, Kaufpunkt) und die Zapfsäule mit dem Prefab an.
+
+- **Speditionen:** Garagen stehen dort, wo `company=transport` gesetzt ist – als Punkt oder Fläche in einer
+  Firmenfläche (färbt deren Tags) oder als eigene geschlossene Fläche (auch ohne `landuse` und Gebäude). Je Stadt
+  eine Garage (SCS: eine je Stadt): Stadt ist die nächste künftige Stadt der Karte bis 3 km (Art in `cities.size`,
+  bis `cities.near_road` an einer Straße). Hat sie schon eine Garage oder gibt es keine, wird die Spedition ein
+  Lager (Stokes). Lage und Prüfungen wie bei den Depots (Gelände bis 10 m Unterschied, im Mittel bis 4 m neben der
+  Zufahrt).
+- **Ersatz zum Testen:** Gibt es auf der Karte keine Spedition mit Platz für eine Garage, setzt der Writer für die
+  größten künftigen Städte (Stadt vor Kleinstadt vor Dorf, dann Einwohner, dann Gebäude im Umkreis von 1 km) je
+  eine Garage auf einen Acker, eine Wiese (`landcover[]`) oder eine Firmenfläche ohne Depot bis 1,5 km vom
+  Ortsmittelpunkt, Wertung nach dem Abstand zum Ort; höchstens 4 je Karte (`OSM2ETS_GARAGES=n`), mindestens 4 km
+  auseinander. `OSM2ETS_GARAGE_FALLBACK=0` schaltet das ab.
+- **Stadt:** der Ort, für den die Garage gesucht wurde, sonst die nächste Stadt bis 3 km ohne Garage; ohne Stadt
+  werden die Garagen-Items entfernt (das Prefab bleibt als Kulisse).
+
+Ungeprüft: ob das Spiel die Garagen als Startstadt anbietet und wie das Gebäude je Ausbaustufe aussieht.
 
 ## Gebäude (SCS-Modelle)
 
