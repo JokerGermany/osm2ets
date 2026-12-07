@@ -30,6 +30,10 @@ public static class MapWriter
 
     public static bool IsRail(RoadEntry r) => r.Runs.Any(x => x.Highway == RailClass);
 
+    /// <summary>Straßen-Items mit Einbahn (OSM oneway): befahrbar nur vom Anfangs- zum Endknoten (die Pipeline richtet
+    /// Ketten mit Einbahn in Fahrtrichtung aus). Für die Prüfung der Navi-Wege (<see cref="Junctions.CheckReachable"/>).</summary>
+    public static readonly HashSet<Road> OneWayRoads = [];
+
     // Spielgrenzen (TruckLib: Road.MinLength bei HighPoly, Road.MaxLength).
     // TruckLib prüft beides NICHT selbst; doppelte Punkte bringen den Prozess
     // sogar zum Absturz (Stapelüberlauf). Daher hier streng prüfen.
@@ -46,6 +50,7 @@ public static class MapWriter
         };
 
         var warnings = new List<string>();
+        OneWayRoads.Clear();
         int written = 0, skipped = 0, items = 0, styleChanges = 0;
         // Wasserflächen nur mit Geländeraster (Becken und Wasserspiegel kommen aus den Rasterhöhen)
         TerrainFill.ExtraZoneRects = null;
@@ -495,6 +500,7 @@ public static class MapWriter
                 }
                 RegisterSector(map, road);
                 speedInfo[road] = new SpeedLimits.Info(entry.Runs[runOfSegment[i]], style);
+                if (entry.Runs[runOfSegment[i]].Oneway) OneWayRoads.Add(road);
                 if (i == 0) firstItem[entry] = road;
                 previous = style;
                 items++;
@@ -931,6 +937,7 @@ public static class MapWriter
             var gars = Junctions.DepotPlans.Where(d => d.IsGarage).ToList();
             warnings.Insert(1, $"Info: Garagen: {ng} mit Stadt ({gars.Count} geplant, {gars.Count(d => d.Placed is not null)} gesetzt)" +
                                (ng > 0 ? ": " + string.Join(", ", gars.Where(d => d.City is not null).Select(d => $"{d.PlaceName} ({d.City})")) : ""));
+            foreach (var msg in Junctions.CheckReachable(map)) warnings.Insert(2, msg);
         }
         // ohne Geländeraster: Waldwände auf Höhe 0 (Tests)
         if (forestResult is null && Forests.Enabled && input.TerrainGrid is null &&

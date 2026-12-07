@@ -51,6 +51,8 @@ var tests = new List<(string Name, Action Body)>
     ("Garage: auf einem Acker am Dorf, Stadt für Garage und Kaufpunkt", GarageNearVillage),
     ("Firmen: Depot seitlich an der Hofstraße, wenn es vor der Fläche nicht passt", DepotAtYardRoad),
     ("Garage: an der Spedition (company=transport), eine je Stadt, dann keine Ersatz-Garage", GarageAtTransportCompany),
+    ("Garage: bis 5 km an der befahrbaren Straße, nicht an Rampen, nur in Städten mit Firma", GarageFarAndCompanyCity),
+    ("Navi-Wege zwischen Firmen: gerichtet, Einbahn sperrt die Gegenrichtung", RoutesBetweenCompanies),
     ("Wechsel 1+1 → 2+1 ohne Platz für den Übergang: Linie läuft gerade durch, kein S-Bogen", PlainLaneChangeKeepsLine),
     ("Kreuzung mit Fußweg und Feldweg daneben: Wege gelöst, kurzer Arm verbunden, Prefab geplant", MinorWaysDoNotBlockJunction),
     ("Gelände am Prefab-Anschluss: Spurpunkt am Knoten sperrt nur jenseits der Knotenlinie", PrefabLaneBoundAtNode),
@@ -2204,8 +2206,105 @@ static void GarageNearVillage()
         Junctions.Reset();
         int n2 = Junctions.PrepareDepots([rail], p => p.Contains("garage_medium") ? GaragePpd() : throw new FileNotFoundException(p), null, w);
         Check(n2 == 0 && Junctions.DepotPlans.Count == 0, "Garage mit Einmündung in ein Gleis");
+
+        // nur ein Sichtstück (Rolle visible, GPS meidet es, oft ohne Anschluss): keine Garage – v341 hängte die Garage
+        // Harsdorf und das EuroGoodies-Depot an solche Stücke, beide waren für Aufträge unerreichbar
+        var vis = MakeRoad("v", [[-400, 0, 0], [0, 0, 0], [400, 0, 0]], new RunEntry { From = 0, To = 2, Highway = "unclassified", Role = "visible" });
+        vis.Start = TNode(13); vis.End = TNode(14);
+        Junctions.Reset();
+        int n4 = Junctions.PrepareDepots([vis], p => p.Contains("garage_medium") ? GaragePpd() : throw new FileNotFoundException(p), null, w);
+        Check(n4 == 0 && Junctions.DepotPlans.Count == 0, "Garage an einem Sichtstück (nicht im Navi-Netz)");
     }
     finally { Junctions.GaragePlaces = []; Junctions.GarageFields = []; Junctions.GarageCities = null; Junctions.DepotPlans.Clear(); }
+}
+
+static void GarageFarAndCompanyCity()
+{
+    Junctions.GarageBuildings = [];
+    Junctions.GarageCities = new CitySpec();
+    Junctions.Stations = [];
+    var nav = new RunEntry { From = 0, To = 2, Highway = "unclassified", Role = "connector" };
+    RoadEntry Road3(string id, double x, string role, string hw, long a, long b, bool oneway = false)
+    {
+        var r = MakeRoad(id, [[x - 400, 0, 0], [x, 0, 0], [x + 400, 0, 0]], new RunEntry { From = 0, To = 2, Highway = hw, Role = role, Oneway = oneway });
+        r.Role = role; r.Start = TNode(a); r.End = TNode(b);
+        return r;
+    }
+    LandcoverEntry Field(string id, double x0, double x1) =>
+        new() { Osm = id, Kind = "farmland", Outer = [[x0, 8], [x1, 8], [x1, 260], [x0, 260], [x0, 8]] };
+    Func<string, TruckLib.Models.Ppd.PrefabDescriptor> ppd = p => p.Contains("garage_medium") ? GaragePpd() : DepotPpdOf(p);
+    try
+    {
+        // (1) Dorf nur an einem Sichtstück; befahrbare Straße mit Acker erst 3 km östlich (L1: Anschlussstelle):
+        // bis 1500 m kein Platz, im zweiten Versuch (bis 5 km) die Garage dort
+        Junctions.Reset();
+        Junctions.CompanySites = [];
+        Junctions.GaragePlaces = [new PlaceEntry { Osm = 8, Name = "Ferndorf", Place = "village", Position = [0, -300] }];
+        Junctions.GarageFields = [Field("w910", -300, 300), Field("w911", 2700, 3300)];
+        var w = new List<string>();
+        int n = Junctions.PrepareDepots([Road3("v", 0, "visible", "unclassified", 31, 32), Road3("k", 3000, "connector", "unclassified", 33, 34)],
+                                        ppd, null, w);
+        var g = Junctions.DepotPlans.SingleOrDefault(d => d.IsGarage);
+        Check(n == 1 && g is not null && g.Site.OsmWay == 911 && g.PlaceName == "Ferndorf", $"keine Garage an der Straße 3 km weiter ({string.Join(" | ", w)})");
+        Check(w.Any(x => x.Contains("bis 1500 m vom Ort war nirgends Platz")), "zweiter Versuch nicht gemeldet");
+
+        // (2) nur eine zweispurige Rampe ohne Einbahn am Acker: keine Einmündung (Autobahnrampe, v342 setzte dort die Garage)
+        Junctions.Reset();
+        w.Clear();
+        int n2 = Junctions.PrepareDepots([Road3("v", 0, "visible", "unclassified", 31, 32), Road3("l", 3000, "link", "motorway_link", 35, 36)],
+                                         ppd, null, w);
+        Check(n2 == 0 && Junctions.DepotPlans.Count == 0, "Garage mit Einmündung in eine Autobahnrampe");
+
+        // (3) zwei Dörfer je an einer Straße mit Acker, eine Firma nur beim kleineren: Garage nur dort (den ersten Auftrag
+        // gibt es nur bei einer Firma in der Stadt des Firmensitzes)
+        Junctions.Reset();
+        w.Clear();
+        Junctions.CompanySites = [DepotSite(5150, 5390, 10, 120, (5270, 60))];
+        Junctions.GaragePlaces = [new PlaceEntry { Osm = 9, Name = "Adorf", Place = "village", Population = 900, Position = [0, -300] },
+                                  new PlaceEntry { Osm = 10, Name = "Bdorf", Place = "village", Population = 100, Position = [5000, -300] }];
+        Junctions.GarageFields = [Field("w920", -300, 300), Field("w921", 4610, 5140)];
+        int n3 = Junctions.PrepareDepots([Road3("a", 0, "connector", "unclassified", 41, 42), Road3("b", 5000, "connector", "unclassified", 43, 44)],
+                                         ppd, null, w);
+        var gs = Junctions.DepotPlans.Where(d => d.IsGarage).ToList();
+        Check(Junctions.DepotPlans.Any(d => !d.IsGarage), $"Firmen-Depot nicht gesetzt ({string.Join(" | ", w)})");
+        Check(gs.Count == 1 && gs[0].PlaceName == "Bdorf", $"Garagen: {string.Join(", ", gs.Select(x => x.PlaceName))} ({string.Join(" | ", w)})");
+        Check(w.Any(x => x.Contains("keine Garage bei Adorf")), "Ort ohne Firma nicht gemeldet");
+    }
+    finally { Junctions.CompanySites = []; Junctions.GaragePlaces = []; Junctions.GarageFields = []; Junctions.GarageCities = null; Junctions.DepotPlans.Clear(); }
+}
+
+static void RoutesBetweenCompanies()
+{
+    // zwei Firmen-Depots (verschiedene Städte), dazwischen zwei Straßenstücke; das zweite Einbahn Richtung B:
+    // A → B gibt es, B → A nicht (gerichtet wie im Spiel, kein Wenden auf der Straße)
+    var map = new Map();
+    var pa = Prefab.Add(map, new Vector3(0, 0, 0), "at_0j005", DepotPpd());
+    var pb = Prefab.Add(map, new Vector3(600, 0, 0), "at_0j005", DepotPpd());
+    var a1 = pa.Nodes[1].Position; var b1 = pb.Nodes[1].Position;
+    var mid = (a1 + b1) / 2 + new Vector3(0, 0, -100);
+    var r1 = Road.Add(map, a1, mid, "ger1");
+    var r2 = r1.Append(b1);
+    pa.Attach(1, r1.Node);
+    pb.Attach(1, r2.ForwardNode);
+    var ca = pa.SlaveItems.OfType<Company>().Single(); var cb = pb.SlaveItems.OfType<Company>().Single();
+    ca.CompanyName = new TruckLib.Token("stokes"); ca.CityName = new TruckLib.Token("o2_adorf");
+    cb.CompanyName = new TruckLib.Token("eurogoodies"); cb.CityName = new TruckLib.Token("o2_bdorf");
+    MapWriter.OneWayRoads.Clear();
+    MapWriter.OneWayRoads.Add(r2);
+    try
+    {
+        var msgs = Junctions.CheckReachable(map);
+        var ab = Junctions.Routes.SingleOrDefault(r => r.From.StartsWith("stokes") && r.To.StartsWith("eurogoodies"));
+        Check(ab is not null && ab.Meters > 600 && ab.Meters < 1000, $"Weg A → B fehlt oder Länge falsch ({ab?.Meters:0} m; {string.Join(" | ", msgs)})");
+        Check(!Junctions.Routes.Any(r => r.From.StartsWith("eurogoodies")), "Weg B → A gegen die Einbahn");
+        Check(msgs.Any(m => m.StartsWith("Warnung: kein Navi-Weg") && m.Contains("eurogoodies (o2_bdorf) → stokes (o2_adorf)")),
+              $"fehlender Weg nicht gemeldet ({string.Join(" | ", msgs)})");
+        // beide Richtungen befahrbar: keine Warnung
+        MapWriter.OneWayRoads.Clear();
+        msgs = Junctions.CheckReachable(map);
+        Check(Junctions.Routes.Count == 2 && !msgs.Any(m => m.StartsWith("Warnung")), $"Wege ohne Einbahn: {string.Join(" | ", msgs)}");
+    }
+    finally { MapWriter.OneWayRoads.Clear(); }
 }
 
 static void DepotCompaniesPerCity()

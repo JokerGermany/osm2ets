@@ -45,8 +45,8 @@ v1–v46 (see commits).
 | Water areas (ponds, basins, lakes, pools, river areas): lowered bed, flat transparent water | implemented, not yet checked in game |
 | Watercourses (rivers, canals, streams, ditches mapped as lines): channel with banks, flowing transparent water | implemented, not yet checked in game |
 | Levels that build on each other (load L1, add L2 …) | planned, not yet implemented |
-| Companies (jobs): SCS depot on commercial/industrial/retail areas with a building, original company from the OSM name | implemented, not yet checked in game |
-| Garages (starting city, purchasable) at hauliers (`company=transport`), for testing on fields at the largest places | implemented, not yet checked in game |
+| Companies (jobs): SCS depot on commercial/industrial/retail areas with a building, original company from the OSM name, only on the navigation network | implemented; companies load in game (v341), jobs not yet checked |
+| Garages (starting city, purchasable) at hauliers (`company=transport`), for testing on fields at places with a company | implemented; starting city selectable in game (v341), first job failed (v341) |
 | Vegetation/land use, cities | not yet |
 | All of Germany | not tested (run time, memory, editor limits unknown) |
 
@@ -437,7 +437,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 135 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 75 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 77 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, garages, routes
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -580,7 +580,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   barrier in front of them, but at their open ends (only network roads count, not sight-only roads at the place).
   Branches off a through road and trimmed branches (nearest road within 8 m) are checked like arms at nodes.
   If such a branch runs along the parking place, the barrier stands where it leaves it (2 m beyond).
-  A rest symbol for map/GPS (map overlay "Parking") in the middle.
+  The rest symbol comes from the trigger; the former map overlay "Parking" is reported as obsolete by ETS2 1.62
+  ("use appropriate parking trigger instead") and is no longer written.
   The area gets the gravel terrain material ("generic gravel 01 01") so the place is visible.
 - Fuel stations (`amenity=fuel`): the station's own service ways are replaced by a station prefab
   (fuelling only works at prefab refuel points). `gas_small_road_01_ger` where a straight two-lane
@@ -609,8 +610,10 @@ company item, so cargo can be picked up and delivered there:
   machinery service `at_0j00c`/`at_0j00c1` (76 × 129 m), construction site `d_con_1a001` (86 × 90 m), chemical
   plant `d_che_plant3` (105 × 94 m), Krone factory `07005`, Feldbinder factories `de_2x003`/`de_2x004`, dealers
   `dealer3`/`dealer27`/`dealer29`. The prefab variant carries the company's signs.
-- **Position:** a T junction (as for the fuel station) on a two-way 1+1 road in front of or on the area –
-  service roads only as yard roads (junction on or within 15 m of the area), never railways –, the depot 20 m
+- **Position:** a T junction (as for the fuel station) on a two-way 1+1 road of the navigation network in front of
+  or on the area – service roads only as yard roads (junction on or within 15 m of the area); never on railways,
+  sight-only pieces (role `visible`: GPS avoids them, often unconnected – v341 hung EuroGoodies and the garage on
+  them, both were unreachable), ways with `access=*` or motorways/ramps –, the depot 20 m
   behind it, across the road; or straight on at the free end of an OSM access road (extended by up to 30 m, 15 m
   preference). The depot lies at least 75 % on the area, road centre lines stay 6 m (tracks/paths 2 m) outside,
   not on fuel/service areas, terrain below varies at most 8 m (above 5 m every metre costs 10 m of score; the
@@ -626,6 +629,11 @@ company item, so cargo can be picked up and delivered there:
   are still free (SCS: one `company_def` per company and city, each depot prefab once per city). It writes
   `def/company/<company>/editor/<city>.sii` (`company_def` with city and prefab) next to `def/city.<map>.sii`;
   companies and cargo themselves come from the game. Files of an earlier run for the same map are removed first.
+- **Navigation routes:** at the end the writer checks the routes between all companies and garages, directed as in
+  the game (one-way only forwards, no U-turns on roads, through prefabs only along their navigation curves, no
+  roads with GPS avoid or "secret"), and lists per company the routes to companies in other cities with their
+  length ("Navi-Wege zwischen Firmen verschiedener Städte …"); a missing one gets a warning (no jobs on that
+  relation). Jobs only exist between companies of different cities.
 - `OSM2ETS_NO_DEPOTS=1` turns the depots off, `industry.company_max_m: 0` already the inclusion of the areas.
   `OSM2ETS_DEPOTDBG=1` (or `2`) lists why positions were rejected.
 
@@ -643,13 +651,24 @@ their name). TruckLib creates the garage items (garage, buy point) and the fuel 
 - **Fallback for testing:** if the map has no haulier with room for a garage, the writer places one garage for
   each of the largest future cities (city before town before village, then population, then buildings within
   1 km) on a field, a meadow (`landcover[]`) or a company area without a depot up to 1.5 km from the place
-  centre, scored by the distance to the place; at most 4 per map (`OSM2ETS_GARAGES=n`), at least 4 km apart.
+  centre, scored by the distance to the place; if no place had room, a second pass up to 5 km (on maps with only
+  motorway and connecting roads the drivable network lies at the junctions, at Bayreuth-Nord 3 km from Harsdorf).
+  Only at places that will presumably get a company (nearest place of a company depot; without any company, at
+  all). At most 4 per map (`OSM2ETS_GARAGES=n`), places and garages at least 4 km apart.
   `OSM2ETS_GARAGE_FALLBACK=0` turns this off.
 - **City:** the place the garage was searched for, else the nearest city within 3 km without a garage; without a
   city the garage items are removed (the prefab stays as scenery).
 
-Unchecked: whether the game offers the garages as starting city and what the building looks like per upgrade
-level.
+**First job:** after creating the profile the game generates the first job at a company in the headquarters
+city. v341 (headquarters Harsdorf) stopped with "No valid offers found for player's HQ city 'o2_harsdorf'" and
+"Error generating first job!": Stokes in Harsdorf then only reached Sanbuilders in Unterbrücklein (EuroGoodies hung
+on a sight-only piece), and of the 83 cargoes Stokes → Sanbuilders only 8 carry no ADR, high-value or overweight
+flag according to the game data (`def/cargo`, `def/company`; 72 are high-value) – a new profile has no skills for ADR
+and high-value cargo. A presumption, not verified; the game's
+rules for "valid offers" are not documented. The log names per garage which companies of its city have routes
+to other cities (otherwise a warning).
+
+Unchecked: what the building looks like per upgrade level.
 
 ## Buildings (SCS models)
 

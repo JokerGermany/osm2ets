@@ -8,7 +8,7 @@ namespace Osm2Ets.Writer;
 /// Lkw-Parkplätze: über ausreichend große, per Straße erreichbare OSM-Parkplätze (amenity=parking, Fläche; die
 /// Pipeline filtert private/unterirdische/Parkhäuser und hgv=no) ein Auslöser mit der Spielaktion
 /// <c>hud_parking</c> („Parking - Large vehicles“, def/world/trigger_action.sii) – dort erscheint das
-/// Parkplatz-Symbol (Rastmöglichkeit), dazu das Rastplatz-Symbol auf Karte/Navi (MapOverlay „Parking“).
+/// Parkplatz-Symbol (Rastmöglichkeit). Das frühere MapOverlay „Parking“ ist seit ETS2 1.62 veraltet und entfällt.
 /// </summary>
 public static class ParkingTriggers
 {
@@ -101,9 +101,8 @@ public static class ParkingTriggers
             Polys.Add(poly);
             var tr = Trigger.Add(map, ins);
             tr.Actions.Add(new TriggerAction { Name = new Token("hud_parking") });
-            // Rastplatz-Symbol auf Karte/Navi (Kartenüberlagerung „Parking“) in der Mitte des Platzes
-            var mid = Inside(poly, c) ? c : poly.MinBy(p => Vector2.Distance(p, c));
-            MapOverlay.Add(map, new Vector3(mid.X, heightAt is null ? 0 : (float)heightAt(mid.X, mid.Y), mid.Y), OverlayType.Parking);
+            // Kein MapOverlay „Parking“ mehr: ETS2 1.62 meldet es als veraltet („use appropriate parking trigger
+            // instead“) – das Symbol kommt vom Auslöser hud_parking
             // Platz sichtbar machen: Geländematerial Schotter (Landcover-Art „parking“)
             landcover?.Add(new LandcoverEntry { Osm = id, Kind = "parking", Outer = a.Points.Select(p => new[] { p[0], p[1] }).ToList() });
             Placed.Add($"{id} ({area:0} m², {len:0} × {wid:0} m)");

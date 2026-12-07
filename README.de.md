@@ -45,8 +45,8 @@ v1–v46 (siehe Commits).
 | Wasserflächen (Teiche, Becken, Seen, Schwimmbecken, Flussflächen): abgesenkter Grund, ebenes durchsichtiges Wasser | umgesetzt, im Spiel noch nicht geprüft |
 | Wasserläufe (Flüsse, Kanäle, Bäche, Gräben als Linie): Rinne mit Böschung, fließendes durchsichtiges Wasser | umgesetzt, im Spiel noch nicht geprüft |
 | Stufen, die aufeinander aufbauen (L1 laden, L2 dazupacken …) | geplant, noch nicht umgesetzt |
-| Firmen (Aufträge): SCS-Depot auf Gewerbe-/Industrie-/Handelsflächen mit Gebäude, Originalfirma nach OSM-Name | umgesetzt, im Spiel noch nicht geprüft |
-| Garagen (Startstadt, kaufbar) an Speditionen (`company=transport`), zum Testen auf Äckern an den größten Orten | umgesetzt, im Spiel noch nicht geprüft |
+| Firmen (Aufträge): SCS-Depot auf Gewerbe-/Industrie-/Handelsflächen mit Gebäude, Originalfirma nach OSM-Name, nur am Navi-Netz | umgesetzt; Firmen laden im Spiel (v341), Aufträge noch ungeprüft |
+| Garagen (Startstadt, kaufbar) an Speditionen (`company=transport`), zum Testen auf Äckern an Orten mit Firma | umgesetzt; Startstadt im Spiel wählbar (v341), erster Auftrag scheiterte (v341) |
 | Bewuchs/Landnutzung, Städte | noch nicht |
 | Ganz Deutschland | nicht getestet (Laufzeit, Speicher, Editor-Grenzen unbekannt) |
 
@@ -440,7 +440,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ```sh
 python3 -m pytest                                   # 135 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 75 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 77 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Garagen, Navi-Wege
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -587,7 +587,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   vor ihnen, dafür an ihren offenen Enden (Ziel sind nur Netzstraßen, keine Sichtstraßen am Platz). Abzweige von
   einer durchgehenden Straße und frei gekürzte Abzweige (nächste Straße bis 8 m) werden wie Arme an Knoten geprüft.
   Läuft ein solcher Abzweig am Parkplatz entlang, steht die Sperre erst dort, wo er ihn verlässt (2 m dahinter).
-  In der Mitte das Rastplatz-Symbol für Karte/Navi (Kartenüberlagerung „Parking“).
+  Das Rastplatz-Symbol kommt vom Auslöser; die frühere Kartenüberlagerung „Parking“ meldet ETS2 1.62 als veraltet
+  („use appropriate parking trigger instead“), sie entfällt.
   Die Fläche bekommt das Geländematerial Schotter („generic gravel 01 01“), damit der Platz sichtbar ist.
 - Tankstellen (`amenity=fuel`): Die Wege auf dem Gelände werden durch ein Tankstellen-Prefab ersetzt
   (getankt wird nur an Tankpunkten in Prefabs). `gas_small_road_01_ger`, wo eine gerade Landstraße 1+1
@@ -616,8 +617,10 @@ Firmen-Item, damit dort Fracht abgeholt und abgeliefert werden kann:
   verschiedenen Seiten), Baumaschinen-Service `at_0j00c`/`at_0j00c1` (76 × 129 m), Baustelle `d_con_1a001`
   (86 × 90 m), Chemiewerk `d_che_plant3` (105 × 94 m), Krone-Werk `07005`, Feldbinder-Werke `de_2x003`/`de_2x004`,
   Händler `dealer3`/`dealer27`/`dealer29`. Die Prefab-Variante bringt die Schilder der Firma.
-- **Lage:** Einmündung (T-Prefab wie bei der Tankstelle) an einer Zweirichtungsstraße 1+1 vor oder auf der
-  Fläche – Service-Wege nur als Hofstraße (Einmündung auf oder bis 15 m an der Fläche), Gleise nie –, Depot
+- **Lage:** Einmündung (T-Prefab wie bei der Tankstelle) an einer Zweirichtungsstraße 1+1 des Navi-Netzes vor
+  oder auf der Fläche – Service-Wege nur als Hofstraße (Einmündung auf oder bis 15 m an der Fläche); nie an
+  Gleisen, Sichtstücken (Rolle `visible`: GPS meidet sie, oft ohne Anschluss – v341 hängte EuroGoodies und die
+  Garage daran, beide waren unerreichbar), Wegen mit `access=*` oder Autobahnen/Rampen –, Depot
   20 m dahinter quer zur Straße; oder geradeaus am freien Ende einer Zufahrt aus OSM (bis 30 m verlängert,
   Vorrang 15 m). Das Depot liegt zu mindestens 75 % auf der Fläche, Straßenachsen bleiben 6 m (Feld-/Fußwege
   2 m) außerhalb, nicht auf Tank- und Rastanlagen, Gelände darunter höchstens 8 m Unterschied (über 5 m kostet
@@ -636,6 +639,11 @@ Firmen-Item, damit dort Fracht abgeholt und abgeliefert werden kann:
   Dazu schreibt er `def/company/<firma>/editor/<stadt>.sii` (`company_def` mit Stadt und Prefab) neben
   `def/city.<karte>.sii`; Firmen und Fracht selbst kommen aus dem Spiel. Alte Dateien eines früheren Laufs
   für dieselbe Karte werden vorher entfernt.
+- **Navi-Wege:** Am Ende prüft der Writer die Wege zwischen allen Firmen und Garagen gerichtet wie im Spiel
+  (Einbahn nur vorwärts, kein Wenden auf der Straße, durch Prefabs nur entlang ihrer Navigationskurven, ohne
+  Straßen mit GPS-Meiden oder „geheim“) und nennt im Protokoll je Firma die Wege zu Firmen in anderen Städten mit
+  Länge („Navi-Wege zwischen Firmen verschiedener Städte …“); fehlt einer, steht dort eine Warnung (auf dieser
+  Strecke gibt es keine Aufträge). Aufträge gibt es nur zwischen Firmen verschiedener Städte.
 - `OSM2ETS_NO_DEPOTS=1` schaltet die Depots ab, `industry.company_max_m: 0` schon die Aufnahme der Flächen.
   `OSM2ETS_DEPOTDBG=1` (bzw. `2`) nennt die Gründe, warum Stellen verworfen wurden.
 
@@ -654,12 +662,24 @@ mindestens eine. Prefab: `43001` („Garage Medium 01“, 75 × 101 m; die klein
 - **Ersatz zum Testen:** Gibt es auf der Karte keine Spedition mit Platz für eine Garage, setzt der Writer für die
   größten künftigen Städte (Stadt vor Kleinstadt vor Dorf, dann Einwohner, dann Gebäude im Umkreis von 1 km) je
   eine Garage auf einen Acker, eine Wiese (`landcover[]`) oder eine Firmenfläche ohne Depot bis 1,5 km vom
-  Ortsmittelpunkt, Wertung nach dem Abstand zum Ort; höchstens 4 je Karte (`OSM2ETS_GARAGES=n`), mindestens 4 km
-  auseinander. `OSM2ETS_GARAGE_FALLBACK=0` schaltet das ab.
+  Ortsmittelpunkt, Wertung nach dem Abstand zum Ort; war bei keinem Ort Platz, im zweiten Versuch bis 5 km (auf
+  Karten nur mit Autobahn und Anschlussstraßen liegt das befahrbare Netz an den Anschlussstellen, bei
+  Bayreuth-Nord 3 km von Harsdorf). Nur an Orten, denen voraussichtlich eine Firma zufällt (nächster Ort eines
+  Firmen-Depots; gibt es keine Firma, an allen). Höchstens 4 je Karte (`OSM2ETS_GARAGES=n`), Orte und Garagen
+  mindestens 4 km auseinander. `OSM2ETS_GARAGE_FALLBACK=0` schaltet das ab.
 - **Stadt:** der Ort, für den die Garage gesucht wurde, sonst die nächste Stadt bis 3 km ohne Garage; ohne Stadt
   werden die Garagen-Items entfernt (das Prefab bleibt als Kulisse).
 
-Ungeprüft: ob das Spiel die Garagen als Startstadt anbietet und wie das Gebäude je Ausbaustufe aussieht.
+**Erster Auftrag:** Nach dem Anlegen des Profils erzeugt das Spiel den ersten Auftrag bei einer Firma in der Stadt
+des Firmensitzes. v341 (Firmensitz Harsdorf) brach mit „No valid offers found for player's HQ city 'o2_harsdorf'“
+und „Error generating first job!“ ab: Stokes in Harsdorf erreichte damals nur Sanbuilders in Unterbrücklein
+(EuroGoodies hing an einem Sichtstück), und von den 83 Frachten Stokes → Sanbuilders sind laut den Spieldaten
+(`def/cargo`, `def/company`) nur 8 ohne Gefahrgut-, Wertfracht- oder Schwerlast-Kennzeichen (72 sind Wertfracht) –
+für Gefahrgut und Wertfracht hat ein neues Profil keine Fähigkeiten.
+Vermutung, nicht geprüft; die Spielregeln für „valid offers“ sind nicht dokumentiert. Das Protokoll nennt je
+Garage, welche Firmen ihrer Stadt Wege in andere Städte haben (sonst Warnung).
+
+Ungeprüft: wie das Gebäude je Ausbaustufe aussieht.
 
 ## Gebäude (SCS-Modelle)
 
