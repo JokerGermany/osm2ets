@@ -25,7 +25,7 @@ internal static class DeadEnds
 
     /// <summary>Liegt die Barke (Mitte <paramref name="at"/>, quer <paramref name="n"/>, halbe Länge) auf einer fremden
     /// Fahrbahn (Abstand zur Achse kleiner als deren halbe Breite + <see cref="ClearOfRoad"/>)?</summary>
-    public const float ClearOfRoad = 2f;   // Bankett
+    public const float ClearOfRoad = 1f;   // Bankett
     /// <summary>Höchstens so weit (m) rückt eine Sperre hinter die Kreuzung – läuft der Abzweig neben einer anderen
     /// Straße her, käme sie sonst nie frei (v344: Sperre weit hinten an der Stokes-Zufahrt).</summary>
     public const float MaxPush = 3f;
@@ -511,7 +511,7 @@ internal static class DeadEnds
                 if (float.IsNaN(d.X)) continue;
                 var sj = styles[e0][s0 ? 0 : ^1];
                 float half = sj.Width / 2 + Extra;
-                var at2 = new Vector2(p.X, p.Z) + d * PlainInset;
+                var at2 = new Vector2(p.X, p.Z) + d * Inset;   // dann hinter die anderen Fahrbahnen schieben (unten)
                 // läuft der Abzweig am Lkw-Parkplatz entlang: Sperre erst, wo er ihn verlässt
                 float leave = ParkingTriggers.LeaveArc(e0, s0, 6f);
                 if (leave > PlainInset)
@@ -522,7 +522,7 @@ internal static class DeadEnds
                 var n = new Vector2(-d.Y, d.X);
                 // Kreuzung ohne Prefab: die Fahrbahnen der anderen Straßen überlappen den Abzweig – Sperre erst
                 // hinter ihnen (v343: Barke mitten auf der Kreuzung vor dem Strabag-Hofweg)
-                for (int k = 0; k < (int)MaxPush && OnOtherRoad(roads, styles, e0, at2, n, half); k++)
+                for (int k = 0; k < (int)PlainInset + (int)MaxPush && OnOtherRoad(roads, styles, e0, at2, n, half); k++)
                 {
                     at2 += d;
                     p = new Vector3(at2.X, p.Y, at2.Y);
