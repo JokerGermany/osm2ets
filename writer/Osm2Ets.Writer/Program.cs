@@ -144,6 +144,23 @@ public static class Program
                 Console.Error.WriteLine($"  {w}");
             return 4;
         }
+        // Test (OSM2ETS_TEST_SPAWN_SHIFT="dx,dz[,stadt oder firma/stadt]"): Abstellplätze der Firmen um dx/dz m aus dem Prefab
+        // herausschieben – prüft, ob das Spiel Plätze außerhalb der Prefab-Fläche annimmt
+        if (Environment.GetEnvironmentVariable("OSM2ETS_TEST_SPAWN_SHIFT") is { } shift)
+        {
+            var sp = shift.Split(',');
+            var dv = new System.Numerics.Vector3(float.Parse(sp[0], System.Globalization.CultureInfo.InvariantCulture), 0,
+                float.Parse(sp[1], System.Globalization.CultureInfo.InvariantCulture));
+            foreach (var c in map.MapItems.Values.OfType<TruckLib.ScsMap.Company>())
+            {
+                if (sp.Length > 2 && $"{c.CityName}" != sp[2] && $"{c.CompanyName}/{c.CityName}" != sp[2]) continue;
+                foreach (var s2 in c.SpawnPoints)
+                {
+                    s2.Node.Move(s2.Node.Position + dv);
+                    Console.WriteLine($"Test: Abstellplatz {c.CompanyName}/{c.CityName} -> ({s2.Node.Position.X:0.0},{s2.Node.Position.Z:0.0})");
+                }
+            }
+        }
         int kdop = Kdop.Apply(map);
         Console.WriteLine(kdop >= 0
             ? $"Begrenzungskörper: {kdop} Items selbst berechnet (bisher erst im Editor per 'Map > Recompute map')"
