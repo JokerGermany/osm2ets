@@ -48,6 +48,7 @@ var tests = new List<(string Name, Action Body)>
     ("Firmen: Depot am freien Ende der Zufahrt aus OSM", DepotAtRoadEnd),
     ("Firmen: Feldweg auf der Fläche weicht dem Depot", DepotTrimsPath),
     ("Firmen: je Stadt jede Firma und jedes Depot-Prefab nur einmal, Variante zur Firma", DepotCompaniesPerCity),
+    ("Garage: auf einem Acker am Dorf, Stadt für Garage und Kaufpunkt", GarageNearVillage),
     ("Wechsel 1+1 → 2+1 ohne Platz für den Übergang: Linie läuft gerade durch, kein S-Bogen", PlainLaneChangeKeepsLine),
     ("Kreuzung mit Fußweg und Feldweg daneben: Wege gelöst, kurzer Arm verbunden, Prefab geplant", MinorWaysDoNotBlockJunction),
     ("Gelände am Prefab-Anschluss: Spurpunkt am Knoten sperrt nur jenseits der Knotenlinie", PrefabLaneBoundAtNode),
@@ -2063,6 +2064,74 @@ static void DepotTrimsPath()
         Check(w.Any(x => x.Contains("gekürzt")), "Kürzung nicht gemeldet");
     }
     finally { Junctions.CompanySites = []; Junctions.DepotPlans.Clear(); }
+}
+
+// Garagen-.ppd zum Testen (wie garage_medium_01): Umriss 75 × 101 m (x −74.8..0, z −47.4..53.9),
+// Knoten 0 innen, Knoten 1 = Einfahrt am Ostrand (0, 0) mit Richtung nach Westen (ins Gelände)
+static TruckLib.Models.Ppd.PrefabDescriptor GaragePpd()
+{
+    var ppd = new TruckLib.Models.Ppd.PrefabDescriptor();
+    ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = new Vector3(-26.7f, 0, -22.7f), Direction = Vector3.UnitX });
+    ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = new Vector3(0, 0, 0), Direction = -Vector3.UnitX });
+    Vector3[] c = [new(-74.8f, 0, 53.9f), new(-74.8f, 0, -47.4f), new(0, 0, -47.4f), new(0, 0, 53.9f)];
+    for (int i = 0; i < 4; i++)
+    {
+        var mp = new TruckLib.Models.Ppd.MapPoint { Position = c[i], RoadSize = TruckLib.Models.Ppd.RoadSize.Polygon };
+        mp.Neighbors.Add((i + 1) % 4); mp.Neighbors.Add((i + 3) % 4);
+        ppd.MapPoints.Add(mp);
+    }
+    foreach (var (t, pos) in new[] { (TruckLib.Models.Ppd.SpawnPointType.GaragePoint, new Vector3(-33.8f, 0, 0)),
+                                     (TruckLib.Models.Ppd.SpawnPointType.BuyPoint, new Vector3(-14.4f, 0, 0)),
+                                     (TruckLib.Models.Ppd.SpawnPointType.TrailerSpawn, new Vector3(-63.9f, 0, 48.9f)),
+                                     (TruckLib.Models.Ppd.SpawnPointType.GasStation, new Vector3(-31.9f, 0, -30.9f)) })
+        ppd.SpawnPoints.Add(new TruckLib.Models.Ppd.SpawnPoint { Position = pos, Rotation = Quaternion.Identity, Type = t });
+    return ppd;
+}
+
+static void GarageNearVillage()
+{
+    // Gemeindestraße 800 m W–O bei z 0, Dorf 300 m nördlich (z −300), Acker südlich der Straße (z 8..260)
+    var r = MakeRoad("r", [[-400, 0, 0], [0, 0, 0], [400, 0, 0]], new RunEntry { From = 0, To = 2, Highway = "unclassified", Role = "connector" });
+    r.Start = TNode(1); r.End = TNode(2);
+    var roads = new List<RoadEntry> { r };
+    Junctions.Reset();
+    Junctions.Stations = [];
+    Junctions.CompanySites = [];
+    Junctions.GaragePlaces = [new PlaceEntry { Osm = 5, Name = "Testdorf", Place = "village", Position = [50, -300] }];
+    Junctions.GarageFields = [new LandcoverEntry { Osm = "w900", Kind = "farmland", Outer = [[-300, 8], [300, 8], [300, 260], [-300, 260], [-300, 8]] }];
+    Junctions.GarageBuildings = [];
+    try
+    {
+        var w = new List<string>();
+        int n = Junctions.PrepareDepots(roads, p => p.Contains("garage_medium") ? GaragePpd() : throw new FileNotFoundException(p), null, w);
+        var plans = Junctions.Find(roads, (_, _) => "ger1", []);
+        var g = Junctions.DepotPlans.SingleOrDefault(d => d.IsGarage);
+        Check(n == 1 && g is not null && plans.Count(p => Junctions.IsDepot(p.Def)) == 1, $"keine Garage geplant ({string.Join(" | ", w)})");
+        Check(g!.PlaceName == "Testdorf" && g.Site.OsmWay == 900, $"Garage für {g.PlaceName} auf w{g.Site.OsmWay}");
+        Check(g.Zone.All(v => v.X >= -300.5f && v.X <= 300.5f && v.Y >= 7.5f && v.Y <= 260.5f), "Garage ragt über den Acker");
+        Check(g.Zone.Min(v => v.Y) >= Junctions.DepotAccess - 0.5f, $"Garage {g.Zone.Min(v => v.Y):0.0} m hinter der Straße");
+        var c = g.Zone.Aggregate(Vector2.Zero, (a, v) => a + v) / g.Zone.Length;
+        Check(MathF.Abs(c.X - 50) < 40, $"Garage bei x {c.X:0}, nicht beim Dorf (x 50)");
+
+        // gesetzt: beide Garagen-Items (Garage, Kaufpunkt) bekommen die Stadt des Dorfs
+        var map = new Map();
+        var pf = Prefab.Add(map, new Vector3(c.X, 0, c.Y), "43001", GaragePpd());
+        Check(pf.SlaveItems.OfType<Garage>().Count() == 2, $"TruckLib legt {pf.SlaveItems.OfType<Garage>().Count()} Garagen-Items an (erwartet Garage + Kaufpunkt)");
+        g.Placed = pf;
+        var cities = new Cities.Result();
+        cities.Placed.Add(("o2_testdor", new Cities.City("Testdorf", "village", 300, new Vector2(50, -300), "osm")));
+        int ng = Junctions.AssignGarages(map, cities, w);
+        Check(ng == 1 && pf.SlaveItems.OfType<Garage>().All(x => x.CityName.ToString() == "o2_testdor"), "Garage ohne Stadt");
+        Check(Junctions.AssignCompanies(map, cities, w) == 0, "Garage als Firmen-Depot behandelt");
+
+        // nur ein Gleis am Acker: keine Garage (Gleise sind keine Zufahrt – v339 setzte eine Einmündung ins Gleis)
+        var rail = MakeRoad("g", [[-400, 0, 0], [400, 0, 0]], new RunEntry { From = 0, To = 1, Highway = MapWriter.RailClass, Role = "rail" });
+        rail.Role = "rail"; rail.Start = TNode(11); rail.End = TNode(12);
+        Junctions.Reset();
+        int n2 = Junctions.PrepareDepots([rail], p => p.Contains("garage_medium") ? GaragePpd() : throw new FileNotFoundException(p), null, w);
+        Check(n2 == 0 && Junctions.DepotPlans.Count == 0, "Garage mit Einmündung in ein Gleis");
+    }
+    finally { Junctions.GaragePlaces = []; Junctions.GarageFields = []; Junctions.DepotPlans.Clear(); }
 }
 
 static void DepotCompaniesPerCity()

@@ -76,7 +76,14 @@ public static partial class Junctions
             [new("volvo_dlr", "var1", false)]),
         new("Scania-Händler", new("dealer29", "/prefab2/truck_dealer/scania/scania_truck_dealer_big_02_company.ppd", "var1", "default"), 0, "scania",
             [new("scania_dlr", "var1", false)]),
+        // Garage des Spielers (Firmensitz, kaufbare Garage) 75 × 101 m, Einfahrt Knoten 1 am Ostrand; einziges
+        // Garagen-Prefab ohne „DO_NOT_USE“ im Namen (die kleine und große Variante zeigt das Spiel vermutlich je
+        // nach Ausbaustufe selbst). Keine Firmen – die Stadt setzt AssignGarages.
+        new("Garage", new("43001", "/prefab/garage_player/garage_medium_01.ppd", "default", "default"), 1, "garage", []),
     ];
+
+    /// <summary>Das Garagen-Prefab aus <see cref="DepotCatalog"/>.</summary>
+    public static DepotDef GarageDef => DepotCatalog.First(d => d.Kind == "garage");
 
     private static HashSet<Def>? depotJDefs;
     private static HashSet<Def> DepotJDefs => depotJDefs ??= DepotCatalog.Select(d => d.JDef).ToHashSet();
@@ -117,6 +124,9 @@ public static partial class Junctions
         public Plan? Plan;
         public Prefab? Placed;
         public string? Company, City;
+        /// <summary>Garage statt Firmen-Depot; <see cref="PlaceName"/>: Ort, für den sie gesucht wurde.</summary>
+        public bool IsGarage => Def.Kind == "garage";
+        public string? PlaceName;
     }
 
     public static readonly List<DepotPlan> DepotPlans = [];
@@ -246,10 +256,11 @@ public static partial class Junctions
     public static int PrepareDepots(List<RoadEntry> roads, Func<string, PrefabDescriptor> ppdOf, TerrainGridEntry? dem, List<string> warnings)
     {
         DepotPlans.Clear(); DepotZones.Clear(); CompanyDefs.Clear();
-        if (!UseDepots || CompanySites.Count == 0) return 0;
+        if (!UseDepots || CompanySites.Count == 0 && GaragePlaces.Count == 0) return 0;
         var shapes = new Dictionary<DepotDef, DepotShape>();
         foreach (var d in DepotCatalog)
         {
+            if (d.Kind == "garage" && GaragePlaces.Count == 0 || d.Kind != "garage" && CompanySites.Count == 0) continue;
             try
             {
                 if (ShapeOf(ppdOf(d.Prefab.PpdPath), d.Entrance) is { } s) shapes[d] = s;
@@ -277,74 +288,13 @@ public static partial class Junctions
                 if (!shapes.TryGetValue(def, out var shape)) continue;
                 tried.Add(def.Prefab.Unit);
                 if (BestDepotSpot(roads, poly, shape, main, grid, stations, dem) is not { } spot) continue;
-                RoadEntry access;
                 long node = synthDepot--;
-                string how;
-                if (spot.End)
-                {
-                    // Depot am freien Ende einer Straße (Zufahrt aus OSM), ggf. geradeaus verlängert
-                    access = spot.Host;
-                    var pts = access.Points;
-                    var endPt = spot.AtStart ? pts[0] : pts[^1];
-                    if (spot.Ext > 0.5f)
-                    {
-                        double[] ext = [endPt[0] + spot.Side.X * spot.Ext, endPt[1], endPt[2] + spot.Side.Y * spot.Ext];
-                        if (spot.AtStart)
-                        {
-                            pts.Insert(0, ext);
-                            foreach (var x in access.Runs) { if (x.From > 0) x.From++; x.To++; }
-                        }
-                        else
-                        {
-                            pts.Add(ext);
-                            access.Runs[^1].To = pts.Count - 1;
-                        }
-                        access.LengthM = Interchanges.ArcLengthOf(access);
-                    }
-                    var info = new EndInfo { Kind = "node", OsmNode = node };
-                    if (spot.AtStart) access.Start = info; else access.End = info;
-                    how = $"am Ende von {access.Id}" + (spot.Ext > 0.5f ? $" ({spot.Ext:0} m verlängert)" : "");
-                }
-                else
-                {
-                    var host = spot.Host;
-                    long at = synthDepot--;
-                    FuelTees.Add(at);
-                    var p = PointAlong(host, true, (float)spot.S);
-                    var hostRun = RunAtArc(host, spot.S);
-                    var far = SplitAtArc(host, spot.S, at);
-                    if (far is null) continue;
-                    far.Id = host.Id + "d"; roads.Add(far);
-                    var run = hostRun.Span(0, 2);
-                    run.Oneway = false; run.Bridge = false; run.Tunnel = false; run.Layer = 0; run.Ref = null;
-                    run.Lanes = null; run.LanesForward = null; run.LanesBackward = null; run.OsmLanes = null;
-                    run.Sidewalk = null; run.Shoulder = null; run.Access = null; run.Service = null; run.Width = null;
-                    run.OsmWays = [];
-                    float y = spot.Y; var side = spot.Side;
-                    access = new RoadEntry
-                    {
-                        Id = $"depot{site.OsmWay}", Chain = host.Chain, Piece = 0, Role = host.Role,
-                        Start = new EndInfo { Kind = "node", OsmNode = at }, End = new EndInfo { Kind = "node", OsmNode = node },
-                        Points = [[p.X, y, p.Y], [p.X + side.X * DepotAccess / 2, y, p.Y + side.Y * DepotAccess / 2], [p.X + side.X * DepotAccess, y, p.Y + side.Y * DepotAccess]],
-                        Runs = [run],
-                    };
-                    access.LengthM = DepotAccess;
-                    roads.Add(access);
-                    how = $"mit Einmündung an {host.Id} und {DepotAccess:0} m Zufahrt";
-                }
+                if (MakeAccess(roads, spot, node, $"depot{site.OsmWay}", out var how) is not { } access) continue;
                 plan = new DepotPlan { Site = site, Def = def, Brand = def.Companies.Any(c => c.Token == brand) ? brand : null, Why = why, Flavor = flavor, Kind = kind,
                                        Node = node, Access = access, Tee = !spot.End, Zone = spot.Zone, Y = spot.Y };
                 DepotPlans.Add(plan);
                 // Wege auf der Fläche, die dem Depot weichen, kürzen; Raster neu (nächste Depots halten Abstand)
-                int trimmed = TrimForDepot(roads, spot.Zone.ToList(), r => Yields(r, poly, roads), warnings);
-                // Feld-/Fußwege über Einmündung und Zufahrt
-                {
-                    var e0 = spot.Zone.Length > 0 ? spot.EntranceAt : default;
-                    var from = e0 - spot.Side * (spot.End ? spot.Ext : DepotAccess);
-                    if (!spot.End || spot.Ext > 0.5f)
-                        trimmed += TrimForDepot(roads, Corridor(from, e0, spot.End ? 5f : DepotTeeHalf),
-                                                r => r.Runs.All(IsMinorWay) && r != access, warnings);
-                }
+                int trimmed = TrimAround(roads, spot, poly, access, warnings);
                 grid = BuildGrid(roads);
                 if (trimmed > 0) how += $", {trimmed} Wege auf der Fläche gekürzt";
                 warnings.Add($"Info: {name} ({why}): Depot {def.Prefab.Unit} „{def.Name}“ {how}" +
@@ -357,8 +307,155 @@ public static partial class Junctions
             if (plan is null)
                 warnings.Add($"Info: {name} ({why}): kein Depot – {(tried.Count == 0 ? "keine Depot-.ppd" : $"kein Platz für {string.Join("/", tried.Distinct())} an einer Straße 1+1 vor der Fläche oder am Ende einer Zufahrt (mind. {DepotInside:P0} auf der Fläche, frei von Straßen, Gelände eben)")}");
         }
+        placed += PlaceGarages(roads, shapes, ref grid, stations, dem, warnings);
         return placed;
+    }
 
+    /// <summary>Zufahrt zur gewählten Stelle: am freien Straßenende (ggf. verlängert) oder mit neuer Einmündung
+    /// (Straße geteilt) und <see cref="DepotAccess"/> m Zufahrt. <c>null</c>, wenn die Straße nicht zu teilen ist.</summary>
+    private static RoadEntry? MakeAccess(List<RoadEntry> roads, Spot spot, long node, string id, out string how)
+    {
+        RoadEntry access;
+        if (spot.End)
+        {
+            // am freien Ende einer Straße (Zufahrt aus OSM), ggf. geradeaus verlängert
+            access = spot.Host;
+            var pts = access.Points;
+            var endPt = spot.AtStart ? pts[0] : pts[^1];
+            if (spot.Ext > 0.5f)
+            {
+                double[] ext = [endPt[0] + spot.Side.X * spot.Ext, endPt[1], endPt[2] + spot.Side.Y * spot.Ext];
+                if (spot.AtStart)
+                {
+                    pts.Insert(0, ext);
+                    foreach (var x in access.Runs) { if (x.From > 0) x.From++; x.To++; }
+                }
+                else
+                {
+                    pts.Add(ext);
+                    access.Runs[^1].To = pts.Count - 1;
+                }
+                access.LengthM = Interchanges.ArcLengthOf(access);
+            }
+            var info = new EndInfo { Kind = "node", OsmNode = node };
+            if (spot.AtStart) access.Start = info; else access.End = info;
+            how = $"am Ende von {access.Id}" + (spot.Ext > 0.5f ? $" ({spot.Ext:0} m verlängert)" : "");
+            return access;
+        }
+        var host = spot.Host;
+        long at = synthDepot--;
+        FuelTees.Add(at);
+        var p = PointAlong(host, true, (float)spot.S);
+        var hostRun = RunAtArc(host, spot.S);
+        var far = SplitAtArc(host, spot.S, at);
+        how = "";
+        if (far is null) return null;
+        far.Id = host.Id + "d"; roads.Add(far);
+        var run = hostRun.Span(0, 2);
+        run.Oneway = false; run.Bridge = false; run.Tunnel = false; run.Layer = 0; run.Ref = null;
+        run.Lanes = null; run.LanesForward = null; run.LanesBackward = null; run.OsmLanes = null;
+        run.Sidewalk = null; run.Shoulder = null; run.Access = null; run.Service = null; run.Width = null;
+        run.OsmWays = [];
+        float y = spot.Y; var side = spot.Side;
+        access = new RoadEntry
+        {
+            Id = id, Chain = host.Chain, Piece = 0, Role = host.Role,
+            Start = new EndInfo { Kind = "node", OsmNode = at }, End = new EndInfo { Kind = "node", OsmNode = node },
+            Points = [[p.X, y, p.Y], [p.X + side.X * DepotAccess / 2, y, p.Y + side.Y * DepotAccess / 2], [p.X + side.X * DepotAccess, y, p.Y + side.Y * DepotAccess]],
+            Runs = [run],
+        };
+        access.LengthM = DepotAccess;
+        roads.Add(access);
+        how = $"mit Einmündung an {host.Id} und {DepotAccess:0} m Zufahrt";
+        return access;
+    }
+
+    /// <summary>Wege auf der Fläche, die dem Depot weichen, sowie Feld-/Fußwege über Einmündung und Zufahrt kürzen.</summary>
+    private static int TrimAround(List<RoadEntry> roads, Spot spot, List<Vector2> poly, RoadEntry access, List<string> warnings)
+    {
+        int trimmed = TrimForDepot(roads, spot.Zone.ToList(), r => Yields(r, poly, roads), warnings);
+        var e0 = spot.Zone.Length > 0 ? spot.EntranceAt : default;
+        var from = e0 - spot.Side * (spot.End ? spot.Ext : DepotAccess);
+        if (!spot.End || spot.Ext > 0.5f)
+            trimmed += TrimForDepot(roads, Corridor(from, e0, spot.End ? 5f : DepotTeeHalf), r => r.Runs.All(IsMinorWay) && r != access, warnings);
+        return trimmed;
+    }
+
+    // ------------------------------------------------------------------ Garagen
+
+    /// <summary>Orte, Bodenbedeckung (Äcker, Wiesen) und Gebäude aus dem Zwischenformat (setzt MapWriter).</summary>
+    public static List<PlaceEntry> GaragePlaces = [];
+    public static List<LandcoverEntry> GarageFields = [];
+    public static List<BuildingEntry> GarageBuildings = [];
+    /// <summary>Höchstens so viele Garagen je Karte (OSM2ETS_GARAGES=n), mindestens so weit auseinander (m), höchstens so
+    /// weit (m) vom Ortsmittelpunkt entfernt.</summary>
+    public static int GarageMax = int.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_GARAGES"), out var gm) ? gm : 4;
+    public const float GarageSpacing = 4000f, GarageRadius = 1500f;
+    private static readonly HashSet<string> GarageLand = ["farmland", "meadow", "grass", "brownfield", "greenfield"];
+
+    /// <summary>
+    /// Garagen (Firmensitz des Spielers; ohne Garage bietet das Spiel vermutlich keine Startstadt an): für die
+    /// größten Orte (Stadt vor Kleinstadt vor Dorf, dann Zahl der Gebäude im Umkreis von 1 km) je eine Garage auf
+    /// einem Acker, einer Wiese oder einer Firmenfläche ohne Depot bis <see cref="GarageRadius"/> m vom Ort,
+    /// gesetzt wie ein Depot (Einmündung oder Straßenende, eben, frei von Straßen). Höchstens <see cref="GarageMax"/>,
+    /// mindestens <see cref="GarageSpacing"/> m auseinander. Die Stadt setzt <see cref="AssignGarages"/>.
+    /// </summary>
+    private static int PlaceGarages(List<RoadEntry> roads, Dictionary<DepotDef, DepotShape> shapes,
+        ref Dictionary<(int, int), List<(Vector2 P, float Clear, RoadEntry? Road)>> grid, List<List<Vector2>> stations,
+        TerrainGridEntry? dem, List<string> warnings)
+    {
+        if (GarageMax <= 0 || GaragePlaces.Count == 0 || !shapes.TryGetValue(GarageDef, out var shape)) return 0;
+        var used = DepotPlans.Select(d => d.Site.OsmWay).ToHashSet();
+        var cands = new List<(CompanyEntry Site, List<Vector2> Poly)>();
+        foreach (var f in GarageFields)
+        {
+            if (!GarageLand.Contains(f.Kind) || f.Outer.Count < 4) continue;
+            var poly = f.Outer.Select(p => new Vector2((float)p[0], (float)p[1])).ToList();
+            if (MathF.Abs(SignedArea(poly)) < 6000f) continue;   // Garage 75 × 101 m, 75 % davon
+            long id = long.TryParse(f.Osm.TrimStart('w', 'r', 'n'), out var v) ? v : 0;
+            cands.Add((new CompanyEntry { OsmWay = id, Landuse = f.Kind, Points = f.Outer }, poly));
+        }
+        foreach (var s in CompanySites.Where(s => !used.Contains(s.OsmWay) && s.Points.Count >= 4))
+            cands.Add((s, s.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToList()));
+        static int Rank(string? k) => k switch { "city" => 0, "town" => 1, "village" => 2, _ => 9 };
+        var bld = GarageBuildings.Select(b => new Vector2((float)b.Center[0], (float)b.Center[1])).ToList();
+        var places = GaragePlaces.Where(p => Rank(p.Place) < 9)
+            .Select(p => (P: p, At: new Vector2((float)p.Position[0], (float)p.Position[1])))
+            .Select(t => (t.P, t.At, N: bld.Count(b => Vector2.DistanceSquared(b, t.At) < 1e6f)))
+            .OrderBy(t => Rank(t.P.Place)).ThenByDescending(t => t.N).ThenBy(t => t.P.Osm).ToList();
+        var at = new List<Vector2>();
+        int n = 0, tried = 0;
+        foreach (var (pl, pos, nb) in places)
+        {
+            if (n >= GarageMax) break;
+            if (at.Any(g => Vector2.Distance(g, pos) < GarageSpacing)) continue;
+            tried++;
+            Spot? best = null; (CompanyEntry Site, List<Vector2> Poly)? bestSite = null;
+            foreach (var c in cands.Where(c => !used.Contains(c.Site.OsmWay) && (Inside(pos, c.Poly) || DistToPoly(pos, c.Poly) < GarageRadius))
+                                   .OrderBy(c => Inside(pos, c.Poly) ? 0 : DistToPoly(pos, c.Poly)))
+            {
+                if (BestDepotSpot(roads, c.Poly, shape, pos, grid, stations, dem, step: 6f, bound: best?.Score ?? float.MaxValue) is { } spot
+                    && (best is null || spot.Score < best.Score))
+                { best = spot; bestSite = c; }
+            }
+            if (best is null) { warnings.Add($"Info: Garage bei {pl.Name}: kein Platz (Acker/Wiese/Firmenfläche bis {GarageRadius:0} m vom Ort, an einer Straße 1+1, eben, frei von Straßen)"); continue; }
+            var bs = bestSite!.Value;
+            long node = synthDepot--;
+            if (MakeAccess(roads, best, node, $"garage{pl.Osm}", out var how) is not { } access) continue;
+            var plan = new DepotPlan { Site = bs.Site, Def = GarageDef, Kind = "garage", Why = bs.Site.Landuse, PlaceName = pl.Name,
+                                       Node = node, Access = access, Tee = !best.End, Zone = best.Zone, Y = best.Y };
+            DepotPlans.Add(plan);
+            used.Add(bs.Site.OsmWay);
+            int trimmed = TrimAround(roads, best, bs.Poly, access, warnings);
+            grid = BuildGrid(roads);
+            if (trimmed > 0) how += $", {trimmed} Wege gekürzt";
+            at.Add(pos);
+            n++;
+            warnings.Add($"Info: Garage bei {pl.Name} ({nb} Gebäude im Umkreis von 1 km): {GarageDef.Prefab.Unit} auf {bs.Site.Landuse} w{bs.Site.OsmWay} {how}" +
+                         $" (Mitte {Vector2.Distance(Centroid(best.Zone), pos):0} m vom Ortsmittelpunkt, {best.Inside:P0} auf der Fläche)");
+        }
+        if (n == 0 && tried > 0) warnings.Add($"Info: keine Garage gesetzt ({tried} Orte versucht) – ohne Garage bietet das Spiel vermutlich keine Startstadt an");
+        return n;
     }
 
     private const float GridCell = 50f;
@@ -547,7 +644,8 @@ public static partial class Junctions
     /// </summary>
     private static Spot? BestDepotSpot(
         List<RoadEntry> roads, List<Vector2> poly, DepotShape shape, Vector2 main,
-        Dictionary<(int, int), List<(Vector2 P, float Clear, RoadEntry? Road)>> grid, List<List<Vector2>> stations, TerrainGridEntry? dem)
+        Dictionary<(int, int), List<(Vector2 P, float Clear, RoadEntry? Road)>> grid, List<List<Vector2>> stations, TerrainGridEntry? dem,
+        float step = 2f, float bound = float.MaxValue)
     {
         var yieldsCache = new Dictionary<RoadEntry, bool>();
         bool Yield(RoadEntry? x) => x is not null && (yieldsCache.TryGetValue(x, out var y) ? y : yieldsCache[x] = Yields(x, poly, roads));
@@ -573,7 +671,7 @@ public static partial class Junctions
         }
         float reach = shape.Outline.Max(v => Vector2.Distance(v, shape.Entrance)) + DepotAccess + 10;
         Spot? best = null;
-        float bestScore = float.MaxValue;
+        float bestScore = bound;
         var why = DepotDebug ? new Dictionary<string, int>() : null;
         string cur = "";
         void No(string k)
@@ -619,7 +717,8 @@ public static partial class Junctions
 
         foreach (var r in roads)
         {
-            if (r.Closed || r.Points.Count < 2) continue;
+            // Gleise sind keine Zufahrt (Einmündung oder Ende), bleiben aber Hindernis (Raster)
+            if (r.Closed || r.Points.Count < 2 || MapWriter.IsRail(r)) continue;
             // nur Straßen an der Fläche (bis zur Depottiefe davor)
             if (!r.Points.Any(q => { var v = P(q); return v.X > px0 - reach && v.X < px1 + reach && v.Y > pz0 - reach && v.Y < pz1 + reach; })) continue;
             double len = Interchanges.ArcLengthOf(r);
@@ -645,7 +744,7 @@ public static partial class Junctions
             var cum = new double[r.Points.Count];
             for (int i = 1; i < r.Points.Count; i++) cum[i] = cum[i - 1] + Dist(r.Points[i - 1], r.Points[i]);
             float needA = Need(r.Start), needB = Need(r.End);
-            for (double sx = needA; sx <= len - needB; sx += 2)
+            for (double sx = needA; sx <= len - needB; sx += step)
             {
                 var run = r.Runs.FirstOrDefault(x => cum[x.From] <= sx && sx <= cum[x.To]);
                 if (run is null || Class21(run) != 1 || run.Highway == "service") { No($"Straße {r.Id}: kein 1+1/Service"); continue; }
@@ -743,7 +842,8 @@ public static partial class Junctions
             if (d.Placed is null || !map.MapItems.ContainsKey(d.Placed.Uid))
             {
                 d.Placed = null;
-                warnings.Add($"Info: Firmenfläche w{d.Site.OsmWay}: Depot {d.Def.Prefab.Unit} nicht gesetzt (Kreuzungs-Prefab fehlgeschlagen) – Zufahrt endet frei");
+                warnings.Add((d.IsGarage ? $"Info: Garage bei {d.PlaceName}" : $"Info: Firmenfläche w{d.Site.OsmWay}: Depot {d.Def.Prefab.Unit}") +
+                             " nicht gesetzt (Kreuzungs-Prefab fehlgeschlagen) – Zufahrt endet frei");
                 continue;
             }
             var ppd = ppdOf(d.Def.Prefab.PpdPath);
@@ -786,7 +886,7 @@ public static partial class Junctions
         var usedCo = new HashSet<(string, string)>();
         var usedPf = new HashSet<(string, string)>();
         var count = new Dictionary<string, int>();
-        foreach (var d in DepotPlans.Where(x => x.Placed is not null))
+        foreach (var d in DepotPlans.Where(x => x.Placed is not null && !x.IsGarage))
         {
             var pf = d.Placed!;
             var item = pf.SlaveItems.OfType<Company>().FirstOrDefault();
@@ -838,6 +938,41 @@ public static partial class Junctions
             (_, _, "eurogoodies") => 9,
             _ => 5,
         };
+    }
+
+    /// <summary>
+    /// Stadt je gesetzter Garage: der Ort, für den sie gesucht wurde, wenn er Stadt der Karte ist, sonst die
+    /// nächste Stadt bis 3 km ohne Garage (eine Garage je Stadt). Setzt beide Garagen-Items (Garage und
+    /// Kaufpunkt); ohne Stadt werden sie entfernt (das Prefab bleibt als Kulisse).
+    /// </summary>
+    public static int AssignGarages(Map map, Cities.Result? cities, List<string> warnings)
+    {
+        int n = 0;
+        var placedCities = cities?.Placed ?? [];
+        var usedCity = new HashSet<string>();
+        foreach (var d in DepotPlans.Where(x => x.Placed is not null && x.IsGarage))
+        {
+            var pf = d.Placed!;
+            var items = pf.SlaveItems.OfType<Garage>().ToList();
+            if (items.Count == 0) { warnings.Add($"Info: Garage bei {d.PlaceName}: Prefab ohne Garagen-Item (kein GaragePoint)"); continue; }
+            var center = Centroid(d.Zone.Length > 0 ? d.Zone : [new(pf.Nodes[0].Position.X, pf.Nodes[0].Position.Z)]);
+            var pick = placedCities.Where(t => !usedCity.Contains(t.Token)
+                                               && (t.City.Name == d.PlaceName || Vector2.Distance(t.City.At, center) < 3000f))
+                .OrderBy(t => t.City.Name == d.PlaceName ? 0 : 1).ThenBy(t => Vector2.Distance(t.City.At, center))
+                .Select(t => ((string Token, Cities.City City)?)t).FirstOrDefault();
+            if (pick is not { } pc)
+            {
+                warnings.Add($"Info: Garage bei {d.PlaceName}: keine Stadt der Karte bis 3 km ohne Garage – Garage ohne Funktion");
+                foreach (var g in items) { map.Delete(g); pf.SlaveItems.Remove(g); }
+                continue;
+            }
+            usedCity.Add(pc.Token);
+            foreach (var g in items) g.CityName = new Token(pc.Token);
+            d.City = pc.Token;
+            n++;
+            warnings.Add($"Info: Garage bei {d.PlaceName}: Stadt {pc.City.Name} ({pc.Token}), {items.Count} Garagen-Items (Garage, Kaufpunkt)");
+        }
+        return n;
     }
 
     /// <summary>Inhalt von def/company/&lt;firma&gt;/editor/&lt;stadt&gt;.sii.</summary>

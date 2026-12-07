@@ -79,6 +79,7 @@ public static class MapWriter
         // Modelle mittig auf die OSM-Linie setzen, dann Gegenfahrbahnen höchstens berühren lassen
         Junctions.Stations = input.Areas.Where(a => a.Kind is "fuel" or "services" or "rest_area").ToList();
         Junctions.CompanySites = input.Companies;
+        Junctions.GaragePlaces = input.Places; Junctions.GarageFields = input.Landcover; Junctions.GarageBuildings = input.Buildings;
         var plain21 = new HashSet<long>();
         Junctions.Plain21.Clear();
         if (prefabs is not null) { Junctions.PrepareSlips(valid, warnings); Junctions.PrepareFuel(valid, warnings); Junctions.PrepareDepots(valid, prefabs.Get, input.TerrainGrid, warnings); Junctions.PrepareFieldTees(valid, warnings); Junctions.DetachMinorWays(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.PrepareFork21(valid, warnings); int lc = Junctions.SplitLaneChanges21(valid); if (lc > 0) warnings.Add($"Info: {lc} Wechsel 2+1 ↔ Landstraße innerhalb einer OSM-Linie geteilt (Übergangs-Prefab)"); Junctions.PrepareUnT(valid, warnings); plain21 = Junctions.PlainLaneChanges(valid, warnings); }
@@ -922,8 +923,13 @@ public static class MapWriter
         if (Junctions.DepotPlans.Count > 0)
         {
             int nc = Junctions.AssignCompanies(map, CitiesPlaced, warnings);
-            warnings.Insert(0, $"Info: Firmen: {nc} Depots mit Firma von {input.Companies.Count} angebundenen Firmenflächen ({Junctions.DepotPlans.Count} Depots geplant, {Junctions.DepotPlans.Count(d => d.Placed is not null)} gesetzt)" +
-                               (nc > 0 ? ": " + string.Join(", ", Junctions.DepotPlans.Where(d => d.Company is not null).Select(d => $"{d.Company} ({d.City})")) : ""));
+            var deps = Junctions.DepotPlans.Where(d => !d.IsGarage).ToList();
+            warnings.Insert(0, $"Info: Firmen: {nc} Depots mit Firma von {input.Companies.Count} angebundenen Firmenflächen ({deps.Count} Depots geplant, {deps.Count(d => d.Placed is not null)} gesetzt)" +
+                               (nc > 0 ? ": " + string.Join(", ", deps.Where(d => d.Company is not null).Select(d => $"{d.Company} ({d.City})")) : ""));
+            int ng = Junctions.AssignGarages(map, CitiesPlaced, warnings);
+            var gars = Junctions.DepotPlans.Where(d => d.IsGarage).ToList();
+            warnings.Insert(1, $"Info: Garagen: {ng} mit Stadt ({gars.Count} geplant, {gars.Count(d => d.Placed is not null)} gesetzt)" +
+                               (ng > 0 ? ": " + string.Join(", ", gars.Where(d => d.City is not null).Select(d => $"{d.PlaceName} ({d.City})")) : ""));
         }
         // ohne Geländeraster: Waldwände auf Höhe 0 (Tests)
         if (forestResult is null && Forests.Enabled && input.TerrainGrid is null &&

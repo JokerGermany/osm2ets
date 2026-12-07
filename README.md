@@ -46,6 +46,7 @@ v1–v46 (see commits).
 | Watercourses (rivers, canals, streams, ditches mapped as lines): channel with banks, flowing transparent water | implemented, not yet checked in game |
 | Levels that build on each other (load L1, add L2 …) | planned, not yet implemented |
 | Companies (jobs): SCS depot on commercial/industrial/retail areas with a building, original company from the OSM name | implemented, not yet checked in game |
+| Garages (starting city, purchasable) on fields/meadows at the largest places | implemented, not yet checked in game |
 | Vegetation/land use, cities | not yet |
 | All of Germany | not tested (run time, memory, editor limits unknown) |
 
@@ -436,7 +437,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 134 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 72 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 73 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -600,8 +601,9 @@ company item, so cargo can be picked up and delivered there:
   reference in the name). Otherwise by category: retail (`landuse=retail`, `shop=supermarket|…`, supermarket
   chains) → supermarket (Kaarfor, SellPlan, EuroGoodies), construction (`…bau`, Strabag, Züblin …) → heavy
   machinery service or construction site (Sanbuilders), chemicals (`…chemie`, Basell, BASF …) → chemical plant
-  (WGCC, NBFC), else grocery warehouse (Stokes; EuroGoodies for food). If the warehouse does not fit, the smaller
-  supermarket is tried.
+  (WGCC, NBFC), else grocery warehouse (Stokes). If the warehouse does not fit, the smaller supermarket is tried
+  (then SellPlan). EuroGoodies (a grocery store) only for supermarkets (Aldi, Lidl, Rewe, Edeka …,
+  `shop=supermarket|convenience`), other retail Kaarfor or SellPlan.
 - **Prefabs** (base game, German/Austrian style; outline = largest map polygon of the `.ppd`): grocery warehouse
   `at_0j005` (60 × 80 m), supermarket `at_0j00a`/`at_0j00a1` (60 × 67 m, entrance on different sides), heavy
   machinery service `at_0j00c`/`at_0j00c1` (76 × 129 m), construction site `d_con_1a001` (86 × 90 m), chemical
@@ -625,6 +627,18 @@ company item, so cargo can be picked up and delivered there:
   companies and cargo themselves come from the game. Files of an earlier run for the same map are removed first.
 - `OSM2ETS_NO_DEPOTS=1` turns the depots off, `industry.company_max_m: 0` already the inclusion of the areas.
   `OSM2ETS_DEPOTDBG=1` (or `2`) lists why positions were rejected.
+
+### Garages
+
+Without a garage the game presumably offers no starting city (headquarters), so a profile on the map needs at
+least one. The writer therefore places one garage `43001` ("Garage Medium 01", 75 × 101 m; the small and large
+variants carry "DO_NOT_USE" in their name) for the largest places (city before town before village, then the
+number of buildings within 1 km) on a field, a meadow (`landcover[]`) or a company area without a depot up to
+1.5 km from the place centre – position, access and checks as for depots, scored by the distance to the place.
+At most 4 per map (`OSM2ETS_GARAGES=n`), at least 4 km apart. TruckLib creates the garage items (garage, buy
+point) and the fuel pump with the prefab; the writer sets the city: the place the garage was searched for, else
+the nearest city within 3 km without a garage (one per city). Unchecked: whether the game offers the garages as
+starting city and what the building looks like per upgrade level.
 
 ## Buildings (SCS models)
 

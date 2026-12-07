@@ -46,6 +46,7 @@ v1–v46 (siehe Commits).
 | Wasserläufe (Flüsse, Kanäle, Bäche, Gräben als Linie): Rinne mit Böschung, fließendes durchsichtiges Wasser | umgesetzt, im Spiel noch nicht geprüft |
 | Stufen, die aufeinander aufbauen (L1 laden, L2 dazupacken …) | geplant, noch nicht umgesetzt |
 | Firmen (Aufträge): SCS-Depot auf Gewerbe-/Industrie-/Handelsflächen mit Gebäude, Originalfirma nach OSM-Name | umgesetzt, im Spiel noch nicht geprüft |
+| Garagen (Startstadt, kaufbar) auf Äckern/Wiesen an den größten Orten | umgesetzt, im Spiel noch nicht geprüft |
 | Bewuchs/Landnutzung, Städte | noch nicht |
 | Ganz Deutschland | nicht getestet (Laufzeit, Speicher, Editor-Grenzen unbekannt) |
 
@@ -439,7 +440,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ```sh
 python3 -m pytest                                   # 134 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 72 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 73 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -607,7 +608,9 @@ Firmen-Item, damit dort Fracht abgeholt und abgeliefert werden kann:
   Namen). Sonst nach Kategorie: Handel (`landuse=retail`, `shop=supermarket|…`, Supermarktketten) → Supermarkt
   (Kaarfor, SellPlan, EuroGoodies), Bau (`…bau`, Strabag, Züblin …) → Baumaschinen-Service bzw. Baustelle
   (Sanbuilders), Chemie (`…chemie`, Basell, BASF …) → Chemiewerk (WGCC, NBFC), sonst Großhandelslager
-  (Stokes; EuroGoodies bei Lebensmitteln). Passt das Lager nicht, wird der kleinere Supermarkt versucht.
+  (Stokes). Passt das Lager nicht, wird der kleinere Supermarkt versucht (dann SellPlan). EuroGoodies (ein
+  Lebensmittelmarkt) nur für Supermärkte (Aldi, Lidl, Rewe, Edeka …, `shop=supermarket|convenience`), übriger
+  Handel Kaarfor bzw. SellPlan.
 - **Prefabs** (Grundspiel, deutsche/österreichische Ausführung; Umriss = größtes Kartenpolygon der `.ppd`):
   Großhandelslager `at_0j005` (60 × 80 m), Supermarkt `at_0j00a`/`at_0j00a1` (60 × 67 m, Eingang auf
   verschiedenen Seiten), Baumaschinen-Service `at_0j00c`/`at_0j00c1` (76 × 129 m), Baustelle `d_con_1a001`
@@ -633,6 +636,18 @@ Firmen-Item, damit dort Fracht abgeholt und abgeliefert werden kann:
   für dieselbe Karte werden vorher entfernt.
 - `OSM2ETS_NO_DEPOTS=1` schaltet die Depots ab, `industry.company_max_m: 0` schon die Aufnahme der Flächen.
   `OSM2ETS_DEPOTDBG=1` (bzw. `2`) nennt die Gründe, warum Stellen verworfen wurden.
+
+### Garagen
+
+Ohne Garage bietet das Spiel vermutlich keine Startstadt (Firmensitz) an – ein Profil auf der Karte braucht also
+mindestens eine. Der Writer setzt deshalb für die größten Orte (Stadt vor Kleinstadt vor Dorf, dann Zahl der
+Gebäude im Umkreis von 1 km) je eine Garage `43001` („Garage Medium 01“, 75 × 101 m; die kleine und große
+Variante tragen im Spiel „DO_NOT_USE“ im Namen) auf einen Acker, eine Wiese (`landcover[]`) oder eine Firmenfläche
+ohne Depot bis 1,5 km vom Ortsmittelpunkt – Lage, Zufahrt und Prüfungen wie bei den Depots, Wertung nach dem
+Abstand zum Ort. Höchstens 4 je Karte (`OSM2ETS_GARAGES=n`), mindestens 4 km auseinander. TruckLib legt die
+Garagen-Items (Garage, Kaufpunkt) und die Zapfsäule mit dem Prefab an; die Stadt setzt der Writer: den Ort, für den
+die Garage gesucht wurde, sonst die nächste Stadt bis 3 km ohne Garage (eine je Stadt). Ungeprüft: ob das Spiel
+die Garagen als Startstadt anbietet und wie das Gebäude je Ausbaustufe aussieht.
 
 ## Gebäude (SCS-Modelle)
 
