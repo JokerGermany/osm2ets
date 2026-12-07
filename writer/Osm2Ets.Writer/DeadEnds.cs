@@ -23,6 +23,32 @@ internal static class DeadEnds
 
     public sealed record Placed(ulong Uid, string Road, string End, long? OsmNode, List<long> OsmWays, float X, float Y, float Z);
 
+    /// <summary>Liegt die Barke (Mitte <paramref name="at"/>, quer <paramref name="n"/>, halbe Länge) auf einer fremden
+    /// Fahrbahn (Abstand zur Achse kleiner als deren halbe Breite + <see cref="ClearOfRoad"/>)?</summary>
+    public const float ClearOfRoad = 4f;   // Bankett, Einmündungsbogen: Sperre sichtbar hinter der Kreuzung
+    static bool OnOtherRoad(List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles, RoadEntry? own,
+                            Vector2 at, Vector2 n, float half)
+    {
+        var pts = new[] { at, at + n * half, at - n * half };
+        foreach (var r in roads)
+        {
+            if (ReferenceEquals(r, own) || MapWriter.IsRail(r) || !styles.TryGetValue(r, out var st)) continue;
+            for (int i = 1; i < r.Points.Count; i++)
+            {
+                var s0 = new Vector2((float)r.Points[i - 1][0], (float)r.Points[i - 1][2]);
+                var s1 = new Vector2((float)r.Points[i][0], (float)r.Points[i][2]);
+                float hw = st[Math.Min(i - 1, st.Length - 1)].Width / 2 + ClearOfRoad;
+                var ab = s1 - s0; float l2 = ab.LengthSquared();
+                foreach (var q in pts)
+                {
+                    float t = l2 > 0 ? Math.Clamp(Vector2.Dot(q - s0, ab) / l2, 0f, 1f) : 0f;
+                    if (Vector2.Distance(q, s0 + ab * t) < hw) return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /// <summary>Punkt, Richtung (vom Ende weg) und Höhe in Bogenlänge <paramref name="arc"/> ab dem Ende.</summary>
     static (Vector2 P, Vector2 D, float Y) AtArc(RoadEntry r, bool atStart, float arc)
     {
@@ -214,6 +240,10 @@ internal static class DeadEnds
             {
                 var e = atStart ? r.Start : r.End;
                 if (e is not { Open: true }) continue;
+                // Knoten einer Kreuzung ohne Prefab (weitere Straßen enden hier, die Fahrbahnen überlappen): kein Ende
+                // ins Nichts, auch wenn TruckLib nur zwei der Straßen verknüpfen konnte (v343: Sperre zwischen
+                // Kreuzung und Stokes-Zufahrt)
+                if (e.OsmNode is long eon && byNodeE.TryGetValue(eon, out var sharing) && sharing.Any(o => !ReferenceEquals(o, r))) continue;
                 var node = atStart ? fi.Node : la.ForwardNode;
                 // hängt am Knoten noch etwas anderes (Straße, Prefab), ist das Ende nicht offen
                 var other = atStart ? node.BackwardItem : node.ForwardItem;
@@ -264,6 +294,14 @@ internal static class DeadEnds
                         d = ld; n = new Vector2(-d.Y, d.X); at = lp; p = new Vector3(lp.X, ly, lp.Y);
                     }
                 }
+                // Sperre nicht auf einer anderen Fahrbahn (kreuzende Straße ohne Prefab an der Kreuzung): entlang
+                // der Sackgasse weiterschieben, bis die Barke frei von fremden Fahrbahnen steht (höchstens 60 m)
+                var own = entryOf.TryGetValue(cr, out var eown) ? eown.E : null;
+                for (int k = 0; k < 60 && OnOtherRoad(roads, styles, own, at, n, half); k++)
+                {
+                    at += d;
+                    p = new Vector3(at.X, p.Y, at.Y);
+                }
                 var a = at + n * half; var b = at - n * half;
                 var item = Buildings.Add(map, new Vector3(a.X, p.Y, a.Y), new Vector3(b.X, p.Y, b.Y), Scheme);
                 item.Stretch = 1f;
@@ -303,6 +341,40 @@ internal static class DeadEnds
             var deadVis = new HashSet<RoadEntry>();
             // Netz hinter einem Arm von pf (Straße e0 oder direkt angesetztes Prefab q0) erreicht eine
             // Autobahn bzw. ein Ziel? Dazu die Prefabs im Netz.
+            // Straße, an deren Stücken (zwischen erstem und letztem Item) ein Prefab mit Firma/Garage hängt –
+            // auch über die T-Einmündung, die der Writer für die Zufahrt in die Straße setzt
+            var depotRoad = new Dictionary<RoadEntry, bool>();
+            bool IsDepot(IMapItem? it) => it is Prefab dp && dp.SlaveItems.Any(si => si is Company or Garage);
+            bool NearDepot(INode nd) => new[] { nd.ForwardItem as IMapItem, nd.BackwardItem as IMapItem }
+                .Any(it => IsDepot(it) || it is Prefab tp && tp.Nodes.Any(n2 => IsDepot(n2.ForwardItem as IMapItem) || IsDepot(n2.BackwardItem as IMapItem)));
+            bool HasDepot(RoadEntry r)
+            {
+                if (depotRoad.TryGetValue(r, out var hd)) return hd;
+                bool found = false;
+                if (first.TryGetValue(r, out var f) && last.TryGetValue(r, out var l))
+                {
+                    // Straßenstücke vom ersten bis zum letzten Item ablaufen (Prefabs dazwischen: über den Knoten,
+                    // an dem die Straße weitergeht); an jedem Knoten nach einem Depot sehen
+                    IMapItem? cur = f; INode from = f.Node;
+                    found = NearDepot(f.Node);
+                    for (int i = 0; i < 2000 && cur is Road rd && !found; i++)
+                    {
+                        var far = ReferenceEquals(rd.Node, from) ? rd.ForwardNode : rd.Node;
+                        if (NearDepot(far)) { found = true; break; }
+                        if (ReferenceEquals(rd, l)) break;
+                        var next = (IMapItem?)(ReferenceEquals(far.ForwardItem, rd) ? far.BackwardItem : far.ForwardItem);
+                        if (next is Prefab tp)
+                        {
+                            var exit = tp.Nodes.FirstOrDefault(nd => !ReferenceEquals(nd, far) && (nd.ForwardItem is Road || nd.BackwardItem is Road));
+                            if (exit is null) break;
+                            next = (IMapItem?)(ReferenceEquals(exit.ForwardItem, tp) ? exit.BackwardItem : exit.ForwardItem);
+                            far = exit;
+                        }
+                        from = far; cur = next;
+                    }
+                }
+                return depotRoad[r] = found;
+            }
             (bool Escape, HashSet<Prefab> Inner) Explore(Prefab? pf, RoadEntry? e0, long? near, Prefab? q0, HashSet<RoadEntry>? visOut = null)
             {
                 bool escape = false; int seen = 0;
@@ -318,6 +390,8 @@ internal static class DeadEnds
                         var q = pst.Pop();
                         if (ReferenceEquals(q, pf) || !inner.Add(q)) continue;
                         if (Destinations.Contains(q.Model.ToString())) { escape = true; break; }   // Tankstelle: Ziel
+                        // Firmen-Depot oder Garage: Ziel – keine Sperre vor der Zufahrt (v343: Sperre vor Stokes Unterbrücklein)
+                        if (q.SlaveItems.Any(si => si is Company or Garage)) { escape = true; break; }
                         if (q.Nodes.Any(nd => ParkingTriggers.Near(new Vector2(nd.Position.X, nd.Position.Z), (float)ParkingTriggers.MaxRoadDist))) { escape = true; break; }   // Kreuzung am Lkw-Parkplatz
                         foreach (var (_, oe, _, _) in Arms(q)) st2.Push(oe);
                         foreach (var sp in Snapped(q)) pst.Push(sp);
@@ -332,6 +406,8 @@ internal static class DeadEnds
                     }
                     // Lkw-Parkplatz (Rastmöglichkeit): Ziel wie eine Tankstelle
                     if (ParkingTriggers.Roads.Contains(r)) { escape = true; break; }
+                    // Einmündung zu Firmen-Depot oder Garage mitten in der Straße: Ziel
+                    if (HasDepot(r)) { escape = true; break; }
                     // Geheimweg bis an die Autobahn: darüber kommt man hinaus
                     if (SecretStubs && r.Runs.Any(x => x.Access is not null) && first.TryGetValue(r, out var f9) && last.TryGetValue(r, out var l9)
                         && (StubAtMajor(roads, r.Points[0]) || StubAtMajor(roads, r.Points[^1]))) { escape = true; break; }
@@ -441,6 +517,13 @@ internal static class DeadEnds
                     at2 = lp; d = ld; p = new Vector3(lp.X, ly, lp.Y);
                 }
                 var n = new Vector2(-d.Y, d.X);
+                // Kreuzung ohne Prefab: die Fahrbahnen der anderen Straßen überlappen den Abzweig – Sperre erst
+                // hinter ihnen (v343: Barke mitten auf der Kreuzung vor dem Strabag-Hofweg)
+                for (float arc = MathF.Max(leave, PlainInset) + 1f; arc < 60f && OnOtherRoad(roads, styles, e0, at2, n, half); arc += 1f)
+                {
+                    var (lp, ld, ly) = AtArc(e0, s0, arc);
+                    at2 = lp; d = ld; n = new Vector2(-d.Y, d.X); p = new Vector3(lp.X, ly, lp.Y);
+                }
                 var item = Buildings.Add(map, new Vector3(at2.X + n.X * half, p.Y, at2.Y + n.Y * half), new Vector3(at2.X - n.X * half, p.Y, at2.Y - n.Y * half), Scheme);
                 item.Stretch = 1f;
                 placed.Add(new Placed(item.Uid, e0.Id, s0 ? "start" : "end", (s0 ? e0.Start : e0.End)?.OsmNode, (s0 ? e0.Runs[0] : e0.Runs[^1]).OsmWays, p.X, p.Y, p.Z));
