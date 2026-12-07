@@ -212,7 +212,9 @@ public static partial class Junctions
         if (BauRe.IsMatch(text) || ind.Contains("construction") || ind.Contains("building_materials") || craft.Contains("builder") || craft.Contains("construction"))
             return ("construction", null, flavor, "Bau" + Hint(text, BauRe));
         bool retail = c.Landuse == "retail" || shop.Split(';').Any(RetailShops.Contains) || MarketRe.IsMatch(text);
-        if (retail) return ("retail", null, "", c.Landuse == "retail" ? "landuse=retail" : "Handel" + (shop != "" ? $" (shop={shop})" : Hint(text, MarketRe)));
+        // Supermärkte (Aldi, Lidl, Rewe, Edeka …) bekommen EuroGoodies, übriger Handel Kaarfor/Sellplan
+        bool grocery = MarketRe.IsMatch(text) || shop.Split(';').Any(t => t is "supermarket" or "convenience" or "grocery");
+        if (retail) return ("retail", null, grocery ? "grocery" : "", (c.Landuse == "retail" ? "landuse=retail" : "Handel" + (shop != "" ? $" (shop={shop})" : Hint(text, MarketRe))) + (grocery ? ", Supermarkt" : ""));
         return ("warehouse", null, flavor, $"landuse={c.Landuse}" + (flavor != "" ? $", {(flavor == "food" ? "Lebensmittel" : "Logistik")}" : ""));
 
         static string Hint(string t, Regex re) => re.Match(t) is { Success: true } m ? $" („{m.Value}“)" : "";
@@ -792,7 +794,7 @@ public static partial class Junctions
             if (item is null) { warnings.Add($"Info: {site}: Depot {d.Def.Prefab.Unit} ohne Firmen-Item (kein CompanyPoint) – keine Aufträge"); continue; }
             var center = Centroid(d.Zone.Length > 0 ? d.Zone : [new(pf.Nodes[0].Position.X, pf.Nodes[0].Position.Z)]);
             var cos = d.Def.Companies.Where(c => d.Brand is not null ? c.Token == d.Brand : c.Generic)
-                .OrderBy(c => Prefer(c.Token, d.Def.Kind != "retail" || d.Kind == "retail" ? d.Flavor : "food")).ThenBy(c => count.GetValueOrDefault(c.Token)).ToList();
+                .OrderBy(c => Prefer(c.Token, d.Kind, d.Flavor)).ThenBy(c => count.GetValueOrDefault(c.Token)).ToList();
             (DepotCompany Co, string City)? pick = null;
             foreach (var (token, _) in placedCities.OrderBy(t => Vector2.Distance(t.City.At, center)))
             {
@@ -822,11 +824,19 @@ public static partial class Junctions
         }
         return n;
 
-        static int Prefer(string token, string flavor) => (flavor, token) switch
+        // EuroGoodies ist ein Lebensmittelmarkt: nur für Supermärkte. Lager → Stokes; ein Lager auf einem
+        // Markt-Depot (kein Platz fürs Lagerdepot) → Sellplan; übriger Handel → Kaarfor
+        static int Prefer(string token, string kind, string flavor) => (kind, flavor, token) switch
         {
-            ("food", "eurogoodies") => 0,
-            ("logistics", "stokes") => 0,
-            _ => 1,
+            ("retail", "grocery", "eurogoodies") => 0,
+            ("retail", "grocery", "kaarfor") => 1,
+            ("retail", _, "kaarfor") => 0,
+            ("retail", _, "sellplan") => 1,
+            (_, _, "stokes") => 0,
+            (_, _, "sellplan") => 1,
+            (_, _, "kaarfor") => 2,
+            (_, _, "eurogoodies") => 9,
+            _ => 5,
         };
     }
 

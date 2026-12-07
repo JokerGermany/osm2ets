@@ -1970,6 +1970,8 @@ static void DepotKinds()
     Check(Junctions.KindOf(C("commercial", "Gasthof Krone")).Brand is null, "Gasthof als Krone-Werk");
     Check(Junctions.KindOf(C("commercial", "Posped Logistik")).Brand == "posped", "Posped nicht erkannt");
     Check(Junctions.KindOf(C("commercial", "Lidl", ("shop", "supermarket"))).Kind == "retail", "Supermarkt nicht als Handel");
+    Check(Junctions.KindOf(C("commercial", "Lidl", ("shop", "supermarket"))).Flavor == "grocery", "Supermarkt nicht als Lebensmittelmarkt (EuroGoodies)");
+    Check(Junctions.KindOf(C("commercial", "Müller Drogerie", ("shop", "chemist"))).Flavor == "", "Drogerie als Lebensmittelmarkt");
     Check(Junctions.KindOf(C("industrial", "Müller Bau GmbH")).Kind == "construction", "Baufirma nicht erkannt");
     Check(Junctions.KindOf(C("commercial", "OBI Baumarkt", ("shop", "doityourself"))).Kind == "retail", "Baumarkt als Baufirma");
     Check(Junctions.KindOf(C("industrial", "Basell Polyolefine GmbH")).Kind == "chemical", "Chemiewerk nicht erkannt");
@@ -2087,8 +2089,8 @@ static void DepotCompaniesPerCity()
         Check(n == 2 && Junctions.CompanyDefs.Count == 2, $"{n} Firmen, {Junctions.CompanyDefs.Count} company_def");
         Check(ca.CityName.ToString() == "o2_nah" && cb.CityName.ToString() == "o2_fern",
               $"Städte {ca.CityName}/{cb.CityName}: dasselbe Depot-Prefab zweimal in einer Stadt");
-        Check(ca.CompanyName.ToString() is "stokes" or "eurogoodies" && cb.CompanyName.ToString() is "stokes" or "eurogoodies",
-              $"Firmen {ca.CompanyName}/{cb.CompanyName} (Posped nur als Originalfirma)");
+        Check(ca.CompanyName.ToString() == "stokes" && cb.CompanyName.ToString() == "stokes",
+              $"Firmen {ca.CompanyName}/{cb.CompanyName}: Lager = Stokes (EuroGoodies nur Supermarkt, Posped nur als Originalfirma)");
         Check(a.Variant.ToString() == gw.Companies.First(c => c.Token == ca.CompanyName.ToString()).Variant, $"Variante {a.Variant} passt nicht zu {ca.CompanyName}");
         var def = Junctions.CompanyDefFile("stokes", "o2_nah", "at_0j005", "osm_test");
         Check(def.Contains("company_def : .o2_nah {") && def.Contains("city: o2_nah") && def.Contains("prefab: at_0j005")
