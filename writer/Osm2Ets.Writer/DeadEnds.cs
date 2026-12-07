@@ -25,7 +25,10 @@ internal static class DeadEnds
 
     /// <summary>Liegt die Barke (Mitte <paramref name="at"/>, quer <paramref name="n"/>, halbe Länge) auf einer fremden
     /// Fahrbahn (Abstand zur Achse kleiner als deren halbe Breite + <see cref="ClearOfRoad"/>)?</summary>
-    public const float ClearOfRoad = 4f;   // Bankett, Einmündungsbogen: Sperre sichtbar hinter der Kreuzung
+    public const float ClearOfRoad = 2f;   // Bankett
+    /// <summary>Höchstens so weit (m) rückt eine Sperre hinter die Kreuzung – läuft der Abzweig neben einer anderen
+    /// Straße her, käme sie sonst nie frei (v344: Sperre weit hinten an der Stokes-Zufahrt).</summary>
+    public const float MaxPush = 3f;
     static bool OnOtherRoad(List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles, RoadEntry? own,
                             Vector2 at, Vector2 n, float half)
     {
@@ -295,9 +298,9 @@ internal static class DeadEnds
                     }
                 }
                 // Sperre nicht auf einer anderen Fahrbahn (kreuzende Straße ohne Prefab an der Kreuzung): entlang
-                // der Sackgasse weiterschieben, bis die Barke frei von fremden Fahrbahnen steht (höchstens 60 m)
+                // der Sackgasse weiterschieben, bis die Barke frei von fremden Fahrbahnen steht (höchstens MaxPush)
                 var own = entryOf.TryGetValue(cr, out var eown) ? eown.E : null;
-                for (int k = 0; k < 60 && OnOtherRoad(roads, styles, own, at, n, half); k++)
+                for (int k = 0; k < (int)MaxPush && OnOtherRoad(roads, styles, own, at, n, half); k++)
                 {
                     at += d;
                     p = new Vector3(at.X, p.Y, at.Y);
@@ -519,10 +522,10 @@ internal static class DeadEnds
                 var n = new Vector2(-d.Y, d.X);
                 // Kreuzung ohne Prefab: die Fahrbahnen der anderen Straßen überlappen den Abzweig – Sperre erst
                 // hinter ihnen (v343: Barke mitten auf der Kreuzung vor dem Strabag-Hofweg)
-                for (float arc = MathF.Max(leave, PlainInset) + 1f; arc < 60f && OnOtherRoad(roads, styles, e0, at2, n, half); arc += 1f)
+                for (int k = 0; k < (int)MaxPush && OnOtherRoad(roads, styles, e0, at2, n, half); k++)
                 {
-                    var (lp, ld, ly) = AtArc(e0, s0, arc);
-                    at2 = lp; d = ld; n = new Vector2(-d.Y, d.X); p = new Vector3(lp.X, ly, lp.Y);
+                    at2 += d;
+                    p = new Vector3(at2.X, p.Y, at2.Y);
                 }
                 var item = Buildings.Add(map, new Vector3(at2.X + n.X * half, p.Y, at2.Y + n.Y * half), new Vector3(at2.X - n.X * half, p.Y, at2.Y - n.Y * half), Scheme);
                 item.Stretch = 1f;
