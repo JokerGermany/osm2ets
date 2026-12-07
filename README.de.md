@@ -549,7 +549,9 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   (in OSM geht es auf Wegen außerhalb der Stufe weiter) und Netze, die – auch über Sichtstücke und
   weitere Kreuzungen – weder eine Autobahn noch eine Tankstelle erreichen. Liegt eine Kreuzung ganz
   in so einem Netz, steht die Sperre vor ihr statt an ihren Armen (`OSM2ETS_DEAD_END_NO_NETWORK=1`:
-  nur offene Enden; `OSM2ETS_NO_DEAD_ENDS=1`: keine Sperren).
+  nur offene Enden; `OSM2ETS_NO_DEAD_ENDS=1`: keine Sperren). Führt der Arm als Straße an seinem
+  anderen Ende nur noch in Feld- oder Fußwege, bleibt die Straße befahrbar und die Sperre steht an
+  ihrem Ende, am Übergang zu den Wegen.
 - Einmündung mit Linksabbiegespur (OSM `lanes:forward`/`lanes:backward` 2/1 an einem Arm,
   Nebenstraße links): `ger r1 turn x r1 t tmpl`. Der gegenüberliegende Arm bekommt die Straße mit
   Sperrfläche `ger26` ("ger road 1 plus 1 tmpl") und nach 20 m den 60-m-Übergang
