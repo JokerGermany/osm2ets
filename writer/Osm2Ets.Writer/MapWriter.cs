@@ -51,6 +51,7 @@ public static class MapWriter
 
         var warnings = new List<string>();
         OneWayRoads.Clear();
+        Kdop.Reset();
         int written = 0, skipped = 0, items = 0, styleChanges = 0;
         // Wasserflächen nur mit Geländeraster (Becken und Wasserspiegel kommen aus den Rasterhöhen)
         TerrainFill.ExtraZoneRects = null;

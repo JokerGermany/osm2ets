@@ -155,7 +155,14 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
   der Straße näher beieinander liegen als ihre Breite, gelten als Nachbarn (dicht gesetzte Punkte in
   Bögen sind kein Verstoß, nur echtes Zurückfalten); ebenso die Stücke einer angeschlossenen Straße, die
   vor dem Prefab-Knoten noch im groben Prefab-Umriss liegen.
-- TruckLib berechnet keine Bounding-Boxes: im Editor immer „Map → Recompute map" ausführen.
+- **Begrenzungskörper:** TruckLib schreibt nur Platzhalter; der Writer berechnet sie selbst (`Kdop.cs`, sonst erst
+  im Editor per „Map → Recompute map“). Format wie in Editor-Karten: fünf Achsen x, y, z, (x+z)/2, (x−z)/2, die
+  Diagonalen aus den Ecken der achsparallelen Box. Die Box ist bewusst großzügig (Knoten, Kurvenbogen, Gelände über
+  die Quad-Ecken oder die Geländebreite, Prefabs über die .ppd-Punkte, Gebäude und Bäume über ihre Modellmaße).
+  Geprüft mit `osm2ets-writer kdopcheck --map <im Editor nachgerechnete Karte> --prefab-dir <ordner>`: an den
+  Editor-Karten acker, wald, feldwege, autobahnauffahrt, ortsschild und an osm_l1o (36 274 Items, im Editor
+  nachgerechnet) liegt jede Editor-Box in unserer; Fläche im Mittel Straßen 7×, Gelände 3× so groß. Ob das Spiel
+  die Karte damit ohne Editor-Schritt richtig lädt, ist im Spiel noch nicht geprüft.
 
 ## Voraussetzungen
 
@@ -258,8 +265,8 @@ Schritte 2 und 4 in einem: `scripts/build_map.sh test.osm.pbf osm_test --lod L1`
 ### 5. Im Editor öffnen und testen
 
 Laut SCS-Modding-Wiki: Spiel mit dem Startparameter `-edit osm_test` starten (optional
-`-noworkshop`), dann **Map → Recompute map** (TruckLib berechnet keine Bounding-Boxes),
-speichern, mit **Run Map** losfahren. Alternativ im normalen Spiel über die Konsole
+`-noworkshop`) und mit **Run Map** losfahren. Die Begrenzungskörper berechnet der Writer selbst; **Map → Recompute
+map** ist damit nicht mehr nötig, schadet aber nicht. Alternativ im normalen Spiel über die Konsole
 `preview osm_test`.
 
 Startpunkt für Run Map: Mitte der längsten Autobahnfahrbahn, nicht auf einer Brücke.
@@ -440,7 +447,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ```sh
 python3 -m pytest                                   # 135 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 77 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Garagen, Navi-Wege
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 78 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Garagen, Navi-Wege, Begrenzungskörper
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -671,13 +678,14 @@ mindestens eine. Prefab: `43001` („Garage Medium 01“, 75 × 101 m; die klein
   werden die Garagen-Items entfernt (das Prefab bleibt als Kulisse).
 
 **Erster Auftrag:** Nach dem Anlegen des Profils erzeugt das Spiel den ersten Auftrag bei einer Firma in der Stadt
-des Firmensitzes. v341 (Firmensitz Harsdorf) brach mit „No valid offers found for player's HQ city 'o2_harsdorf'“
-und „Error generating first job!“ ab: Stokes in Harsdorf erreichte damals nur Sanbuilders in Unterbrücklein
-(EuroGoodies hing an einem Sichtstück), und von den 83 Frachten Stokes → Sanbuilders sind laut den Spieldaten
-(`def/cargo`, `def/company`) nur 8 ohne Gefahrgut-, Wertfracht- oder Schwerlast-Kennzeichen (72 sind Wertfracht) –
-für Gefahrgut und Wertfracht hat ein neues Profil keine Fähigkeiten.
-Vermutung, nicht geprüft; die Spielregeln für „valid offers“ sind nicht dokumentiert. Das Protokoll nennt je
-Garage, welche Firmen ihrer Stadt Wege in andere Städte haben (sonst Warnung).
+des Firmensitzes. v341 und v342 (Firmensitz Harsdorf, Karte direkt aus der ZIP) brachen mit „No valid offers found
+for player's HQ city 'o2_harsdorf'“ und „Error generating first job!“ ab. Der Spielstand (`game.sii`) zeigt: alle
+8 Auftragsplätze der 3 Firmen leer (kein Ziel, keine Fracht, 0 km) – das Spiel fand überhaupt keinen Auftrag,
+nicht nur keinen passenden; die frühere Vermutung (zu viel Wertfracht für ein neues Profil) ist damit widerlegt.
+Im Run-Map-Modus mit der im Editor nachgerechneten Karte findet das Navi den Weg (12 km Ramsenthal →
+Unterbrücklein). Seit v343 berechnet der Writer die Begrenzungskörper selbst (siehe oben); ob das der fehlende
+Teil war, ist noch offen. Das Protokoll nennt je Garage, welche Firmen ihrer Stadt Wege in andere Städte haben
+(sonst Warnung).
 
 Ungeprüft: wie das Gebäude je Ausbaustufe aussieht.
 

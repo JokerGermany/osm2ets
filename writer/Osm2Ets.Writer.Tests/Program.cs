@@ -53,6 +53,7 @@ var tests = new List<(string Name, Action Body)>
     ("Garage: an der Spedition (company=transport), eine je Stadt, dann keine Ersatz-Garage", GarageAtTransportCompany),
     ("Garage: bis 5 km an der befahrbaren Straße, nicht an Rampen, nur in Städten mit Firma", GarageFarAndCompanyCity),
     ("Navi-Wege zwischen Firmen: gerichtet, Einbahn sperrt die Gegenrichtung", RoutesBetweenCompanies),
+    ("Begrenzungskörper: Box, Diagonalen, gedrehtes Modell, Speichern/Laden", KdopBounds),
     ("Wechsel 1+1 → 2+1 ohne Platz für den Übergang: Linie läuft gerade durch, kein S-Bogen", PlainLaneChangeKeepsLine),
     ("Kreuzung mit Fußweg und Feldweg daneben: Wege gelöst, kurzer Arm verbunden, Prefab geplant", MinorWaysDoNotBlockJunction),
     ("Gelände am Prefab-Anschluss: Spurpunkt am Knoten sperrt nur jenseits der Knotenlinie", PrefabLaneBoundAtNode),
@@ -2305,6 +2306,41 @@ static void RoutesBetweenCompanies()
         Check(Junctions.Routes.Count == 2 && !msgs.Any(m => m.StartsWith("Warnung")), $"Wege ohne Einbahn: {string.Join(" | ", msgs)}");
     }
     finally { MapWriter.OneWayRoads.Clear(); }
+}
+
+static void KdopBounds()
+{
+    // Begrenzungskörper: Box um Knoten/Gelände, Diagonalen aus den Ecken der Box (wie der Editor), gedrehtes Modell
+    // mit seiner Modellbox; überstehen Speichern und Laden
+    var map = new Map();
+    var road = Road.Add(map, new Vector3(100, 50, 200), new Vector3(140, 52, 200), "ger1");
+    road.Right.Terrain.Size = 20;
+    var model = Model.Add(map, new Vector3(500, 10, -300), "test_model", "default", "default");
+    model.Node.Rotation = Quaternion.CreateFromYawPitchRoll(MathF.PI / 2, 0, 0);   // 90° um die Hochachse
+    Kdop.Reset();
+    Kdop.ModelBoxes[model] = (new Vector3(-10, 0, -2), new Vector3(10, 6, 2));      // 20 m lang in x, 4 m in z
+    Check(Kdop.Available, "kein Zugriff auf die Begrenzungskörper");
+    int n = Kdop.Apply(map);
+    Check(n == map.MapItems.Count, $"{n} von {map.MapItems.Count} gesetzt");
+    var k = Kdop.Get(road)!;
+    Check(k.Minimums[0] <= 100 - Kdop.RoadHalfWidth - 20 && k.Maximums[0] >= 140 + Kdop.RoadHalfWidth + 20, "Straße: x-Spanne zu klein");
+    Check(k.Minimums[1] <= 50 - 40 && k.Maximums[1] >= 52 + 30, "Straße: Höhen zu knapp");
+    Check(MathF.Abs(k.Minimums[3] - (k.Minimums[0] + k.Minimums[2]) / 2) < 1e-3f && MathF.Abs(k.Maximums[4] - (k.Maximums[0] - k.Minimums[2]) / 2) < 1e-3f,
+          "Diagonalen nicht aus der Box");
+    var km = Kdop.Get(model)!;
+    float wx = km.Maximums[0] - km.Minimums[0], wz = km.Maximums[2] - km.Minimums[2];
+    Check(wx < 8 && wz > 20 && wz < 24, $"gedrehtes Modell: Box {wx:0.0} × {wz:0.0} m (erwartet ≈ 6 × 22)");
+    Check(km.Minimums[1] <= 9 && km.Maximums[1] >= 16, "Modell: Höhe nicht enthalten");
+    var dir = Path.Combine(Path.GetTempPath(), "osm2ets-kdop-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        map.Save(dir, "kdop", true);
+        var re = Map.Open(Path.Combine(dir, "kdop.mbd"));
+        var k2 = Kdop.Get(re.MapItems[road.Uid])!;
+        Check(Enumerable.Range(0, 5).All(i => MathF.Abs(k2.Minimums[i] - k.Minimums[i]) < 1e-3f && MathF.Abs(k2.Maximums[i] - k.Maximums[i]) < 1e-3f),
+              "Begrenzungskörper nach Speichern/Laden verändert");
+    }
+    finally { Kdop.Reset(); if (Directory.Exists(dir)) Directory.Delete(dir, true); }
 }
 
 static void DepotCompaniesPerCity()

@@ -352,6 +352,7 @@ internal static class OsmBuildings
                 var item = Model.Add(map, pos, m.Token, m.Variant, look);
                 item.Node.Rotation = rot;
                 item.Scale = scale;
+                Kdop.ModelBoxes[item] = (new Vector3(m.Min[0], m.Min[1], m.Min[2]), new Vector3(m.Max[0], m.Max[1], m.Max[2]));
                 item.ViewDistance = (ushort)(b.Length > 25 || m.SizeY * ch.ScaleY > 15 ? 900 : 600);
                 items++;
             }

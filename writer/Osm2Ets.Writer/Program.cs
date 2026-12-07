@@ -33,6 +33,9 @@ public static class Program
                  Kopiert einzelne Dateien (z. B. /prefab2/…/x.ppd) aus den .scs-Archiven.
           info   --map <karte.mbd>
                  Öffnet eine Karte und zeigt Kennzahlen.
+          kdopcheck --map <karte.mbd> [--prefab-dir <ordner> | --game <ETS2-Spielordner>]
+                 Vergleicht die selbst berechneten Begrenzungskörper mit denen einer im Editor
+                 nachgerechneten Karte (Map > Recompute map): die Editor-Box muss in unserer liegen.
 
         Rückgabewerte von write: 0 = alles geschrieben, 1 = geschrieben, aber Straßen übersprungen,
         2 = Aufruf-/Eingabefehler, 3 = Prüfung (--verify) fehlgeschlagen, 4 = nichts geschrieben.
@@ -58,6 +61,7 @@ public static class Program
                 "models" => Looks(opts, "model"),
                 "extract" => Extract(opts),
                 "info" => Info(opts),
+                "kdopcheck" => KdopCheck(opts),
                 _ => throw new UsageException($"Unbekannter Befehl '{args[0]}'"),
             };
         }
@@ -140,6 +144,10 @@ public static class Program
                 Console.Error.WriteLine($"  {w}");
             return 4;
         }
+        int kdop = Kdop.Apply(map);
+        Console.WriteLine(kdop >= 0
+            ? $"Begrenzungskörper: {kdop} Items selbst berechnet (bisher erst im Editor per 'Map > Recompute map')"
+            : "Warnung: Begrenzungskörper nicht berechnet (kein Zugriff in dieser TruckLib-Version) – Karte im Editor nachrechnen");
         Directory.CreateDirectory(outDir);
         map.Save(outDir, name, true);
         DeadEnds.WriteSidecar(Path.Combine(outDir, name + ".osm2ets.json"), MapWriter.DeadEndsPlaced);
@@ -216,8 +224,9 @@ public static class Program
                               (ok ? "(stimmt überein)" : $"(ABWEICHUNG: erwartet {map.MapItems.Count}/{map.Nodes.Count})"));
             if (!ok) return 3;
         }
-        Console.WriteLine("Nächster Schritt: Karte im ETS2-Editor öffnen und 'Map > Recompute map' ausführen " +
-                          "(TruckLib berechnet keine Bounding-Boxes).");
+        if (kdop < 0)
+            Console.WriteLine("Nächster Schritt: Karte im ETS2-Editor öffnen und 'Map > Recompute map' ausführen " +
+                              "(TruckLib berechnet keine Bounding-Boxes).");
         return result.RoadsSkipped > 0 ? 1 : 0;
     }
 
@@ -285,6 +294,47 @@ public static class Program
         var missing = wanted.Where(p => !found.Contains(p)).ToList();
         foreach (var p in missing) Console.Error.WriteLine($"nicht gefunden: {p}");
         return missing.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Vergleicht die selbst berechneten Begrenzungskörper mit denen einer im Editor nachgerechneten Karte
+    /// (--map, für Prefabs --prefab-dir mit def/world/prefab*.sii und den .ppd).
+    /// </summary>
+    private static int KdopCheck(Dictionary<string, string?> o)
+    {
+        var path = Required(o, "--map");
+        if (!File.Exists(path))
+            throw new UsageException($"Datei nicht gefunden: {path}");
+        var map = Map.Open(path);
+        var dir = o.GetValueOrDefault("--prefab-dir");
+        using var src = dir is not null || o.ContainsKey("--game") ? new Interchanges.PpdSource(dir, o.GetValueOrDefault("--game")) : null;
+        var paths = new Dictionary<string, string>();
+        if (dir is not null && Directory.Exists(Path.Combine(dir, "def", "world")))
+            foreach (var f in Directory.EnumerateFiles(Path.Combine(dir, "def", "world"), "prefab*.sii"))
+            {
+                string? unit = null;
+                foreach (var line in File.ReadLines(f))
+                {
+                    var m = System.Text.RegularExpressions.Regex.Match(line, @"prefab_model\s*:\s*prefab\.([A-Za-z0-9_]+)");
+                    if (m.Success) { unit = m.Groups[1].Value; continue; }
+                    var d = System.Text.RegularExpressions.Regex.Match(line, @"prefab_desc:\s*""([^""]+)""");
+                    if (d.Success && unit is not null) { paths.TryAdd(unit, d.Groups[1].Value); unit = null; }
+                }
+            }
+        var cache = new Dictionary<string, TruckLib.Models.Ppd.PrefabDescriptor?>();
+        TruckLib.Models.Ppd.PrefabDescriptor? PpdOf(Prefab p)
+        {
+            if (src is null || !paths.TryGetValue(p.Model.ToString(), out var pp)) return null;
+            if (!cache.TryGetValue(pp, out var d))
+            {
+                try { d = src.Get(pp); } catch (Exception) { d = null; }
+                cache[pp] = d;
+            }
+            return d;
+        }
+        Console.WriteLine($"Karte: {path} ({map.MapItems.Count} Items, {paths.Count} Prefab-Pfade)");
+        foreach (var l in Kdop.Check(map, PpdOf)) Console.WriteLine($"  {l}");
+        return 0;
     }
 
     private static int Info(Dictionary<string, string?> o)

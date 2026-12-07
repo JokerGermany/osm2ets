@@ -152,7 +152,14 @@ Findings from editor tests that shaped this (useful if you work on it):
   together along the road than its width count as neighbours (densely placed points in curves are no
   violation, only real folding back); so do the pieces of a connected road that still lie inside the
   rough prefab outline in front of the prefab node.
-- TruckLib does not compute bounding boxes: always run "Map → Recompute map" in the editor.
+- **Bounding volumes:** TruckLib only writes placeholders; the writer computes them itself (`Kdop.cs`, otherwise
+  only the editor does with "Map → Recompute map"). Format as in editor maps: five axes x, y, z, (x+z)/2, (x−z)/2,
+  the diagonals from the corners of the axis-aligned box. The box is generous on purpose (nodes, curve bulge,
+  terrain via the quad corners or the terrain width, prefabs via the .ppd points, buildings and trees via their
+  model dimensions). Checked with `osm2ets-writer kdopcheck --map <map recomputed in the editor> --prefab-dir <dir>`:
+  for the editor maps acker, wald, feldwege, autobahnauffahrt, ortsschild and for osm_l1o (36,274 items,
+  recomputed in the editor) every editor box lies inside ours; on average roads 7×, terrain 3× the area. Whether
+  the game loads the map correctly without the editor step has not been checked in game yet.
 
 ## Requirements
 
@@ -259,8 +266,8 @@ Steps 2 and 4 in one go: `scripts/build_map.sh test.osm.pbf osm_test --lod L1`.
 ### 5. Open and test in the editor
 
 Per the SCS modding wiki: start the game with the launch option `-edit osm_test`
-(optionally `-noworkshop`), then **Map → Recompute map** (TruckLib does not compute
-bounding boxes), save, and drive with **Run Map**. Alternatively use the console command
+(optionally `-noworkshop`) and drive with **Run Map**. The writer computes the bounding volumes itself;
+**Map → Recompute map** is no longer needed but does no harm. Alternatively use the console command
 `preview osm_test` in the normal game.
 
 Start point for Run Map: middle of the longest motorway carriageway, not on a bridge.
@@ -437,7 +444,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 135 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 77 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, garages, routes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 78 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, garages, routes, bounding volumes
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -660,13 +667,13 @@ their name). TruckLib creates the garage items (garage, buy point) and the fuel 
   city the garage items are removed (the prefab stays as scenery).
 
 **First job:** after creating the profile the game generates the first job at a company in the headquarters
-city. v341 (headquarters Harsdorf) stopped with "No valid offers found for player's HQ city 'o2_harsdorf'" and
-"Error generating first job!": Stokes in Harsdorf then only reached Sanbuilders in Unterbrücklein (EuroGoodies hung
-on a sight-only piece), and of the 83 cargoes Stokes → Sanbuilders only 8 carry no ADR, high-value or overweight
-flag according to the game data (`def/cargo`, `def/company`; 72 are high-value) – a new profile has no skills for ADR
-and high-value cargo. A presumption, not verified; the game's
-rules for "valid offers" are not documented. The log names per garage which companies of its city have routes
-to other cities (otherwise a warning).
+city. v341 and v342 (headquarters Harsdorf, map straight from the ZIP) stopped with "No valid offers found for
+player's HQ city 'o2_harsdorf'" and "Error generating first job!". The save (`game.sii`) shows: all 8 job slots of
+the 3 companies empty (no target, no cargo, 0 km) – the game found no job at all, not merely no suitable one; the
+earlier presumption (too much high-value cargo for a new profile) is refuted. In Run Map mode with the map
+recomputed in the editor the GPS finds the route (12 km Ramsenthal → Unterbrücklein). Since v343 the writer
+computes the bounding volumes itself (see above); whether that was the missing part is still open. The log names
+per garage which companies of its city have routes to other cities (otherwise a warning).
 
 Unchecked: what the building looks like per upgrade level.
 
