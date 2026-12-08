@@ -714,6 +714,40 @@ public static class MapWriter
                 buildingResult = OsmBuildings.Apply(map, input, valid, styles, buildings, PrefabFootprint.All(map), (x, z) => tg2.HeightAt(x, z));
                 if (buildingResult.Pads.Count > 0) tg2.Post = OsmBuildings.PadPost(buildingResult.Pads, post);
             }
+            // Test: Abstellplätze als eigener Hof neben dem Prefab, Gelände darunter eingeebnet – als letzte
+            // Nachbearbeitung, damit keine Böschung o. Ä. die Ebene wieder verändert
+            if (Environment.GetEnvironmentVariable("OSM2ETS_TEST_SPAWN_YARD") is { Length: > 0 } spawnYard)
+            {
+                var spads = Junctions.TestYardSpawns(map, spawnYard, (x, z) => tg2.HeightAt(x, z), warnings);
+                if (spads.Count > 0)
+                {
+                    var padF = OsmBuildings.PadPost(spads, null);
+                    var inner = tg2.Post;
+                    tg2.Post = (x, z, h) => padF(x, z, inner is null ? h : inner(x, z, h));
+                    // Kontrolle: Gelände von 4 m hinter bis 30 m vor jedem verschobenen Platz (6 m breit) (Raster samt Nachbearbeitung)
+                    foreach (var c in map.MapItems.Values.OfType<TruckLib.ScsMap.Company>())
+                        foreach (var s in c.SpawnPoints)
+                        {
+                            var p = s.Node.Position;
+                            if (!spads.Any(q => Vector2.Distance(q.C, new Vector2(p.X, p.Z)) < 60)) continue;
+                            var f = Vector3.Transform(-Vector3.UnitZ, s.Node.Rotation);
+                            var d = Vector2.Normalize(new Vector2(f.X, f.Z)); var n = new Vector2(-d.Y, d.X);
+                            float lo = float.MaxValue, hi = float.MinValue;
+                            for (float a = -4; a <= 30; a += 1)
+                                for (float b = -3; b <= 3; b += 1)
+                                {
+                                    var q = new Vector2(p.X, p.Z) + d * a + n * b;
+                                    float h = tg2.HeightAt(q.X, q.Y);
+                                    lo = MathF.Min(lo, h); hi = MathF.Max(hi, h);
+                                }
+                            warnings.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                                $"Info: Test Abstellplatz ({p.X:0.0}, {p.Z:0.0}) Höhe {p.Y:0.00}, Richtung ({d.X:0.00}, {d.Y:0.00}): Gelände −4..+30 m × 6 m {lo:0.00}..{hi:0.00}"));
+                        }
+                    foreach (var q in spads)
+                        warnings.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                            $"Info: Test Ebene Mitte ({q.C.X:0.0}, {q.C.Y:0.0}) Richtung ({q.U.X:0.00}, {q.U.Y:0.00}) {q.HalfL * 2:0}×{q.HalfW * 2:0} m auf {q.H:0.00}"));
+                }
+            }
             if (Environment.GetEnvironmentVariable("OSM2ETS_DEBUG") is not null && underpasses is not null)
                 Console.Error.WriteLine("UNDERPASS " + string.Join(" ", underpasses.Ids));
             if (TerrainFill.WideRoadTerrain)

@@ -992,6 +992,62 @@ public static partial class Junctions
     /// Firmen des Depots die Originalfirma, sonst nach Vorliebe (Lebensmittel → EuroGoodies, Logistik →
     /// Stokes) und so, dass sich die Firmen abwechseln. Setzt Firmen-Item und Prefab-Variante.
     /// </summary>
+    /// <summary>Test (OSM2ETS_TEST_SPAWN_YARD="x,z,winkel[,fx,fz]"): alle Abstellplätze einer Firma (mit fx/fz nur
+    /// die, deren Firmenpunkt höchstens 60 m davon liegt) nebeneinander in einer Reihe (5 m Abstand) um x/z,
+    /// Fahrtrichtung winkel (Grad, 0 = Süden +z, 90 = Osten +x; x/z ist die Mitte der Fläche, die Knoten
+    /// stehen <c>Back</c> m dahinter). Das Gelände darunter wird eingeebnet
+    /// (Rückgabe: Fläche für <see cref="OsmBuildings.PadPost"/>), die Plätze stehen auf dieser Höhe.
+    /// v349-test2 hatte die Plätze nur verschoben und die Prefab-Höhe behalten: am Hang lagen zwei der drei
+    /// Auflieger-Plätze rund 2 m unter dem Gelände, einer 5,5 m darüber – manche Aufträge scheiterten
+    /// („[take job] Failed to extract trailer!“).</summary>
+    internal static List<OsmBuildings.Pad> TestYardSpawns(Map map, string spec, Func<float, float, float> ground, List<string> warnings)
+    {
+        // Lkw und Auflieger stehen vor dem Knoten (in Fahrtrichtung, Schnellauftrag: Lkw 14–22 m davor):
+        // Knoten Back m hinter der Mitte, davor bleiben Along + Back m eben
+        const float Spacing = 5f, Along = 22f, Across = 5f, Back = 12f;
+        var inv = CultureInfo.InvariantCulture;
+        var sp = spec.Split(',');
+        var c0 = new Vector2(float.Parse(sp[0], inv), float.Parse(sp[1], inv));
+        float ang = float.Parse(sp[2], inv) * MathF.PI / 180f;
+        Vector2? near = sp.Length >= 5 ? new Vector2(float.Parse(sp[3], inv), float.Parse(sp[4], inv)) : null;
+        var u = new Vector2(MathF.Sin(ang), MathF.Cos(ang));      // Fahrtrichtung der Plätze
+        var v = new Vector2(-u.Y, u.X);                            // quer: Reihe
+        // Drehung um die Hochachse, so dass −Z (Vorwärts der Knoten) nach u zeigt
+        var rot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(-u.X, -u.Y));
+        var pads = new List<OsmBuildings.Pad>();
+        foreach (var c in map.MapItems.Values.OfType<Company>().ToList())
+        {
+            var cp = new Vector2(c.Node.Position.X, c.Node.Position.Z);
+            if (near is Vector2 nv && Vector2.Distance(cp, nv) > 60) continue;
+            var list = c.SpawnPoints.OrderBy(s => s.DepotType == CompanyDepotType.Load ? 1 : 0).ThenBy(s => (int)s.Difficulty).ToList();
+            if (list.Count == 0) continue;
+            float hl = Along, hw = (list.Count - 1) * Spacing / 2 + Across;
+            var hs = new List<float>();
+            for (float a = -hl; a <= hl; a += 2)
+                for (float b = -hw; b <= hw; b += 2)
+                {
+                    var q = c0 + u * a + v * b;
+                    float h = ground(q.X, q.Y);
+                    if (!float.IsNaN(h)) hs.Add(h);
+                }
+            if (hs.Count == 0) continue;
+            float level = hs.Average();
+            pads.Add(new OsmBuildings.Pad(c0, u, hl, hw, level));
+            for (int k = 0; k < list.Count; k++)
+            {
+                var s = list[k];
+                var p = c0 - u * Back + v * ((k - (list.Count - 1) / 2f) * Spacing);
+                var old = s.Node.Position;
+                // knapp über dem eingeebneten Gelände (Füllgelände liegt noch etwas tiefer)
+                s.Node.Move(new Vector3(p.X, level + 0.05f, p.Y));
+                s.Node.Rotation = rot;
+                warnings.Add(string.Create(inv, $"Info: Test Hof: {(s.DepotType == CompanyDepotType.Load ? "Auflieger" : "Abladen " + s.Difficulty)} ({old.X:0.0}, {old.Y:0.00}, {old.Z:0.0}) -> ({p.X:0.0}, {level + 0.05f:0.00}, {p.Y:0.0})"));
+            }
+            warnings.Add(string.Create(inv, $"Info: Test Hof: {hl * 2:0}×{hw * 2:0} m eingeebnet auf {level:0.00} (Gelände vorher {hs.Min():0.00}..{hs.Max():0.00})"));
+        }
+        return pads;
+    }
+
     public static int AssignCompanies(Map map, Cities.Result? cities, List<string> warnings)
     {
         CompanyDefs.Clear();
