@@ -992,7 +992,7 @@ public static partial class Junctions
     /// Firmen des Depots die Originalfirma, sonst nach Vorliebe (Lebensmittel → EuroGoodies, Logistik →
     /// Stokes) und so, dass sich die Firmen abwechseln. Setzt Firmen-Item und Prefab-Variante.
     /// </summary>
-    /// <summary>Test (OSM2ETS_TEST_SPAWN_YARD="x,z,winkel[,fx,fz]"): alle Abstellplätze einer Firma (mit fx/fz nur
+    /// <summary>Test (OSM2ETS_TEST_SPAWN_YARD="x,z,winkel[,fx,fz[,unload]]"): alle Abstellplätze einer Firma (mit fx/fz nur
     /// die, deren Firmenpunkt höchstens 60 m davon liegt) nebeneinander in einer Reihe (5 m Abstand) um x/z,
     /// Fahrtrichtung winkel (Grad, 0 = Süden +z, 90 = Osten +x; x/z ist die Mitte der Fläche, die Knoten
     /// stehen <c>Back</c> m dahinter). Das Gelände darunter wird eingeebnet
@@ -1010,6 +1010,9 @@ public static partial class Junctions
         var c0 = new Vector2(float.Parse(sp[0], inv), float.Parse(sp[1], inv));
         float ang = float.Parse(sp[2], inv) * MathF.PI / 180f;
         Vector2? near = sp.Length >= 5 ? new Vector2(float.Parse(sp[3], inv), float.Parse(sp[4], inv)) : null;
+        // v350-test3: Aufträge AB der Firma scheiterten mit allen Auflieger-Plätzen im Hof („[take job] Failed to
+        // extract trailer!“, danach Absturz), Abliefern im Hof klappte – mit „unload“ nur die Abladeplätze verlegen
+        bool unloadOnly = sp.Length >= 6 && sp[5] == "unload";
         var u = new Vector2(MathF.Sin(ang), MathF.Cos(ang));      // Fahrtrichtung der Plätze
         var v = new Vector2(-u.Y, u.X);                            // quer: Reihe
         // Drehung um die Hochachse, so dass −Z (Vorwärts der Knoten) nach u zeigt
@@ -1019,7 +1022,8 @@ public static partial class Junctions
         {
             var cp = new Vector2(c.Node.Position.X, c.Node.Position.Z);
             if (near is Vector2 nv && Vector2.Distance(cp, nv) > 60) continue;
-            var list = c.SpawnPoints.OrderBy(s => s.DepotType == CompanyDepotType.Load ? 1 : 0).ThenBy(s => (int)s.Difficulty).ToList();
+            var list = c.SpawnPoints.Where(s => !unloadOnly || s.DepotType == CompanyDepotType.Unload)
+                .OrderBy(s => s.DepotType == CompanyDepotType.Load ? 1 : 0).ThenBy(s => (int)s.Difficulty).ToList();
             if (list.Count == 0) continue;
             float hl = Along, hw = (list.Count - 1) * Spacing / 2 + Across;
             var hs = new List<float>();
