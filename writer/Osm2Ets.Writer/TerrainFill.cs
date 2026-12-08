@@ -45,6 +45,22 @@ public static class TerrainFill
     /// <summary>Straßengelände-Punkte, die als Rampe an ein höheres bzw. tieferes Prefab laufen.</summary>
     public static int PrefabRamped;
     public static bool PrefabRamp = Environment.GetEnvironmentVariable("OSM2ETS_RT_NOPREFABRAMP") is null;
+    /// <summary>
+    /// Ebene Flächen neben Straßen (Firmenhöfe, <see cref="Yards"/>): Abstand eines Punkts zur ebenen Fläche
+    /// (m, 0 innen). Straßengelände geht bis an ihren Rand ganz ins Raster über (dort eben): nach allen anderen
+    /// Regeln zur Rasterhöhe gezogen, mit dem Gewicht (1 − Abstand/<see cref="FlatReach"/>) · r/(r + Abstand)
+    /// (r: Abstand vom eigenen Fahrbahnrand). Sonst endete das Gelände einer nahen Straße am Hof noch zwischen
+    /// Fahrbahn- und Hofhöhe, und das Füllgelände im Hof folgte ihm (Böschungen von <see cref="CoverCap"/>).
+    /// </summary>
+    public static Func<float, float, float>? FlatNear;
+    /// <summary>Wie <see cref="FlatNear"/>, nur die Hofflächen selbst (ohne Zufahrten): Abstand für das
+    /// Füllgelände – dort weder Boden noch Decke der Prefabs (<see cref="RoadCap"/>), daneben höchstens mit
+    /// <see cref="CoverCap.Slope"/>.</summary>
+    public static Func<float, float, float>? FlatAreaNear;
+    public static float FlatReach = 10f;
+    /// <summary>So nah an der ebenen Fläche gilt schon ihr Rand (gekürzte Spalten enden <see cref="TerrainClearance.EdgeClear"/> davor).</summary>
+    public const float FlatSnap = 0.25f;
+    public static int FlatRamped;
     /// <summary>Je Spalte kürzen: Reihen enden kurz vor dem Modell einer anderen Straße (an
     /// zusammenlaufenden Fahrbahnen ist die Lücke je Spalte verschieden). Aus: OSM2ETS_RT_NOCLAMP.</summary>
     public static bool ClampColumns = Environment.GetEnvironmentVariable("OSM2ETS_RT_NOCLAMP") is null;
@@ -73,10 +89,16 @@ public static class TerrainFill
         if (CoverLimit is null) return Cap is null ? grid.HeightAt(x, z) : Cap.Height(grid, x, z);
         // Raster (Prefab-Boden), dann Fahrbahnen/Straßengelände (CoverCap), zuletzt Brücken- und
         // Prefab-Decke – die darf eine Böschung nach unten nicht überstimmen
-        float h = Cap is null ? grid.HeightAt(x, z) : Cap.Base(grid, x, z);
+        float g = grid.HeightAt(x, z);
+        float h = Cap is null ? g : Cap.Base(grid, x, z);
         if (float.IsNaN(h)) return h;
+        // ebene Hoffläche: Boden und Decke der Prefabs heben bzw. senken sie nicht, daneben höchstens mit
+        // der Böschungsneigung (ihre Ränder um die Spuren sind für grobe Füllquads bemessen; im Hof liegen
+        // feine Reihen, und der Hof hält Abstand zu den Spuren)
+        float fa = FlatAreaNear?.Invoke(x, z) ?? float.PositiveInfinity;
+        if (h > g + fa * CoverCap.Slope) h = g + fa * CoverCap.Slope;
         h = CoverLimit.Limit(x, z, h - FillDrop) + FillDrop;
-        return Cap is null ? h : Cap.Ceil(x, z, h);
+        return Cap is null ? h : MathF.Max(Cap.Ceil(x, z, h), h - fa * CoverCap.Slope);
     }
     /// <summary>Alle gesetzten Füllstücke (für <see cref="CoverCap.Settle"/>).</summary>
     private static readonly List<Terrain> placedFill = [];
@@ -883,6 +905,7 @@ public static class TerrainFill
                 var w = c + nrm * (zSign * d);
                 float h = grid.HeightAt(w.X, w.Y);
                 if (float.IsNaN(h)) continue;
+                float hGrid = h;
                 // erste NearFlat m auf Straßenhöhe, bis NearFlat+NearBlend m ins Raster übergehen.
                 // Kurz halten: in Zwickeln zwischen zwei Straßen (Gabelung) zieht sonst jedes
                 // Straßengelände zur eigenen Fahrbahnhöhe – dort, wo sich beide überlappen,
@@ -951,6 +974,13 @@ public static class TerrainFill
                     h = roadY + dh0;
                 }
             shaped:
+                // ebene Fläche daneben (FlatNear): an ihrem Rand ganz auf Rasterhöhe, davor mit wachsendem Gewicht –
+                // nach allen anderen Regeln (auch die Rampe zu einer Nachbarfahrbahn zog den Rand sonst vom Hof weg)
+                if (FlatNear is not null)
+                {
+                    float fd = MathF.Max(FlatNear(w.X, w.Y) - FlatSnap, 0), wf = (1 - fd / FlatReach) * dd / MathF.Max(dd + fd, 1e-3f);
+                    if (wf > 0) { h += (hGrid - h) * wf; FlatRamped++; }
+                }
                 if (clamped)
                 {
                     if (float.IsNaN(clampH[i])) clampH[i] = h; else h = clampH[i];

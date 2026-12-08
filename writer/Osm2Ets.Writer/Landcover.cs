@@ -40,6 +40,7 @@ public static class Landcover
         ["scrub"] = "24",           // dirty grass
         ["bare"] = "0",             // dirt
         ["parking"] = "share_37",   // generic gravel 01 01 – Lkw-Parkplatz (ParkingTriggers)
+        ["yard"] = "509",           // asphalt parklot base cracks – Firmenhof mit Zufahrt (Yards)
         ["farmland"] = "",          // je Acker aus FieldLooks
     };
     /// <summary>Arten mit Reihen: Material an der Längsseite ausgerichtet.</summary>

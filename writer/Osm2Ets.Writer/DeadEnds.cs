@@ -449,6 +449,8 @@ internal static class DeadEnds
                     }
                     // Lkw-Parkplatz (Rastmöglichkeit): Ziel wie eine Tankstelle
                     if (ParkingTriggers.Roads.Contains(r)) { escape = true; break; }
+                    // Zufahrt zu einem Firmenhof (Yards): Ziel – keine Sperre davor
+                    if (Yards.AccessRoads.Contains(r)) { escape = true; break; }
                     // Einmündung zu Firmen-Depot oder Garage mitten in der Straße: Ziel
                     if (r == e0 && armNode is not null && pf is not null && pf.Nodes.Any(NearDepot) ? DepotBeyond(r, armNode) : HasDepot(r)) { escape = true; break; }
                     // Geheimweg bis an die Autobahn: darüber kommt man hinaus

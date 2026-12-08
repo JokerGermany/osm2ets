@@ -449,7 +449,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 135 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 79 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 80 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, garages, routes, bounding volumes
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -550,7 +550,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   stands in front of it instead of at its arms (`OSM2ETS_DEAD_END_NO_NETWORK=1`: open ends only; `OSM2ETS_NO_DEAD_ENDS=1`:
   no barriers). Footways, cycleways and bridleways do not count as a way out. A company junction
   in the middle of a road only counts as a destination for the side in front of it: if the road behind it leads nowhere,
-  the barrier stands right behind the junction.
+  the barrier stands right behind the junction. Roads with the access of a truck parking or a company yard are
+  destinations.
 - T junction with a left-turn lane (OSM `lanes:forward`/`lanes:backward` 2/1 on one arm, side road
   on the left): `ger r1 turn x r1 t tmpl`. Its opposite arm gets the road with hatched centre
   `ger26` ("ger road 1 plus 1 tmpl") and, after 20 m, the 60 m transition
@@ -692,14 +693,43 @@ company to the front (each kind in `.ppd` order; `OSM2ETS_SPAWN_ORDER=ppd` keeps
 game (v351-test5): four jobs in a row taken at Stokes Unterbrücklein, all three trailer spots used, and the first
 job in Harsdorf worked on the first attempt. Apparently the game counts trailer spots from the start of the list.
 
-Spawn points outside the prefab (tests v349–v351, `OSM2ETS_TEST_SPAWN_YARD`, for testing only): all spots of a
-company – unload as well as trailer spots – may lie on a level area of their own beside the prefab (v351-test6: six
-spots in a row 70 m from the company point, three jobs taken there using each trailer spot once, and one delivery
-to it; delivering to the yard already worked in the earlier tests). GPS, parking and rating work. When a job starts the truck stands 14–22 m in front of the trailer spot (in
-its direction) – that area must be level and free. The spots must sit at terrain height: with the prefab height on
-a slope (v349-test2) some were 2 m inside the terrain. The company item itself still needs a company prefab
-(TruckLib attaches it as a slave item), as does the "Trailer delivery" choice at the entrance; the smallest company
-prefabs in the game data are about 40 × 36 m.
+**Company yards** (since v352; off: `OSM2ETS_NO_YARDS=1`): the spawn points of a company – unload as well as trailer
+spots – no longer sit inside the depot prefab but in a row on a yard of their own, levelled on the OSM company area,
+with an asphalt surface and an access from a road of the map. The prefab stays for the entrance, the company point
+and the "Trailer delivery" choice (TruckLib attaches the company item to it as a slave item; the smallest company
+prefabs in the game data are about 40 × 36 m). Checked in game beforehand with test yards (v349–v351; v351-test6:
+six spots in a row 70 m from the company point, three jobs taken there using each trailer spot once, and one
+delivery to it): GPS, parking, delivery and rating work. When a job starts the truck stands 14–22 m in front of the
+trailer spot (in its direction) – that area must be level and free. The spots must sit at terrain height: with the
+prefab height on a slope (v349-test2) some were 2 m inside the terrain.
+
+- Yard: 5 m across per spot, 6 m margin at the sides, 4 m behind and 34 m in front of the row of nodes (trailer,
+  truck, manoeuvring) – 38 × 37 m for six spots. The spots face the access: unload (easy, medium, hard), then the
+  trailer spots; in the list the trailer spots come first (see above).
+- Location: among all rectangles on the area (centre on a 4 m grid, direction in 15° steps, at least 90 % on the
+  area, at most 6 m of relief underneath), clear of buildings (4 m), depots, other yards, lanes of other prefabs
+  (8 m), roads and rails (3 m from the edge) and water, the one closest to the company point (up to 250 m) with
+  little earthwork (cut/fill at most 3.5 m) and a short access wins. Towards roads beside it at most a 1 : 1 bank,
+  towards prefab lanes 0.7 (height difference against distance to the level edge, 0.3 m slack).
+- Access: 8 m wide from the middle of the front edge to the carriageway edge (2–60 m, at most 60° oblique) of a road
+  of the map – no core road or ramp of the level, no motorway or `trunk`, no bridge or tunnel, no track or footway –,
+  grade at most 10 %. The yard height is the mean of the terrain, limited towards the road height where needed.
+- Terrain: yard level including a 1 m margin, access as a straight ramp, a 10 m transition around; finer fill rows in
+  the yard. Road terrain ends in front of yard and access (its large quads – up to 60 m wide, rows up to 20 m – used
+  to hang into the yard at a slant, up to 2 m deep); across its own access the terrain of the target road continues
+  and follows the ramp. Nearby (10 m) road terrain reaches the grid height at the edge completely – also against
+  the ramp to a neighbouring carriageway. In the yard the floor and ceiling of prefab lanes neither raise nor lower
+  the fill terrain (beside it at most with a 0.7 bank). The log checks the written terrain in the yard (expected:
+  fill terrain 15 cm below the yard height, no road terrain).
+- Surface: asphalt parking lot (terrain material `509`, land cover "yard") on yard and access; buildings, trees and
+  truck parkings keep their distance as from a depot.
+- Dead ends: a road at which a yard access ends is a destination – the barrier in front of it goes, barriers only
+  stand at the branches behind it that lead nowhere (Stokes Unterbrücklein: instead of at the west arm of the
+  T-junction, `c79p0d`, now at `c119p0` and `c278p0`).
+- Without a suitable place the spots stay in the prefab (log: "kein Platz auf der Fläche").
+
+Unchecked in game: the yards on the real company areas (v352: accesses of 27–53 m across terrain, up to 10 % grade).
+No objects (containers, pallets) on the yard yet.
 
 Unchecked: what the building looks like per upgrade level.
 

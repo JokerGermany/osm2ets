@@ -453,7 +453,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ```sh
 python3 -m pytest                                   # 135 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 79 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 80 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Garagen, Navi-Wege, Begrenzungskörper
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -557,7 +557,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   in so einem Netz, steht die Sperre vor ihr statt an ihren Armen (`OSM2ETS_DEAD_END_NO_NETWORK=1`:
   nur offene Enden; `OSM2ETS_NO_DEAD_ENDS=1`: keine Sperren). Fuß-, Rad- und Reitwege zählen dabei
   nicht als Ausweg. Eine Firmen-Einmündung mitten in einer Straße ist nur für die Seite davor ein
-  Ziel: Führt die Straße dahinter ins Nichts, steht die Sperre direkt hinter der Einmündung.
+  Ziel: Führt die Straße dahinter ins Nichts, steht die Sperre direkt hinter der Einmündung. Straßen mit
+  der Zufahrt eines Lkw-Parkplatzes oder Firmenhofs sind Ziele.
 - Einmündung mit Linksabbiegespur (OSM `lanes:forward`/`lanes:backward` 2/1 an einem Arm,
   Nebenstraße links): `ger r1 turn x r1 t tmpl`. Der gegenüberliegende Arm bekommt die Straße mit
   Sperrfläche `ger26` ("ger road 1 plus 1 tmpl") und nach 20 m den 60-m-Übergang
@@ -705,14 +706,44 @@ bestätigt (v351-test5): vier Aufträge nacheinander ab Stokes Unterbrücklein, 
 und der erste Auftrag in Harsdorf klappte gleich im ersten Versuch. Offenbar zählt das Spiel die Auflieger-Plätze
 vom Anfang der Liste.
 
-Abstellplätze außerhalb des Prefabs (Tests v349–v351, `OSM2ETS_TEST_SPAWN_YARD`, nur zum Testen): Alle Plätze einer
-Firma – Abladen wie Auflieger – dürfen auf einer eigenen ebenen Fläche neben dem Prefab liegen (v351-test6: sechs
-Plätze in einer Reihe 70 m vom Firmenpunkt, drei Aufträge ab der Firma, jeder Auflieger-Platz einmal, und eine
-Lieferung dorthin; Abliefern im Hof klappte schon in den Tests davor). Navi, Einparken und Bewertung klappen. Beim Auftragsstart steht der Lkw 14–22 m vor dem
+**Firmenhöfe** (seit v352; aus: `OSM2ETS_NO_YARDS=1`): Die Abstellplätze einer Firma – Abladen wie Auflieger – stehen
+nicht mehr im Depot-Prefab, sondern in einer Reihe auf einem eigenen, eingeebneten Hof auf der OSM-Firmenfläche, mit
+Asphaltbelag und einer Zufahrt von einer Straße der Karte. Das Prefab bleibt für Einfahrt, Firmenpunkt und die
+Auswahl „Trailer delivery“ (TruckLib hängt das Firmen-Item als Slave-Item daran; die kleinsten Firmen-Prefabs der
+Spieldaten sind rund 40 × 36 m groß). Im Spiel vorab mit Testhöfen geprüft (v349–v351; v351-test6: sechs Plätze in
+einer Reihe 70 m vom Firmenpunkt, drei Aufträge ab der Firma, jeder Auflieger-Platz einmal, und eine Lieferung
+dorthin): Navi, Einparken, Abliefern und Bewertung klappen. Beim Auftragsstart steht der Lkw 14–22 m vor dem
 Auflieger-Platz (in dessen Richtung) – dort muss es eben und frei sein. Die Plätze müssen auf der Geländehöhe
-stehen: Mit der Prefab-Höhe am Hang (v349-test2) lagen sie teils 2 m im Gelände. Das Firmen-Item selbst braucht
-weiter ein Firmen-Prefab (TruckLib hängt es als Slave-Item an), ebenso die Auswahl „Trailer delivery“ an der
-Einfahrt; die kleinsten Firmen-Prefabs der Spieldaten sind rund 40 × 36 m groß.
+stehen: Mit der Prefab-Höhe am Hang (v349-test2) lagen sie teils 2 m im Gelände.
+
+- Hof: je Platz 5 m quer, seitlich 6 m Rand, 4 m hinter und 34 m vor der Knotenreihe (Auflieger, Lkw, Rangieren) –
+  bei sechs Plätzen 38 × 37 m. Die Plätze zeigen zur Zufahrt: Abladen (leicht, mittel, schwer), dann die
+  Auflieger-Plätze; in der Liste stehen die Auflieger-Plätze weiter vorn (siehe oben).
+- Lage: Unter allen Rechtecken auf der Fläche (Mitte im 4-m-Raster, Richtung in 15°-Schritten, mindestens 90 % auf
+  der Fläche, Geländeunterschied darunter höchstens 6 m), frei von Gebäuden (4 m Abstand), Depots, anderen Höfen,
+  Spuren anderer Prefabs (8 m), Straßen und Gleisen (3 m vom Rand) und Wasser, gewinnt das nächste am Firmenpunkt
+  (bis 250 m) mit wenig Erdarbeit (Auf-/Abtrag höchstens 3,5 m) und kurzer Zufahrt. Zu Straßen daneben höchstens
+  eine Böschung 1 : 1, zu Prefab-Spuren 0,7 (Höhenunterschied gegen Abstand bis an den ebenen Rand, 0,3 m Spiel).
+- Zufahrt: 8 m breit von der Mitte der Vorderkante bis an den Fahrbahnrand (2–60 m, höchstens 60° schräg) einer
+  Straße der Karte – keine Hauptstrecke oder Rampe der Stufe, keine Autobahn oder Schnellstraße (`trunk`), keine
+  Brücke, kein Tunnel, kein Feld- oder Fußweg –, Steigung höchstens 10 %. Die Hofhöhe ist das Mittel des Geländes,
+  so weit nötig zur Straßenhöhe hin begrenzt.
+- Gelände: Hof samt 1 m Rand eben, Zufahrt als gerade Rampe, ringsum 10 m Übergang; im Hof feinere Füllreihen.
+  Straßengelände endet vor Hof und Zufahrt (seine großen Quads – bis 60 m breit, Reihen bis 20 m – hingen sonst schräg
+  in den Hof, bis 2 m tief), über die eigene Zufahrt läuft das Gelände der Zielstraße weiter und folgt der Rampe. In
+  der Nähe (10 m) läuft Straßengelände bis an den Rand ganz auf die Rasterhöhe – auch gegen die Rampe zu einer
+  Nachbarfahrbahn. Im Hof heben und senken Boden und Decke der Prefab-Spuren das Füllgelände nicht (daneben höchstens
+  mit Böschung 0,7). Das Protokoll prüft das geschriebene Gelände im Hof (erwartet: Füllgelände 15 cm unter der
+  Hofhöhe, kein Straßengelände).
+- Belag: Asphalt-Parkplatz (Geländematerial `509`, Bodenbedeckung „yard“) auf Hof und Zufahrt; Gebäude, Bäume und
+  Lkw-Parkplätze halten Abstand wie zu einem Depot.
+- Sackgassen: Eine Straße, an der eine Hofzufahrt endet, ist ein Ziel – die Sperre davor entfällt, Sperren stehen
+  erst an den Abzweigen dahinter, die ins Nichts führen (Stokes Unterbrücklein: statt am Westarm der Einmündung,
+  `c79p0d`, jetzt an `c119p0` und `c278p0`).
+- Ohne passende Stelle bleiben die Plätze im Prefab (Protokoll: „kein Platz auf der Fläche“).
+
+Ungeprüft im Spiel: die Höfe auf den echten Firmenflächen (v352: Zufahrten 27–53 m über Gelände, bis 10 % Steigung).
+Noch ohne Objekte (Container, Paletten) auf dem Hof.
 
 Ungeprüft: wie das Gebäude je Ausbaustufe aussieht.
 

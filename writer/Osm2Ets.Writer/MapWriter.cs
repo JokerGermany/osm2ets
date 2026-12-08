@@ -55,6 +55,8 @@ public static class MapWriter
         int written = 0, skipped = 0, items = 0, styleChanges = 0;
         // Wasserflächen nur mit Geländeraster (Becken und Wasserspiegel kommen aus den Rasterhöhen)
         TerrainFill.ExtraZoneRects = null;
+        TerrainFill.FlatNear = null; TerrainFill.FlatAreaNear = null;
+        Yards.Placed.Clear(); Yards.AccessRoads.Clear();
         Forests.WaterDistance = null;
         var water = Water.Enabled && input.Water.Count > 0 && input.TerrainGrid is { Nx: > 1, Nz: > 1 } ? new Water.Index(input.Water) : null;
         var waterways = Waterways.Enabled && input.Waterways.Count > 0 && input.TerrainGrid is { Nx: > 1, Nz: > 1 } ? new Waterways.Index(input.Waterways) : null;
@@ -645,6 +647,12 @@ public static class MapWriter
         // Neigung aller Prefab-Knoten aus der Prefab-Ebene (das Spiel setzt Prefabs nach dem Ursprungsknoten)
         PrefabFootprint.FixPitch(map);
         if (prefabs is not null) Junctions.FinishDepots(map, prefabs.Get, junctionPlans, warnings);
+        // Firmenhöfe auf den OSM-Flächen: vor Gebäuden, Bäumen und Gelände (die halten Abstand, das Gelände wird eben)
+        if (prefabs is not null && Yards.Enabled)
+        {
+            int ny = Yards.Plan(map, input, valid, styles, warnings);
+            if (ny > 0) warnings.Add($"Info: Firmenhöfe: {ny} – Abstellplätze aus dem Depot auf einen eigenen Hof auf der Firmenfläche verlegt");
+        }
         if (PrefabFootprint.PitchFixed > 0) warnings.Add($"Info: Neigung von {PrefabFootprint.PitchFixed} Prefab-Knoten an die Prefab-Lage angepasst");
         if (prefabs is not null)
             warnings.Insert(0, $"Info: Kreuzungen mit Prefabs: {junctionPlans.Count} geplant, {junctionsSet} gesetzt, {Junctions.BridgeShifted} von Brücken weggerückt, {Interchanges.OsmAux} Zusatzspuren mit OSM-Länge, {Overlaps.Transitions} gesperrte Zufahrten schräg an den Autobahnrand geführt, {junctionPlans.Count(q => q.Placed is not null && q.Grade != 0)} Übergänge nach dem Gefälle geneigt, {FieldTransPlaced} Feldweg-Übergänge (Schotter → Landstraße)");
@@ -714,39 +722,15 @@ public static class MapWriter
                 buildingResult = OsmBuildings.Apply(map, input, valid, styles, buildings, PrefabFootprint.All(map), (x, z) => tg2.HeightAt(x, z));
                 if (buildingResult.Pads.Count > 0) tg2.Post = OsmBuildings.PadPost(buildingResult.Pads, post);
             }
-            // Test: Abstellplätze als eigener Hof neben dem Prefab, Gelände darunter eingeebnet – als letzte
-            // Nachbearbeitung, damit keine Böschung o. Ä. die Ebene wieder verändert
-            if (Environment.GetEnvironmentVariable("OSM2ETS_TEST_SPAWN_YARD") is { Length: > 0 } spawnYard)
+            // Firmenhöfe: eben, Zufahrt als Rampe – als letzte Nachbearbeitung, damit keine Böschung o. Ä. die Ebene
+            // wieder verändert; feinere Füllreihen dort. Straßengelände endet vor Hof und Zufahrt und läuft in
+            // ihrer Nähe ganz ins Raster (sonst hingen seine großen Quads in den Hof hinein, bis 2 m)
+            if (Yards.Placed.Count > 0)
             {
-                var spads = Junctions.TestYardSpawns(map, spawnYard, (x, z) => tg2.HeightAt(x, z), warnings);
-                if (spads.Count > 0)
-                {
-                    var padF = OsmBuildings.PadPost(spads, null);
-                    var inner = tg2.Post;
-                    tg2.Post = (x, z, h) => padF(x, z, inner is null ? h : inner(x, z, h));
-                    // Kontrolle: Gelände von 4 m hinter bis 30 m vor jedem verschobenen Platz (6 m breit) (Raster samt Nachbearbeitung)
-                    foreach (var c in map.MapItems.Values.OfType<TruckLib.ScsMap.Company>())
-                        foreach (var s in c.SpawnPoints)
-                        {
-                            var p = s.Node.Position;
-                            if (!spads.Any(q => Vector2.Distance(q.C, new Vector2(p.X, p.Z)) < 60)) continue;
-                            var f = Vector3.Transform(-Vector3.UnitZ, s.Node.Rotation);
-                            var d = Vector2.Normalize(new Vector2(f.X, f.Z)); var n = new Vector2(-d.Y, d.X);
-                            float lo = float.MaxValue, hi = float.MinValue;
-                            for (float a = -4; a <= 30; a += 1)
-                                for (float b = -3; b <= 3; b += 1)
-                                {
-                                    var q = new Vector2(p.X, p.Z) + d * a + n * b;
-                                    float h = tg2.HeightAt(q.X, q.Y);
-                                    lo = MathF.Min(lo, h); hi = MathF.Max(hi, h);
-                                }
-                            warnings.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture,
-                                $"Info: Test Abstellplatz ({p.X:0.0}, {p.Z:0.0}) Höhe {p.Y:0.00}, Richtung ({d.X:0.00}, {d.Y:0.00}): Gelände −4..+30 m × 6 m {lo:0.00}..{hi:0.00}"));
-                        }
-                    foreach (var q in spads)
-                        warnings.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture,
-                            $"Info: Test Ebene Mitte ({q.C.X:0.0}, {q.C.Y:0.0}) Richtung ({q.U.X:0.00}, {q.U.Y:0.00}) {q.HalfL * 2:0}×{q.HalfW * 2:0} m auf {q.H:0.00}"));
-                }
+                tg2.Post = Yards.Post(tg2.Post);
+                TerrainFill.ExtraZoneRects = [.. TerrainFill.ExtraZoneRects ?? [], .. Yards.ZoneRects()];
+                TerrainFill.FlatNear = Yards.FlatDistance;
+                TerrainFill.FlatAreaNear = Yards.AreaDistance;
             }
             if (Environment.GetEnvironmentVariable("OSM2ETS_DEBUG") is not null && underpasses is not null)
                 Console.Error.WriteLine("UNDERPASS " + string.Join(" ", underpasses.Ids));
@@ -757,7 +741,7 @@ public static class MapWriter
                 RoadCap.PrefabLanes = PrefabFootprint.All3(map);
                 RoadCap.PrefabCentres = PrefabFootprint.Centres3Bounded(map);
                 RoadCap.RoadTerrainLowered = 0; TerrainFill.GapRamped = 0; TerrainFill.ColumnsClamped = 0; TerrainFill.SlopeLimited = 0; TerrainFill.FoldLimited = 0;
-                TerrainFill.PrefabRamped = 0;
+                TerrainFill.PrefabRamped = 0; TerrainFill.FlatRamped = 0; Yards.RaysClamped = 0;
                 var others = Environment.GetEnvironmentVariable("OSM2ETS_NO_ROADTERRAIN_CAP") is null
                     ? RoadCap.Build(valid, styles, null) : null;
                 // nächste Prefab-Spur für die Rampe ans Prefab – nicht im Bereich einer Unterführung
@@ -812,8 +796,10 @@ public static class MapWriter
                         {
                             Func<float, float, float, (float, float, bool)>? cap = others is null ? null : (x, z, y) => others.NearestOther(x, z, entry, TerrainFill.GoreDist, y);
                             var sa2 = new Vector2(pa.X, pa.Z); var sb2 = new Vector2(pb.X, pb.Z);
-                            Func<Vector2, Vector2, float, float>? ray = others is null || !TerrainFill.ClampColumns || !Overlaps.ExactRoads ? null
+                            Func<Vector2, Vector2, float, float>? ray0 = others is null || !TerrainFill.ClampColumns || !Overlaps.ExactRoads ? null
                                 : (o, dir, maxD) => others.RayFree(o, dir, maxD, entry, sa2, sb2);
+                            Func<Vector2, Vector2, float, float>? ray = Yards.Placed.Count == 0 ? ray0
+                                : (o, dir, maxD) => MathF.Min(ray0?.Invoke(o, dir, maxD) ?? maxD, Yards.RayFree(o, dir, maxD, entry));
                             if (TerrainFill.ShapeRoadSide(rd.Left.Terrain, tg2, pa, pb, rd.Left.Terrain.Size, -1, eL, ta, tb, cap, da, db, ray, prefabNear) < 0) bad++;
                             if (TerrainFill.ShapeRoadSide(rd.Right.Terrain, tg2, pa, pb, rd.Right.Terrain.Size, +1, eR, ta, tb, cap, da, db, ray, prefabNear) < 0) bad++;
                             // gefaltete Quads (Innenseite enger Kurven/Knoten) → Seite schmaler machen
@@ -848,6 +834,12 @@ public static class MapWriter
             }
             var tf = TerrainFill.Build(map, tg2, valid, styles, obstacles, lanes, cover);
             TerrainFill.Hidden = null;
+            if (Yards.Placed.Count > 0)
+            {
+                warnings.Add($"Info: Firmenhöfe: Straßengelände bis an Hof/Zufahrt ganz ins Raster: {TerrainFill.FlatRamped} Punkte, davor gekürzt: {Yards.RaysClamped} Spalten");
+                foreach (var line in Yards.CheckWritten(map)) warnings.Add(line);
+            }
+            TerrainFill.FlatNear = null; TerrainFill.FlatAreaNear = null;
             if (vs is not null)
                 warnings.Add($"Info: Gelände von keiner befahrbaren Straße sichtbar (hinter Bergen oder weiter als {Viewshed.Range - Viewshed.Margin:0} m): {vs.HiddenShare * 100:0.0} % der Fläche ohne Füllgelände");
             TerrainFill.ExtraZoneRects = null;

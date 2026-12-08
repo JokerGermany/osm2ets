@@ -49,6 +49,7 @@ var tests = new List<(string Name, Action Body)>
     ("Firmen: Feldweg auf der Fläche weicht dem Depot", DepotTrimsPath),
     ("Firmen: je Stadt jede Firma und jedes Depot-Prefab nur einmal, Variante zur Firma", DepotCompaniesPerCity),
     ("Firmen: Auflieger-Plätze vorn in der Liste der Abstellplätze, Lage und Reihenfolge je Art bleiben", SpawnPointsLoadFirst),
+    ("Firmenhof: Plätze in einer Reihe auf der Fläche, Zufahrt zur Straße, eben; Straßengelände endet am Hof auf Hofhöhe", YardOnPlot),
     ("Garage: auf einem Acker am Dorf, Stadt für Garage und Kaufpunkt", GarageNearVillage),
     ("Firmen: Depot seitlich an der Hofstraße, wenn es vor der Fläche nicht passt", DepotAtYardRoad),
     ("Garage: an der Spedition (company=transport), eine je Stadt, dann keine Ersatz-Garage", GarageAtTransportCompany),
@@ -2383,6 +2384,127 @@ static void SpawnPointsLoadFirst()
               "Reihenfolge nach Speichern/Laden anders");
     }
     finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+}
+
+static void YardOnPlot()
+{
+    // Gemeindestraße W–O bei z 0 (Höhe 100), Firmenfläche x −100…100, z 10…120 mit 2 % Steigung nach Süden. Depot-Prefab
+    // im Osten (Zone x 40…100, z 10…60), Halle in der Mitte (x −30…−10, z 50…70): der Hof kommt daneben auf die
+    // Fläche, die Zufahrt läuft zur Straße.
+    var road = MakeRoad("r", [[-200, 100, 0], [200, 100, 0]], new RunEntry { From = 0, To = 1, Highway = "unclassified", Role = "connector" });
+    var other = MakeRoad("o", [[-200, 100, 300], [200, 100, 300]], new RunEntry { From = 0, To = 1, Highway = "unclassified", Role = "connector" });
+    int nx = 121, nz = 121;
+    var grid = new TerrainGridEntry { Origin = [-300, -300], Cell = 5, Nx = nx, Nz = nz, Heights = new float[nx * nz] };
+    for (int j = 0; j < nz; j++)
+        for (int i = 0; i < nx; i++) grid.Heights[j * nx + i] = 100 + 0.02f * MathF.Max(0, -300 + j * 5);
+    var input = new IntermediateFile
+    {
+        TerrainGrid = grid,
+        Buildings = [new BuildingEntry { Osm = "w1", Center = [-20, 60], Length = 20, Width = 20, Angle = 0 }],
+    };
+    var ppd = new TruckLib.Models.Ppd.PrefabDescriptor();
+    ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = new Vector3(-15, 0, 40), Direction = Vector3.UnitZ });
+    ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = new Vector3(-15, 0, 0), Direction = Vector3.UnitZ });
+    foreach (var (t, x) in new[] { (TruckLib.Models.Ppd.SpawnPointType.UnloadHard, 1f), (TruckLib.Models.Ppd.SpawnPointType.Trailer, 2f),
+                                   (TruckLib.Models.Ppd.SpawnPointType.UnloadEasy, 3f), (TruckLib.Models.Ppd.SpawnPointType.Trailer, 4f),
+                                   (TruckLib.Models.Ppd.SpawnPointType.UnloadMedium, 5f), (TruckLib.Models.Ppd.SpawnPointType.CompanyPoint, 6f) })
+        ppd.SpawnPoints.Add(new TruckLib.Models.Ppd.SpawnPoint { Position = new Vector3(x * 3, 0, 20), Rotation = Quaternion.Identity, Type = t });
+    var map = new Map();
+    var pf = Prefab.Add(map, new Vector3(70, 100.5f, 15), "at_0j005", ppd);
+    var company = pf.SlaveItems.OfType<Company>().Single();
+    var zone = new[] { new Vector2(40, 10), new Vector2(100, 10), new Vector2(100, 60), new Vector2(40, 60) };
+    var plot = new[] { new Vector2(-100, 10), new Vector2(100, 10), new Vector2(100, 120), new Vector2(-100, 120) };
+    Junctions.DepotPlans.Clear(); Junctions.DepotZones.Clear();
+    Junctions.DepotPlans.Add(new Junctions.DepotPlan
+    {
+        Site = DepotSite(-100, 100, 10, 120, (70, 35)), Def = Junctions.DepotCatalog.First(d => d.Kind != "garage"), Placed = pf, Zone = zone,
+    });
+    Junctions.DepotZones.Add([.. zone]);
+    try
+    {
+        var w = new List<string>();
+        int n = Yards.Plan(map, input, [road, other], null, w);
+        Check(n == 1 && Yards.Placed.Count == 1, $"kein Hof: {string.Join(" | ", w)}");
+        var y = Yards.Placed[0];
+        var a = y.Area;
+        Check(InPoly(a.C, plot) && a.Corners().Count(q => InPoly(q, plot)) >= 3, "Hof nicht auf der Fläche");
+        var hall = new Yards.Box(new Vector2(-20, 60), Vector2.UnitX, 10, 10);
+        Check(!a.Overlaps(hall, Yards.BuildingClear - 0.01f), "Hof auf der Halle");
+        var depot = new Yards.Box(new Vector2(70, 35), Vector2.UnitX, 30, 25);
+        Check(!a.Overlaps(depot, Yards.Clear - 0.01f) && !y.Access.Overlaps(depot, 0), "Hof oder Zufahrt im Depot");
+        // Plätze: eine Reihe Back m vor der Hinterkante, je Spacing m, Abladen (leicht, mittel, schwer), dann Auflieger;
+        // Knoten auf Hofhöhe, Richtung zur Vorderkante (Zufahrt)
+        var spots = Enumerable.Range(0, company.SpawnPoints.Count).Select(i => company.SpawnPoints[i]).ToList();
+        Check(spots.Count == 5, $"{spots.Count} Plätze");
+        var byV = spots.OrderBy(s => a.Local(new Vector2(s.Node.Position.X, s.Node.Position.Z)).Y).ToList();
+        for (int k = 0; k < byV.Count; k++)
+        {
+            var l = a.Local(new Vector2(byV[k].Node.Position.X, byV[k].Node.Position.Z));
+            Check(MathF.Abs(l.X + a.HL - Yards.Back) < 0.01f, $"Platz {k} nicht in der Reihe ({l.X:0.00})");
+            Check(MathF.Abs(l.Y - (k - (byV.Count - 1) / 2f) * Yards.Spacing) < 0.01f, $"Platz {k} quer bei {l.Y:0.00}");
+            Check(MathF.Abs(byV[k].Node.Position.Y - (y.Level + Yards.SpotLift)) < 0.01f, $"Platz {k} auf {byV[k].Node.Position.Y:0.00} statt {y.Level + Yards.SpotLift:0.00}");
+            var f = Vector3.Transform(-Vector3.UnitZ, byV[k].Node.Rotation);
+            Check(Vector2.Distance(new Vector2(f.X, f.Z), a.U) < 0.01f, $"Platz {k} zeigt nach {f}");
+        }
+        Check(byV.Select(s => (s.DepotType, s.Difficulty)).SequenceEqual([
+                  (CompanyDepotType.Unload, CompanyUnloadDifficulty.Easy), (CompanyDepotType.Unload, CompanyUnloadDifficulty.Medium),
+                  (CompanyDepotType.Unload, CompanyUnloadDifficulty.Hard), (CompanyDepotType.Load, byV[3].Difficulty), (CompanyDepotType.Load, byV[4].Difficulty)]),
+              string.Join(", ", byV.Select(s => $"{s.DepotType}/{s.Difficulty}")));
+        // Zufahrt von der Vorderkante bis an den Fahrbahnrand (halbe Breite 4 m), Höhe höchstens MaxRampGrade
+        Check(MathF.Abs(a.Local(y.F).X - a.HL) < 0.01f && MathF.Abs(y.R.Y - 4) < 0.05f, $"Zufahrt {y.F} → {y.R}");
+        Check(y.AccessLength >= 2 && y.AccessLength <= Yards.AccessMax && MathF.Abs(y.Level - y.RoadY) <= Yards.MaxRampGrade * y.AccessLength + 1e-3f,
+              $"Zufahrt {y.AccessLength:0.0} m, Höhen {y.Level:0.00}/{y.RoadY:0.00}");
+        Check(Yards.AccessRoads.Contains(road) && !Yards.AccessRoads.Contains(other), "Zielstraße der Zufahrt");
+        Check(Junctions.DepotZones.Count == 3 && input.Landcover.Count(l => l.Kind == "yard") == 2, "Hof und Zufahrt nicht als Depot-Zone/Bodenbedeckung");
+        // Gelände: Hof eben, Zufahrt gleichmäßig zur Straße, fern unverändert
+        grid.Post = Yards.Post(null);
+        foreach (var q in a.Corners(-0.5f).Append(a.C))
+            Check(MathF.Abs(grid.HeightAt(q.X, q.Y) - y.Level) < 1e-3f, $"Hof bei {q} auf {grid.HeightAt(q.X, q.Y):0.000}");
+        var mid = (y.F + y.R) / 2;
+        Check(MathF.Abs(grid.HeightAt(mid.X, mid.Y) - (y.Level + y.RoadY) / 2) < 0.02f, $"Zufahrt mittig auf {grid.HeightAt(mid.X, mid.Y):0.00}");
+        Check(MathF.Abs(grid.HeightAt(-250, 250) - (100 + 0.02f * 250)) < 1e-3f, "Gelände fern vom Hof verändert");
+        Check(Yards.FlatDistance(a.C.X, a.C.Y) == 0 && Yards.AreaDistance(mid.X, mid.Y) > 0 && Yards.FlatDistance(mid.X, mid.Y) == 0, "Abstand zur ebenen Fläche");
+        // Strahl vom Fahrbahnrand unter der Hofmitte quer zur Straße: endet am Hof (+1 m), über die eigene Zufahrt nur für
+        // die Zielstraße
+        var o = new Vector2(a.C.X, 4);
+        float Sampled(Yards.Box b, RoadEntry? owner)
+        {
+            for (float t = 0; t < 200; t += 0.01f)
+            {
+                var p = o + Vector2.UnitY * t;
+                if (b.Contains(p, Yards.FlatMargin)) return t;
+            }
+            return 200;
+        }
+        float tArea = Sampled(a, road), tAcc = Sampled(y.Access, other);
+        float rTarget = Yards.RayFree(o, Vector2.UnitY, 200, road), rOther = Yards.RayFree(o, Vector2.UnitY, 200, other);
+        Check(MathF.Abs(rTarget - tArea) < 0.05f, $"Strahl der Zielstraße endet bei {rTarget:0.00} statt {tArea:0.00}");
+        Check(MathF.Abs(rOther - MathF.Min(tArea, tAcc)) < 0.05f, $"Strahl einer anderen Straße endet bei {rOther:0.00} statt {MathF.Min(tArea, tAcc):0.00}");
+        // Straßengelände der Straße (rechts = +z, 40 m breit): keine Ecke im Hof, am Hof auf Hofhöhe
+        var map2 = new Map();
+        var rd = Road.Add(map2, new Vector3(-100, 100, 0), new Vector3(100, 100, 0), "ger1", 40, 40);
+        TerrainFill.Mode = 'D';
+        TerrainFill.FlatNear = Yards.FlatDistance;
+        var pa = rd.Node.Position; var pb = rd.ForwardNode.Position;
+        TerrainFill.ShapeRoadSide(rd.Right.Terrain, grid, pa, pb, 40, +1, 4f, Vector2.UnitX, Vector2.UnitX, null, Vector3.UnitX, Vector3.UnitX,
+                                  (q, d, m) => Yards.RayFree(q, d, m, road));
+        var verts = rd.Right.Terrain.QuadData.Offsets.Select(v => pa + v.Data).ToList();
+        Check(verts.Count > 0, "kein Straßengelände");
+        Check(!verts.Any(v => a.Contains(new Vector2(v.X, v.Z), -0.05f)), "Straßengelände im Hof");
+        // (über der Zufahrt folgt es deren Rampe)
+        var atYard = verts.Where(v => Yards.AreaDistance(v.X, v.Z) < 0.3f && !y.Access.Contains(new Vector2(v.X, v.Z), Yards.FlatMargin)).ToList();
+        Check(atYard.Count > 0, "Straßengelände reicht nicht bis an den Hof");
+        var worst = atYard.MaxBy(v => MathF.Abs(v.Y - (y.Level - TerrainFill.RoadTerrainDrop)));
+        Check(MathF.Abs(worst.Y - (y.Level - TerrainFill.RoadTerrainDrop)) < 0.05f,
+              $"Straßengelände am Hof auf {atYard.Min(v => v.Y):0.00}…{atYard.Max(v => v.Y):0.00} statt {y.Level - TerrainFill.RoadTerrainDrop:0.00} " +
+              $"(bei {worst.X:0.00}/{worst.Z:0.00}: {Yards.AreaDistance(worst.X, worst.Z):0.00} m vom Hof, Raster {grid.HeightAt(worst.X, worst.Z):0.00}; " +
+              $"Hof {string.Join(" ", a.Corners().Select(q => $"({q.X:0.0},{q.Y:0.0})"))}, Zufahrt {y.F} → {y.R})");
+    }
+    finally
+    {
+        Junctions.DepotPlans.Clear(); Junctions.DepotZones.Clear(); Yards.Placed.Clear(); Yards.AccessRoads.Clear();
+        TerrainFill.FlatNear = null;
+    }
 }
 
 static void DepotCompaniesPerCity()
