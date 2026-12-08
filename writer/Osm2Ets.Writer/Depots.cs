@@ -1048,6 +1048,30 @@ public static partial class Junctions
         return pads;
     }
 
+    /// <summary>
+    /// Abstellplätze jeder Firma: Auflieger-Plätze (Load) zuerst, dann die Abladeplätze, je in der Reihenfolge der
+    /// Prefab-Beschreibung. TruckLib übernimmt die Reihenfolge der .ppd; beim Stokes-Depot (at_0j005) steht dort
+    /// ein Abladeplatz vorn. Aufträge AB diesem Depot scheiterten („[take job] Failed to extract trailer!“, danach
+    /// teils Absturz), bei EuroGoodies (at_0j00a, Auflieger-Plätze vorn) nie; in Harsdorf klappte der erste Auftrag
+    /// erst im zweiten Versuch, dann immer am zweiten Platz der Liste (dem ersten Auflieger-Platz). Vermutung: Das
+    /// Spiel zählt die Auflieger-Plätze („trailer_place“) vom Anfang der Liste. Mit OSM2ETS_SPAWN_ORDER=ppd bleibt
+    /// die Reihenfolge der .ppd.
+    /// </summary>
+    public static int OrderSpawnPoints(Map map)
+    {
+        if (Environment.GetEnvironmentVariable("OSM2ETS_SPAWN_ORDER") == "ppd") return 0;
+        int n = 0;
+        foreach (var c in map.MapItems.Values.OfType<Company>())
+        {
+            var cur = Enumerable.Range(0, c.SpawnPoints.Count).Select(i => c.SpawnPoints[i]).ToList();
+            var sorted = cur.OrderBy(sp => sp.DepotType == CompanyDepotType.Load ? 0 : 1).ToList();   // stabil
+            if (cur.SequenceEqual(sorted)) continue;
+            for (int i = 0; i < sorted.Count; i++) c.SpawnPoints[i] = sorted[i];
+            n++;
+        }
+        return n;
+    }
+
     public static int AssignCompanies(Map map, Cities.Result? cities, List<string> warnings)
     {
         CompanyDefs.Clear();

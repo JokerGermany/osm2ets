@@ -965,6 +965,8 @@ public static class MapWriter
         if (Junctions.DepotPlans.Count > 0)
         {
             int nc = Junctions.AssignCompanies(map, CitiesPlaced, warnings);
+            int ordered = Junctions.OrderSpawnPoints(map);
+            if (ordered > 0) warnings.Add($"Info: Abstellplätze von {ordered} Firmen umsortiert (Auflieger-Plätze zuerst)");
             var deps = Junctions.DepotPlans.Where(d => !d.IsGarage).ToList();
             warnings.Insert(0, $"Info: Firmen: {nc} Depots mit Firma von {input.Companies.Count} angebundenen Firmenflächen ({deps.Count} Depots geplant, {deps.Count(d => d.Placed is not null)} gesetzt)" +
                                (nc > 0 ? ": " + string.Join(", ", deps.Where(d => d.Company is not null).Select(d => $"{d.Company} ({d.City})")) : ""));

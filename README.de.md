@@ -453,7 +453,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ```sh
 python3 -m pytest                                   # 135 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 78 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 79 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Garagen, Navi-Wege, Begrenzungskörper
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -693,7 +693,18 @@ nicht nur keinen passenden; die frühere Vermutung (zu viel Wertfracht für ein 
 Im Run-Map-Modus mit der im Editor nachgerechneten Karte findet das Navi den Weg (12 km Ramsenthal →
 Unterbrücklein). Seit v343 berechnet der Writer die Begrenzungskörper selbst (siehe oben); ob das der fehlende
 Teil war, ist noch offen. Das Protokoll nennt je Garage, welche Firmen ihrer Stadt Wege in andere Städte haben
-(sonst Warnung).
+(sonst Warnung). Mit v343 klappen die Aufträge (Begrenzungskörper waren der fehlende Teil).
+
+**Abstellplätze der Firmen:** TruckLib übernimmt die Reihenfolge der Abstellplätze aus der `.ppd`. Beim Lager
+(`at_0j005`, Stokes) steht dort ein Abladeplatz vor den Auflieger-Plätzen. Aufträge AB diesem Depot scheiterten mit
+„[take job] Failed to extract trailer!“ (in Unterbrücklein jedes Mal, danach teils Absturz des Spiels), in Harsdorf
+klappte der erste Auftrag erst im zweiten Versuch – dann am zweiten Platz der Liste, dem ersten Auflieger-Platz. Bei
+EuroGoodies (`at_0j00a`, Auflieger-Plätze vorn) nie. Vermutung (ungeprüft): Das Spiel zählt die Auflieger-Plätze vom
+Anfang der Liste. Seit v351 sortiert der Writer je Firma die Auflieger-Plätze nach vorn (je Art in der Reihenfolge
+der `.ppd`; `OSM2ETS_SPAWN_ORDER=ppd` lässt sie wie in der `.ppd`).
+
+Abladeplätze außerhalb des Prefabs (Tests v349/v350): Navi, Einparken, Abliefern samt Bewertung klappen auch 70–120 m
+neben dem Prefab auf freiem Gelände (`OSM2ETS_TEST_SPAWN_YARD`, nur zum Testen).
 
 Ungeprüft: wie das Gebäude je Ausbaustufe aussieht.
 

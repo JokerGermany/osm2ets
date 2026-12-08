@@ -48,6 +48,7 @@ var tests = new List<(string Name, Action Body)>
     ("Firmen: Depot am freien Ende der Zufahrt aus OSM", DepotAtRoadEnd),
     ("Firmen: Feldweg auf der Fläche weicht dem Depot", DepotTrimsPath),
     ("Firmen: je Stadt jede Firma und jedes Depot-Prefab nur einmal, Variante zur Firma", DepotCompaniesPerCity),
+    ("Firmen: Auflieger-Plätze vorn in der Liste der Abstellplätze, Lage und Reihenfolge je Art bleiben", SpawnPointsLoadFirst),
     ("Garage: auf einem Acker am Dorf, Stadt für Garage und Kaufpunkt", GarageNearVillage),
     ("Firmen: Depot seitlich an der Hofstraße, wenn es vor der Fläche nicht passt", DepotAtYardRoad),
     ("Garage: an der Spedition (company=transport), eine je Stadt, dann keine Ersatz-Garage", GarageAtTransportCompany),
@@ -2341,6 +2342,47 @@ static void KdopBounds()
               "Begrenzungskörper nach Speichern/Laden verändert");
     }
     finally { Kdop.Reset(); if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+}
+
+static void SpawnPointsLoadFirst()
+{
+    // wie beim Stokes-Depot (at_0j005): ein Abladeplatz vor den Auflieger-Plätzen in der .ppd
+    var ppd = new TruckLib.Models.Ppd.PrefabDescriptor();
+    ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = new Vector3(-15, 0, 40), Direction = Vector3.UnitZ });
+    ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = new Vector3(-15, 0, 0), Direction = Vector3.UnitZ });
+    foreach (var (t, x) in new[] { (TruckLib.Models.Ppd.SpawnPointType.UnloadMedium, 1f), (TruckLib.Models.Ppd.SpawnPointType.LongTrailer, 2f),
+                                   (TruckLib.Models.Ppd.SpawnPointType.Trailer, 3f), (TruckLib.Models.Ppd.SpawnPointType.UnloadEasy, 4f),
+                                   (TruckLib.Models.Ppd.SpawnPointType.Trailer, 5f), (TruckLib.Models.Ppd.SpawnPointType.CompanyPoint, 6f),
+                                   (TruckLib.Models.Ppd.SpawnPointType.UnloadHard, 7f) })
+        ppd.SpawnPoints.Add(new TruckLib.Models.Ppd.SpawnPoint { Position = new Vector3(x * 5, 0, 20), Rotation = Quaternion.Identity, Type = t });
+    var map = new Map();
+    var pf = Prefab.Add(map, new Vector3(0, 0, 0), "at_0j005", ppd);
+    var c = pf.SlaveItems.OfType<Company>().Single();
+    var before = Enumerable.Range(0, c.SpawnPoints.Count).Select(i => (c.SpawnPoints[i].DepotType, c.SpawnPoints[i].Difficulty, c.SpawnPoints[i].Node.Position)).ToList();
+    Check(before[0].DepotType == CompanyDepotType.Unload, "Ausgangslage: TruckLib übernimmt die Reihenfolge der .ppd nicht mehr");
+    int n = Junctions.OrderSpawnPoints(map);
+    var after = Enumerable.Range(0, c.SpawnPoints.Count).Select(i => (c.SpawnPoints[i].DepotType, c.SpawnPoints[i].Difficulty, c.SpawnPoints[i].Node.Position)).ToList();
+    Check(n == 1, $"{n} Firmen umsortiert");
+    Check(after.Take(3).All(a => a.DepotType == CompanyDepotType.Load) && after.Skip(3).All(a => a.DepotType == CompanyDepotType.Unload),
+          string.Join(", ", after.Select(a => a.DepotType)));
+    // je Art die Reihenfolge der .ppd, Knoten unverändert (Lage, Anzahl)
+    Check(after.Where(a => a.DepotType == CompanyDepotType.Load).SequenceEqual(before.Where(a => a.DepotType == CompanyDepotType.Load))
+          && after.Where(a => a.DepotType == CompanyDepotType.Unload).SequenceEqual(before.Where(a => a.DepotType == CompanyDepotType.Unload))
+          && after.Where(a => a.DepotType == CompanyDepotType.Unload).Select(a => a.Difficulty)
+                  .SequenceEqual([CompanyUnloadDifficulty.Medium, CompanyUnloadDifficulty.Easy, CompanyUnloadDifficulty.Hard]),
+          string.Join(", ", after.Select(a => $"{a.DepotType}/{a.Difficulty}@{a.Position.X}")));
+    Check(Junctions.OrderSpawnPoints(map) == 0, "zweiter Durchlauf sortiert erneut");
+    // gespeichert und neu geladen: Reihenfolge bleibt
+    var dir = Path.Combine(Path.GetTempPath(), "osm2ets_spawnorder_" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        map.Save(dir, "so", true);
+        var re = Map.Open(Path.Combine(dir, "so.mbd"));
+        var c2 = re.MapItems.Values.OfType<Company>().Single();
+        Check(Enumerable.Range(0, c2.SpawnPoints.Count).Select(i => c2.SpawnPoints[i].DepotType).SequenceEqual(after.Select(a => a.DepotType)),
+              "Reihenfolge nach Speichern/Laden anders");
+    }
+    finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
 }
 
 static void DepotCompaniesPerCity()

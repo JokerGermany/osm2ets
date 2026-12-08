@@ -449,7 +449,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 135 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 78 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 79 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, garages, routes, bounding volumes
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -680,7 +680,19 @@ the 3 companies empty (no target, no cargo, 0 km) – the game found no job at a
 earlier presumption (too much high-value cargo for a new profile) is refuted. In Run Map mode with the map
 recomputed in the editor the GPS finds the route (12 km Ramsenthal → Unterbrücklein). Since v343 the writer
 computes the bounding volumes itself (see above); whether that was the missing part is still open. The log names
-per garage which companies of its city have routes to other cities (otherwise a warning).
+per garage which companies of its city have routes to other cities (otherwise a warning). With v343 jobs work
+(the bounding volumes were the missing part).
+
+**Company spawn points:** TruckLib keeps the order of the spawn points from the `.ppd`. For the warehouse
+(`at_0j005`, Stokes) an unload spot comes before the trailer spots there. Jobs taken AT this depot failed with
+"[take job] Failed to extract trailer!" (in Unterbrücklein every time, sometimes followed by a game crash); in
+Harsdorf the first job only worked on the second attempt – then at the second entry of the list, the first trailer
+spot. Never at EuroGoodies (`at_0j00a`, trailer spots first). Presumption (unverified): the game counts trailer
+spots from the start of the list. Since v351 the writer moves the trailer spots of each company to the front (each
+kind in `.ppd` order; `OSM2ETS_SPAWN_ORDER=ppd` keeps the `.ppd` order).
+
+Unload spots outside the prefab (tests v349/v350): GPS, parking and delivery including rating also work 70–120 m
+beside the prefab on open terrain (`OSM2ETS_TEST_SPAWN_YARD`, for testing only).
 
 Unchecked: what the building looks like per upgrade level.
 
