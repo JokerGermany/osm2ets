@@ -692,8 +692,14 @@ company to the front (each kind in `.ppd` order; `OSM2ETS_SPAWN_ORDER=ppd` keeps
 game (v351-test5): four jobs in a row taken at Stokes Unterbrücklein, all three trailer spots used, and the first
 job in Harsdorf worked on the first attempt. Apparently the game counts trailer spots from the start of the list.
 
-Unload spots outside the prefab (tests v349/v350): GPS, parking and delivery including rating also work 70–120 m
-beside the prefab on open terrain (`OSM2ETS_TEST_SPAWN_YARD`, for testing only).
+Spawn points outside the prefab (tests v349–v351, `OSM2ETS_TEST_SPAWN_YARD`, for testing only): all spots of a
+company – unload as well as trailer spots – may lie on a level area of their own beside the prefab (v351-test6: six
+spots in a row 70 m from the company point, three jobs taken there using each trailer spot once, and one delivery
+to it; delivering to the yard already worked in the earlier tests). GPS, parking and rating work. When a job starts the truck stands 14–22 m in front of the trailer spot (in
+its direction) – that area must be level and free. The spots must sit at terrain height: with the prefab height on
+a slope (v349-test2) some were 2 m inside the terrain. The company item itself still needs a company prefab
+(TruckLib attaches it as a slave item), as does the "Trailer delivery" choice at the entrance; the smallest company
+prefabs in the game data are about 40 × 36 m.
 
 Unchecked: what the building looks like per upgrade level.
 

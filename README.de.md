@@ -705,8 +705,14 @@ bestätigt (v351-test5): vier Aufträge nacheinander ab Stokes Unterbrücklein, 
 und der erste Auftrag in Harsdorf klappte gleich im ersten Versuch. Offenbar zählt das Spiel die Auflieger-Plätze
 vom Anfang der Liste.
 
-Abladeplätze außerhalb des Prefabs (Tests v349/v350): Navi, Einparken, Abliefern samt Bewertung klappen auch 70–120 m
-neben dem Prefab auf freiem Gelände (`OSM2ETS_TEST_SPAWN_YARD`, nur zum Testen).
+Abstellplätze außerhalb des Prefabs (Tests v349–v351, `OSM2ETS_TEST_SPAWN_YARD`, nur zum Testen): Alle Plätze einer
+Firma – Abladen wie Auflieger – dürfen auf einer eigenen ebenen Fläche neben dem Prefab liegen (v351-test6: sechs
+Plätze in einer Reihe 70 m vom Firmenpunkt, drei Aufträge ab der Firma, jeder Auflieger-Platz einmal, und eine
+Lieferung dorthin; Abliefern im Hof klappte schon in den Tests davor). Navi, Einparken und Bewertung klappen. Beim Auftragsstart steht der Lkw 14–22 m vor dem
+Auflieger-Platz (in dessen Richtung) – dort muss es eben und frei sein. Die Plätze müssen auf der Geländehöhe
+stehen: Mit der Prefab-Höhe am Hang (v349-test2) lagen sie teils 2 m im Gelände. Das Firmen-Item selbst braucht
+weiter ein Firmen-Prefab (TruckLib hängt es als Slave-Item an), ebenso die Auswahl „Trailer delivery“ an der
+Einfahrt; die kleinsten Firmen-Prefabs der Spieldaten sind rund 40 × 36 m groß.
 
 Ungeprüft: wie das Gebäude je Ausbaustufe aussieht.
 
