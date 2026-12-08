@@ -434,6 +434,12 @@ CLEARANCE_MARGIN_M = 0.2
 # 4,5 m unter der Bauwerksunterkante (Bauwerk 1,6 m), und zwar über die ganze Breite der unteren Fahrbahn –
 # die obere Straße steigt oder fällt auf diesem Stück (bis 0,5 m weniger als an der Achse)
 MAJOR_MIN_CLEARANCE_M = 4.5
+# Umsetzung im Writer: Einbahn-Fahrbahnen liegen dort bis rund 2 m seitlich versetzt (Fahrbahnmitte statt
+# OSM-Linie), Bögen werden Hermite-Kurven. An der Rampe unter der A 9 bei Bayreuth-Nord wanderte der
+# Kreuzungspunkt so 6 m die steigende Rampe hinauf – im Spiel 0,4 m weniger Lichtraum als berechnet.
+# Daher die Breiten um den Versatz vergrößert und eine kleine Reserve für die Kurven.
+MAJOR_LATERAL_SHIFT_M = 2.0
+MAJOR_GEOMETRY_RESERVE_M = 0.3
 MAJOR_LOWER = {"motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", RAIL}
 # halbe Breite je Straßenklasse (Spielmeter, Modellrand; Autobahn: ger16 −9…8 m; Gleis: eingleisig
 # etwa ±2,5 m, geschätzt wie in mapping.jsonc)
@@ -474,20 +480,51 @@ def _seg_dir_slope(piece: Piece, seg: int):
     return v / n, n
 
 
-def _major_need(pieces, a_up: bool, la, sa, lb, sb) -> float:
-    """Höhenabstand der Achsen, damit unter dem Bauwerk über die ganze Breite der unteren Straße
-    MAJOR_MIN_CLEARANCE_M frei bleiben: Lichtraum + Bauwerksdicke + Höhenänderung der oberen
-    Straße über die halbe Breite der unteren (schräg gekreuzt: länger) und umgekehrt."""
-    (lu, su), (ll, sl) = ((la, sa), (lb, sb)) if a_up else ((lb, sb), (la, sa))
-    du, _ = _seg_dir_slope(pieces[lu], su)
-    dl, _ = _seg_dir_slope(pieces[ll], sl)
+def _profile_at(piece: Piece, off: int, canon, z, seg: int, t: float, ds: float):
+    """Punkt ds Meter (Lage-Bogenlänge) vom Punkt (seg, t) entlang des Stücks: (xy, Höhe, Richtung,
+    Segment) – am Stückende festgehalten."""
+    xy = np.asarray(piece.dense.xy, float)
+    seglen = np.hypot(*np.diff(xy, axis=0).T)
+    cum = np.concatenate([[0.0], np.cumsum(seglen)])
+    s = min(max(cum[seg] + t * seglen[seg] + ds, 0.0), cum[-1])
+    i = int(min(max(np.searchsorted(cum, s, side="right") - 1, 0), len(seglen) - 1))
+    tt = (s - cum[i]) / seglen[i] if seglen[i] > 0 else 0.0
+    h0, h1 = z[canon[off + i]], z[canon[off + i + 1]]
+    d = (xy[i + 1] - xy[i]) / (seglen[i] or 1.0)
+    return xy[i] + tt * (xy[i + 1] - xy[i]), float(h0 + tt * (h1 - h0)), d, i
+
+
+def _major_worst(pieces, offsets, canon, z, up, low):
+    """Ungünstigste Stelle der Überdeckung: obere Straße (Stück, Segment, t) über unterer. Tastet die
+    untere Fahrbahn (Mitte und beide Ränder) unter dem ganzen Bauwerk ab und misst mit den echten
+    Höhenverläufen beider Straßen. Rückgabe (Höhenabstand der Achsen dort, Segment oben, Segment unten).
+
+    Die frühere Pauschale (10 % Steigung über die halben Breiten, halbiert) reichte bei schräger
+    Kreuzung nicht: A 9 über die Rampe bei Bayreuth-Nord – die Rampe steigt unter der fallenden Autobahn
+    an, im Spiel blieben am Bauwerksrand 3,3 m."""
+    (lu, su, tu), (ll, sl, tl) = up, low
+    pu, pl = pieces[lu], pieces[ll]
+    hw_up = HALF_WIDTH_M.get(_highway(pu, su), 4.0) + MAJOR_LATERAL_SHIFT_M
+    hw_low = HALF_WIDTH_M.get(_highway(pl, sl), 4.0) + MAJOR_LATERAL_SHIFT_M
+    c, _, du, _ = _profile_at(pu, offsets[lu], canon, z, su, tu, 0.0)
+    _, _, dl, _ = _profile_at(pl, offsets[ll], canon, z, sl, tl, 0.0)
     sin = max(abs(float(du[0] * dl[1] - du[1] * dl[0])), 0.3)
-    hw_low = HALF_WIDTH_M.get(_highway(pieces[ll], sl), 4.0)
-    hw_up = HALF_WIDTH_M.get(_highway(pieces[lu], su), 4.0)
-    # Steigung als Reserve: 10 % (größte Steigung im Netz) über die Länge; gemessen fehlten über
-    # die Breite bis 0,5 m gegenüber der Achse
-    grade = 0.10
-    return MAJOR_MIN_CLEARANCE_M + DECK_THICKNESS_M + grade * (hw_low + hw_up) / sin * 0.5
+    reach = (hw_up + hw_low) / sin + 2.0
+    nu = np.array([-du[1], du[0]])
+    best = (math.inf, su, sl)
+    for ds in np.arange(-reach, reach + 0.01, 1.0):
+        q, hl, dq, il = _profile_at(pl, offsets[ll], canon, z, sl, tl, float(ds))
+        nq = np.array([-dq[1], dq[0]])
+        for y in (-hw_low, 0.0, hw_low):
+            p = q + y * nq
+            b = float((p - c) @ nu)
+            if abs(b) > hw_up:
+                continue
+            a = float((p - c) @ du)
+            _, hu, _, iu = _profile_at(pu, offsets[lu], canon, z, su, tu, a)
+            if hu - hl < best[0]:
+                best = (hu - hl, iu, il)
+    return best
 
 
 def _highway(piece: Piece, seg: int) -> str:
@@ -1123,20 +1160,28 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
             if mh is None:
                 mh = _maxheight(pieces[lb], sb) if ra < rb else _maxheight(pieces[la], sa)
             need = (mh + DECK_THICKNESS_M if mh is not None else clearance) + extra
-            if mh is None and _highway(pieces[lb if ra >= rb else la], sb if ra >= rb else sa) in MAJOR_LOWER:
-                need = max(need, _major_need(pieces, ra >= rb, la, sa, lb, sb) + extra)
             if mh is not None:
                 mh_crossings.add(k)
             deficit = h_low + need - h_up
-            if deficit <= 1e-6:
-                continue
             hw_up = _highway(pieces[la if ra >= rb else lb], sa if ra >= rb else sb)
             hw_low = _highway(pieces[lb if ra >= rb else la], sb if ra >= rb else sa)
             # Tunnel oder untergeordnete Straße unter Autobahn: unten absenken, sonst oben anheben;
             # Gleis über einer Straße (nicht Autobahn): die Straße absenken, das Gleis bleibt
             lower = f_low[1] or (hw_up in MAJOR and hw_low not in MAJOR) \
                 or (hw_up == RAIL and hw_low not in MAJOR and hw_low != RAIL)
-            out.append((low if lower else up, deficit, lower))
+            target = low if lower else up
+            if mh is None and hw_low in MAJOR_LOWER:
+                # Autobahn/Bundesstraße unten: 4,5 m über die ganze Überdeckung (Issue #1)
+                upk, lowk = ((la, sa, t), (lb, sb, u)) if ra >= rb else ((lb, sb, u), (la, sa, t))
+                gap, iu, il = _major_worst(pieces, offsets, canon, z, upk, lowk)
+                d2 = MAJOR_MIN_CLEARANCE_M + DECK_THICKNESS_M + MAJOR_GEOMETRY_RESERVE_M + extra - gap
+                if d2 > deficit:
+                    deficit = d2
+                    lk, ik = (lowk[0], il) if lower else (upk[0], iu)
+                    target = (int(canon[offsets[lk] + ik]), int(canon[offsets[lk] + ik + 1]))
+            if deficit <= 1e-6:
+                continue
+            out.append((target, deficit, lower))
         return out
 
     for iterations in range(1, max_iterations + 1):

@@ -416,6 +416,11 @@ Computed on a shared graph of all roads; at an OSM node all roads have the same 
    e.g. B 85 under A 70); otherwise the upper road is raised. After the grade limits the
    clearance is checked again and any shortfall corrected at the crossing; crossing points then
    only move away from the other road.
+   If the lower road is a motorway, trunk or primary road (or a ramp of one) and OSM has no
+   `maxheight`, at least 4.5 m clear height under the structure (1.6 m) apply over the whole
+   overlap: the lower carriageway is sampled with both edges under the full structure width,
+   using the actual height profiles of both roads (on an oblique crossing one rises under the
+   other falling). Widths get 2 m extra for the axis offset in the writer, plus 0.3 m reserve.
 
 This is an approximation from OSM tags, not a survey.
 

@@ -215,3 +215,37 @@ def test_twin_carriageways_have_no_height_steps(tmp_path, profile, monkeypatch):
     mid = np.abs(ya) < 700
     assert np.max(np.abs(za[mid] - np.interp(ya[mid], yb[order], zb[order]))) < 0.1
     assert model["stats"]["elevation"]["aligned_points"] > 0
+
+
+def test_major_worst_oblique_grades():
+    """Lichtraum über Autobahn/Rampe an der ungünstigsten Stelle der Überdeckung: schräg gekreuzt, untere
+    Straße steigt, obere fällt – kleiner als an den Achsen (A 9 über die Rampe bei Bayreuth-Nord)."""
+    from types import SimpleNamespace as NS
+    from osm2ets import elevation as el
+
+    def piece(hw, xy):
+        edge = NS(highway=hw, way=NS(tags={}))
+        return NS(dense=NS(xy=np.array(xy, float), seg_part=[0] * (len(xy) - 1)), chain=NS(parts=[NS(edge=edge)]))
+
+    up = piece("motorway", [(0, -40), (-5, 40)])            # Autobahn fast in +y
+    low = piece("motorway_link", [(30, 20), (-30, -20)])    # Rampe schräg darunter
+    canon = np.arange(4)
+    # Kreuzungspunkt beider Achsen
+    m = np.column_stack([[-5, 80], [60, 40]]); t, u = np.linalg.solve(m, [30, 60])
+    z0 = np.array([10.0, 10.0, 0.0, 0.0])
+    gap0, _, _ = el._major_worst([up, low], [0, 2], canon, z0, (0, 0, t), (1, 0, u))
+    assert gap0 == pytest.approx(10.0)
+    z = np.array([10.0, 7.6, 0.0, 3.6])                     # oben fallend, unten steigend
+    gap, _, _ = el._major_worst([up, low], [0, 2], canon, z, (0, 0, t), (1, 0, u))
+    hu = 10.0 - 2.4 * t; hl = 3.6 * u
+    # Fläche fein abgetastet (Breiten samt Versatz im Writer): kleinster Abstand der Fahrbahnen
+    du = np.array([-5, 80.]) / np.hypot(5, 80); dl = np.array([-60, -40.]) / np.hypot(60, 40)
+    nu = np.array([-du[1], du[0]]); nl = np.array([-dl[1], dl[0]])
+    c = np.array([0, -40.]) + t * np.array([-5, 80.])
+    gu, gl = -2.4 / np.hypot(5, 80), 3.6 / np.hypot(60, 40)
+    hwu = el.HALF_WIDTH_M["motorway"] + el.MAJOR_LATERAL_SHIFT_M
+    hwl = el.HALF_WIDTH_M["motorway_link"] + el.MAJOR_LATERAL_SHIFT_M
+    ref = min((hu + gu * float((x * dl + y * nl) @ du)) - (hl + gl * x)
+              for x in np.linspace(-40, 40, 801) for y in (-hwl, 0, hwl) if abs(float((x * dl + y * nl) @ nu)) <= hwu)
+    assert gap == pytest.approx(ref, abs=0.05)
+    assert gap < hu - hl - 0.3

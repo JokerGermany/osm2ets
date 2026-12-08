@@ -418,6 +418,12 @@ Berechnet auf einem gemeinsamen Graphen aller Straßen; an einem OSM-Knoten habe
    wie in Wirklichkeit, z. B. B 85 unter A 70); sonst wird die obere Straße angehoben. Nach den
    Steigungsgrenzen wird der Lichtraum noch einmal geprüft und an der Kreuzung nachgebessert;
    Kreuzungspunkte bewegen sich dabei nur vom anderen Weg weg.
+   Liegt unten eine Autobahn, Bundesstraße (primary/trunk) oder deren Rampe und steht kein
+   `maxheight` in OSM, gelten mindestens 4,5 m lichte Höhe unter dem Bauwerk (1,6 m) – und zwar
+   über die ganze Überdeckung: Die untere Fahrbahn wird mit beiden Rändern unter der ganzen
+   Bauwerksbreite abgetastet, mit den echten Höhenverläufen beider Straßen (bei schräger Kreuzung
+   steigt die eine unter der fallenden anderen an). Dazu je 2 m mehr Breite für den Versatz der
+   Fahrbahnachsen im Writer und 0,3 m Reserve.
 
 Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 
