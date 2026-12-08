@@ -687,9 +687,10 @@ per garage which companies of its city have routes to other cities (otherwise a 
 (`at_0j005`, Stokes) an unload spot comes before the trailer spots there. Jobs taken AT this depot failed with
 "[take job] Failed to extract trailer!" (in Unterbrücklein every time, sometimes followed by a game crash); in
 Harsdorf the first job only worked on the second attempt – then at the second entry of the list, the first trailer
-spot. Never at EuroGoodies (`at_0j00a`, trailer spots first). Presumption (unverified): the game counts trailer
-spots from the start of the list. Since v351 the writer moves the trailer spots of each company to the front (each
-kind in `.ppd` order; `OSM2ETS_SPAWN_ORDER=ppd` keeps the `.ppd` order).
+spot. Never at EuroGoodies (`at_0j00a`, trailer spots first). Since v351 the writer moves the trailer spots of each
+company to the front (each kind in `.ppd` order; `OSM2ETS_SPAWN_ORDER=ppd` keeps the `.ppd` order). Confirmed in
+game (v351-test5): four jobs in a row taken at Stokes Unterbrücklein, all three trailer spots used, and the first
+job in Harsdorf worked on the first attempt. Apparently the game counts trailer spots from the start of the list.
 
 Unload spots outside the prefab (tests v349/v350): GPS, parking and delivery including rating also work 70–120 m
 beside the prefab on open terrain (`OSM2ETS_TEST_SPAWN_YARD`, for testing only).

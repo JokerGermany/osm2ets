@@ -699,9 +699,11 @@ Teil war, ist noch offen. Das Protokoll nennt je Garage, welche Firmen ihrer Sta
 (`at_0j005`, Stokes) steht dort ein Abladeplatz vor den Auflieger-Plätzen. Aufträge AB diesem Depot scheiterten mit
 „[take job] Failed to extract trailer!“ (in Unterbrücklein jedes Mal, danach teils Absturz des Spiels), in Harsdorf
 klappte der erste Auftrag erst im zweiten Versuch – dann am zweiten Platz der Liste, dem ersten Auflieger-Platz. Bei
-EuroGoodies (`at_0j00a`, Auflieger-Plätze vorn) nie. Vermutung (ungeprüft): Das Spiel zählt die Auflieger-Plätze vom
-Anfang der Liste. Seit v351 sortiert der Writer je Firma die Auflieger-Plätze nach vorn (je Art in der Reihenfolge
-der `.ppd`; `OSM2ETS_SPAWN_ORDER=ppd` lässt sie wie in der `.ppd`).
+EuroGoodies (`at_0j00a`, Auflieger-Plätze vorn) nie. Seit v351 sortiert der Writer je Firma die Auflieger-Plätze nach
+vorn (je Art in der Reihenfolge der `.ppd`; `OSM2ETS_SPAWN_ORDER=ppd` lässt sie wie in der `.ppd`). Im Spiel
+bestätigt (v351-test5): vier Aufträge nacheinander ab Stokes Unterbrücklein, alle drei Auflieger-Plätze kamen dran,
+und der erste Auftrag in Harsdorf klappte gleich im ersten Versuch. Offenbar zählt das Spiel die Auflieger-Plätze
+vom Anfang der Liste.
 
 Abladeplätze außerhalb des Prefabs (Tests v349/v350): Navi, Einparken, Abliefern samt Bewertung klappen auch 70–120 m
 neben dem Prefab auf freiem Gelände (`OSM2ETS_TEST_SPAWN_YARD`, nur zum Testen).

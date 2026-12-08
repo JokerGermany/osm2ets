@@ -1053,9 +1053,10 @@ public static partial class Junctions
     /// Prefab-Beschreibung. TruckLib übernimmt die Reihenfolge der .ppd; beim Stokes-Depot (at_0j005) steht dort
     /// ein Abladeplatz vorn. Aufträge AB diesem Depot scheiterten („[take job] Failed to extract trailer!“, danach
     /// teils Absturz), bei EuroGoodies (at_0j00a, Auflieger-Plätze vorn) nie; in Harsdorf klappte der erste Auftrag
-    /// erst im zweiten Versuch, dann immer am zweiten Platz der Liste (dem ersten Auflieger-Platz). Vermutung: Das
-    /// Spiel zählt die Auflieger-Plätze („trailer_place“) vom Anfang der Liste. Mit OSM2ETS_SPAWN_ORDER=ppd bleibt
-    /// die Reihenfolge der .ppd.
+    /// erst im zweiten Versuch, dann immer am zweiten Platz der Liste (dem ersten Auflieger-Platz). Das Spiel zählt
+    /// die Auflieger-Plätze offenbar vom Anfang der Liste: umsortiert (v351-test5) klappten vier Aufträge nacheinander
+    /// ab Stokes Unterbrücklein und der erste in Harsdorf gleich. Mit OSM2ETS_SPAWN_ORDER=ppd bleibt die Reihenfolge
+    /// der .ppd.
     /// </summary>
     public static int OrderSpawnPoints(Map map)
     {
