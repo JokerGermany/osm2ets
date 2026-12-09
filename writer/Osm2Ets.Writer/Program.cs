@@ -11,7 +11,7 @@ public static class Program
 
           write  --input <roads.ets.json> --out <ordner> [--name <kartenname>] [--mapping <mapping.jsonc>]
                  [--def-out <ordner>]  (Stadt-Definitionen def/city.<kartenname>.sii; Standard: ../def von --out)
-                 [--buildings <buildings.jsonc>]
+                 [--buildings <buildings.jsonc>] [--props <props.jsonc>]
                  [--company-defs <ordner>]  (entpackter Ordner def/company des Spiels; Vorgabe: def/company im
                  --prefab-dir, sonst aus den Archiven von --game)
                  Firmen mit echtem Namen aus OSM (statt Stokes, EuroGoodies …) übernehmen Fracht und
@@ -26,6 +26,8 @@ public static class Program
                  Standardmäßig wird je Sektor eine leere .layer-Datei angelegt (--no-layer-files: nicht).
                  Gebäude aus dem Zwischenformat bekommen SCS-Modelle aus dem Katalog (Vorgabe: buildings.jsonc
                  neben dem Programm; erzeugt mit scripts/building_catalog.py).
+                 Firmenhöfe bekommen hinten einen Lagerstreifen mit Containern, Paletten usw. aus dem Objekt-
+                 Katalog (Vorgabe: props.jsonc neben dem Programm; erzeugt mit scripts/props_catalog.py).
           looks  --game <ETS2-Spielordner> [--filter <text>] [--all]
                  Listet die Straßentypen (road_look) aus den .scs-Archiven, um mapping.jsonc zu füllen.
           prefabs --game <ETS2-Spielordner> [--filter <text>] [--all]
@@ -141,6 +143,11 @@ public static class Program
             throw new UsageException($"Gebäudekatalog nicht gefunden: {buildingsPath}");
         var buildings = File.Exists(buildingsPath) ? BuildingCatalog.Load(buildingsPath) : null;
         if (buildings is not null) Console.WriteLine($"Gebäude:  {buildingsPath} ({buildings.Models.Count} Modelle)");
+        var propsPath = o.GetValueOrDefault("--props") ?? Path.Combine(AppContext.BaseDirectory, "props.jsonc");
+        if (o.ContainsKey("--props") && !File.Exists(propsPath))
+            throw new UsageException($"Objekt-Katalog nicht gefunden: {propsPath}");
+        Yards.Props = File.Exists(propsPath) ? PropCatalog.Load(propsPath) : null;
+        if (Yards.Props is not null) Console.WriteLine($"Objekte:  {propsPath} ({Yards.Props.Models.Count} für Firmenhöfe)");
         // Firmen-Definitionen des Spiels (Fracht, Anhänger-Look) für Firmen mit echtem Namen
         if (o.GetValueOrDefault("--company-defs") is { } cdir && !Directory.Exists(cdir))
             throw new UsageException($"Firmen-Definitionen nicht gefunden: {cdir}");

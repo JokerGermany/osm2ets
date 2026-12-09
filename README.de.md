@@ -452,9 +452,10 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 135 Tests, synthetische Netze
+python3 -m pytest                                   # 136 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 81 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 82 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # nur Tests mit diesem Text im Namen
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -736,7 +737,7 @@ Auflieger-Platz (in dessen Richtung) – dort muss es eben und frei sein. Die Pl
 stehen: Mit der Prefab-Höhe am Hang (v349-test2) lagen sie teils 2 m im Gelände.
 
 - Hof: je Platz 5 m quer, seitlich 6 m Rand, 4 m hinter und 34 m vor der Knotenreihe (Auflieger, Lkw, Rangieren) –
-  bei sechs Plätzen 38 × 37 m. Die Plätze zeigen zur Zufahrt: Abladen (leicht, mittel, schwer), dann die
+  bei sechs Plätzen 38 × 37 m (mit Lager 42 × 37 m, siehe unten). Die Plätze zeigen zur Zufahrt: Abladen (leicht, mittel, schwer), dann die
   Auflieger-Plätze; in der Liste stehen die Auflieger-Plätze weiter vorn (siehe oben).
 - Lage: Unter allen Rechtecken auf der Fläche (Mitte im 4-m-Raster, Richtung in 15°-Schritten, mindestens 90 % auf
   der Fläche, Geländeunterschied darunter höchstens 6 m), frei von Gebäuden (4 m Abstand), Depots, anderen Höfen,
@@ -752,8 +753,20 @@ stehen: Mit der Prefab-Höhe am Hang (v349-test2) lagen sie teils 2 m im Geländ
   in den Hof, bis 2 m tief), über die eigene Zufahrt läuft das Gelände der Zielstraße weiter und folgt der Rampe. In
   der Nähe (10 m) läuft Straßengelände bis an den Rand ganz auf die Rasterhöhe – auch gegen die Rampe zu einer
   Nachbarfahrbahn. Im Hof heben und senken Boden und Decke der Prefab-Spuren das Füllgelände nicht (daneben höchstens
-  mit Böschung 0,7). Das Protokoll prüft das geschriebene Gelände im Hof (erwartet: Füllgelände 15 cm unter der
-  Hofhöhe, kein Straßengelände).
+  mit Böschung 0,7), und auch das Absenken gegen Durchstoßungen (Füllquads, die bis unter ein tieferes Prefab
+  reichen) lässt die Ecken auf dem Hof stehen und senkt nur die daneben. Das Protokoll prüft das geschriebene Gelände
+  im Hof (erwartet: Füllgelände 15 cm unter der Hofhöhe, kein Straßengelände).
+- Lager (seit v354): Hinter den Plätzen liegt ein 4 m tiefer Streifen (Hof dann 42 m lang, die Knotenreihe 8 m vor
+  der Hinterkante) mit Objekten nach der Art der Firma – Logistik: Seecontainer 20/40 Fuß (zum Teil doppelt
+  gestapelt), Paletten mit Kartons, leere Paletten, IBC-Tanks; Handel: Paletten, Gitterboxen, ein Container; Bau:
+  Baucontainer, Toiletten, Zementsäcke, Rohre, Baustahl, Bretter, Schalung, Zementsilo; Chemie: IBC-Tanks und
+  Container. Gruppen (Reihen gleicher Objekte) nach Gewicht zufällig, aber fest je Fläche; Längsachse entlang der
+  Hinterkante, 0,5 m davor, seitlich 1 m frei, 1,2–2,5 m zwischen den Gruppen; zu tiefe Objekte stehen quer oder
+  bleiben weg. Zu den Plätzen bleiben 4 m frei. Passt der längere Hof nicht auf die Fläche, bleibt er ohne Streifen.
+  Die Objekte kommen aus dem Katalog `props.jsonc` neben dem Writer (`--props`), erzeugt mit
+  `scripts/props_catalog.py <entpackt>/def/world <entpackt mit asset/props/…>`: nur Modelle der Grundspiel-
+  Definitionen (`model.base_share.sii`), Maße aus .pmg/.pmd wie beim Gebäudekatalog; die Auswahl (Kürzel, Variante,
+  Satz, Gewicht, Reihe, Stapel) steht im Skript.
 - Belag: Asphalt-Parkplatz (Geländematerial `509`, Bodenbedeckung „yard“) auf Hof und Zufahrt; Gebäude, Bäume und
   Lkw-Parkplätze halten Abstand wie zu einem Depot.
 - Sackgassen: Eine Straße, an der eine Hofzufahrt endet, ist ein Ziel – die Sperre davor entfällt, Sperren stehen
@@ -761,8 +774,8 @@ stehen: Mit der Prefab-Höhe am Hang (v349-test2) lagen sie teils 2 m im Geländ
   `c79p0d`, jetzt an `c119p0` und `c278p0`).
 - Ohne passende Stelle bleiben die Plätze im Prefab (Protokoll: „kein Platz auf der Fläche“).
 
-Ungeprüft im Spiel: die Höfe auf den echten Firmenflächen (v352: Zufahrten 27–53 m über Gelände, bis 10 % Steigung).
-Noch ohne Objekte (Container, Paletten) auf dem Hof.
+Ungeprüft im Spiel: die Höfe auf den echten Firmenflächen (v352: Zufahrten 27–53 m über Gelände, bis 10 % Steigung)
+und die Objekte im Lager (v354).
 
 Ungeprüft: wie das Gebäude je Ausbaustufe aussieht.
 

@@ -18,6 +18,8 @@ namespace Osm2Ets.Writer;
 /// Gebäuden, Depots, Kreuzungs-Prefabs, Straßen, Gleisen und Wasser, mit einer Zufahrt bis <see cref="AccessMax"/> m
 /// zu einer Straße des Netzes gewinnt das nächste am Firmenpunkt mit wenig Erdarbeit. Ohne passende Stelle bleiben
 /// die Plätze im Prefab. Aus: OSM2ETS_NO_YARDS=1.</para>
+/// <para>Mit Objekt-Katalog (<see cref="Props"/>) liegt hinter den Plätzen ein Lagerstreifen mit Containern, Paletten,
+/// Baustoffen … nach der Art der Firma (<see cref="YardProps"/>); passt der längere Hof nicht, bleibt er ohne.</para>
 /// </summary>
 public static class Yards
 {
@@ -26,6 +28,11 @@ public static class Yards
     public const float Spacing = 5f;
     /// <summary>Hof hinter der Knotenreihe (Heck der Auflieger) und davor (Auflieger, Lkw, Rangieren), seitlich (m).</summary>
     public const float Back = 4f, Front = 34f, Side = 6f;
+    /// <summary>Lagerstreifen hinter dem Hof für Container, Paletten usw. (m; nur mit Objekt-Katalog
+    /// <see cref="Props"/>; ist dafür kein Platz, bleibt der Hof ohne ihn).</summary>
+    public const float StoreDepth = 4f;
+    /// <summary>Objekt-Katalog (props.jsonc); null: keine Objekte, kein Lagerstreifen.</summary>
+    public static PropCatalog? Props;
     /// <summary>Abstand zu OSM-Gebäuden (größer als <see cref="OsmBuildings.DepotGap"/>: Gebäude daneben bleiben stehen),
     /// zu Depots und Wasser, zu Fahrspuren anderer Prefabs (m).</summary>
     public const float BuildingClear = 4f, Clear = 3f, LaneClear = 8f;
@@ -92,10 +99,14 @@ public static class Yards
         }
     }
 
-    /// <summary>Geplanter Hof: Fläche, Zufahrt (vom Hofrand F zum Fahrbahnrand R), Höhe.</summary>
+    /// <summary>Geplanter Hof: Fläche, Zufahrt (vom Hofrand F zum Fahrbahnrand R), Höhe; <c>BackDepth</c>: Hinterkante
+    /// bis zur Knotenreihe (mit Lagerstreifen <see cref="Back"/> + <see cref="StoreDepth"/>).</summary>
     public sealed record Yard(Junctions.DepotPlan Depot, Box Area, Vector2 F, Vector2 R, float Level, float RoadY,
-                              RoadEntry RoadEntry, float Relief, float Earth, float Distance, int Spots)
+                              RoadEntry RoadEntry, float Relief, float Earth, float Distance, int Spots, float BackDepth = Back)
     {
+        public bool Store => BackDepth > Back + 0.01f;
+        /// <summary>Objekte im Lagerstreifen (nach <see cref="Plan"/>).</summary>
+        public List<YardProps.Placed> Items { get; } = [];
         public string Road => RoadEntry.Id;
         public float AccessLength => Vector2.Distance(F, R);
         public Box Access
@@ -187,19 +198,24 @@ public static class Yards
             string site = $"Firmenfläche w{d.Site.OsmWay} ({d.Def.Prefab.Unit})";
             if (plot.Length < 3) { warnings.Add($"Info: Hof: {site}: keine Fläche – Plätze bleiben im Prefab"); continue; }
             int n = company.SpawnPoints.Count;
-            float hw = (n - 1) * Spacing / 2 + Side, hl = (Back + Front) / 2;
+            bool store = Props is { Models.Count: > 0 };
+            float hw = (n - 1) * Spacing / 2 + Side, hlMax = (Back + (store ? StoreDepth : 0) + Front) / 2;
             var cp = new Vector2(company.Node.Position.X, company.Node.Position.Z);
             var min = new Vector2(plot.Min(p => p.X), plot.Min(p => p.Y)); var max = new Vector2(plot.Max(p => p.X), plot.Max(p => p.Y));
             // Hindernisse in der Nähe vorab auswählen
-            float reach = MathF.Sqrt(hl * hl + hw * hw) + AccessMax + 20;
+            float reach = MathF.Sqrt(hlMax * hlMax + hw * hw) + AccessMax + 20;
             bool Near(Vector2 p) => p.X > min.X - reach && p.X < max.X + reach && p.Y > min.Y - reach && p.Y < max.Y + reach;
+            // Strecke durch das erweiterte Rechteck (lange Straßenstücke, Ufer: beide Enden können weit weg sein)
+            var near = new Box((min + max) / 2, Vector2.UnitX, (max.X - min.X) / 2 + reach, (max.Y - min.Y) / 2 + reach);
+            bool NearSeg(Vector2 a, Vector2 b) => near.Hits(a, b, 0);
+            bool NearRing(Vector2[] r) => InRing(r, near.C) || r.Zip(r.Skip(1).Append(r[0])).Any(e => NearSeg(e.First, e.Second));
             var nb = buildings.Where(b => Near(b.C)).ToList();
             var nl = lanes.Where(Near).ToList();
             var nl3 = lanes3.Where(q => Near(new Vector2(q.X, q.Z))).ToList();
-            var ns = segs.Where(s => Near(s.A) || Near(s.B)).ToList();
-            var nw = water.Where(w => w.Any(Near)).ToList();
-            var nww = waterways.Where(w => w.Pts.Any(Near)).ToList();
-            var nz = depotZones.Where(z => z.Any(Near)).ToList();
+            var ns = segs.Where(s => NearSeg(s.A, s.B)).ToList();
+            var nw = water.Where(NearRing).ToList();
+            var nww = waterways.Where(w => w.Pts.Zip(w.Pts.Skip(1)).Any(e => NearSeg(e.First, e.Second))).ToList();
+            var nz = depotZones.Where(NearRing).ToList();
             var others = Placed.SelectMany(y => new[] { y.Area, y.Access }).ToList();
 
             bool Free(Box b, float bClear, bool access, RoadEntry? targetRoad)
@@ -256,66 +272,74 @@ public static class Yards
                 return true;
             }
 
-            Yard? best = null; float bestScore = float.MaxValue;
-            for (float ang = 0; ang < 360; ang += AngleStep)
+            // mit Lagerstreifen, sonst ohne
+            var best = store ? Search(Back + StoreDepth) : null;
+            best ??= Search(Back);
+            Yard? Search(float back)
             {
-                float ar = ang * MathF.PI / 180f;
-                var u = new Vector2(MathF.Cos(ar), MathF.Sin(ar));
-                for (float x = min.X; x <= max.X; x += Step)
-                    for (float z = min.Y; z <= max.Y; z += Step)
-                    {
-                        var c = new Vector2(x, z);
-                        float dist = Vector2.Distance(c, cp);
-                        if (dist > MaxDistance || !InRing(plot, c)) continue;
-                        var box = new Box(c, u, hl, hw);
-                        if (box.Corners().Count(q => InRing(plot, q)) < 3) continue;
-                        // großteils auf der Fläche
-                        int inside = 0, total = 0;
-                        var hs = new List<float>();
-                        for (float a = -hl; a <= hl + 0.01f; a += 3)
-                            for (float bq = -hw; bq <= hw + 0.01f; bq += 3)
-                            {
-                                var q = c + u * a + box.V * bq;
-                                total++;
-                                if (InRing(plot, q)) inside++;
-                                float h = grid.HeightAt(q.X, q.Y);
-                                if (!float.IsNaN(h)) hs.Add(h);
-                            }
-                        if (inside < 0.9f * total || hs.Count < total) continue;
-                        float relief = hs.Max() - hs.Min();
-                        if (relief > MaxRelief) continue;
-                        if (!Free(box, BuildingClear, false, null)) continue;
-                        // Zufahrt: vom Mittelpunkt der Vorderkante zur nächsten geeigneten Straße (höchstens 60° schräg)
-                        var f = c + u * hl;
-                        (Vector2 R, float Y, RoadEntry Road, float Len)? acc = null;
-                        foreach (var s in ns)
+                float hl = (back + Front) / 2;
+                Yard? best = null; float bestScore = float.MaxValue;
+                for (float ang = 0; ang < 360; ang += AngleStep)
+                {
+                    float ar = ang * MathF.PI / 180f;
+                    var u = new Vector2(MathF.Cos(ar), MathF.Sin(ar));
+                    for (float x = min.X; x <= max.X; x += Step)
+                        for (float z = min.Y; z <= max.Y; z += Step)
                         {
-                            if (!s.Target) continue;
-                            var ab = s.B - s.A; float l2 = ab.LengthSquared();
-                            if (l2 < 1e-4f) continue;
-                            float t = Math.Clamp(Vector2.Dot(f - s.A, ab) / l2, 0, 1);
-                            var p = s.A + ab * t;
-                            var dv = p - f; float dl = dv.Length();
-                            if (dl < 1e-3f) continue;
-                            float len = dl - s.Half;                                       // bis zum Fahrbahnrand
-                            if (len < 2f || len > AccessMax || Vector2.Dot(dv / dl, u) < 0.5f) continue;
-                            if (acc is { } a0 && a0.Len <= len) continue;
-                            acc = (f + dv / dl * len, s.YA + (s.YB - s.YA) * t, s.Road, len);
+                            var c = new Vector2(x, z);
+                            float dist = Vector2.Distance(c, cp);
+                            if (dist > MaxDistance || !InRing(plot, c)) continue;
+                            var box = new Box(c, u, hl, hw);
+                            if (box.Corners().Count(q => InRing(plot, q)) < 3) continue;
+                            // großteils auf der Fläche
+                            int inside = 0, total = 0;
+                            var hs = new List<float>();
+                            for (float a = -hl; a <= hl + 0.01f; a += 3)
+                                for (float bq = -hw; bq <= hw + 0.01f; bq += 3)
+                                {
+                                    var q = c + u * a + box.V * bq;
+                                    total++;
+                                    if (InRing(plot, q)) inside++;
+                                    float h = grid.HeightAt(q.X, q.Y);
+                                    if (!float.IsNaN(h)) hs.Add(h);
+                                }
+                            if (inside < 0.9f * total || hs.Count < total) continue;
+                            float relief = hs.Max() - hs.Min();
+                            if (relief > MaxRelief) continue;
+                            if (!Free(box, BuildingClear, false, null)) continue;
+                            // Zufahrt: vom Mittelpunkt der Vorderkante zur nächsten geeigneten Straße (höchstens 60° schräg)
+                            var f = c + u * hl;
+                            (Vector2 R, float Y, RoadEntry Road, float Len)? acc = null;
+                            foreach (var s in ns)
+                            {
+                                if (!s.Target) continue;
+                                var ab = s.B - s.A; float l2 = ab.LengthSquared();
+                                if (l2 < 1e-4f) continue;
+                                float t = Math.Clamp(Vector2.Dot(f - s.A, ab) / l2, 0, 1);
+                                var p = s.A + ab * t;
+                                var dv = p - f; float dl = dv.Length();
+                                if (dl < 1e-3f) continue;
+                                float len = dl - s.Half;                                       // bis zum Fahrbahnrand
+                                if (len < 2f || len > AccessMax || Vector2.Dot(dv / dl, u) < 0.5f) continue;
+                                if (acc is { } a0 && a0.Len <= len) continue;
+                                acc = (f + dv / dl * len, s.YA + (s.YB - s.YA) * t, s.Road, len);
+                            }
+                            if (acc is not { } ac) continue;
+                            var accBox = new Box((f + ac.R) / 2, Vector2.Normalize(ac.R - f), ac.Len / 2, AccessHalf);
+                            if (!Free(accBox, 1f, true, ac.Road)) continue;
+                            // Höhe: Mittel des Geländes, so nah an der Straße, dass die Zufahrt nicht zu steil wird
+                            float level = hs.Average();
+                            float maxDy = MaxRampGrade * ac.Len;
+                            level = Math.Clamp(level, ac.Y - maxDy, ac.Y + maxDy);
+                            float earth = hs.Max(h => MathF.Abs(h - level));
+                            if (earth > MaxEarth) continue;
+                            float score = dist + 3 * earth + 0.3f * ac.Len + relief;
+                            if (score >= bestScore || !Banks(box, level)) continue;
+                            bestScore = score;
+                            best = new Yard(d, box, f, ac.R, level, ac.Y, ac.Road, relief, earth, dist, n, back);
                         }
-                        if (acc is not { } ac) continue;
-                        var accBox = new Box((f + ac.R) / 2, Vector2.Normalize(ac.R - f), ac.Len / 2, AccessHalf);
-                        if (!Free(accBox, 1f, true, ac.Road)) continue;
-                        // Höhe: Mittel des Geländes, so nah an der Straße, dass die Zufahrt nicht zu steil wird
-                        float level = hs.Average();
-                        float maxDy = MaxRampGrade * ac.Len;
-                        level = Math.Clamp(level, ac.Y - maxDy, ac.Y + maxDy);
-                        float earth = hs.Max(h => MathF.Abs(h - level));
-                        if (earth > MaxEarth) continue;
-                        float score = dist + 3 * earth + 0.3f * ac.Len + relief;
-                        if (score >= bestScore || !Banks(box, level)) continue;
-                        bestScore = score;
-                        best = new Yard(d, box, f, ac.R, level, ac.Y, ac.Road, relief, earth, dist, n);
-                    }
+                }
+                return best;
             }
             if (best is null)
             {
@@ -325,6 +349,12 @@ public static class Yards
             Placed.Add(best);
             AccessRoads.Add(best.RoadEntry);
             MoveSpawns(company, best);
+            // Lagerstreifen: Objekte nach der Art der Firma (fest je Fläche)
+            if (best.Store && Props is { } cat)
+            {
+                best.Items.AddRange(YardProps.Layout(best.Area, best.Level, YardProps.SetFor(d.Kind), cat, (int)(d.Site.OsmWay % int.MaxValue)));
+                YardProps.Add(map, best.Items);
+            }
             // Gebäude, Bäume und Parkplätze halten Abstand wie zu einem Depot; Hofbelag als Bodenbedeckung
             foreach (var b in new[] { best.Area, best.Access })
             {
@@ -343,16 +373,22 @@ public static class Yards
                     area = best.Area.Corners().Select(q => new[] { q.X, q.Y }), access = best.Access.Corners().Select(q => new[] { q.X, q.Y }),
                     company = new[] { cp.X, cp.Y }, road = best.Road,
                     spots = Enumerable.Range(0, company.SpawnPoints.Count).Select(i => new[] { company.SpawnPoints[i].Node.Position.X, company.SpawnPoints[i].Node.Position.Z }),
+                    props = best.Items.Select(it => new { token = it.Model.Token, variant = it.Model.Variant, look = it.Look, y = it.Origin.Y,
+                                                          box = it.Footprint.Corners().Select(q => new[] { q.X, q.Y }) }),
                 }) + "\n");
+            string storeNote = best.Store
+                ? $", Lagerstreifen hinten mit {best.Items.Count} Objekten ({YardProps.SetFor(d.Kind)}: " +
+                  string.Join(", ", best.Items.GroupBy(i => $"{i.Model.Token}/{i.Model.Variant}").Select(g => $"{g.Count()}× {g.Key}")) + ")"
+                : store ? ", ohne Lagerstreifen (kein Platz)" : "";
             warnings.Add(string.Create(inv, $"Info: Hof: {site}: {n} Plätze auf {best.Area.HL * 2:0} × {best.Area.HW * 2:0} m, Mitte {best.Distance:0} m vom Firmenpunkt, " +
                 $"eingeebnet auf {best.Level:0.0} m (Gelände {best.Relief:0.0} m Unterschied, Auf-/Abtrag bis {best.Earth:0.0} m), Zufahrt {best.AccessLength:0} m zu {best.Road} " +
-                $"({MathF.Abs(best.Level - best.RoadY) / MathF.Max(best.AccessLength, 1) * 100:0} %)"));
+                $"({MathF.Abs(best.Level - best.RoadY) / MathF.Max(best.AccessLength, 1) * 100:0} %)") + storeNote);
         }
         return Placed.Count;
     }
 
     /// <summary>Abstellplätze in eine Reihe auf dem Hof: Abladen (leicht, mittel, schwer), dann die Auflieger-Plätze;
-    /// Knoten <see cref="Back"/> m vor der Hinterkante, Fahrtrichtung zur Zufahrt (der Lkw steht davor).</summary>
+    /// Knoten <see cref="Yard.BackDepth"/> m vor der Hinterkante, Fahrtrichtung zur Zufahrt (der Lkw steht davor).</summary>
     static void MoveSpawns(Company company, Yard y)
     {
         var list = Enumerable.Range(0, company.SpawnPoints.Count).Select(i => company.SpawnPoints[i])
@@ -361,7 +397,7 @@ public static class Yards
         var rot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(-u.X, -u.Y));
         for (int k = 0; k < list.Count; k++)
         {
-            var p = y.Area.C - u * (y.Area.HL - Back) + v * ((k - (list.Count - 1) / 2f) * Spacing);
+            var p = y.Area.C - u * (y.Area.HL - y.BackDepth) + v * ((k - (list.Count - 1) / 2f) * Spacing);
             list[k].Node.Move(new Vector3(p.X, y.Level + SpotLift, p.Y));
             list[k].Node.Rotation = rot;
         }

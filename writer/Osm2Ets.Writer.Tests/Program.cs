@@ -51,6 +51,7 @@ var tests = new List<(string Name, Action Body)>
     ("Firmen: Auflieger-Plätze vorn in der Liste der Abstellplätze, Lage und Reihenfolge je Art bleiben", SpawnPointsLoadFirst),
     ("Firmenhof: Plätze in einer Reihe auf der Fläche, Zufahrt zur Straße, eben; Straßengelände endet am Hof auf Hofhöhe", YardOnPlot),
     ("Firmen: echter Name aus OSM passend zum Depot, eigene Firma mit Fracht der SCS-Firma (nur Grundspiel)", RealCompanyNames),
+    ("Firmenhof: Lagerstreifen hinten mit Objekten (Container gestapelt, Paletten in Reihen), sonst Hof ohne Streifen", YardStoreProps),
     ("Garage: auf einem Acker am Dorf, Stadt für Garage und Kaufpunkt", GarageNearVillage),
     ("Firmen: Depot seitlich an der Hofstraße, wenn es vor der Fläche nicht passt", DepotAtYardRoad),
     ("Garage: an der Spedition (company=transport), eine je Stadt, dann keine Ersatz-Garage", GarageAtTransportCompany),
@@ -91,9 +92,13 @@ var tests = new List<(string Name, Action Body)>
     ("Kreuzungsarm ohne geraden Einlauf: Bogen ab dem Prefab-Knoten, tangential und ohne Überschwingen", JunctionArmFromNode),
 };
 
-int failed = 0;
+int failed = 0, run = 0;
+// optional: nur Tests, deren Name den Text enthält (dotnet run -- <text>)
+var only = args.Length > 0 ? args[0] : null;
 foreach (var (name, body) in tests)
 {
+    if (only is not null && !name.Contains(only, StringComparison.OrdinalIgnoreCase)) continue;
+    run++;
     try
     {
         body();
@@ -105,7 +110,7 @@ foreach (var (name, body) in tests)
         Console.WriteLine($"FEHLER {name}: {ex.GetType().Name}: {ex.Message}");
     }
 }
-Console.WriteLine(failed == 0 ? $"{tests.Count} Tests bestanden." : $"{failed} von {tests.Count} Tests fehlgeschlagen.");
+Console.WriteLine(failed == 0 ? $"{run} Tests bestanden." : $"{failed} von {run} Tests fehlgeschlagen.");
 return failed == 0 ? 0 : 1;
 
 // ---------------------------------------------------------------- Hilfen
@@ -2506,6 +2511,100 @@ static void YardOnPlot()
         Junctions.DepotPlans.Clear(); Junctions.DepotZones.Clear(); Yards.Placed.Clear(); Yards.AccessRoads.Clear();
         TerrainFill.FlatNear = null;
     }
+}
+
+static void YardStoreProps()
+{
+    // Katalog: Container 20 Fuß (bis zwei übereinander), Paletten (bis vier nebeneinander), ein Objekt, das zu tief für den
+    // Streifen ist (bleibt weg)
+    var cat = new PropCatalog
+    {
+        Models = [
+            new PropModel { Token = "shr_0j000", Variant = "cont_20", Looks = ["orange", "blue"], Set = "logistics", Weight = 2, Stack = 2, Min = [-1.22f, 0, -3.02f], Max = [1.22f, 2.61f, 3.05f] },
+            new PropModel { Token = "shr_01006", Variant = "full", Looks = ["default"], Set = "logistics", Weight = 1, Row = 4, Min = [-0.6f, 0, -0.6f], Max = [0.6f, 1.86f, 0.6f] },
+            new PropModel { Token = "big", Variant = "default", Looks = ["default"], Set = "logistics", Weight = 5, Min = [-2.5f, 0, -2.5f], Max = [2.5f, 3, 2.5f] },
+            new PropModel { Token = "cabin", Variant = "default", Looks = ["default"], Set = "construction", Weight = 1, Min = [-1, 0, -3], Max = [1, 2.6f, 3] },
+        ],
+    };
+    (int N, Yards.Yard? Y, Map Map, List<string> W) Run(float x0, float x1, float z1)
+    {
+        var road = MakeRoad("r", [[-200, 100, 0], [200, 100, 0]], new RunEntry { From = 0, To = 1, Highway = "unclassified", Role = "connector" });
+        int nx = 121, nz = 121;
+        var grid = new TerrainGridEntry { Origin = [-300, -300], Cell = 5, Nx = nx, Nz = nz, Heights = new float[nx * nz] };
+        Array.Fill(grid.Heights, 100f);
+        var input = new IntermediateFile { TerrainGrid = grid };
+        var ppd = new TruckLib.Models.Ppd.PrefabDescriptor();
+        ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = new Vector3(-15, 0, 40), Direction = Vector3.UnitZ });
+        ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = new Vector3(-15, 0, 0), Direction = Vector3.UnitZ });
+        foreach (var (t, x) in new[] { (TruckLib.Models.Ppd.SpawnPointType.UnloadEasy, 1f), (TruckLib.Models.Ppd.SpawnPointType.Trailer, 2f),
+                                       (TruckLib.Models.Ppd.SpawnPointType.UnloadMedium, 3f), (TruckLib.Models.Ppd.SpawnPointType.Trailer, 4f),
+                                       (TruckLib.Models.Ppd.SpawnPointType.UnloadHard, 5f), (TruckLib.Models.Ppd.SpawnPointType.CompanyPoint, 6f) })
+            ppd.SpawnPoints.Add(new TruckLib.Models.Ppd.SpawnPoint { Position = new Vector3(x * 3, 0, 20), Rotation = Quaternion.Identity, Type = t });
+        var map = new Map();
+        var pf = Prefab.Add(map, new Vector3(150, 100, 15), "at_0j005", ppd);
+        var zone = new[] { new Vector2(120, 10), new Vector2(180, 10), new Vector2(180, 60), new Vector2(120, 60) };
+        Junctions.DepotPlans.Clear(); Junctions.DepotZones.Clear(); Kdop.ModelBoxes.Clear();
+        Junctions.DepotPlans.Add(new Junctions.DepotPlan
+        {
+            Site = DepotSite(x0, x1, 10, z1, (0, 30)), Def = Junctions.DepotCatalog.First(d => d.Kind != "garage"), Placed = pf, Zone = zone,
+        });
+        Junctions.DepotZones.Add([.. zone]);
+        var w = new List<string>();
+        int n = Yards.Plan(map, input, [road], null, w);
+        return (n, Yards.Placed.FirstOrDefault(), map, w);
+    }
+    Yards.Props = cat;
+    try
+    {
+        // große Fläche: Hof mit Streifen (42 m lang), Plätze 8 m vor der Hinterkante, Objekte nur im Streifen
+        var (n, y, map, w) = Run(-100, 100, 120);
+        Check(n == 1 && y is not null && y.Store && MathF.Abs(y.BackDepth - (Yards.Back + Yards.StoreDepth)) < 1e-4f,
+              $"Hof ohne Lagerstreifen: {string.Join(" | ", w)}");
+        var a = y!.Area;
+        Check(MathF.Abs(a.HL * 2 - (Yards.Back + Yards.StoreDepth + Yards.Front)) < 1e-3f, $"Hoflänge {a.HL * 2:0.0}");
+        var company = y.Depot.Placed!.SlaveItems.OfType<Company>().Single();
+        for (int i = 0; i < company.SpawnPoints.Count; i++)
+        {
+            var l = a.Local(new Vector2(company.SpawnPoints[i].Node.Position.X, company.SpawnPoints[i].Node.Position.Z));
+            Check(MathF.Abs(l.X - (-a.HL + y.BackDepth)) < 0.01f, $"Platz {i} bei {l.X:0.00} statt {-a.HL + y.BackDepth:0.00}");
+        }
+        Check(y.Items.Count >= 3, $"nur {y.Items.Count} Objekte");
+        Check(y.Items.All(it => it.Model.Token != "big" && it.Model.Set == "logistics"), "zu tiefes Objekt oder falscher Satz");
+        float baseY = y.Level - TerrainFill.FillDrop;
+        foreach (var it in y.Items)
+        {
+            foreach (var q in it.Footprint.Corners())
+            {
+                var l = a.Local(q);
+                Check(l.X >= -a.HL - 1e-3f && l.X <= -a.HL + Yards.StoreDepth + 1e-3f && MathF.Abs(l.Y) <= a.HW - YardProps.SideGap + 1e-3f,
+                      $"{it.Model.Token} außerhalb des Streifens ({l.X:0.00}, {l.Y:0.00})");
+            }
+            float bottom = it.Origin.Y + it.Model.Min[1];
+            Check(MathF.Abs(bottom - baseY) < 1e-3f || it.Model.Stack > 1 && MathF.Abs(bottom - baseY - it.Model.SizeY) < 1e-3f,
+                  $"{it.Model.Token} auf {bottom:0.00} (Boden {baseY:0.00})");
+            // Mitte der Grundfläche = Mitte der Bounding-Box (Drehung und Versatz des Modells)
+            var c = Vector3.Transform(new Vector3((it.Model.Min[0] + it.Model.Max[0]) / 2, 0, (it.Model.Min[2] + it.Model.Max[2]) / 2), it.Rotation) + it.Origin;
+            Check(Vector2.Distance(new Vector2(c.X, c.Z), it.Footprint.C) < 1e-3f, $"{it.Model.Token}: Modellmitte neben der Grundfläche");
+        }
+        var spots = y.Items.Select(it => it.Footprint).Distinct().ToList();
+        for (int i = 0; i < spots.Count; i++)
+            for (int j = i + 1; j < spots.Count; j++)
+                Check(!spots[i].Overlaps(spots[j], -0.01f), $"Objekte überlappen bei {spots[i].C} / {spots[j].C}");
+        Check(y.Items.Any(it => it.Model.Token == "shr_01006") && y.Items.Any(it => it.Model.Token == "shr_0j000"), "nicht beide Objekte gesetzt");
+        var models = map.MapItems.Values.OfType<TruckLib.ScsMap.Model>().ToList();
+        Check(models.Count == y.Items.Count && models.All(Kdop.ModelBoxes.ContainsKey), $"{models.Count} Modelle in der Karte, {y.Items.Count} geplant");
+        // gleiche Fläche, gleiche Objekte
+        var again = YardProps.Layout(a, y.Level, "logistics", cat, (int)(y.Depot.Site.OsmWay % int.MaxValue));
+        Check(again.Select(it => (it.Model.Token, it.Look, it.Origin)).SequenceEqual(y.Items.Select(it => (it.Model.Token, it.Look, it.Origin))), "Objekte nicht fest je Fläche");
+        Check(YardProps.SetFor("construction") == "construction" && YardProps.SetFor("warehouse") == "logistics" && YardProps.SetFor("") == "logistics", "Satz je Art");
+
+        // kleine Fläche (40 × 40 m): der Hof passt nur ohne Streifen
+        (n, y, map, w) = Run(-20, 20, 50);
+        Check(n == 1 && y is not null && !y.Store && y.Items.Count == 0 && y.BackDepth == Yards.Back, $"kleine Fläche: {string.Join(" | ", w)}");
+        Check(w.Any(l => l.Contains("ohne Lagerstreifen (kein Platz)")), string.Join(" | ", w));
+        Check(!map.MapItems.Values.OfType<TruckLib.ScsMap.Model>().Any(), "Objekte ohne Streifen");
+    }
+    finally { Yards.Props = null; Junctions.DepotPlans.Clear(); Junctions.DepotZones.Clear(); Yards.Placed.Clear(); Yards.AccessRoads.Clear(); }
 }
 
 static void RealCompanyNames()

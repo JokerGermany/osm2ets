@@ -448,9 +448,10 @@ This is an approximation from OSM tags, not a survey.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 135 tests, synthetic networks
+python3 -m pytest                                   # 136 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 81 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, real company names, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 82 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, real company names, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # only tests with this text in their (German) name
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -722,7 +723,7 @@ trailer spot (in its direction) – that area must be level and free. The spots 
 prefab height on a slope (v349-test2) some were 2 m inside the terrain.
 
 - Yard: 5 m across per spot, 6 m margin at the sides, 4 m behind and 34 m in front of the row of nodes (trailer,
-  truck, manoeuvring) – 38 × 37 m for six spots. The spots face the access: unload (easy, medium, hard), then the
+  truck, manoeuvring) – 38 × 37 m for six spots (with storage 42 × 37 m, see below). The spots face the access: unload (easy, medium, hard), then the
   trailer spots; in the list the trailer spots come first (see above).
 - Location: among all rectangles on the area (centre on a 4 m grid, direction in 15° steps, at least 90 % on the
   area, at most 6 m of relief underneath), clear of buildings (4 m), depots, other yards, lanes of other prefabs
@@ -737,8 +738,20 @@ prefab height on a slope (v349-test2) some were 2 m inside the terrain.
   to hang into the yard at a slant, up to 2 m deep); across its own access the terrain of the target road continues
   and follows the ramp. Nearby (10 m) road terrain reaches the grid height at the edge completely – also against
   the ramp to a neighbouring carriageway. In the yard the floor and ceiling of prefab lanes neither raise nor lower
-  the fill terrain (beside it at most with a 0.7 bank). The log checks the written terrain in the yard (expected:
-  fill terrain 15 cm below the yard height, no road terrain).
+  the fill terrain (beside it at most with a 0.7 bank), and lowering against poke-throughs (fill quads reaching
+  under a lower prefab) also leaves the corners on the yard alone and only lowers those beside it. The log checks the
+  written terrain in the yard (expected: fill terrain 15 cm below the yard height, no road terrain).
+- Storage (since v354): behind the spots lies a 4 m deep strip (the yard is then 42 m long, the row of nodes 8 m in
+  front of the back edge) with objects by the kind of company – logistics: 20/40 ft shipping containers (some
+  stacked two high), pallets with boxes, empty pallets, IBC tanks; retail: pallets, cage pallets, a container;
+  construction: site containers, toilets, cement bags, pipes, reinforcing steel, planks, formwork, cement silo;
+  chemicals: IBC tanks and containers. Groups (rows of equal objects) are random by weight but fixed per area; long
+  axis along the back edge, 0.5 m in front of it, 1 m free at the sides, 1.2–2.5 m between groups; objects too deep
+  stand across or are left out. 4 m stay free towards the spots. If the longer yard does not fit on the area, it
+  goes without the strip. The objects come from the catalogue `props.jsonc` next to the writer (`--props`),
+  generated with `scripts/props_catalog.py <extracted>/def/world <extracted with asset/props/…>`: only models of
+  the base-game definitions (`model.base_share.sii`), sizes from .pmg/.pmd as for the building catalogue; the
+  selection (token, variant, set, weight, row, stack) is in the script.
 - Surface: asphalt parking lot (terrain material `509`, land cover "yard") on yard and access; buildings, trees and
   truck parkings keep their distance as from a depot.
 - Dead ends: a road at which a yard access ends is a destination – the barrier in front of it goes, barriers only
@@ -746,8 +759,8 @@ prefab height on a slope (v349-test2) some were 2 m inside the terrain.
   T-junction, `c79p0d`, now at `c119p0` and `c278p0`).
 - Without a suitable place the spots stay in the prefab (log: "kein Platz auf der Fläche").
 
-Unchecked in game: the yards on the real company areas (v352: accesses of 27–53 m across terrain, up to 10 % grade).
-No objects (containers, pallets) on the yard yet.
+Unchecked in game: the yards on the real company areas (v352: accesses of 27–53 m across terrain, up to 10 % grade)
+and the objects in the storage strip (v354).
 
 Unchecked: what the building looks like per upgrade level.
 

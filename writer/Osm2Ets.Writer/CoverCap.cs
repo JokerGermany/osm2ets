@@ -408,6 +408,9 @@ public sealed class CoverCap
         // dort stark abgesenkte Ecke ergäbe im Quad daneben eine sichtbare Mulde)
         var vis = pos.Select(p => float.IsNaN(Allowed(p.X, p.Z)) ? 0.1f : 1f).ToArray();
         float Vis(int i) => vis[i];
+        // Ecken auf einer ebenen Hoffläche (Yards, TerrainFill.FlatAreaNear) bleiben: abgesenkt werden nur die
+        // Ecken daneben (sonst eine Mulde am Hofrand, wo ein grobes Quad zu einem tieferen Prefab hinüberreicht)
+        var free = pos.Select(p => TerrainFill.FlatAreaNear is { } fa && fa(p.X, p.Z) <= 0 ? 0f : 1f).ToArray();
         var touched = new bool[qs.Count];
         // Ecke → Quads: nach einer Absenkung nur die betroffenen Quads erneut prüfen
         var vq = new List<int>[pos.Count];
@@ -497,14 +500,21 @@ public sealed class CoverCap
                 {
                     // verdeckte Ecken (unter Fahrbahn/Straßengelände) tragen den Großteil – sichtbare
                     // Ecken daneben möglichst wenig (sonst Stufe am Rand des Straßengeländes)
-                    float g1 = ww.X * Vis(wt.Item1), g2 = ww.Y * Vis(wt.Item2), g3 = ww.Z * Vis(wt.Item3);
+                    float f1 = free[wt.Item1], f2 = free[wt.Item2], f3 = free[wt.Item3];
+                    float g1 = ww.X * Vis(wt.Item1) * f1, g2 = ww.Y * Vis(wt.Item2) * f2, g3 = ww.Z * Vis(wt.Item3) * f3;
                     float s2 = ww.X * g1 + ww.Y * g2 + ww.Z * g3;
-                    if (s2 < 1e-6f) { g1 = ww.X; g2 = ww.Y; g3 = ww.Z; s2 = ww.X * ww.X + ww.Y * ww.Y + ww.Z * ww.Z; }
+                    if (s2 < 1e-6f) { g1 = ww.X * f1; g2 = ww.Y * f2; g3 = ww.Z * f3; s2 = ww.X * g1 + ww.Y * g2 + ww.Z * g3; }
+                    if (s2 < 1e-6f) continue;                 // nur Ecken auf dem Hof: bleibt
                     float e = worst + 0.005f;
                     h[wt.Item1] -= e * g1 / s2; h[wt.Item2] -= e * g2 / s2; h[wt.Item3] -= e * g3 / s2;
                     low.AddRange([wt.Item1, wt.Item2, wt.Item3]);
                 }
-                else { float e = worst + 0.005f; h[ia] -= e; h[ib] -= e; h[ic] -= e; h[id] -= e; low.AddRange([ia, ib, ic, id]); }
+                else
+                {
+                    float e = worst + 0.005f;
+                    foreach (var v in new[] { ia, ib, ic, id }) if (free[v] > 0) { h[v] -= e; low.Add(v); }
+                    if (low.Count == 0) continue;
+                }
                 foreach (var v in low) foreach (var qk in vq[v]) next[qk] = true;
                 touched[k] = true; changed++;
             }
