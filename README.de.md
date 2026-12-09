@@ -45,7 +45,7 @@ v1–v46 (siehe Commits).
 | Wasserflächen (Teiche, Becken, Seen, Schwimmbecken, Flussflächen): abgesenkter Grund, ebenes durchsichtiges Wasser | umgesetzt, im Spiel noch nicht geprüft |
 | Wasserläufe (Flüsse, Kanäle, Bäche, Gräben als Linie): Rinne mit Böschung, fließendes durchsichtiges Wasser | umgesetzt, im Spiel noch nicht geprüft |
 | Stufen, die aufeinander aufbauen (L1 laden, L2 dazupacken …) | geplant, noch nicht umgesetzt |
-| Firmen (Aufträge): SCS-Depot auf Gewerbe-/Industrie-/Handelsflächen mit Gebäude, Originalfirma nach OSM-Name, nur am Navi-Netz | umgesetzt; Firmen laden im Spiel (v341), Aufträge noch ungeprüft |
+| Firmen (Aufträge): SCS-Depot auf Gewerbe-/Industrie-/Handelsflächen mit Gebäude, Originalfirma nach OSM-Name, sonst echter Name aus OSM (Fracht der SCS-Firma), nur am Navi-Netz | umgesetzt; Firmen laden im Spiel (v341), Aufträge noch ungeprüft |
 | Garagen (Startstadt, kaufbar) an Speditionen (`company=transport`), zum Testen auf Äckern an Orten mit Firma | umgesetzt; Startstadt im Spiel wählbar (v341), erster Auftrag scheiterte (v341) |
 | Bewuchs/Landnutzung, Städte | noch nicht |
 | Ganz Deutschland | nicht getestet (Laufzeit, Speicher, Editor-Grenzen unbekannt) |
@@ -442,8 +442,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
   siehe die Abschnitte zu Wäldern, Geländematerial und Wasser. `waterways[]`: Wasserläufe mit `osm`, `kind`,
   `name`, `width` und `points` [x, z] (siehe Wasserläufe).
 - `companies[]`: Firmenflächen mit `osm_way`, `landuse`, `points` [x, z] (Außenring), `names` (Name/Marke/Betreiber
-  der Fläche, dann der Gebäude und Punkte darin), `tags` (Kategorie-Schlüssel → Werte, `;`-getrennt), `reach_m`
-  (Weglänge der Zufahrt) und `buildings[]` (`center`, `area`, `building`) – siehe Firmen.
+  der Fläche, dann der Gebäude und Punkte darin), `named[]` (dieselben Namen je Objekt: `brand`/`name`/`operator`,
+  `source` = `area`|`building`|`poi`, `tags` des Objekts), `tags` (Kategorie-Schlüssel → Werte, `;`-getrennt),
+  `reach_m` (Weglänge der Zufahrt) und `buildings[]` (`center`, `area`, `building`) – siehe Firmen.
 - `junctions[]`: Knoten mit allen angrenzenden Straßenenden und deren Richtung –
   Grundlage für die geplanten Kreuzungs-Prefabs.
 - `qa.low_clearance_crossings`: höhenfreie Kreuzungen mit < 4,5 m Abstand.
@@ -453,7 +454,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ```sh
 python3 -m pytest                                   # 135 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 80 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 81 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
 ```
 
 Als echter Ausschnitt dient die OSM-Testdatei `core/files/north-bayreuth.osm.gz`
@@ -655,6 +656,24 @@ Firmen-Item, damit dort Fracht abgeholt und abgeliefert werden kann:
   Dazu schreibt er `def/company/<firma>/editor/<stadt>.sii` (`company_def` mit Stadt und Prefab) neben
   `def/city.<karte>.sii`; Firmen und Fracht selbst kommen aus dem Spiel. Alte Dateien eines früheren Laufs
   für dieselbe Karte werden vorher entfernt.
+- **Echte Namen** (seit v353; aus: `OSM2ETS_NO_REAL_NAMES=1`): Statt Stokes, EuroGoodies usw. heißt die Firma wie
+  in OSM, wenn auf der Fläche ein benanntes Objekt zur Art des Depots passt – für einen Lebensmittelmarkt der
+  Supermarkt (`shop=supermarket|convenience` oder Supermarktkette), für übrigen Handel der erste Laden, für Bau,
+  Chemie und Lager ein Name dieser Branche, sonst (nicht bei Handel) das erste benannte Firmengebäude oder
+  -objekt. Gezeigt wird die Marke, sonst der Name, sonst der Betreiber, ohne „Fa.“/„Firma“ davor. Nicht als
+  Firma zählen Flächennamen, die einen Ort nennen (Gewerbegebiet …, Fachmarktzentrum …), Gebäudebezeichnungen
+  (Halle 3, Lager, Verwaltung …), Tankstellen, Ladesäulen, Imbisse und Ähnliches; die Python-Stufe gibt dafür
+  die Namen je Objekt mit dessen Tags aus (`companies[].named`). Die Firma bekommt ein eigenes Token
+  (`o2_` + Name ohne Rechtsform, höchstens 12 Zeichen) und eine Definition in `def/company.<karte>.sii`
+  (`company_permanent`: Name, Sortiername, Anhänger-Look der SCS-Firma). Fracht und Look übernimmt sie von der
+  SCS-Firma, die das Depot sonst hätte: Der Writer kopiert deren `cargo_def`-Einträge aus den
+  Firmen-Definitionen des Spiels nach `def/company/<firma>/in|out` – nur Ladungen des Grundspiels (Dateien
+  ohne `.dlc_…` im Namen), damit die Firma ohne Ladungs-DLCs lädt. Die Definitionen liest er aus einem
+  entpackten Ordner `def/company` (`--company-defs`, Vorgabe: `def/company` im `--prefab-dir`) oder aus den
+  Archiven des Spielordners (`--game`); ohne sie bleiben die SCS-Namen. Prefab und Schilder bleiben die der
+  SCS-Firma; ein eigenes Logo gibt es nicht (ungeprüft, was das Spiel stattdessen zeigt). Originalfirmen
+  (Krone, Scania …) heißen ohnehin echt. Karte L1 (v353): ALDI Süd (wie EuroGoodies) und Strabag AG (wie
+  Stokes) in Unterbrücklein; Stokes Harsdorf hat in OSM keinen Namen.
 - **Navi-Wege:** Am Ende prüft der Writer die Wege zwischen allen Firmen und Garagen gerichtet wie im Spiel
   (Einbahn nur vorwärts, kein Wenden auf der Straße, durch Prefabs nur entlang ihrer Navigationskurven, ohne
   Straßen mit GPS-Meiden oder „geheim“) und nennt im Protokoll je Firma die Wege zu Firmen in anderen Städten mit

@@ -91,6 +91,7 @@ def is_transport_company(t) -> bool:
     """Spedition/Transportfirma (company=transport, auch in ;-Listen) – im Writer der Platz für eine Garage."""
     return "transport" in [v.strip() for v in (t.get("company") or "").split(";")]
 COMPANY_NAME_KEYS = ("brand", "operator", "name")
+NAMED_MAX = 24   # benannte Objekte je Fläche höchstens
 
 
 @dataclass
@@ -99,6 +100,9 @@ class CompanyArea:
     landuse: str
     ring: list                                   # [(lon, lat)] Außenring
     names: list = field(default_factory=list)    # Marke/Betreiber/Name: erst die Fläche, dann Gebäude/Punkte darin
+    # benannte Objekte einzeln (Fläche, Gebäude nach Größe, Punkte): {brand/name/operator, tags, source} – der
+    # Writer sucht darin den echten Namen, der zur Firma des Depots passt (z. B. den Supermarkt im Fachmarktzentrum)
+    named: list = field(default_factory=list)
     tags: dict = field(default_factory=dict)     # Kategorie-Schlüssel -> Werte (";"-getrennt, ohne Doppelte)
     buildings: list = field(default_factory=list)  # [(lon, lat, Fläche m², building)] Firmengebäude darin
 
@@ -182,8 +186,13 @@ def read_company_areas(path: str) -> list[CompanyArea]:
         if not inner and wid not in own:
             continue
         ca = CompanyArea(Target(f"w{wid}", "company", refs), t.get("landuse") or "transport", ll)
-        found = [t] + [x[4] for x in sorted(inner, key=lambda x: -x[2])] + [pt for c, pt in pois if inside(c)]
-        for ft in found:
+        found = ([("area", t)] + [("building", x[4]) for x in sorted(inner, key=lambda x: -x[2])]
+                 + [("poi", pt) for c, pt in pois if inside(c)])
+        for src, ft in found:
+            nm = {k: ft[k] for k in COMPANY_NAME_KEYS if ft.get(k)}
+            if nm and len(ca.named) < NAMED_MAX:
+                ca.named.append({**nm, "source": src,
+                                 "tags": {k: ft[k] for k in COMPANY_CATEGORY_KEYS if ft.get(k)}})
             for k in COMPANY_NAME_KEYS:
                 v = ft.get(k)
                 if v and v not in ca.names:

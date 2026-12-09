@@ -171,9 +171,22 @@ public sealed class CompanyEntry
     public string Landuse { get; set; } = "";
     public List<double[]> Points { get; set; } = [];
     public List<string> Names { get; set; } = [];
+    /// <summary>Dieselben Namen je OSM-Objekt mit dessen Kategorie-Tags (Fläche, Gebäude nach Größe, Punkte).</summary>
+    public List<NamedFeature> Named { get; set; } = [];
     public Dictionary<string, string> Tags { get; set; } = [];
     public double ReachM { get; set; }
     public List<CompanyBuilding> Buildings { get; set; } = [];
+}
+
+/// <summary>Benanntes OSM-Objekt einer Firmenfläche: Marke, Betreiber, Name, Kategorie-Tags und Herkunft
+/// ("area" = die Fläche selbst, "building", "poi").</summary>
+public sealed class NamedFeature
+{
+    public string? Brand { get; set; }
+    public string? Operator { get; set; }
+    public string? Name { get; set; }
+    public string Source { get; set; } = "";
+    public Dictionary<string, string> Tags { get; set; } = [];
 }
 
 public sealed class CompanyBuilding

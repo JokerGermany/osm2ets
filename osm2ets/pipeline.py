@@ -547,7 +547,7 @@ def _companies(company_areas: list, projector, scale_h: float) -> list[dict]:
         if ca.target.reach is None:
             continue
         out.append({"osm_way": int(ca.target.id[1:]), "landuse": ca.landuse, "points": game(ca.ring),
-                    "names": ca.names, "tags": ca.tags, "reach_m": round(float(ca.target.reach), 1),
+                    "names": ca.names, "named": ca.named, "tags": ca.tags, "reach_m": round(float(ca.target.reach), 1),
                     "buildings": [{"center": p, "area": a, "building": b or "yes"} for p, (_, _, a, b) in
                                   zip(game([(x[0], x[1]) for x in ca.buildings]), ca.buildings)]})
     return out

@@ -45,7 +45,7 @@ v1–v46 (see commits).
 | Water areas (ponds, basins, lakes, pools, river areas): lowered bed, flat transparent water | implemented, not yet checked in game |
 | Watercourses (rivers, canals, streams, ditches mapped as lines): channel with banks, flowing transparent water | implemented, not yet checked in game |
 | Levels that build on each other (load L1, add L2 …) | planned, not yet implemented |
-| Companies (jobs): SCS depot on commercial/industrial/retail areas with a building, original company from the OSM name, only on the navigation network | implemented; companies load in game (v341), jobs not yet checked |
+| Companies (jobs): SCS depot on commercial/industrial/retail areas with a building, original company from the OSM name, else the real name from OSM (cargo of the SCS company), only on the navigation network | implemented; companies load in game (v341), jobs not yet checked |
 | Garages (starting city, purchasable) at hauliers (`company=transport`), for testing on fields at places with a company | implemented; starting city selectable in game (v341), first job failed (v341) |
 | Vegetation/land use, cities | not yet |
 | All of Germany | not tested (run time, memory, editor limits unknown) |
@@ -439,8 +439,9 @@ This is an approximation from OSM tags, not a survey.
   on forests, terrain material and water. `waterways[]`: watercourses with `osm`, `kind`, `name`, `width` and
   `points` [x, z] (see Watercourses).
 - `companies[]`: company areas with `osm_way`, `landuse`, `points` [x, z] (outer ring), `names` (name/brand/operator
-  of the area, then of the buildings and points inside), `tags` (category key → values, `;`-separated), `reach_m`
-  (length of the access) and `buildings[]` (`center`, `area`, `building`) – see Companies.
+  of the area, then of the buildings and points inside), `named[]` (the same names per object: `brand`/`name`/
+  `operator`, `source` = `area`|`building`|`poi`, the object's `tags`), `tags` (category key → values,
+  `;`-separated), `reach_m` (length of the access) and `buildings[]` (`center`, `area`, `building`) – see Companies.
 - `junctions[]`: nodes with all adjoining road ends and their directions.
 - `qa.low_clearance_crossings`: grade-separated crossings with < 4.5 m clearance.
 
@@ -449,7 +450,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 135 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 80 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 81 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, real company names, garages, routes, bounding volumes
 ```
 
 The real extract is the OSM test file `core/files/north-bayreuth.osm.gz` from the
@@ -644,6 +645,23 @@ company item, so cargo can be picked up and delivered there:
   are still free (SCS: one `company_def` per company and city, each depot prefab once per city). It writes
   `def/company/<company>/editor/<city>.sii` (`company_def` with city and prefab) next to `def/city.<map>.sii`;
   companies and cargo themselves come from the game. Files of an earlier run for the same map are removed first.
+- **Real names** (since v353; off: `OSM2ETS_NO_REAL_NAMES=1`): instead of Stokes, EuroGoodies etc. the company is
+  named as in OSM when a named object on the area fits the kind of depot – for a grocery store the supermarket
+  (`shop=supermarket|convenience` or a supermarket chain), for other retail the first shop, for construction,
+  chemicals and warehouses a name of that trade, otherwise (not for retail) the first named company building or
+  object. Shown is the brand, else the name, else the operator, without a leading "Fa."/"Firma". Area names that
+  name a place (Gewerbegebiet …, Fachmarktzentrum …), building labels (Halle 3, Lager, Verwaltung …), fuel
+  stations, charging points, fast food and the like do not count as a company; the Python stage exports the names
+  per object with its tags for this (`companies[].named`). The company gets its own token (`o2_` + name without
+  legal form, at most 12 characters) and a definition in `def/company.<map>.sii` (`company_permanent`: name, sort
+  name, trailer look of the SCS company). Cargo and look come from the SCS company the depot would otherwise have:
+  the writer copies its `cargo_def` entries from the game's company definitions to `def/company/<company>/in|out` –
+  only base-game cargo (files without `.dlc_…` in the name), so the company loads without cargo DLCs. It reads the
+  definitions from an extracted `def/company` folder (`--company-defs`, default: `def/company` in `--prefab-dir`)
+  or from the archives of the game folder (`--game`); without them the SCS names stay. Prefab and signs stay
+  those of the SCS company; there is no logo of its own (untested what the game shows instead). Original
+  companies (Krone, Scania …) have real names anyway. Map L1 (v353): ALDI Süd (like EuroGoodies) and Strabag AG
+  (like Stokes) in Unterbrücklein; Stokes Harsdorf has no name in OSM.
 - **Navigation routes:** at the end the writer checks the routes between all companies and garages, directed as in
   the game (one-way only forwards, no U-turns on roads, through prefabs only along their navigation curves, no
   roads with GPS avoid or "secret"), and lists per company the routes to companies in other cities with their

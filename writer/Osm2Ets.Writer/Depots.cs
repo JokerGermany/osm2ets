@@ -1019,12 +1019,13 @@ public static partial class Junctions
     /// </summary>
     public static int AssignCompanies(Map map, Cities.Result? cities, List<string> warnings)
     {
-        CompanyDefs.Clear();
+        CompanyDefs.Clear(); RealCompanies.Clear();
         int n = 0;
         var placedCities = cities?.Placed ?? [];
         var usedCo = new HashSet<(string, string)>();
         var usedPf = new HashSet<(string, string)>();
         var count = new Dictionary<string, int>();
+        var realTokens = new Dictionary<string, (string Name, string Source)>();
         foreach (var d in DepotPlans.Where(x => x.Placed is not null && !x.IsGarage))
         {
             var pf = d.Placed!;
@@ -1034,11 +1035,15 @@ public static partial class Junctions
             var center = Centroid(d.Zone.Length > 0 ? d.Zone : [new(pf.Nodes[0].Position.X, pf.Nodes[0].Position.Z)]);
             var cos = d.Def.Companies.Where(c => d.Brand is not null ? c.Token == d.Brand : c.Generic)
                 .OrderBy(c => Prefer(c.Token, d.Kind, d.Flavor)).ThenBy(c => count.GetValueOrDefault(c.Token)).ToList();
+            // echter Name aus OSM (nicht bei Originalfirmen): eigene Firma, Fracht wie die SCS-Firma
+            var real = d.Brand is null && RealNames && CompanySource is not null ? RealName(d.Site, d.Kind, d.Flavor) : null;
+            string Final(DepotCompany c) =>
+                real is { } r && CompanySource!.Has(c.Token) && RealToken(r.Name, c.Token, realTokens) is { } t ? t : c.Token;
             (DepotCompany Co, string City)? pick = null;
             foreach (var (token, _) in placedCities.OrderBy(t => Vector2.Distance(t.City.At, center)))
             {
                 if (usedPf.Contains((d.Def.Prefab.Unit, token))) continue;
-                var co = cos.FirstOrDefault(c => !usedCo.Contains((c.Token, token)));
+                var co = cos.FirstOrDefault(c => !usedCo.Contains((Final(c), token)));
                 if (co is null) continue;
                 pick = (co, token); break;
             }
@@ -1050,15 +1055,29 @@ public static partial class Junctions
                 continue;
             }
             var (pc, city) = pick.Value;
-            usedCo.Add((pc.Token, city)); usedPf.Add((d.Def.Prefab.Unit, city));
+            var final = Final(pc);
+            string realNote = "";
+            if (final != pc.Token)
+            {
+                var name = real!.Value.Name;
+                if (!realTokens.ContainsKey(final))
+                {
+                    realTokens[final] = (name, pc.Token);
+                    RealCompanies.Add(new RealCompany(final, name, Plain(name), pc.Token));
+                }
+                realNote = $" „{name}“ (echter Name: {real.Value.Why}; Fracht und Anhänger wie {pc.Token})";
+            }
+            else if (real is { } r0)
+                realNote = $" (echter Name „{r0.Name}“ nicht möglich: keine Fracht von {pc.Token} in den Firmen-Definitionen des Spiels)";
+            usedCo.Add((final, city)); usedPf.Add((d.Def.Prefab.Unit, city));
             count[pc.Token] = count.GetValueOrDefault(pc.Token) + 1;
-            item.CompanyName = new Token(pc.Token);
+            item.CompanyName = new Token(final);
             item.CityName = new Token(city);
             pf.Variant = new Token(pc.Variant);
-            d.Company = pc.Token; d.City = city;
-            CompanyDefs.Add((pc.Token, city, d.Def.Prefab.Unit));
+            d.Company = final; d.City = city;
+            CompanyDefs.Add((final, city, d.Def.Prefab.Unit));
             var cname = placedCities.First(t => t.Token == city).City.Name;
-            warnings.Add($"Info: {site}: Firma {pc.Token} in {cname} ({city}), Depot {d.Def.Prefab.Unit} Variante {pc.Variant}" + (d.Brand is not null ? " – Originalfirma laut OSM" : ""));
+            warnings.Add($"Info: {site}: Firma {final}{realNote} in {cname} ({city}), Depot {d.Def.Prefab.Unit} Variante {pc.Variant}" + (d.Brand is not null ? " – Originalfirma laut OSM" : ""));
             n++;
         }
         return n;

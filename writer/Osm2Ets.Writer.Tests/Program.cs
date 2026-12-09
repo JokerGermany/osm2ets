@@ -50,6 +50,7 @@ var tests = new List<(string Name, Action Body)>
     ("Firmen: je Stadt jede Firma und jedes Depot-Prefab nur einmal, Variante zur Firma", DepotCompaniesPerCity),
     ("Firmen: Auflieger-Plätze vorn in der Liste der Abstellplätze, Lage und Reihenfolge je Art bleiben", SpawnPointsLoadFirst),
     ("Firmenhof: Plätze in einer Reihe auf der Fläche, Zufahrt zur Straße, eben; Straßengelände endet am Hof auf Hofhöhe", YardOnPlot),
+    ("Firmen: echter Name aus OSM passend zum Depot, eigene Firma mit Fracht der SCS-Firma (nur Grundspiel)", RealCompanyNames),
     ("Garage: auf einem Acker am Dorf, Stadt für Garage und Kaufpunkt", GarageNearVillage),
     ("Firmen: Depot seitlich an der Hofstraße, wenn es vor der Fläche nicht passt", DepotAtYardRoad),
     ("Garage: an der Spedition (company=transport), eine je Stadt, dann keine Ersatz-Garage", GarageAtTransportCompany),
@@ -2505,6 +2506,102 @@ static void YardOnPlot()
         Junctions.DepotPlans.Clear(); Junctions.DepotZones.Clear(); Yards.Placed.Clear(); Yards.AccessRoads.Clear();
         TerrainFill.FlatNear = null;
     }
+}
+
+static void RealCompanyNames()
+{
+    // Auswahl: Fachmarktzentrum (Flächenname = Ort), Imbiss, Tankstelle, Drogerie, Supermarkt
+    NamedFeature F(string src, string? name, string? brand = null, string? op = null, params (string K, string V)[] tags) =>
+        new() { Source = src, Name = name, Brand = brand, Operator = op, Tags = tags.ToDictionary(t => t.K, t => t.V) };
+    var mall = new CompanyEntry
+    {
+        OsmWay = 7, Named = [F("area", "Fachmarktzentrum Neudrossenfeld"),
+            F("building", "McDonald's", "McDonald's", "Franchise-Nehmer Hubertus Elster, Hubertus Elster e.K. Systemgastronomie", ("amenity", "fast_food")),
+            F("building", "Aral Autohof", "Aral", "Thomas Neugebauer", ("amenity", "fuel")),
+            F("building", "Müller", "Müller", null, ("shop", "chemist")),
+            F("building", "ALDI Süd", "ALDI Süd", null, ("shop", "supermarket"), ("building", "retail"))],
+    };
+    Check(Junctions.RealName(mall, "retail", "grocery")?.Name == "ALDI Süd", $"Supermarkt: {Junctions.RealName(mall, "retail", "grocery")}");
+    Check(Junctions.RealName(mall, "retail", "")?.Name == "Müller", $"Handel: {Junctions.RealName(mall, "retail", "")}");
+    Check(Junctions.RealName(mall, "warehouse", "") is null, $"Lager im Fachmarktzentrum: {Junctions.RealName(mall, "warehouse", "")}");
+    var bau = new CompanyEntry { Named = [F("building", "Fa. Strabag AG"), F("building", "Fa. Züblin")] };
+    Check(Junctions.RealName(bau, "construction", "")?.Name == "Strabag AG", $"Bau: {Junctions.RealName(bau, "construction", "")}");
+    var lager = new CompanyEntry { Named = [F("area", "Gewerbegebiet Nord"), F("building", "Halle 3"), F("building", "Metallbau Schmitt"),
+                                            F("poi", null, null, "Spedition Huber", ("office", "company"))] };
+    Check(Junctions.RealName(lager, "warehouse", "")?.Name == "Spedition Huber", $"Lager: {Junctions.RealName(lager, "warehouse", "")}");
+    lager.Named.RemoveAt(3);
+    Check(Junctions.RealName(lager, "warehouse", "")?.Name == "Metallbau Schmitt", $"Lager ohne Spedition: {Junctions.RealName(lager, "warehouse", "")}");
+    Check(Junctions.RealName(new CompanyEntry { Named = [F("building", "OBI", "OBI", null, ("shop", "doityourself"))] }, "retail", "")?.Name == "OBI", "kurzer Markenname");
+    Check(Junctions.RealName(new CompanyEntry { Named = [F("area", "Gewerbegebiet Nord")] }, "warehouse", "") is null, "Ortsname als Firma");
+    // Token: o2_ + Name ohne Rechtsform (höchstens 12 Zeichen); vergeben → Ziffer
+    var taken = new Dictionary<string, (string Name, string Source)>();
+    Check(Junctions.Plain("Müller GmbH & Co. KG") == "mueller" && Junctions.Plain("Strabag AG") == "strabag", Junctions.Plain("Müller GmbH & Co. KG"));
+    Check(Junctions.RealToken("ALDI Süd", "eurogoodies", taken) == "o2_aldi_sued", $"{Junctions.RealToken("ALDI Süd", "eurogoodies", taken)}");
+    Check(Junctions.RealToken("Spedition Müller-Großmann GmbH", "stokes", taken) == "o2_spedition", $"{Junctions.RealToken("Spedition Müller-Großmann GmbH", "stokes", taken)}");
+    taken["o2_strabag"] = ("Strabag AG", "stokes");
+    Check(Junctions.RealToken("Strabag AG", "stokes", taken) == "o2_strabag", "gleiche Firma, anderes Token");
+    Check(Junctions.RealToken("STRABAG", "sellplan", taken) == "o2_strabag2", $"{Junctions.RealToken("STRABAG", "sellplan", taken)}");
+    Check(Junctions.RealToken("株式会社", "stokes", taken) is null, "Token ohne Buchstaben");
+
+    // Firmen-Definitionen (entpackt): Fracht nur des Grundspiels, Anhänger-Look aus der .sui
+    var dir = Path.Combine(Path.GetTempPath(), "osm2ets_co_" + Guid.NewGuid().ToString("N"));
+    void Put(string rel, string text) { var p = Path.Combine(dir, rel); Directory.CreateDirectory(Path.GetDirectoryName(p)!); File.WriteAllText(p, text); }
+    Put("stokes.sui", "company_permanent: company.permanent.stokes\n{\n\tname: \"Stokes\"\n\tsort_name: \"stokes\"\n\ttrailer_look: stokes\n}\n");
+    Put("stokes/in/cement.sii", "SiiNunit\n{\ncargo_def : .cement {\n cargo: \"cargo.cement\"\n}\n}\n");
+    Put("stokes/in/cable_reel.dlc_heavy_cargo.sii", "SiiNunit\n{\ncargo_def : .cable_reel {\n cargo: \"cargo.cable_reel\"\n}\n}\n");
+    Put("stokes/out/apples.sii", "SiiNunit\n{\ncargo_def : .apples {\n cargo: \"cargo.apples\"\n}\n}\n");
+    var map = new Map();
+    var ppd = DepotPpd();
+    var gw = Junctions.DepotCatalog.First(d => d.Prefab.Unit == "at_0j005");
+    var a = Prefab.Add(map, new Vector3(0, 0, 0), "at_0j005", ppd);
+    var b = Prefab.Add(map, new Vector3(300, 0, 0), "at_0j005", ppd);
+    var c = Prefab.Add(map, new Vector3(600, 0, 0), "at_0j005", ppd);
+    var cities = new Cities.Result();
+    cities.Placed.Add(("o2_nah", new Cities.City("Nah", "village", 500, new Vector2(100, 0), "osm")));
+    cities.Placed.Add(("o2_fern", new Cities.City("Fern", "village", 500, new Vector2(5000, 0), "osm")));
+    cities.Placed.Add(("o2_weit", new Cities.City("Weit", "village", 500, new Vector2(9000, 0), "osm")));
+    var spedition = new CompanyEntry { OsmWay = 2, Landuse = "industrial", Named = [F("building", "Spedition Huber")] };
+    Junctions.DepotPlans.Clear();
+    Junctions.DepotPlans.Add(new Junctions.DepotPlan { Site = spedition, Def = gw, Placed = a, Zone = [new(0, 0), new(60, 0), new(60, 80)] });
+    Junctions.DepotPlans.Add(new Junctions.DepotPlan { Site = new CompanyEntry { OsmWay = 3 }, Def = gw, Placed = b, Zone = [new(300, 0), new(360, 0), new(360, 80)] });
+    Junctions.DepotPlans.Add(new Junctions.DepotPlan { Site = spedition, Def = gw, Placed = c, Zone = [new(600, 0), new(660, 0), new(660, 80)] });
+    using var src = new CompanyDefSource(dir, null);
+    Junctions.CompanySource = src;
+    try
+    {
+        Check(src.Has("stokes") && !src.Has("posped"), "Firmen-Definitionen");
+        var (cin, cout) = src.Cargo("stokes");
+        Check(cin.Select(x => x.Cargo).SequenceEqual(["cement"]) && cout.Select(x => x.Cargo).SequenceEqual(["apples"]),
+              $"Fracht {string.Join(",", cin)} / {string.Join(",", cout)} (DLC-Ladung darf nicht dabei sein)");
+        Check(src.TrailerLook("stokes") == "stokes", $"Anhänger-Look {src.TrailerLook("stokes")}");
+        var w = new List<string>();
+        int n = Junctions.AssignCompanies(map, cities, w);
+        string Co(Prefab p) => p.SlaveItems.OfType<Company>().Single().CompanyName.ToString();
+        string City(Prefab p) => p.SlaveItems.OfType<Company>().Single().CityName.ToString();
+        // Spedition: eigene Firma in der nahen Stadt; unbenannte Fläche: Stokes (ein Prefab je Stadt → nächste Stadt);
+        // zweite Fläche derselben Spedition: dieselbe Firma in der dritten Stadt
+        Check(n == 3, $"{n} Firmen: {string.Join(" | ", w)}");
+        Check(Co(a) == "o2_spedition" && City(a) == "o2_nah", $"{Co(a)} in {City(a)}");
+        Check(Co(b) == "stokes" && City(b) == "o2_fern", $"unbenannte Fläche: {Co(b)} in {City(b)}");
+        Check(Co(c) == "o2_spedition" && City(c) == "o2_weit", $"zweite Fläche der Spedition: {Co(c)} in {City(c)}");
+        Check(Junctions.RealCompanies.Count == 1 && Junctions.RealCompanies[0] == new Junctions.RealCompany("o2_spedition", "Spedition Huber", "spedition huber", "stokes"),
+              string.Join(", ", Junctions.RealCompanies));
+        Check(Junctions.CompanyDefs.Contains(("o2_spedition", "o2_nah", "at_0j005")) && Junctions.CompanyDefs.Contains(("o2_spedition", "o2_weit", "at_0j005")),
+              string.Join(", ", Junctions.CompanyDefs));
+        Check(a.Variant.ToString() == gw.Companies.First(x => x.Token == "stokes").Variant, $"Variante {a.Variant}: Schilder der SCS-Firma");
+        var perm = Junctions.CompanyPermanentFile(Junctions.RealCompanies, src, "osm_test");
+        Check(perm.Contains("company_permanent : company.permanent.o2_spedition") && perm.Contains("name: \"Spedition Huber\"")
+              && perm.Contains("sort_name: \"spedition huber\"") && perm.Contains("trailer_look: stokes")
+              && perm.Split('\n').Take(3).Any(l => l.Contains("(Karte osm_test, erzeugt von osm2ets)")), perm);
+        var cargo = Junctions.CargoDefFile("cement", "cement", "o2_spedition", "stokes", "osm_test");
+        Check(cargo.Contains("cargo_def : .cement {") && cargo.Contains("cargo: \"cargo.cement\"")
+              && cargo.Split('\n').Take(3).Any(l => l.Contains("(Karte osm_test, erzeugt von osm2ets)")), cargo);
+        // ohne Firmen-Definitionen: SCS-Namen
+        Junctions.CompanySource = null;
+        Junctions.AssignCompanies(map, cities, w);
+        Check(Co(a) == "stokes" && Junctions.RealCompanies.Count == 0, $"ohne Firmen-Definitionen: {Co(a)}");
+    }
+    finally { Junctions.DepotPlans.Clear(); Junctions.CompanySource = null; Junctions.RealCompanies.Clear(); Directory.Delete(dir, true); }
 }
 
 static void DepotCompaniesPerCity()

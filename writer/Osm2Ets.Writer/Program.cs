@@ -12,6 +12,11 @@ public static class Program
           write  --input <roads.ets.json> --out <ordner> [--name <kartenname>] [--mapping <mapping.jsonc>]
                  [--def-out <ordner>]  (Stadt-Definitionen def/city.<kartenname>.sii; Standard: ../def von --out)
                  [--buildings <buildings.jsonc>]
+                 [--company-defs <ordner>]  (entpackter Ordner def/company des Spiels; Vorgabe: def/company im
+                 --prefab-dir, sonst aus den Archiven von --game)
+                 Firmen mit echtem Namen aus OSM (statt Stokes, EuroGoodies …) übernehmen Fracht und
+                 Anhänger-Look der SCS-Firma aus den Firmen-Definitionen des Spiels; ohne sie bleiben
+                 die SCS-Namen (aus: OSM2ETS_NO_REAL_NAMES=1).
                  [--force] [--verify] [--no-layer-files] [--game <ETS2-Spielordner> | --prefab-dir <ordner>]
                  Mit --game (oder entpackten .ppd-Dateien in --prefab-dir) werden an Autobahn-
                  Anschlussstellen SCS-Prefabs eingesetzt.
@@ -136,6 +141,16 @@ public static class Program
             throw new UsageException($"Gebäudekatalog nicht gefunden: {buildingsPath}");
         var buildings = File.Exists(buildingsPath) ? BuildingCatalog.Load(buildingsPath) : null;
         if (buildings is not null) Console.WriteLine($"Gebäude:  {buildingsPath} ({buildings.Models.Count} Modelle)");
+        // Firmen-Definitionen des Spiels (Fracht, Anhänger-Look) für Firmen mit echtem Namen
+        if (o.GetValueOrDefault("--company-defs") is { } cdir && !Directory.Exists(cdir))
+            throw new UsageException($"Firmen-Definitionen nicht gefunden: {cdir}");
+        // ohne Angabe: def/company im Prefab-Ordner, sonst die Archive des Spielordners
+        var companyDir = o.GetValueOrDefault("--company-defs")
+                         ?? (o.GetValueOrDefault("--prefab-dir") is { } pdir && Directory.Exists(Path.Combine(pdir, "def", "company")) ? Path.Combine(pdir, "def", "company") : null);
+        using var companySource = companyDir is not null || o.ContainsKey("--game")
+            ? new CompanyDefSource(companyDir, companyDir is not null ? null : o.GetValueOrDefault("--game"))
+            : null;
+        Junctions.CompanySource = companySource;
         var (map, result) = MapWriter.Build(input, mapping, prefabs, buildings);
         if (result.RoadsWritten == 0)
         {
@@ -174,6 +189,36 @@ public static class Program
                         while (dir.Length > coDir.Length && !Directory.EnumerateFileSystemEntries(dir).Any()) { Directory.Delete(dir); dir = Path.GetDirectoryName(dir)!; }
                     }
             if (Directory.Exists(coDir) && !Directory.EnumerateFileSystemEntries(coDir).Any()) Directory.Delete(coDir);
+            var permPath = Path.Combine(defDir, $"company.{name}.sii");
+            if (File.Exists(permPath) && File.ReadLines(permPath).Take(3).Any(l => l.Contains($"(Karte {name}, erzeugt von osm2ets)")))
+                File.Delete(permPath);
+        }
+        if (Junctions.RealCompanies.Count > 0 && Junctions.CompanySource is { } src)
+        {
+            // Firmen mit echtem Namen: company_permanent in def/company.<karte>.sii, Fracht je Firma in
+            // def/company/<firma>/in|out (wie die SCS-Firma des Depots; nur Ladungen des Grundspiels)
+            var defDir = o.GetValueOrDefault("--def-out") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outDir))!, "def");
+            Directory.CreateDirectory(defDir);
+            File.WriteAllText(Path.Combine(defDir, $"company.{name}.sii"), Junctions.CompanyPermanentFile(Junctions.RealCompanies, src, name),
+                              new System.Text.UTF8Encoding(false));
+            int files = 0;
+            foreach (var rc in Junctions.RealCompanies)
+            {
+                var (cin, cout) = src.Cargo(rc.Source);
+                foreach (var (sub, list) in new[] { ("in", cin), ("out", cout) })
+                {
+                    var dir = Path.Combine(defDir, "company", rc.Token, sub);
+                    Directory.CreateDirectory(dir);
+                    foreach (var (unit, cargo) in list)
+                    {
+                        File.WriteAllText(Path.Combine(dir, $"{cargo}.sii"), Junctions.CargoDefFile(unit, cargo, rc.Token, rc.Source, name),
+                                          new System.Text.UTF8Encoding(false));
+                        files++;
+                    }
+                }
+                Console.WriteLine($"Firma:    {rc.Token} „{rc.Name}“ wie {rc.Source}: {cin.Count} Ladungen an, {cout.Count} ab");
+            }
+            Console.WriteLine($"Firmen:   {Path.Combine(defDir, $"company.{name}.sii")} ({Junctions.RealCompanies.Count} mit echtem Namen, {files} Frachtdateien)");
         }
         if (Junctions.CompanyDefs.Count > 0)
         {

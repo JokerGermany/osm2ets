@@ -265,6 +265,11 @@ def test_company_area_with_building_exported_with_names(tmp_path, profile):
     assert c["landuse"] == "commercial" and 140 < c["reach_m"] < 160   # Rampenende → Gebiet
     assert c["names"][:3] == ["Gewerbepark Ost", "Spedition Huber", "EDEKA"]
     assert "EDEKA Müller" in c["names"]
+    # dieselben Namen je Objekt mit dessen Tags: Fläche, Gebäude, Punkt (der Writer wählt danach den echten Namen)
+    assert c["named"] == [
+        {"name": "Gewerbepark Ost", "source": "area", "tags": {}},
+        {"operator": "Spedition Huber", "source": "building", "tags": {"building": "warehouse"}},
+        {"brand": "EDEKA", "name": "EDEKA Müller", "source": "poi", "tags": {"shop": "supermarket"}}]
     assert c["tags"]["shop"] == "supermarket" and c["tags"]["building"] == "warehouse"
     assert len(c["buildings"]) == 1 and c["buildings"][0]["building"] == "warehouse"
     assert 2200 < c["buildings"][0]["area"] < 2600   # 60 × 40 m
