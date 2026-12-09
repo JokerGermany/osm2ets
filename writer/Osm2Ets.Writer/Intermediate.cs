@@ -176,6 +176,11 @@ public sealed class CompanyEntry
     public Dictionary<string, string> Tags { get; set; } = [];
     public double ReachM { get; set; }
     public List<CompanyBuilding> Buildings { get; set; } = [];
+    /// <summary>Firmenfläche, in die eine Straße führt: man erreicht die Gebäude nur über sie – Depot und Hof nur
+    /// an Straßen mindestens <see cref="Junctions.GateDepth"/> m auf der Fläche, keine neue Einmündung außen.</summary>
+    public bool Gated { get; set; }
+    /// <summary>OSM-Wege, die von draußen angebunden in die Fläche führen (nur Firmenflächen, zur Info).</summary>
+    public List<long> Entrances { get; set; } = [];
 }
 
 /// <summary>Benanntes OSM-Objekt einer Firmenfläche: Marke, Betreiber, Name, Kategorie-Tags und Herkunft

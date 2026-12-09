@@ -298,3 +298,25 @@ def test_transport_company_tag_and_own_area(tmp_path, profile):
     assert cos[4]["tags"]["company"] == "transport" and "Spedition Meier" in cos[4]["names"]
     assert cos[6]["landuse"] == "transport" and cos[6]["tags"]["company"] == "transport"
     assert cos[6]["buildings"] == [] and cos[6]["names"] == ["Logistik Schmidt"]
+
+
+def test_company_area_with_road_in_reached_over_it(tmp_path, profile):
+    """Führt eine Straße in die Firmenfläche (hier eine gesperrte Werkszufahrt), wird die Firma über sie angebunden:
+    sie kommt ohne Sperre ins Netz (gated, entrances); ohne Straße hinein bleibt die Fläche wie bisher."""
+    nodes = {1: _pt(-3000, 0), 2: _pt(-200, 0), 3: _pt(3000, 0), 21: _pt(0, -150), 31: _pt(60, -150), 32: _pt(150, -150),
+             40: _pt(160, -260), 41: _pt(360, -260), 42: _pt(360, -160), 43: _pt(160, -160),
+             44: _pt(280, -240), 45: _pt(340, -240), 46: _pt(340, -200), 47: _pt(280, -200), 50: _pt(250, -210)}
+    ways = [(1, [1, 2, 3], {"highway": "motorway", "oneway": "no", "ref": "A 9"}),
+            (2, [2, 21], {"highway": "motorway_link", "oneway": "no"}),
+            (3, [21, 31, 32], {"highway": "unclassified"}),
+            (4, [40, 41, 42, 43, 40], {"landuse": "industrial"}),
+            (5, [44, 45, 46, 47, 44], {"building": "industrial"})]
+    model = build(str(write_osm(tmp_path / "g0.osm", nodes, ways)), profile, "L1")
+    c = {c["osm_way"]: c for c in model["companies"]}[4]
+    assert c["gated"] is False and c["entrances"] == []
+    ways.append((9, [32, 50], {"highway": "service", "access": "private"}))
+    model = build(str(write_osm(tmp_path / "g1.osm", nodes, ways)), profile, "L1")
+    c = {c["osm_way"]: c for c in model["companies"]}[4]
+    assert c["gated"] is True and c["entrances"] == [9]
+    gate = [run for r in model["roads"] for run in r["runs"] if 9 in (run["osm_ways"] or [])]
+    assert gate and all(run["role"] == "connector" and run["access"] is None for run in gate)

@@ -101,6 +101,11 @@ public static partial class Junctions
     public const float DepotPathClear = 2f;
     /// <summary>So viel des Depotumrisses muss auf der OSM-Fläche liegen.</summary>
     public const float DepotInside = 0.75f;
+    /// <summary>Firmenfläche mit Straße hinein (<see cref="CompanyEntry.Gated"/>): Einmündung bzw. Straßenende des
+    /// Depots und Anschluss des Hofs mindestens so tief (m) auf der Fläche – wie GATE_DEPTH_M in osm2ets/industry.py.</summary>
+    public const float GateDepth = 5f;
+    /// <summary>Abstand zum Umriss, innen positiv, außen negativ.</summary>
+    public static float PolyDepth(Vector2 p, List<Vector2> poly) => Inside(p, poly) ? DistToPoly(p, poly) : -DistToPoly(p, poly);
     /// <summary>Geländeunterschied unter dem Depot höchstens (m), Abstand der Geländemitte zur Zufahrtshöhe höchstens (m).
     /// Über <see cref="DepotGoodRelief"/> m kostet jeder Meter <see cref="ReliefPenalty"/> m Wertung (ebenere Stellen
     /// gewinnen); das Gelände schließt mit Böschungen an den ebenen Hof an.</summary>
@@ -309,7 +314,8 @@ public static partial class Junctions
                 if (isGarage && gcity is null) continue;
                 tried.Add(def.Prefab.Unit);
                 if (BestDepotSpot(roads, poly, shape, main, grid, stations, dem, yardService: true, label: $"{name} {def.Prefab.Unit}",
-                                  maxRelief: isGarage ? GarageMaxRelief : DepotMaxRelief, maxOffset: isGarage ? GarageMaxOffset : DepotMaxOffset) is not { } spot) continue;
+                                  maxRelief: isGarage ? GarageMaxRelief : DepotMaxRelief, maxOffset: isGarage ? GarageMaxOffset : DepotMaxOffset,
+                                  gated: site.Gated) is not { } spot) continue;
                 long node = synthDepot--;
                 if (MakeAccess(roads, spot, node, $"depot{site.OsmWay}", out var how) is not { } access) continue;
                 plan = new DepotPlan { Site = site, Def = def, Brand = def.Companies.Any(c => c.Token == brand) ? brand : null, Why = why, Flavor = flavor,
@@ -318,9 +324,10 @@ public static partial class Junctions
                 DepotPlans.Add(plan);
                 if (isGarage) garageAt.Add(gcity!.Osm);
                 // Wege auf der Fläche, die dem Depot weichen, kürzen; Raster neu (nächste Depots halten Abstand)
-                int trimmed = TrimAround(roads, spot, poly, access, warnings);
+                int trimmed = TrimAround(roads, spot, poly, access, warnings, site.Gated);
                 grid = BuildGrid(roads);
                 if (trimmed > 0) how += $", {trimmed} Wege auf der Fläche gekürzt";
+                if (site.Gated) how += $" (Firmenfläche mit Straße hinein: nur an Straßen mind. {GateDepth:0} m auf der Fläche)";
                 warnings.Add($"Info: {name} ({why}): {(isGarage ? $"Garage für {gcity!.Name}," : "Depot")} {def.Prefab.Unit} „{def.Name}“ {how}" +
                              $" (Mitte {Vector2.Distance(Centroid(spot.Zone), main):0} m vom größten Gebäude, {spot.Inside:P0} auf der Fläche)" +
                              (brand is not null && plan.Brand is null ? $" – Originalfirma {brand} passt nicht auf die Fläche" : "") +
@@ -329,7 +336,10 @@ public static partial class Junctions
                 break;
             }
             if (plan is null)
-                warnings.Add($"Info: {name} ({why}): kein Depot – {(tried.Count == 0 ? "keine Depot-.ppd" : $"kein Platz für {string.Join("/", tried.Distinct())} an einer Straße 1+1 vor der Fläche, an einer Hofstraße oder am Ende einer Zufahrt (mind. {DepotInside:P0} auf der Fläche, frei von Straßen, Gelände eben)")}");
+                warnings.Add($"Info: {name} ({why}): kein Depot – {(tried.Count == 0 ? "keine Depot-.ppd" : $"kein Platz für {string.Join("/", tried.Distinct())} " +
+                    (site.Gated ? $"an einer Straße mind. {GateDepth:0} m auf der Fläche (Firmenfläche mit Straße hinein: keine Einfahrt von außen)"
+                                : "an einer Straße 1+1 vor der Fläche, an einer Hofstraße oder am Ende einer Zufahrt") +
+                    $" (mind. {DepotInside:P0} auf der Fläche, frei von Straßen, Gelände eben)")}");
         }
         // Garagen gehören an Speditionen (company=transport). Gibt es dort keine, zum Testen Garagen auf Äckern an den
         // größten Städten – ohne Garage bietet das Spiel vermutlich keine Startstadt an (OSM2ETS_GARAGE_FALLBACK=0: aus)
@@ -347,6 +357,38 @@ public static partial class Junctions
     private static RoadEntry? MakeAccess(List<RoadEntry> roads, Spot spot, long node, string id, out string how)
     {
         RoadEntry access;
+        if (spot.Link is { } link)
+        {
+            // Straße hinein ab A umlegen: Teil zum OSM-Anschluss bleibt, der Rest auf dem Grundstück entfällt (bleibt nur,
+            // wenn er keine Service-Straße der Fläche ist – dann endet er frei)
+            var lh = spot.Host;
+            double cut = spot.S;
+            if (!spot.AtStart) { Connector.Reverse(lh); cut = Interchanges.ArcLengthOf(lh) - cut; }
+            long atNode = synthDepot--;
+            var rest = SplitAtArc(lh, cut, atNode);
+            how = "";
+            if (rest is null) return null;
+            string restNote = "";
+            if (rest.Runs.All(x => x.Highway == "service") && Interchanges.ArcLengthOf(rest) > 0)
+                restNote = $", Rest {Interchanges.ArcLengthOf(rest):0} m entfällt";
+            else { rest.Id = lh.Id + "r"; rest.Start = new EndInfo { Kind = "cut" }; roads.Add(rest); restNote = $", Rest {rest.Id} endet frei"; }
+            var pa = lh.Points[^1];
+            float ya = (float)pa[1];
+            var start = new Vector2((float)pa[0], (float)pa[2]);
+            double tot = 0; var prev = start;
+            foreach (var q in link) { tot += Vector2.Distance(prev, q); prev = q; }
+            double acc = 0; prev = start;
+            foreach (var q in link)
+            {
+                acc += Vector2.Distance(prev, q); prev = q;
+                lh.Points.Add([q.X, ya + (spot.Y - ya) * (tot < 1e-3 ? 1 : acc / tot), q.Y]);
+            }
+            lh.Runs[^1].To = lh.Points.Count - 1;
+            lh.End = new EndInfo { Kind = "node", OsmNode = node };
+            lh.LengthM = Interchanges.ArcLengthOf(lh);
+            how = $"an {lh.Id}, ab {cut:0} m auf der Fläche umgelegt ({tot:0} m bis zum Eingang{restNote})";
+            return lh;
+        }
         if (spot.End)
         {
             // am freien Ende einer Straße (Zufahrt aus OSM), ggf. geradeaus verlängert
@@ -402,9 +444,26 @@ public static partial class Junctions
     }
 
     /// <summary>Wege auf der Fläche, die dem Depot weichen, sowie Feld-/Fußwege über Einmündung und Zufahrt kürzen.</summary>
-    private static int TrimAround(List<RoadEntry> roads, Spot spot, List<Vector2> poly, RoadEntry access, List<string> warnings)
+    private static int TrimAround(List<RoadEntry> roads, Spot spot, List<Vector2> poly, RoadEntry access, List<string> warnings, bool gated = false)
     {
-        int trimmed = TrimForDepot(roads, spot.Zone.ToList(), r => Yields(r, poly, roads), warnings);
+        int trimmed = TrimForDepot(roads, spot.Zone.ToList(), r => Yields(r, poly, roads, gated), warnings);
+        if (spot.Link is { } link)
+        {
+            // die übrigen Service-Wege des Grundstücks entfallen: sie führten zu dem, was jetzt das Depot ist, und ihre
+            // Anschlüsse lägen oft zu dicht an anderen Kreuzungen
+            foreach (var o in roads.Where(o => o != access && o.Runs.All(x => x.Highway == "service" && !IsMinorWay(x)) && Yields(o, poly, roads, gated)).ToList())
+            {
+                roads.Remove(o); trimmed++;
+                // wo nur noch zwei Straßen zusammenkommen, wieder eine durchgehende (sonst kurze Stücke neben Kreuzungen)
+                foreach (var e in new[] { o.Start, o.End })
+                    if (e is { Kind: "node", OsmNode: long id }) JoinAt(roads, id);
+            }
+            // umgelegte Zufahrt: Feld-/Fußwege auf ihr weichen
+            var a = P(access.Points[^(link.Length + 1)]);
+            foreach (var (p, q) in link.Prepend(a).Zip(link))
+                trimmed += TrimForDepot(roads, Corridor(p, q, 5f), r => r != access && r.Runs.All(IsMinorWay), warnings);
+            return trimmed;
+        }
         var e0 = spot.Zone.Length > 0 ? spot.EntranceAt : default;
         var from = e0 - spot.Side * (spot.End ? spot.Ext : DepotAccess);
         if (!spot.End || spot.Ext > 0.5f)
@@ -591,11 +650,14 @@ public static partial class Junctions
     /// davor) – Zufahrten, die in OSM auf das Gelände führen. Nicht: Strecke, Anschluss- und Zufahrtsstraßen
     /// zu Prefabs (Tankstelle, andere Depots).
     /// </summary>
-    private static bool Yields(RoadEntry r, List<Vector2> poly, List<RoadEntry> roads)
+    private static bool Yields(RoadEntry r, List<Vector2> poly, List<RoadEntry> roads, bool gated = false)
     {
         if (r.Closed || r.Points.Count < 2 || r.Role is "core" or "link") return false;
         if (PendingGasB.Any(g => g.Access == r) || PendingGasR.Any(g => g.A0 == r || g.A1 == r) || DepotPlans.Any(d => d.Access == r)) return false;
         if (r.Runs.All(IsMinorWay)) return true;
+        // Firmenfläche mit Straße hinein: Service-Wege darauf gehören zur Firma – das Depot steht an ihrer Stelle
+        if (gated && r.Runs.All(x => x.Highway == "service" && !x.Bridge && !x.Tunnel)
+            && r.Points.Count(q => Inside(P(q), poly)) * 2 >= r.Points.Count) return true;
         if (r.Runs.Any(x => x.Bridge || x.Tunnel || x.Highway is not ("service" or "unclassified" or "residential" or "living_street" or "road" or "track"))) return false;
         foreach (var atStart in new[] { true, false })
         {
@@ -710,6 +772,9 @@ public static partial class Junctions
     {
         public float Inside { get; init; }
         public Vector2 EntranceAt { get; init; }
+        /// <summary>Firmenfläche mit Straße hinein: die Straße endet bei <see cref="S"/> (Teil zum OSM-Anschluss bleibt, ab
+        /// <see cref="AtStart"/> = Anfang) und läuft über diese Punkte zum Depoteingang; der Rest auf der Fläche entfällt.</summary>
+        public Vector2[]? Link { get; init; }
     }
 
     /// <summary>Einmündung lieber an kleinen Straßen (m Zuschlag zur Wertung): Bundesstraße (primary) 40,
@@ -725,6 +790,10 @@ public static partial class Junctions
     private static readonly float[] DepotEndExt = [0, 5, 10, 15, 20, 30];
     /// <summary>Vorrang (m) für ein Depot am freien Ende einer Zufahrt vor einer neuen Einmündung.</summary>
     private const float DepotEndBonus = 15f;
+    /// <summary>Umgelegte Zufahrt (Firmenfläche mit Straße hinein): Abtastung der Straße (m), Raster der Depoteingänge (m),
+    /// gerades Stück vor dem Eingang (m), höchste Länge (m), Wertung je Meter.</summary>
+    private const float LinkStep = 5f, LinkGrid = 8f, LinkLead = 15f, LinkMax = 150f, LinkPenalty = 0.3f, LinkArmMin = 30f;
+    private static float GapAngle(Vector2 a, Vector2 b) => MathF.Atan2(a.X * b.Y - a.Y * b.X, Vector2.Dot(a, b));
 
     /// <summary>
     /// Beste Stelle für ein Depot. (1) Einmündung an einer Zweirichtungsstraße 1+1 (Platz für das T-Prefab
@@ -735,16 +804,17 @@ public static partial class Junctions
     /// 4,5 m weiter weg – Universal-Einmündung), nicht auf Tank-/Rastanlagen, Gelände darunter höchstens
     /// <see cref="DepotMaxRelief"/> m unterschiedlich und im Mittel höchstens <see cref="DepotMaxOffset"/> m
     /// neben der Zufahrtshöhe. Wertung: Abstand der Depotmitte zum größten Firmengebäude (bei (2) abzüglich
-    /// <see cref="DepotEndBonus"/>).
+    /// <see cref="DepotEndBonus"/>). <paramref name="gated"/> (Firmenfläche mit Straße hinein): Einmündung bzw.
+    /// Straßenende mindestens <see cref="GateDepth"/> m auf der Fläche – keine Einfahrt von einer Straße außen herum.
     /// </summary>
     private static Spot? BestDepotSpot(
         List<RoadEntry> roads, List<Vector2> poly, DepotShape shape, Vector2 main,
         Dictionary<(int, int), List<(Vector2 P, float Clear, RoadEntry? Road)>> grid, List<List<Vector2>> stations, TerrainGridEntry? dem,
         float step = 2f, float bound = float.MaxValue, float maxRelief = DepotMaxRelief, float maxOffset = DepotMaxOffset,
-        bool yardService = false, string label = "")
+        bool yardService = false, string label = "", bool gated = false)
     {
         var yieldsCache = new Dictionary<RoadEntry, bool>();
-        bool Yield(RoadEntry? x) => x is not null && (yieldsCache.TryGetValue(x, out var y) ? y : yieldsCache[x] = Yields(x, poly, roads));
+        bool Yield(RoadEntry? x) => x is not null && (yieldsCache.TryGetValue(x, out var y) ? y : yieldsCache[x] = Yields(x, poly, roads, gated));
         var ends = new Dictionary<long, List<RoadEntry>>();
         foreach (var r in roads)
             foreach (var e in new[] { r.Start, r.End })
@@ -777,7 +847,8 @@ public static partial class Junctions
         }
 
         // Depot mit dem Eingang an e, aus dem Depot heraus Richtung outW; prüft und wertet
-        void Try(RoadEntry r, double sx, bool end, bool atStart, float ext, Vector2 e, Vector2 outW, float y, float bonus, Vector2? alsoAt)
+        void Try(RoadEntry r, double sx, bool end, bool atStart, float ext, Vector2 e, Vector2 outW, float y, float bonus, Vector2? alsoAt,
+                 Vector2[]? link = null)
         {
             float th = Ang(outW) - Ang(shape.Out);
             cur = DepotDebug2 ? $"{r.Id} s={sx:0} end={end} ext={ext:0} e=({e.X:0},{e.Y:0}) out=({outW.X:0.00},{outW.Y:0.00})" : "";
@@ -793,10 +864,23 @@ public static partial class Junctions
             score += 200f * (1 - (float)inside / samples.Count);
             if (score >= bestScore) { No("schlechter"); return; }
             // frei von Straßen; am Straßenende zählt die eigene Zufahrt bis zum Eingang nicht
-            float skip = end ? ext + DepotRoadClear + 2 : 0;
-            bool Ignore(RoadEntry? x) => x != r && Yield(x);
+            float skip = end && link is null ? ext + DepotRoadClear + 2 : 0;
+            // umgelegte Straße: ihr Rest hinter dem Anschluss entfällt; der bleibende Teil hält Abstand (unten)
+            bool Ignore(RoadEntry? x) => link is not null && x == r || x != r && Yield(x);
             if (RoadHit(zone, grid, e, skip, outW, Ignore) || alsoAt is { } a2 && RoadHit(shape.Outline.Select(v => W(v, a2)).ToArray(), grid, e, skip, outW, Ignore))
             { No("Straße im Depot"); return; }
+            if (link is not null)
+            {
+                var zl = zone.ToList();
+                double len0 = Interchanges.ArcLengthOf(r);
+                for (double q = atStart ? 0 : sx; q <= (atStart ? sx : len0); q += 2)
+                {
+                    var pq = PointAlong(r, true, (float)q);
+                    if (Inside(pq, zl) || DistToPoly(pq, zl) < DepotRoadClear) { No("bleibende Straße im Depot"); return; }
+                }
+                for (int i = 0; i + 1 < link.Length; i++)
+                    if (CorridorHit(Corridor(link[i], link[i + 1], 5f), grid, x => x == r || Yield(x))) { No("Straße kreuzt die umgelegte Zufahrt"); return; }
+            }
             // Einmündung und Zufahrt: keine andere Straße kreuzt (Feld-/Fußwege werden gekürzt)
             var from = e + outW * (end ? ext : DepotAccess);
             if ((!end || ext > 0.5f) && CorridorHit(Corridor(from, e, end ? 5f : DepotTeeHalf), grid, x => x == r || Yield(x)))
@@ -810,7 +894,7 @@ public static partial class Junctions
                 if (hs.Count > 0) score += ReliefPenalty * MathF.Max(0, hs.Max() - hs.Min() - DepotGoodRelief);
                 if (score >= bestScore) { No("schlechter (Gelände)"); return; }
             }
-            bestScore = score; best = new Spot(r, sx, end, atStart, ext, -outW, zone, y, score) { Inside = (float)inside / samples.Count, EntranceAt = e };
+            bestScore = score; best = new Spot(r, sx, end, atStart, ext, -outW, zone, y, score) { Inside = (float)inside / samples.Count, EntranceAt = e, Link = link };
         }
 
         foreach (var r in roads)
@@ -841,6 +925,7 @@ public static partial class Junctions
                     || run.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link") continue;
                 var pe = P(atStart ? r.Points[0] : r.Points[^1]);
                 if (!Inside(pe, poly) && DistToPoly(pe, poly) > 25) { No($"Ende {r.Id} weit von der Fläche ({DistToPoly(pe, poly):0} m)"); continue; }
+                if (gated && PolyDepth(pe, poly) < GateDepth) { No($"Ende {r.Id} nicht {GateDepth:0} m auf der Firmenfläche"); continue; }
                 var dirOut = -AwayWithin(r, atStart, 15);
                 if (dirOut.LengthSquared() < 0.5f) continue;
                 dirOut = Vector2.Normalize(dirOut);
@@ -872,6 +957,8 @@ public static partial class Junctions
                 }
                 if (!ok) { No("Spurwechsel"); continue; }
                 if (!Inside(p, poly) && DistToPoly(p, poly) > 40) { No("weit von der Fläche"); continue; }
+                // Firmenfläche mit Straße hinein: keine Einfahrt von außen, nur an Straßen auf der Fläche
+                if (gated && PolyDepth(p, poly) < GateDepth) { No($"Einmündung nicht {GateDepth:0} m auf der Firmenfläche"); continue; }
                 var q = PointAlong(r, true, (float)Math.Min(len, sx + 2)) - PointAlong(r, true, (float)Math.Max(0, sx - 2));
                 if (q.LengthSquared() < 1) continue;
                 var nrm = Vector2.Normalize(new Vector2(-q.Y, q.X));
@@ -880,6 +967,55 @@ public static partial class Junctions
                     Try(r, sx, false, false, 0, p + side * DepotAccess, -side, y, 0, p + side * (DepotAccess + UnSideArm - TrSideArm));
             }
         }
+        // (3) Firmenfläche mit Straße hinein: Depot frei auf der Fläche; eine Service-Straße hinein bleibt vom OSM-Anschluss
+        // bis zu einem Punkt A auf der Fläche und läuft dann über B (LinkLead m vor dem Eingang, gerade) zum Eingang –
+        // die Kreuzung draußen bleibt wie in OSM, die Wege auf dem Grundstück passen sich an
+        if (gated)
+            foreach (var r in roads)
+            {
+                if (r.Closed || r.Points.Count < 2 || r.Role == MappingConfig.VisibleRole || MapWriter.IsRail(r)
+                    || !r.Runs.All(x => x.Highway == "service" && !x.Oneway && !x.Bridge && !x.Tunnel && x.Access is null && !IsMinorWay(x))) continue;
+                double len = Interchanges.ArcLengthOf(r);
+                var p0 = P(r.Points[0]); var p1 = P(r.Points[^1]);
+                // bleibende Seite: das Ende, an dem andere Straßen hängen (bei beiden das außerhalb bzw. näher am Rand)
+                bool Joined(EndInfo? x) => x?.OsmNode is long id && ends.TryGetValue(id, out var l) && l.Count >= 2;
+                bool j0 = Joined(r.Start), j1 = Joined(r.End);
+                if (!j0 && !j1) continue;
+                bool keepStart = j0 && j1 ? PolyDepth(p0, poly) <= PolyDepth(p1, poly) : j0;
+                // dort muss ein Kreuzungs-Prefab passen: die anderen Straßen am Knoten lang genug (sonst blieben sie
+                // unverbunden, Navi-Weg unterbrochen – Service-Weg 18 m neben einer Kreuzung in Harsdorf)
+                if ((keepStart ? r.Start : r.End)?.OsmNode is long kn && ends[kn].Count >= 3
+                    && ends[kn].Any(o => o != r && Interchanges.ArcLengthOf(o) < LinkArmMin)) { No($"Anschluss {r.Id}: Nachbararm zu kurz"); continue; }
+                if (PolyDepth(keepStart ? p0 : p1, poly) >= GateDepth) continue;   // Straße ganz auf der Fläche: kein Anschluss nach draußen
+                for (double d = LinkStep; d <= len - 0.01; d += LinkStep)
+                {
+                    double sx = keepStart ? d : len - d;
+                    var a = PointAlong(r, true, (float)sx);
+                    if (PolyDepth(a, poly) < GateDepth) continue;
+                    var tan = PointAlong(r, true, (float)Math.Min(len, sx + 1)) - PointAlong(r, true, (float)Math.Max(0, sx - 1));
+                    if (tan.LengthSquared() < 1e-4f) continue;
+                    tan = Vector2.Normalize(keepStart ? tan : -tan);   // weiter in die Fläche
+                    float ya = HeightAt(r, true, (float)sx);
+                    for (float gx = px0; gx <= px1; gx += LinkGrid)
+                        for (float gz = pz0; gz <= pz1; gz += LinkGrid)
+                        {
+                            var e = new Vector2(gx, gz);
+                            if (PolyDepth(e, poly) < GateDepth) continue;
+                            for (int k = 0; k < 8; k++)
+                            {
+                                float ang = k * MathF.PI / 4;
+                                var outW = new Vector2(MathF.Cos(ang), MathF.Sin(ang));
+                                var b = e + outW * LinkLead;
+                                var ab = b - a; float lab = ab.Length();
+                                float total = lab + LinkLead;
+                                if (total > LinkMax || MathF.Abs(GapAngle(tan, lab < 1 ? -outW : ab / lab)) > MathF.PI / 2
+                                    || lab >= 1 && Vector2.Dot(ab / lab, -outW) < 0) continue;
+                                if (PolyDepth(b, poly) < GateDepth) continue;
+                                Try(r, sx, true, keepStart, 0, e, outW, ya, -LinkPenalty * total, null, lab < 1 ? [e] : [b, e]);
+                            }
+                        }
+                }
+            }
         if (why is not null) Console.Error.WriteLine($"DEPOTDBG {label} ({(best is null ? "nichts" : $"Wertung {best.Score:0}")}): " + string.Join("; ", why.OrderByDescending(kv => kv.Value).Take(12).Select(kv => $"{kv.Key} {kv.Value}")));
         return best;
     }

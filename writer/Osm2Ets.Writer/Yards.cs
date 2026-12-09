@@ -195,6 +195,17 @@ public static class Yards
             var company = d.Placed.SlaveItems.OfType<Company>().FirstOrDefault();
             if (company is null || company.SpawnPoints.Count == 0) continue;
             var plot = d.Site.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToArray();
+            var plotL = plot.ToList();
+            bool gated = d.Site.Gated;
+            // Firmenfläche mit Straße hinein: Zufahrt nur zu einer Straße mindestens GateDepth m auf der Fläche, ganz
+            // auf der Fläche (keine Einfahrt von einer Straße außen herum)
+            bool GateOk(Vector2 f, Vector2 p)
+            {
+                if (Junctions.PolyDepth(p, plotL) < Junctions.GateDepth) return false;
+                float l = Vector2.Distance(f, p);
+                for (float a = 0; a <= l; a += 2) if (!InRing(plot, Vector2.Lerp(f, p, l < 1e-3f ? 0 : a / l))) return false;
+                return true;
+            }
             string site = $"Firmenfläche w{d.Site.OsmWay} ({d.Def.Prefab.Unit})";
             if (plot.Length < 3) { warnings.Add($"Info: Hof: {site}: keine Fläche – Plätze bleiben im Prefab"); continue; }
             int n = company.SpawnPoints.Count;
@@ -322,6 +333,7 @@ public static class Yards
                                 float len = dl - s.Half;                                       // bis zum Fahrbahnrand
                                 if (len < 2f || len > AccessMax || Vector2.Dot(dv / dl, u) < 0.5f) continue;
                                 if (acc is { } a0 && a0.Len <= len) continue;
+                                if (gated && !GateOk(f, p)) continue;
                                 acc = (f + dv / dl * len, s.YA + (s.YB - s.YA) * t, s.Road, len);
                             }
                             if (acc is not { } ac) continue;
@@ -343,7 +355,8 @@ public static class Yards
             }
             if (best is null)
             {
-                warnings.Add($"Info: Hof: {site}: kein Platz auf der Fläche (frei, eben, mit Zufahrt bis {AccessMax:0} m) – Plätze bleiben im Prefab");
+                warnings.Add($"Info: Hof: {site}: kein Platz auf der Fläche (frei, eben, mit Zufahrt bis {AccessMax:0} m" +
+                             (gated ? $" zu einer Straße mind. {Junctions.GateDepth:0} m auf der Firmenfläche" : "") + ") – Plätze bleiben im Prefab");
                 continue;
             }
             Placed.Add(best);
@@ -382,7 +395,7 @@ public static class Yards
                 : store ? ", ohne Lagerstreifen (kein Platz)" : "";
             warnings.Add(string.Create(inv, $"Info: Hof: {site}: {n} Plätze auf {best.Area.HL * 2:0} × {best.Area.HW * 2:0} m, Mitte {best.Distance:0} m vom Firmenpunkt, " +
                 $"eingeebnet auf {best.Level:0.0} m (Gelände {best.Relief:0.0} m Unterschied, Auf-/Abtrag bis {best.Earth:0.0} m), Zufahrt {best.AccessLength:0} m zu {best.Road} " +
-                $"({MathF.Abs(best.Level - best.RoadY) / MathF.Max(best.AccessLength, 1) * 100:0} %)") + storeNote);
+                $"({MathF.Abs(best.Level - best.RoadY) / MathF.Max(best.AccessLength, 1) * 100:0} %{(gated ? ", Straße auf der Firmenfläche" : "")})") + storeNote);
         }
         return Placed.Count;
     }

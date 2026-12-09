@@ -46,12 +46,14 @@ var tests = new List<(string Name, Action Body)>
     ("Firmen: Originalfirma und Kategorie aus OSM-Namen und -Tags", DepotKinds),
     ("Firmen: Depot mit Einmündung vor der Fläche, nahe dem Firmengebäude", DepotWithTee),
     ("Firmen: Depot am freien Ende der Zufahrt aus OSM", DepotAtRoadEnd),
+    ("Firmen: Firmenfläche mit Straße hinein – Depot nur an ihr, keine Einfahrt von der Straße außen", DepotGatedIndustrial),
     ("Firmen: Feldweg auf der Fläche weicht dem Depot", DepotTrimsPath),
     ("Firmen: je Stadt jede Firma und jedes Depot-Prefab nur einmal, Variante zur Firma", DepotCompaniesPerCity),
     ("Firmen: Auflieger-Plätze vorn in der Liste der Abstellplätze, Lage und Reihenfolge je Art bleiben", SpawnPointsLoadFirst),
     ("Firmenhof: Plätze in einer Reihe auf der Fläche, Zufahrt zur Straße, eben; Straßengelände endet am Hof auf Hofhöhe", YardOnPlot),
     ("Firmen: echter Name aus OSM passend zum Depot, eigene Firma mit Fracht der SCS-Firma (nur Grundspiel)", RealCompanyNames),
     ("Firmenhof: Lagerstreifen hinten mit Objekten (Container gestapelt, Paletten in Reihen), sonst Hof ohne Streifen", YardStoreProps),
+    ("Firmenhof: Firmenfläche mit Straße hinein – Zufahrt nur zu ihr, nicht zur Straße außen", YardGatedIndustrial),
     ("Garage: auf einem Acker am Dorf, Stadt für Garage und Kaufpunkt", GarageNearVillage),
     ("Firmen: Depot seitlich an der Hofstraße, wenn es vor der Fläche nicht passt", DepotAtYardRoad),
     ("Garage: an der Spedition (company=transport), eine je Stadt, dann keine Ersatz-Garage", GarageAtTransportCompany),
@@ -60,6 +62,7 @@ var tests = new List<(string Name, Action Body)>
     ("Begrenzungskörper: Box, Diagonalen, gedrehtes Modell, Speichern/Laden", KdopBounds),
     ("Wechsel 1+1 → 2+1 ohne Platz für den Übergang: Linie läuft gerade durch, kein S-Bogen", PlainLaneChangeKeepsLine),
     ("Kreuzung mit Fußweg und Feldweg daneben: Wege gelöst, kurzer Arm verbunden, Prefab geplant", MinorWaysDoNotBlockJunction),
+    ("Kreuzung 13 m neben einem Feldweg-Stummel: Stummel entfällt, Arm verbunden, Prefab geplant", ShortMinorStubDoesNotBlockJunction),
     ("Gelände am Prefab-Anschluss: Spurpunkt am Knoten sperrt nur jenseits der Knotenlinie", PrefabLaneBoundAtNode),
     ("Ampel: Profil aus der .ppd und Prefab-Flag „Ampeln“, bleibt nach Speichern erhalten", TrafficSignalSwitchesSemaphoresOn),
     ("Land: Knoten von Straßen und Prefabs ja, Gelände und Gebäude nein", CountryOnNetworkNodesOnly),
@@ -2052,6 +2055,67 @@ static void DepotAtRoadEnd()
     finally { Junctions.CompanySites = []; Junctions.DepotPlans.Clear(); }
 }
 
+static void DepotGatedIndustrial()
+{
+    // Gemeindestraße W–O bei z 0 außerhalb des Firmenfläches (x −120…120, z 10…170), Halle im Westen bei (−60, 60);
+    // eine Service-Straße führt bei x 60 hinein und endet bei z 120. Ohne die Regel käme das Depot mit Einmündung an
+    // die Gemeindestraße vor die Halle, mit ihr nur an die Straße hinein (≥ GateDepth m auf der Fläche).
+    List<RoadEntry> Roads()
+    {
+        var r1 = MakeRoad("r1", [[-300, 0, 0], [60, 0, 0]], new RunEntry { From = 0, To = 1, Highway = "unclassified", Role = "connector" });
+        r1.Start = TNode(1); r1.End = TNode(3);
+        var r2 = MakeRoad("r2", [[60, 0, 0], [300, 0, 0]], new RunEntry { From = 0, To = 1, Highway = "unclassified", Role = "connector" });
+        r2.Start = TNode(3); r2.End = TNode(2);
+        var s = MakeRoad("s", [[60, 0, 0], [60, 0, 60], [60, 0, 120]], new RunEntry { From = 0, To = 2, Highway = "service", Role = "connector" });
+        s.Start = TNode(3); s.End = TNode(4);
+        return [r1, r2, s];
+    }
+    CompanyEntry Site(bool gated)
+    {
+        var c = DepotSite(-120, 120, 10, 170, (-60, 60));
+        c.Landuse = "industrial"; c.Gated = gated;
+        return c;
+    }
+    Junctions.Stations = [];
+    try
+    {
+        foreach (var gated in new[] { false, true })
+        {
+            var roads = Roads();
+            Junctions.Reset();
+            Junctions.CompanySites = [Site(gated)];
+            var w = new List<string>();
+            int n = Junctions.PrepareDepots(roads, DepotPpdOf, null, w);
+            var d = Junctions.DepotPlans.SingleOrDefault();
+            Check(n == 1 && d is not null, $"{(gated ? "mit" : "ohne")} Regel: kein Depot ({string.Join(" | ", w)})");
+            // Anschluss: Einmündung (erster Punkt der Zufahrt) bzw. Ende der Straße hinein
+            var at = new Vector2((float)d!.Access!.Points[0][0], (float)d.Access.Points[0][2]);
+            if (d.Access.Id == "s") at = new Vector2((float)d.Access.Points[^1][0], (float)d.Access.Points[^1][2]);
+            if (gated)
+            {
+                // an der Straße hinein (Einmündung darauf oder umgelegt): sie beginnt weiter am OSM-Knoten bei x 60, an der
+                // Gemeindestraße entsteht keine neue Einmündung
+                bool onS = d.Access.Id == "s" ? Math.Abs(d.Access.Points[0][0] - 60) < 0.5 && Math.Abs(d.Access.Points[0][2]) < 0.5
+                                              : at.Y >= 10 + Junctions.GateDepth - 0.01f && MathF.Abs(at.X - 60) < 0.5f;
+                Check(onS && roads.Count(x => x.Id.StartsWith("r")) == 2,
+                      $"Depot nicht an der Straße hinein (Zufahrt {d.Access.Id}, Straßen {string.Join(",", roads.Select(x => x.Id))})");
+                Check(w.Any(x => x.Contains("Firmenfläche mit Straße hinein")), "Regel nicht gemeldet");
+            }
+            else
+                Check(MathF.Abs(at.Y) < 0.5f && at.X < 0, $"Prüfaufbau: ohne die Regel sollte das Depot an der Gemeindestraße vor der Halle liegen ({at.X:0}/{at.Y:0})");
+        }
+        // Straße hinein zu kurz für ein Depot: lieber keins als eine erfundene Einfahrt
+        var short1 = Roads();
+        short1[2].Points = [[60, 0, 0], [60, 0, 14]]; short1[2].Runs[0].To = 1;
+        Junctions.Reset();
+        Junctions.CompanySites = [Site(true)];
+        var w2 = new List<string>();
+        Check(Junctions.PrepareDepots(short1, DepotPpdOf, null, w2) == 0 && w2.Any(x => x.Contains("keine Einfahrt von außen")),
+              $"Depot trotz zu kurzer Straße hinein ({string.Join(" | ", w2)})");
+    }
+    finally { Junctions.CompanySites = []; Junctions.DepotPlans.Clear(); }
+}
+
 static void DepotTrimsPath()
 {
     // Feldweg quer über die Fläche (N–S bei x 0): das Depot darf darüber, der Weg endet davor bzw. dahinter
@@ -2513,6 +2577,56 @@ static void YardOnPlot()
     }
 }
 
+static void YardGatedIndustrial()
+{
+    // Firmenfläche x −150…100, z 10…120 (eben, Höhe 100), Gemeindestraße W–O bei z 0 außen, Service-Straße hinein bei
+    // x −40 (z 0…110), Halle (−30…−10, 50…70), Depot im Osten. Ohne die Regel führt die Zufahrt des Hofs zur Straße
+    // außen, mit ihr nur zur Straße hinein – und liegt ganz auf der Fläche.
+    var road = MakeRoad("r", [[-300, 100, 0], [200, 100, 0]], new RunEntry { From = 0, To = 1, Highway = "unclassified", Role = "connector" });
+    var inner = MakeRoad("s", [[-40, 100, 0], [-40, 100, 55], [-40, 100, 110]], new RunEntry { From = 0, To = 2, Highway = "service", Role = "connector" });
+    int nx = 121, nz = 121;
+    var grid = new TerrainGridEntry { Origin = [-300, -300], Cell = 5, Nx = nx, Nz = nz, Heights = Enumerable.Repeat(100f, nx * nz).ToArray() };
+    var plot = new List<Vector2> { new(-150, 10), new(100, 10), new(100, 120), new(-150, 120), new(-150, 10) };
+    try
+    {
+        foreach (var gated in new[] { false, true })
+        {
+            var input = new IntermediateFile
+            {
+                TerrainGrid = grid,
+                Buildings = [new BuildingEntry { Osm = "w1", Center = [-20, 60], Length = 20, Width = 20, Angle = 0 }],
+            };
+            var ppd = new TruckLib.Models.Ppd.PrefabDescriptor();
+            ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = new Vector3(-15, 0, 40), Direction = Vector3.UnitZ });
+            ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = new Vector3(-15, 0, 0), Direction = Vector3.UnitZ });
+            foreach (var (t, x) in new[] { (TruckLib.Models.Ppd.SpawnPointType.UnloadEasy, 1f), (TruckLib.Models.Ppd.SpawnPointType.Trailer, 2f),
+                                           (TruckLib.Models.Ppd.SpawnPointType.CompanyPoint, 3f) })
+                ppd.SpawnPoints.Add(new TruckLib.Models.Ppd.SpawnPoint { Position = new Vector3(x * 3, 0, 20), Rotation = Quaternion.Identity, Type = t });
+            var map = new Map();
+            var pf = Prefab.Add(map, new Vector3(70, 100, 15), "at_0j005", ppd);
+            var zone = new[] { new Vector2(40, 10), new Vector2(100, 10), new Vector2(100, 60), new Vector2(40, 60) };
+            var site = DepotSite(-150, 100, 10, 120, (70, 35));
+            site.Landuse = "industrial"; site.Gated = gated;
+            Junctions.DepotPlans.Clear(); Junctions.DepotZones.Clear();
+            Junctions.DepotPlans.Add(new Junctions.DepotPlan { Site = site, Def = Junctions.DepotCatalog.First(d => d.Kind != "garage"), Placed = pf, Zone = zone });
+            Junctions.DepotZones.Add([.. zone]);
+            var w = new List<string>();
+            int n = Yards.Plan(map, input, [road, inner], null, w);
+            Check(n == 1, $"{(gated ? "mit" : "ohne")} Regel: kein Hof ({string.Join(" | ", w)})");
+            var y = Yards.Placed[0];
+            if (gated)
+            {
+                Check(Yards.AccessRoads.Contains(inner) && !Yards.AccessRoads.Contains(road), $"Zufahrt zu {y.Road} statt zur Straße hinein");
+                Check(y.Access.Corners().All(q => InPoly(q, plot)) && y.Area.Corners().All(q => InPoly(q, plot)), "Hof oder Zufahrt ragt aus der Firmenfläche");
+                Check(w.Any(x => x.Contains("Straße auf der Firmenfläche")), "Regel nicht gemeldet");
+            }
+            else
+                Check(Yards.AccessRoads.Contains(road), $"Prüfaufbau: ohne die Regel sollte die Zufahrt zur Straße außen führen ({y.Road})");
+        }
+    }
+    finally { Junctions.DepotPlans.Clear(); Junctions.DepotZones.Clear(); Yards.Placed.Clear(); Yards.AccessRoads.Clear(); }
+}
+
 static void YardStoreProps()
 {
     // Katalog: Container 20 Fuß (bis zwei übereinander), Paletten (bis vier nebeneinander), ein Objekt, das zu tief für den
@@ -2835,6 +2949,35 @@ static void MinorWaysDoNotBlockJunction()
     Check(!Junctions.Find([w2, e2, n2, f2], (_, _) => "ger1", []).Any(p => p.OsmNode == 1), "Prüfaufbau: mit Fußweg am Knoten sollte es kein Prefab geben");
 }
 
+
+static void ShortMinorStubDoesNotBlockJunction()
+{
+    // Einmündung K (x 0) einer Service-Straße nach Norden; 13 m östlich Knoten F, an dem ein 7 m kurzes Feldweg-Stück
+    // nach Süden zu einem Wegeknoten führt (dort geht der Feldweg weiter). Lösen bräuchte mehr Länge, als das Stück hat:
+    // bisher gab es dann an F und K kein Prefab (Straßen unverbunden), jetzt entfällt das Stück.
+    RoadEntry R(string id, double[][] pts, string hw, string role, long a, long b)
+    {
+        var r = MakeRoad(id, pts, new RunEntry { From = 0, To = pts.Length - 1, Highway = hw, Role = role });
+        r.Start = TNode(a); r.End = TNode(b); return r;
+    }
+    var w = R("w", [[-300, 0, 0], [0, 0, 0]], "residential", "connector", 5, 1);
+    var k = R("k", [[0, 0, 0], [13, 0, 0]], "residential", "connector", 1, 2);
+    var e = R("e", [[13, 0, 0], [300, 0, 0]], "residential", "connector", 2, 6);
+    var n = R("n", [[0, 0, 0], [0, 0, -100]], "service", "connector", 1, 7);
+    var stub = R("stub", [[13, 0, 0], [16, 0, 6]], "track", "visible", 2, 9);
+    var tr = R("tr", [[16, 0, 6], [20, 0, 100]], "track", "visible", 9, 10);
+    var fw = R("fw", [[16, 0, 6], [200, 0, 10]], "footway", "visible", 9, 11);
+    var roads = new List<RoadEntry> { w, k, e, n, stub, tr, fw };
+    var cfg = MappingConfig.Load(ShippedMapping());
+    var warn = new List<string>();
+    Junctions.DetachMinorWays(roads, run => cfg.Resolve(run).Width / 2, warn);
+    Check(!roads.Contains(stub) && roads.Contains(tr) && roads.Contains(fw), $"Stummel nicht (allein) entfernt ({string.Join(" | ", warn)})");
+    Check(warn.Any(x => x.Contains("kurzer Weg stub")), "Entfernen nicht gemeldet");
+    Check(!roads.Contains(e) || !roads.Contains(k), "kurzer Arm nicht mit seiner Fortsetzung verbunden");
+    Junctions.Reset();
+    var plans = Junctions.Find(roads, (_, _) => "ger1", []);
+    Check(plans.Any(p => p.OsmNode == 1 && p.Def == Junctions.TR1), $"kein T-Prefab an der Einmündung ({plans.Count} Pläne)");
+}
 
 static void SpeedLimitSigns()
 {

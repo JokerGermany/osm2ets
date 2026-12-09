@@ -618,6 +618,8 @@ public static partial class Junctions
     /// sonst bei Abzweigen ohne Prefab; danach setzt <see cref="Find"/> das Prefab für die übrigen Straßen.
     /// Endet ein kurzer Kreuzungsarm (unter <see cref="MinorJoinShort"/> m) an einem Knoten, an dem außer
     /// seiner Fortsetzung nur Feld-/Fußwege hängen, werden beide verbunden – sonst wäre der Arm zu kurz.
+    /// Ein Weg, von dem gekürzt kaum etwas bliebe (kürzer als nötig + 10 m, z. B. ein Feldweg-Stummel bis zum
+    /// nächsten Wegeknoten), entfällt ganz, statt das Prefab zu verhindern.
     /// Nur an Kreuzungen mit mindestens drei Straßen, die keine Sichtstücke sind, nicht an Autobahnen und
     /// Rampen. Nach PrepareFuel, vor LaneCentering aufrufen.
     /// </summary>
@@ -701,16 +703,27 @@ public static partial class Junctions
         // nur echte (befahrbare) Kreuzungen: mindestens drei Straßen, die keine Sichtstücke sind – an Kreuzungen
         // aus Sichtstücken bleibt alles wie bisher (dort braucht es kein Prefab; ein T passte oft schlecht)
         static bool Real(List<(RoadEntry R, bool AtStart)> major) => major.Count(e => e.R.Role != "visible") >= 3;
-        int detached = 0, joined = 0;
+        int detached = 0, joined = 0, removed = 0;
         Detached.Clear();
         bool Detach((RoadEntry R, bool AtStart) m, List<RoadEntry> others, long node)
         {
+            if (!roads.Contains(m.R)) return true;   // als kurzes Stück schon entfernt (an seinem anderen Ende)
             float need = others.Max(o => Overlaps.TrimNeeded(m.R, m.AtStart, o, halfWidth));
             double len = Interchanges.ArcLengthOf(m.R);
-            if (need > Overlaps.MaxTrim || len < need + 10)
+            if (need > Overlaps.MaxTrim)
             {
                 warnings.Add($"Info: Knoten {node}: Weg {m.R.Id} lässt sich nicht vom Knoten lösen ({len:0} m, nötig {need + 10:0} m) – dort kein Kreuzungs-Prefab");
                 return false;
+            }
+            if (len < need + 10)
+            {
+                // kurzes Stück (Feldweg-Stummel bis zum nächsten Wegeknoten): gekürzt bliebe kaum etwas – ganz weg. Sonst
+                // gäbe es an der Kreuzung kein Prefab, die Straßen dort hingen nicht zusammen (Navi-Weg unterbrochen).
+                roads.Remove(m.R);
+                Detached.RemoveAll(x => x.R == m.R);
+                warnings.Add($"Info: Knoten {node}: kurzer Weg {m.R.Id} ({len:0} m, Lösen braucht {need + 10:0} m) entfernt – Vorrang für das Kreuzungs-Prefab");
+                removed++;
+                return true;
             }
             if (need > Overlaps.Tolerance) Overlaps.CutEnd(m.R, m.AtStart, need);
             var cut = new EndInfo { Kind = "trimmed", OsmNode = node };
@@ -751,8 +764,9 @@ public static partial class Junctions
             var majorRoads = major.Select(e => e.R).Distinct().ToList();
             foreach (var m in minor) Detach(m, majorRoads, node);
         }
-        if (detached + joined > 0)
-            warnings.Add($"Info: {detached} Feld-/Fußwege an Kreuzungen vom Knoten gelöst (am Fahrbahnrand gekürzt), {joined} kurze Kreuzungsarme über solche Knoten verbunden");
+        if (detached + joined + removed > 0)
+            warnings.Add($"Info: {detached} Feld-/Fußwege an Kreuzungen vom Knoten gelöst (am Fahrbahnrand gekürzt), {removed} kurze ganz entfernt, " +
+                         $"{joined} kurze Kreuzungsarme über solche Knoten verbunden");
         return detached;
     }
 

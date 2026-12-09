@@ -16,7 +16,7 @@ from .config import Profile, validate_geometry
 from .elevation import align_partner_points, apply_elevation, dem_label, open_dem
 from .geometry import NO_NODE, Projector, build_runs, chain_pieces, clip_piece, densify, finalize_piece
 from .network import Network, build_chains
-from .osmread import read_areas, read_node_locations, read_stations, read_ways
+from .osmread import Way, read_areas, read_node_locations, read_stations, read_ways
 from .qa import crossing_clearances
 
 log = logging.getLogger(__name__)
@@ -129,6 +129,27 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     stub_stats = None
     if use_ind or use_links or use_escape or use_ends or use_vis or use_stubs:
         from .extras import escape_lanes, local_xy, same_level_links
+        if use_ind and float(ind.get("company_max_m", 0)) > 0:
+            from .industry import read_company_areas
+            company_areas = read_company_areas(input_path, entrance_classes=ind["highway"])
+            # Firmenflächen, in die nur gesperrte Wege führen (access=private|no, service=driveway): sie sind
+            # die Werkszufahrt – ohne Sperre ins Netz, damit die Firma über sie erreichbar ist (nicht die an
+            # Autobahn/Rampe hängenden, siehe Stummel). Führt auch eine offene Straße hinein, bleibt alles gesperrt.
+            from .industry import GATE_DEPTH_M
+            have = {w.id for w in all_ways} | {w.id for w in stub_ways}
+            mw_nodes = {n for e in selected if e.highway in ("motorway", "motorway_link") for n in e.node_ids()}
+            gate_ways = {}
+            for ca in company_areas:
+                ca.target.gated = ca.gated
+                if ca.gated and not any(w.id in have and d >= GATE_DEPTH_M for w, d in ca.area_ways):
+                    for w, _ in ca.area_ways:
+                        if w.id not in have and not any(n in mw_nodes for n in w.nodes):
+                            # als gewöhnlicher Service-Weg (service=driveway wäre im Writer ein Nebenweg ohne Depot)
+                            tags = {k: v for k, v in w.tags.items() if not (k == "service" and v in excl_service)}
+                            gate_ways[w.id] = Way(id=w.id, nodes=w.nodes, tags=tags)
+            if gate_ways:
+                log.info("Werkszufahrten (gesperrt, nur für Firmen in Firmenflächenn): %d Wege", len(gate_ways))
+                all_ways = all_ways + list(gate_ways.values())
         # alle Wege, damit an Einmündungen ins Netz geteilt wird; Netzwege selbst sind gesperrt
         # gesperrte Zufahrten nicht in diesem Netz: sonst würden ihre Anschlussknoten andere Wege
         # teilen und die übrigen Regeln dort neue Enden/Starts sehen (Unterführung verschwand)
@@ -147,11 +168,8 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         if use_ind:
             from .industry import read_targets
             targets, tnodes = read_targets(input_path)
-            if float(ind.get("company_max_m", 0)) > 0:
-                from .industry import read_company_areas
-                company_areas = read_company_areas(input_path)
-                for ca in company_areas:
-                    tnodes.update(ca.target.nodes)
+            for ca in company_areas:
+                tnodes.update(ca.target.nodes)
         cand = set(tnodes) | nn
         for e in net2.edges:
             if e.role is None:
@@ -536,7 +554,8 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
 
 def _companies(company_areas: list, projector, scale_h: float) -> list[dict]:
     """Angebundene Firmenflächen in Spielkoordinaten [x, z] (z = Süden) samt Namen, Kategorie-Tags und
-    Firmengebäuden – der Writer wählt daraus Firma und Depot-Prefab."""
+    Firmengebäuden – der Writer wählt daraus Firma und Depot-Prefab. gated: Firmenfläche mit Straße hinein
+    (entrances: deren OSM-Wege) – Depot und Hof nur an Straßen auf der Fläche."""
     out = []
 
     def game(ll):
@@ -548,6 +567,7 @@ def _companies(company_areas: list, projector, scale_h: float) -> list[dict]:
             continue
         out.append({"osm_way": int(ca.target.id[1:]), "landuse": ca.landuse, "points": game(ca.ring),
                     "names": ca.names, "named": ca.named, "tags": ca.tags, "reach_m": round(float(ca.target.reach), 1),
+                    "gated": ca.gated, "entrances": ca.entrances,
                     "buildings": [{"center": p, "area": a, "building": b or "yes"} for p, (_, _, a, b) in
                                   zip(game([(x[0], x[1]) for x in ca.buildings]), ca.buildings)]})
     return out

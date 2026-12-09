@@ -452,9 +452,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 136 Tests, synthetische Netze
+python3 -m pytest                                   # 137 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 82 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 85 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # nur Tests mit diesem Text im Namen
 ```
 
@@ -725,6 +725,14 @@ vorn (je Art in der Reihenfolge der `.ppd`; `OSM2ETS_SPAWN_ORDER=ppd` lässt sie
 bestätigt (v351-test5): vier Aufträge nacheinander ab Stokes Unterbrücklein, alle drei Auflieger-Plätze kamen dran,
 und der erste Auftrag in Harsdorf klappte gleich im ersten Versuch. Offenbar zählt das Spiel die Auflieger-Plätze
 vom Anfang der Liste.
+
+**Einfahrten wie in OSM** (seit v355): Führt eine Straße mindestens 5 m in eine Firmenfläche (Industrie, Gewerbe, Handel,
+Spedition), erreicht man die Firma nur über sie – an Straßen außen herum entsteht keine neue Einmündung. Das Depot kommt
+mit Einmündung an diese Straße, an ihr Ende oder frei auf die Fläche: dann bleibt die Straße vom OSM-Anschluss bis auf
+die Fläche und wird von dort zum Depoteingang umgelegt; die übrigen Service-Wege des Grundstücks entfallen. Die
+Kreuzung draußen bleibt wie in OSM (dort muss ein Kreuzungs-Prefab passen). Führen nur gesperrte Wege hinein
+(`access=private|no`, `service=driveway`), werden sie als Werkszufahrt ohne Sperre übernommen. Auch die Zufahrt des
+Hofs führt nur zu einer Straße auf der Fläche. Zwischenformat: `companies[].gated`, `companies[].entrances`.
 
 **Firmenhöfe** (seit v352; aus: `OSM2ETS_NO_YARDS=1`): Die Abstellplätze einer Firma – Abladen wie Auflieger – stehen
 nicht mehr im Depot-Prefab, sondern in einer Reihe auf einem eigenen, eingeebneten Hof auf der OSM-Firmenfläche, mit
