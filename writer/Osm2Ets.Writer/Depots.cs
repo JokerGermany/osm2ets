@@ -54,6 +54,10 @@ public static partial class Junctions
         // Logistikhalle 77 × 81 m (logistic_01_at): zwei Tore an derselben Längsseite, 48 m auseinander – Eingang am Firmenpunkt (3), Tor 2
         new("Logistikhalle", new("at_0j009", "/prefab2/depot/logistic/logistic_01_at.ppd", "default", "default"), 3, "warehouse",
             [new("lkwlog", "de_lkwlog"), new("tradeaux", "at_tradeaux")], Second: 2),
+        // Logistik 80 × 80 m (logistic_01_blkw, im Grundspiel z. B. Eindhoven/LKW Log): zwei Tore an der Ostseite 41 m
+        // auseinander – Eingang am Firmenpunkt (0), Tor 2
+        new("Logistik (zwei Tore)", new("blkw_1a003", "/prefab2/depot/logistic/logistic_01_blkw.ppd", "default", "default"), 0, "warehouse",
+            [new("stokes", "lux_stokes"), new("lkwlog", "lux_lkw")], Second: 2),
         // kleiner Supermarkt 60 × 67 m
         new("Supermarkt", new("at_0j00a", "/prefab2/depot/supermarket/supermarket_small_01_at.ppd", "default", "default"), 0, "retail",
             [new("kaarfor", "de_kaarfor_1"), new("sellplan", "de_sellpl_1"), new("eurogoodies", "at_goodies_1")]),

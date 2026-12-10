@@ -2308,6 +2308,7 @@ public static partial class Junctions
         for (int i = 0; i < p.Arms.Length && p.SnapArm < 0; i++)
         {
             var road = p.Arms[i].Road;
+            if (IsDepot(p.Def) && p.Arms.Length > 1) break;   // Depot mit zwei Toren: Lage fest nach dem Eingang, Zufahrten liegen schon
             if (!PlacedEnds.TryGetValue(road, out var q) || q.Plan == p || q.Plan.SnapArm >= 0 && q.Plan.SnapTo.Plan == p) continue;
             var lr = localPos[p.NodeOf[i]] - localCenter; lr.Y = 0;
             if (Interchanges.ArcLengthOf(road) >= lr.Length() + MinTail) continue;
@@ -2460,6 +2461,13 @@ public static partial class Junctions
             // erst den Teil im Prefab entfernen (bis zum Prefab-Knoten), sonst liefe die
             // Straße vom Prefab-Knoten zurück zur Kreuzungsmitte
             float rad = Vector2.Distance(new Vector2(n.X, n.Z), new Vector2(p.Anchor.X, p.Anchor.Z));
+            if (IsDepot(p.Def) && p.Arms.Length > 1)
+            {
+                // Depot mit zwei Toren: jede Zufahrt endet schon an ihrem Tor – das nähere Ende, nur der Rest bis dorthin
+                var n2 = new Vector2(n.X, n.Z);
+                float d0 = Vector2.Distance(n2, P(V(MapWriter.ToVector(a.Road.Points[0])))), d1 = Vector2.Distance(n2, P(V(MapWriter.ToVector(a.Road.Points[^1]))));
+                atStart = d0 < d1; rad = MathF.Min(d0, d1);
+            }
             DragArm(p, a.Road, atStart, a.Away, rad);
             Overlaps.CutEnd(a.Road, atStart, rad);
             float lead = MathF.Min(Lead, MathF.Max(2f, (float)Interchanges.ArcLengthOf(a.Road) - rad - 4f));

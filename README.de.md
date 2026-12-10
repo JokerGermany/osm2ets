@@ -733,7 +733,7 @@ die Fläche und wird von dort zum Depoteingang umgelegt; die übrigen Service-We
 Kreuzung draußen bleibt wie in OSM (dort muss ein Kreuzungs-Prefab passen). Führen nur gesperrte Wege hinein
 (`access=private|no`, `service=driveway`), werden sie als Werkszufahrt ohne Sperre übernommen. Auch die Zufahrt des
 Hofs führt nur zu einer Straße auf der Fläche. Zwischenformat: `companies[].gated`, `companies[].entrances`. Führen zwei Straßen hinein, kommt bevorzugt ein Depot mit zwei
-Toren (Lager `at_0j004`, Stokes/Transinet) und beide werden angeschlossen – nur wenn beide passen. Liegt die Einmündung einer
+Toren (Lager `at_0j004`, Logistikhallen `at_0j009` und `blkw_1a003` mit beiden Toren an einer Seite) und beide werden angeschlossen – nur wenn beide passen. Liegt die Einmündung einer
 Straße hinein zu dicht an einer Kreuzung für ein Prefab, rückt sie bis 15 m längs der Straße draußen.
 
 **Firmenhöfe** (seit v352; aus: `OSM2ETS_NO_YARDS=1`): Die Abstellplätze einer Firma – Abladen wie Auflieger – stehen
