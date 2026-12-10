@@ -23,7 +23,9 @@ public sealed record WriteResult(
 public static class MapWriter
 {
     /// <summary>Gesperrte Zufahrt am Autobahnrand: so viele Meter ab dem Rand ohne Straßengelände.</summary>
-    public const double InsideBare = 12.0;
+    public const double InsideBare = 0.0;
+    /// <summary>Autobahnstücke, deren Mittellinie so nah (m) am Ende einer gesperrten Zufahrt liegt, verlieren dort ihr Straßengelände.</summary>
+    public const float EdgeTerrainReach = 15f;
     public static int FieldTransPlaced;
     /// <summary>Pseudo-Straßenklasse der Gleise im Zwischenformat (railway=rail, Gleiszahl als lanes). Gleise
     /// sind ein eigenes Netz ohne Verbindung zu den Straßen: keine Kreuzungs-Prefabs, keine Sperrbaken, kein
@@ -428,6 +430,34 @@ public static class MapWriter
                     if (acc >= InsideBare) break;
                 }
             }
+        // Gesperrte Zufahrt am Autobahnrand: das Straßengelände der Autobahn auf dieser Seite lag über dem der
+        // Zufahrt (Grasecke zwischen Zufahrt und Fahrbahnrand) – dort weglassen, das der Zufahrt reicht bis an den Rand
+        int edgeTerrainCleared = 0;
+        foreach (var (ie, ist) in Overlaps.InsideEnds)
+        {
+            if (ie.Points.Count < 2) continue;
+            var e0 = ie.Points[ist ? 0 : ^1]; var e1 = ie.Points[ist ? 1 : ^2];
+            var ep = new Vector2((float)e0[0], (float)e0[2]);
+            var inward = Vector2.Normalize(new Vector2((float)(e1[0] - e0[0]), (float)(e1[2] - e0[2])));
+            foreach (var o in valid)
+            {
+                if (o == ie || !o.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link")) continue;
+                if (!styles.TryGetValue(o, out var os) || os.Length == 0) continue;
+                for (int i = 0; i + 1 < o.Points.Count && i < os.Length; i++)
+                {
+                    var a = new Vector2((float)o.Points[i][0], (float)o.Points[i][2]);
+                    var b = new Vector2((float)o.Points[i + 1][0], (float)o.Points[i + 1][2]);
+                    var dv = b - a; float l2 = dv.LengthSquared(); if (l2 < 1e-4f) continue;
+                    float t = Math.Clamp(Vector2.Dot(ep - a, dv) / l2, 0, 1);
+                    if (Vector2.Distance(a + dv * t, ep) > EdgeTerrainReach) continue;
+                    if (MathF.Abs((float)o.Points[i][1] - (float)e0[1]) > 3) continue;
+                    var rightN = Vector2.Normalize(new Vector2(-dv.Y, dv.X));
+                    os[i] = Vector2.Dot(inward, rightN) >= 0 ? os[i] with { TerrainRight = 0 } : os[i] with { TerrainLeft = 0 };
+                    edgeTerrainCleared++;
+                }
+            }
+        }
+        if (edgeTerrainCleared > 0) warnings.Add($"Info: Straßengelände der Autobahn an {edgeTerrainCleared} Stücken neben gesperrten Zufahrten weggelassen");
         // Abzweige an Kreuzungen ohne Prefab: das Straßengelände der anderen Fahrbahnen am Knoten bedeckte
         // sonst den Abzweig (Wand, nicht befahrbar) – auf seiner Seite weglassen (Füllgelände übernimmt)
         foreach (var (rr, rst, node, others) in Overlaps.RampJoins)
