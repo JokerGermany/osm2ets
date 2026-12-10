@@ -1663,6 +1663,7 @@ public static partial class Junctions
     public static int PrepareFieldTees(List<RoadEntry> roads, List<string> warnings)
     {
         FieldRuns.Clear(); FieldArms.Clear();
+        DropCutStubs(roads, warnings);
         if (Environment.GetEnvironmentVariable("OSM2ETS_NO_FIELDT") is not null) return 0;
         var ends = new Dictionary<long, List<(RoadEntry R, bool AtStart)>>();
         foreach (var r in roads)
@@ -1751,6 +1752,22 @@ public static partial class Junctions
                         (ends.TryGetValue(id, out var l) ? l : ends[id] = []).Add((r, st));
             warnings.Add($"Info: {pairs} Kreuzungen Landstraße × zwei Feldwege in zwei T-Einmündungen geteilt ({FieldPairGap:0} m Abstand), {shifted} davon von einer Brücke/einem Tunnel weggerückt");
         }
+        // Feldweg, der am Ende einer Straße spitz umkehrt (Haarnadel, zu scharf zum Verbinden): Feldweg auf den ersten
+        // Metern in einem Bogen aus der Straßenrichtung herausführen, sonst bliebe er unverbunden
+        int hairpins = 0;
+        foreach (var (node, l) in ends.ToList())
+        {
+            if (l.Count != 2) continue;
+            var tr = l.Where(e => RunAt(e).Highway == "track" && !RunAt(e).Oneway && !RunAt(e).Bridge && !RunAt(e).Tunnel).ToList();
+            if (tr.Count != 1) continue;
+            var rd = l.First(e => e != tr[0]);
+            if (rd.R == tr[0].R || rd.R.Closed || tr[0].R.Closed || !Plain(RunAt(rd))) continue;
+            var ar = Away(rd.R, rd.AtStart); var at = Away(tr[0].R, tr[0].AtStart);
+            double turn = 180.0 - Math.Acos(Math.Clamp(Vector2.Dot(ar, at), -1, 1)) * 180.0 / Math.PI;
+            if (turn <= Connector.MaxTurnDeg2) continue;
+            if (Hairpin(rd, tr[0])) hairpins++;
+        }
+        if (hairpins > 0) warnings.Add($"Info: {hairpins} Feldwege, die am Straßenende spitz umkehren, im Bogen angeschlossen");
         // Feldweg an einer Stelle, wo die Straße abknickt oder er zu flach abzweigt: Einmündung die Straße entlang an ein
         // gerades Stück rücken (Feldweg auf den letzten Metern dorthin geführt) – sonst bliebe er unverbunden
         FlatSteepened = 0;
@@ -1859,6 +1876,45 @@ public static partial class Junctions
     /// <summary>Feldweg <paramref name="t"/> an Knoten <paramref name="node"/>: Einmündung auf dem Straßenarm, zu dem er
     /// hinführt, an ein gerades Stück 15…<see cref="MoveMax"/> m weiter rücken (Straße dort geteilt) und die letzten
     /// <see cref="FlatBend"/> m des Feldwegs senkrecht dorthin führen.</summary>
+    public const float HairpinLen = 25f;
+    /// <summary>Ersetzt die ersten Meter des Feldwegs durch einen Bogen, der in Straßenrichtung beginnt.</summary>
+    private static bool Hairpin((RoadEntry R, bool AtStart) rd, (RoadEntry R, bool AtStart) t)
+    {
+        var r = t.R;
+        if (Interchanges.ArcLengthOf(r) < HairpinLen + 15) return false;
+        bool rev = !t.AtStart;
+        if (rev) Connector.Reverse(r);
+        try
+        {
+            var p0 = r.Points[0];
+            var save = r.Points.ToList(); var saveRuns = r.Runs.Select(x => (x.From, x.To)).ToList(); var runs0 = r.Runs.ToList();
+            if (!Interchanges.TrimStartExact(r, HairpinLen) || r.Points.Count < 2)
+            {
+                r.Points = save; r.Runs = runs0;
+                for (int i = 0; i < runs0.Count; i++) (runs0[i].From, runs0[i].To) = saveRuns[i];
+                return false;
+            }
+            var q = r.Points[0]; var q1 = r.Points[1];
+            var din = -Away(rd.R, rd.AtStart);
+            var e = Vector2.Normalize(new Vector2((float)(q1[0] - q[0]), (float)(q1[2] - q[2])));
+            float L = HairpinLen / 2.5f;
+            var P0 = new Vector2((float)p0[0], (float)p0[2]); var P3 = new Vector2((float)q[0], (float)q[2]);
+            var P1 = P0 + din * L; var P2 = P3 - e * L;
+            var pts = new List<double[]>();
+            const int N = 6;
+            for (int i = 0; i < N; i++)
+            {
+                float u = i / (float)N, w = 1 - u;
+                var bz = w * w * w * P0 + 3 * w * w * u * P1 + 3 * w * u * u * P2 + u * u * u * P3;
+                pts.Add([bz.X, p0[1] + (q[1] - p0[1]) * u, bz.Y]);
+            }
+            r.Points = pts.Concat(r.Points).ToList();
+            foreach (var x in r.Runs) { if (x.From > 0) x.From += N; x.To += N; }
+            return true;
+        }
+        finally { if (rev) Connector.Reverse(r); }
+    }
+
     private static bool MoveTrackJunction(List<RoadEntry> roads, long node, (RoadEntry R, bool AtStart) t, List<(RoadEntry R, bool AtStart)> m)
     {
         if (Interchanges.ArcLengthOf(t.R) < FlatBend + 30) return false;
@@ -1913,6 +1969,25 @@ public static partial class Junctions
         }
         return false;
     }
+
+    /// <summary>Winzige angeschnittene Stücke (unter <see cref="CutStubMax"/> m, ein Ende offen „cut“) an einem Knoten mit
+    /// weiteren Straßen entfallen: Sie verhindern dort das Kreuzungs-Prefab (Arm zu kurz) – etwa wenn die Pipeline eine
+    /// Straße 2 m hinter dem Knoten abschneidet, an dem sie in OSM als Feldweg weitergeht. Danach hängen die übrigen
+    /// Straßen dort direkt aneinander bzw. als Feldweg-Einmündung.</summary>
+    private static void DropCutStubs(List<RoadEntry> roads, List<string> warnings)
+    {
+        var count = new Dictionary<long, int>();
+        foreach (var r in roads)
+            foreach (var e in new[] { r.Start, r.End })
+                if (e is { Kind: "node", OsmNode: long id }) count[id] = count.GetValueOrDefault(id) + 1;
+        var drop = roads.Where(r => !r.Closed && Interchanges.ArcLengthOf(r) < CutStubMax
+            && (r.Start?.Kind == "cut" && r.End is { Kind: "node", OsmNode: long b } && count.GetValueOrDefault(b) >= 3
+                || r.End?.Kind == "cut" && r.Start is { Kind: "node", OsmNode: long a } && count.GetValueOrDefault(a) >= 3)).ToList();
+        foreach (var r in drop) roads.Remove(r);
+        if (drop.Count > 0)
+            warnings.Add($"Info: {drop.Count} winzige angeschnittene Straßenstücke an Kreuzungen entfernt (unter {CutStubMax:0} m: {string.Join(", ", drop.Select(r => r.Id))})");
+    }
+    public const float CutStubMax = 6f;
 
     public static bool UseForkShift = Environment.GetEnvironmentVariable("OSM2ETS_NO_FORK_SHIFT") is null;
     public static int ForksShifted;
