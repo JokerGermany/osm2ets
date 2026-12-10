@@ -108,6 +108,10 @@ public static partial class Junctions
     public static bool UseDepots = Environment.GetEnvironmentVariable("OSM2ETS_NO_DEPOTS") is null;
     /// <summary>Achse der Straße → Eingangsknoten des Depots (m; wie <see cref="GasAccess"/>).</summary>
     public const float DepotAccess = 20f;
+    /// <summary>Zufahrtslängen (m), die für ein Depot an einer Einmündung probiert werden; längere schieben es nach hinten.</summary>
+    public static readonly float[] AccessLengths = [20f, 30f, 40f, 50f];
+    /// <summary>Wertungsbonus je Meter längerer Zufahrt: Depot lieber weiter hinten auf der Fläche (Parkplatz davor bleibt).</summary>
+    public const float DepthBonus = 0.5f;
     /// <summary>Straßenachsen bleiben so weit (m) außerhalb des Depotumrisses.</summary>
     public const float DepotRoadClear = 6f;
     /// <summary>Gekürzte Zufahrten (keine Feldwege), die danach frei enden und kürzer sind (m), entfallen ganz.</summary>
@@ -465,17 +469,17 @@ public static partial class Junctions
         run.Lanes = null; run.LanesForward = null; run.LanesBackward = null; run.OsmLanes = null;
         run.Sidewalk = null; run.Shoulder = null; run.Access = null; run.Service = null; run.Width = null;
         run.OsmWays = [];
-        float y = spot.Y; var side = spot.Side;
+        float y = spot.Y; var side = spot.Side; float accLen = spot.Ext > 0 ? spot.Ext : DepotAccess;
         access = new RoadEntry
         {
             Id = id, Chain = host.Chain, Piece = 0, Role = host.Role,
             Start = new EndInfo { Kind = "node", OsmNode = at }, End = new EndInfo { Kind = "node", OsmNode = node },
-            Points = [[p.X, y, p.Y], [p.X + side.X * DepotAccess / 2, y, p.Y + side.Y * DepotAccess / 2], [p.X + side.X * DepotAccess, y, p.Y + side.Y * DepotAccess]],
+            Points = [[p.X, y, p.Y], [p.X + side.X * accLen / 2, y, p.Y + side.Y * accLen / 2], [p.X + side.X * accLen, y, p.Y + side.Y * accLen]],
             Runs = [run],
         };
-        access.LengthM = DepotAccess;
+        access.LengthM = accLen;
         roads.Add(access);
-        how = $"mit Einmündung an {host.Id} und {DepotAccess:0} m Zufahrt";
+        how = $"mit Einmündung an {host.Id} und {accLen:0} m Zufahrt";
         return access;
     }
 
@@ -506,7 +510,7 @@ public static partial class Junctions
             return trimmed;
         }
         var e0 = spot.Zone.Length > 0 ? spot.EntranceAt : default;
-        var from = e0 - spot.Side * (spot.End ? spot.Ext : DepotAccess);
+        var from = e0 - spot.Side * (spot.End || spot.Ext > 0 ? spot.Ext : DepotAccess);
         if (!spot.End || spot.Ext > 0.5f)
             trimmed += TrimForDepot(roads, Corridor(from, e0, spot.End ? 5f : DepotTeeHalf), r => r.Runs.All(IsMinorWay) && r != access, warnings);
         return trimmed;
@@ -884,7 +888,7 @@ public static partial class Junctions
                 for (float z = z0 + 3; z < z1; z += 6)
                     if (Inside(new Vector2(x, z), ol)) local.Add(new Vector2(x, z));
         }
-        float reach = shape.Outline.Max(v => Vector2.Distance(v, shape.Entrance)) + DepotAccess + 10;
+        float reach = shape.Outline.Max(v => Vector2.Distance(v, shape.Entrance)) + AccessLengths.Max() + 10;
         var gates = gated ? GateRoads(roads, poly) : [];
         var crossSegs = new List<(Vector2 A, Vector2 B)>();
         foreach (var rr in roads)
@@ -952,7 +956,7 @@ public static partial class Junctions
                     if (CorridorHit(Corridor(link[i], link[i + 1], 5f), grid, x => x == r || Yield(x))) { No("Straße kreuzt die umgelegte Zufahrt"); return; }
             }
             // Einmündung und Zufahrt: keine andere Straße kreuzt (Feld-/Fußwege werden gekürzt)
-            var from = e + outW * (end ? ext : DepotAccess);
+            var from = e + outW * (end || ext > 0 ? ext : DepotAccess);
             if ((!end || ext > 0.5f) && CorridorHit(Corridor(from, e, end ? 5f : DepotTeeHalf), grid, x => x == r || Yield(x)))
             { No("Straße kreuzt die Zufahrt"); return; }
             if (stations.Any(st => samples.Any(s => Inside(s, st)) || st.Any(v => Inside(v, zone.ToList())))) { No("Tank-/Rastanlage"); return; }
@@ -1119,7 +1123,8 @@ public static partial class Junctions
                 var nrm = Vector2.Normalize(new Vector2(-q.Y, q.X));
                 float y = HeightAt(r, true, (float)sx);
                 foreach (var side in new[] { nrm, -nrm })
-                    Try(r, sx, false, false, 0, p + side * DepotAccess, -side, y, 0, p + side * (DepotAccess + UnSideArm - TrSideArm));
+                    foreach (var acc in AccessLengths)
+                        Try(r, sx, false, false, acc, p + side * acc, -side, y, DepthBonus * (acc - DepotAccess), p + side * (acc + UnSideArm - TrSideArm));
             }
         }
         // (3) Firmenfläche mit Straße hinein: Depot frei auf der Fläche; eine Service-Straße hinein bleibt vom OSM-Anschluss

@@ -192,6 +192,8 @@ public static class Yards
         foreach (var d in Junctions.DepotPlans)
         {
             if (d.IsGarage || d.Placed is null) continue;
+            // Supermarkt: hat seine Laderampe im Prefab – kein eigener Hof daneben (wirkte wie eine zweite Verladestelle)
+            if (d.Def.Kind == "retail") continue;
             var company = d.Placed.SlaveItems.OfType<Company>().FirstOrDefault();
             if (company is null || company.SpawnPoints.Count == 0) continue;
             var plot = d.Site.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToArray();

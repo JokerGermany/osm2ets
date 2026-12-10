@@ -2023,7 +2023,7 @@ static void DepotWithTee()
         Check(d.Zone.Min(v => v.Y) >= Junctions.DepotAccess - 0.5f, $"Depot {d.Zone.Min(v => v.Y):0.0} m hinter der Straße (Zufahrt {Junctions.DepotAccess} m)");
         var c = d.Zone.Aggregate(Vector2.Zero, (a, v) => a + v) / d.Zone.Length;
         Check(Vector2.Distance(c, new Vector2(20, 90)) < 40, $"Depotmitte ({c.X:0}, {c.Y:0}) weit von der Halle");
-        Check(d.Access!.End?.OsmNode == d.Node && Math.Abs(d.Access.Points[^1][2] - Junctions.DepotAccess) < 0.5, "Zufahrt endet nicht am Eingang");
+        Check(d.Access!.End?.OsmNode == d.Node && Junctions.AccessLengths.Any(a => Math.Abs(d.Access.Points[^1][2] - a) < 0.5), "Zufahrt endet nicht am Eingang");
         Check(dep!.Arms.Length == 1 && dep.Arms[0].Road == d.Access, "Depot-Plan ohne die Zufahrt als Arm");
     }
     finally { Junctions.CompanySites = []; Junctions.DepotPlans.Clear(); }
