@@ -47,6 +47,7 @@ var tests = new List<(string Name, Action Body)>
     ("Firmen: Depot mit Einmündung vor der Fläche, nahe dem Firmengebäude", DepotWithTee),
     ("Firmen: Depot am freien Ende der Zufahrt aus OSM", DepotAtRoadEnd),
     ("Firmen: Firmenfläche mit Straße hinein – Depot nur an ihr, keine Einfahrt von der Straße außen", DepotGatedIndustrial),
+    ("Firmen: zwei Straßen hinein – Depot mit zwei Toren, beide angeschlossen", DepotTwoGates),
     ("Firmen: Feldweg auf der Fläche weicht dem Depot", DepotTrimsPath),
     ("Firmen: je Stadt jede Firma und jedes Depot-Prefab nur einmal, Variante zur Firma", DepotCompaniesPerCity),
     ("Firmen: Auflieger-Plätze vorn in der Liste der Abstellplätze, Lage und Reihenfolge je Art bleiben", SpawnPointsLoadFirst),
@@ -2112,6 +2113,50 @@ static void DepotGatedIndustrial()
         var w2 = new List<string>();
         Check(Junctions.PrepareDepots(short1, DepotPpdOf, null, w2) == 0 && w2.Any(x => x.Contains("keine Einfahrt von außen")),
               $"Depot trotz zu kurzer Straße hinein ({string.Join(" | ", w2)})");
+    }
+    finally { Junctions.CompanySites = []; Junctions.DepotPlans.Clear(); }
+}
+
+static void DepotTwoGates()
+{
+    // Fläche x −200…200, z 10…300; Gemeindestraße bei z 0 außen, zwei Service-Straßen hinein bei x −120 und x 120 (bis z 120).
+    // Nur das Lager mit zwei Toren (Süd = Eingang, Nord = zweites Tor) steht zur Verfügung: beide Straßen enden an einem Tor.
+    TruckLib.Models.Ppd.PrefabDescriptor Two()
+    {
+        var ppd = DepotPpd();
+        ppd.Nodes[0].Position = new Vector3(-15, 0, 80); ppd.Nodes[0].Direction = -Vector3.UnitZ;
+        return ppd;
+    }
+    TruckLib.Models.Ppd.PrefabDescriptor PpdOf(string path) =>
+        path.Contains("generic_warehouse") ? Two() : throw new FileNotFoundException(path);
+    RoadEntry R(string id, double[][] pts, string hw, long a, long b)
+    {
+        var r = MakeRoad(id, pts, new RunEntry { From = 0, To = pts.Length - 1, Highway = hw, Role = "connector" });
+        r.Start = TNode(a); r.End = TNode(b); return r;
+    }
+    var roads = new List<RoadEntry>
+    {
+        R("o1", [[-400, 0, 0], [-120, 0, 0]], "unclassified", 1, 2), R("o2", [[-120, 0, 0], [120, 0, 0]], "unclassified", 2, 3),
+        R("o3", [[120, 0, 0], [400, 0, 0]], "unclassified", 3, 4),
+        R("s1", [[-120, 0, 0], [-120, 0, 60], [-120, 0, 120]], "service", 2, 5), R("s2", [[120, 0, 0], [120, 0, 60], [120, 0, 120]], "service", 3, 6),
+    };
+    var site = DepotSite(-200, 200, 10, 300, (0, 150), "Lager");
+    site.Gated = true;
+    Junctions.Stations = [];
+    try
+    {
+        Junctions.Reset();
+        Junctions.CompanySites = [site];
+        var w = new List<string>();
+        int n = Junctions.PrepareDepots(roads, PpdOf, null, w);
+        var d = Junctions.DepotPlans.SingleOrDefault();
+        Check(n == 1 && d is not null, $"kein Depot ({string.Join(" | ", w)})");
+        Check(d!.Access2 is not null, $"zweites Tor nicht angeschlossen ({string.Join(" | ", w.Where(x => x.Contains("Depot")))})");
+        foreach (var a in new[] { d.Access!, d.Access2! })
+            Check(a.Id is "s1" or "s2" && Math.Abs(a.Points[0][2]) < 0.5 && Math.Abs(Math.Abs(a.Points[0][0]) - 120) < 0.5,
+                  $"Tor-Zufahrt {a.Id} beginnt nicht an der Einmündung aus OSM ({a.Points[0][0]:0}/{a.Points[0][2]:0})");
+        Check(d.Access!.Id != d.Access2!.Id, "beide Tore an derselben Straße");
+        Check(roads.Count(x => x.Id.StartsWith("o")) == 3, "neue Einmündung an der Straße außen");
     }
     finally { Junctions.CompanySites = []; Junctions.DepotPlans.Clear(); }
 }

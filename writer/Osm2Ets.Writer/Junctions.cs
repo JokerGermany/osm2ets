@@ -1573,7 +1573,13 @@ public static partial class Junctions
             if (d.Access is not { } acc || !roads.Contains(acc)) continue;
             bool st = acc.Start?.OsmNode == d.Node;
             var anc = MapWriter.ToVector(st ? acc.Points[0] : acc.Points[^1]);
-            plans.Add(new Plan { OsmNode = d.Node, Anchor = anc, Def = d.Def.JDef, Arms = [new Arm(acc, Away(acc, st))], ForceNodes = [d.Def.Entrance] });
+            if (d.Access2 is { } acc2 && roads.Contains(acc2) && d.Def.Second is ushort sec)
+            {
+                plans.Add(new Plan { OsmNode = d.Node, Anchor = anc, Def = d.Def.JDef, Arms = [new Arm(acc, Away(acc, st)), new Arm(acc2, Away(acc2, false))],
+                                     ForceNodes = [d.Def.Entrance, sec] });
+            }
+            else
+                plans.Add(new Plan { OsmNode = d.Node, Anchor = anc, Def = d.Def.JDef, Arms = [new Arm(acc, Away(acc, st))], ForceNodes = [d.Def.Entrance] });
         }
         return plans;
     }

@@ -450,7 +450,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 137 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 85 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, real company names, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 86 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, real company names, garages, routes, bounding volumes
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # only tests with this text in their (German) name
 ```
 
@@ -718,7 +718,9 @@ attached to that road with a junction, at its end, or freely on the area: then t
 onto the area and rerouted from there to the depot entrance; the other service roads of the plot are dropped. The
 junction outside stays as in OSM (a junction prefab must fit there). If only restricted ways lead in
 (`access=private|no`, `service=driveway`), they are taken over as the works entrance without restriction. The yard
-access also only leads to a road on the area. Intermediate: `companies[].gated`, `companies[].entrances`.
+access also only leads to a road on the area. Intermediate: `companies[].gated`, `companies[].entrances`. If two roads lead in, a depot with two gates (warehouse
+`at_0j004`, Stokes/Transinet) is preferred and both are connected – only if both fit. If the junction of a road leading in
+is too close to another junction for a prefab, it moves up to 15 m along the outer road.
 
 **Company yards** (since v352; off: `OSM2ETS_NO_YARDS=1`): the spawn points of a company – unload as well as trailer
 spots – no longer sit inside the depot prefab but in a row on a yard of their own, levelled on the OSM company area,
