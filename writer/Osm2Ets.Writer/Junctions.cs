@@ -1401,7 +1401,7 @@ public static partial class Junctions
             if (def == TR1 && UseEnterT)
             {
                 int side = 3 - best.A - best.B;
-                if (runs[side].Highway == "service") def = TENTER;
+                if (runs[side].Highway == "service" || list[side].R.Id.StartsWith("depot")) def = TENTER;
                 if (Environment.GetEnvironmentVariable("OSM2ETS_ENTERDBG") == "1") Console.Error.WriteLine($"ENTERDBG {node} side {runs[side].Highway} {list[side].R.Id} thru {runs[best.A].Highway}/{runs[best.B].Highway} -> {def.Prefab.Unit}");
             }
             // Feldweg-Einmündung als eigenes T-Prefab (OSM2ETS_FIELD_T=fr): fr_r1_x_ger_r1_minim_dirt_t

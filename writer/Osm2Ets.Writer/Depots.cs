@@ -99,6 +99,8 @@ public static partial class Junctions
     public static bool IsDepot(Def d) => DepotJDefs.Contains(d);
     /// <summary>Strafe (m) für ein Depot auf der anderen Seite einer Straße als das größte Gebäude der Fläche.</summary>
     public const float OtherSidePenalty = 150f;
+    /// <summary>Abstand (m) der Depot-Einmündung (kleines T, Arm 10 m) zu einer Kreuzung mit Prefab (Arm 18 m) am Ende der Straße.</summary>
+    public const float DepotNeedPrefab = 29f;
     /// <summary>So viel (m) mehr Geländespanne darf ein Depot auf der Seite des größten Gebäudes haben (halb so viel mehr Abstand zur Zufahrtshöhe).</summary>
     public static float MainSideRelief = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_MAINSIDE_RELIEF"), System.Globalization.CultureInfo.InvariantCulture, out var msr) ? msr : 3f;
     private static DepotDef? DepotOf(Def d) => DepotCatalog.FirstOrDefault(x => x.JDef == d);
@@ -870,7 +872,7 @@ public static partial class Junctions
         {
             if (e?.OsmNode is not long id || !ends.TryGetValue(id, out var l)) return GasNeedFree;
             int full = l.Count(r => r.Runs.All(x => !IsMinorWay(x)));
-            return l.Count >= 3 && full >= 3 ? GasNeedPrefab : GasNeedFree;
+            return l.Count >= 3 && full >= 3 ? DepotNeedPrefab : GasNeedFree;
         }
         // Fläche: Rahmen und Abtastpunkte des Depots (lokal, 6-m-Raster im Umriss)
         float px0 = poly.Min(v => v.X), px1 = poly.Max(v => v.X), pz0 = poly.Min(v => v.Y), pz1 = poly.Max(v => v.Y);
