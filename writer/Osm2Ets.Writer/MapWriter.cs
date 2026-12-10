@@ -22,6 +22,8 @@ public sealed record WriteResult(
 /// <summary>Baut aus dem Zwischenformat eine TruckLib-Karte.</summary>
 public static class MapWriter
 {
+    /// <summary>Gesperrte Zufahrt am Autobahnrand: so viele Meter ab dem Rand ohne Straßengelände.</summary>
+    public const double InsideBare = 12.0;
     public static int FieldTransPlaced;
     /// <summary>Pseudo-Straßenklasse der Gleise im Zwischenformat (railway=rail, Gleiszahl als lanes). Gleise
     /// sind ein eigenes Netz ohne Verbindung zu den Straßen: keine Kreuzungs-Prefabs, keine Sperrbaken, kein
@@ -412,7 +414,20 @@ public static class MapWriter
         int rampTerrainCleared = 0;
         foreach (var (ie, ist) in Overlaps.InsideEnds)
             if (styles.TryGetValue(ie, out var ss) && ss.Length > 0)
-            { int k = ist ? 0 : ss.Length - 1; ss[k] = ss[k] with { TerrainLeft = 0, TerrainRight = 0 }; }
+            {
+                // Stück im Autobahnmodell und die nächsten Meter davor ohne Straßengelände: sonst endete das
+                // Gelände als breite Stufe kurz vor dem Rand (gesperrte Zufahrt an der A 9 bei Harsdorf);
+                // das Füllgelände schließt bis an die Fahrbahn an
+                double acc = 0;
+                for (int n = 0; n < ss.Length; n++)
+                {
+                    int k = ist ? n : ss.Length - 1 - n;
+                    ss[k] = ss[k] with { TerrainLeft = 0, TerrainRight = 0 };
+                    if (k + 1 >= ie.Points.Count) break;
+                    acc += Math.Sqrt(Math.Pow(ie.Points[k + 1][0] - ie.Points[k][0], 2) + Math.Pow(ie.Points[k + 1][2] - ie.Points[k][2], 2));
+                    if (acc >= InsideBare) break;
+                }
+            }
         // Abzweige an Kreuzungen ohne Prefab: das Straßengelände der anderen Fahrbahnen am Knoten bedeckte
         // sonst den Abzweig (Wand, nicht befahrbar) – auf seiner Seite weglassen (Füllgelände übernimmt)
         foreach (var (rr, rst, node, others) in Overlaps.RampJoins)
