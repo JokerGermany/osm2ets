@@ -114,6 +114,8 @@ public static partial class Junctions
     public const float DepotPathClear = 2f;
     /// <summary>So viel des Depotumrisses muss auf der OSM-Fläche liegen.</summary>
     public const float DepotInside = 0.75f;
+    /// <summary>Auf der Seite des größten Gebäudes genügt so viel des Depots auf der Fläche (Fläche dort schmal, v367 ALDI Unterbrücklein).</summary>
+    public const float MainSideInside = 0.6f;
     /// <summary>Firmenfläche mit Straße hinein (<see cref="CompanyEntry.Gated"/>): Einmündung bzw. Straßenende des
     /// Depots und Anschluss des Hofs mindestens so tief (m) auf der Fläche – wie GATE_DEPTH_M in osm2ets/industry.py.</summary>
     public const float GateDepth = 5f;
@@ -925,7 +927,7 @@ public static partial class Junctions
             int inside = 0;
             var samples = local.Select(v => W(v, e)).ToList();
             foreach (var s in samples) if (Inside(s, poly)) inside++;
-            if (samples.Count == 0 || inside < DepotInside * samples.Count) { No($"nicht auf der Fläche ({(samples.Count == 0 ? 0 : 100 * inside / samples.Count)} %)"); return; }
+            if (samples.Count == 0 || inside < (otherSide ? DepotInside : MainSideInside) * samples.Count) { No($"nicht auf der Fläche ({(samples.Count == 0 ? 0 : 100 * inside / samples.Count)} %)"); return; }
             // was über die Fläche hinausragt, zählt wie Abstand (je 10 % 20 m)
             score += 200f * (1 - (float)inside / samples.Count);
             if (score >= bestScore) { No("schlechter"); return; }
