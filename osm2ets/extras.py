@@ -320,6 +320,9 @@ def restricted_stubs(net, xy: dict, loc: dict, start_nodes: set, length_m: float
     return stats
 
 
+JUNCTION_EXTEND = 3.0
+
+
 def extend_ends(net, xy: dict, loc: dict, classes: frozenset, length_m: float,
                 id_start: int = -1_000_000_000) -> dict:
     """4. Straßenenden weiterführen: An jedem Ende der Auswahl, an dem es in OSM weitergeht,
@@ -406,7 +409,7 @@ def extend_ends(net, xy: dict, loc: dict, classes: frozenset, length_m: float,
         stats["ends"] += 1
         for ei, end in starts:
             e = net.edges[ei]
-            node, left = n, length_m
+            node, left, used = n, length_m, 0.0
             while e is not None and usable(e):
                 ids = outward(e, node)
                 if any(i not in xy for i in ids):
@@ -425,6 +428,12 @@ def extend_ends(net, xy: dict, loc: dict, classes: frozenset, length_m: float,
                     stats["edges"] += 1
                     far = ids[-1]
                     left -= acc
+                    used += acc
+                    # an einem Abzweig nicht kurz dahinter aufhören: dort mündet etwa ein Feldweg, der als
+                    # Einmündung angeschlossen werden soll – noch einmal length_m weiter (insgesamt höchstens
+                    # JUNCTION_EXTEND × length_m)
+                    if far not in in_sel and len(net.adjacency.get(far, ())) >= 3:
+                        left = max(left, min(length_m, JUNCTION_EXTEND * length_m - used))
                     if far in in_sel or left <= 1.0:
                         break
                     # geradeaus weiter (kleinste Richtungsänderung, höchstens 45°)

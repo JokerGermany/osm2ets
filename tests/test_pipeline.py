@@ -107,6 +107,7 @@ def test_scale_parameter(synthetic_osm, profile, monkeypatch):
     # 19-mal so weit und erreicht dann ein Sichtstück desselben Wegs – hier nur der Maßstab der Projektion
     import osm2ets.extras
     monkeypatch.setattr(osm2ets.extras, "SAME_WAY_GAP_M", 0.0)
+    monkeypatch.setattr(osm2ets.extras, "JUNCTION_EXTEND", 1.0)
     p19 = with_overrides(profile, scale=19)
     m1 = build(str(synthetic_osm), profile, "L1")
     m19 = build(str(synthetic_osm), p19, "L1")
