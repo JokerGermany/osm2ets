@@ -216,6 +216,23 @@ def test_short_gap_after_cut_end_is_closed(profile):
     assert close_end_gaps(net, dict(ends), {4}, xy) == 0          # an Knoten 3 endet nichts
     assert close_end_gaps(net, ends, {3}, xy) == 1                # Sichtstück ab Knoten 3: Lücke 30 m
     assert far[2].role == "connector" and not ends["partial"]
+    # derselbe OSM-Weg geht als Sichtstück weiter: auch eine 70-m-Lücke wird geschlossen (sonst fehlt mitten in der
+    # Straße ein Stück), bei einem anderen Weg nicht
+    for same, closed in ((True, 1), (False, 0)):
+        loc2 = {1: ll(0, 0), 2: ll(100, 0), 3: ll(220, 0), 4: ll(400, 0), 5: ll(220, 200)}
+        net2 = Network([Way(1, array("q", [1, 2]), {"highway": "primary"}),
+                        Way(2, array("q", [2, 3, 4]) if same else array("q", [2, 3]), {"highway": "unclassified"}),
+                        Way(4, array("q", [3, 5]), {"highway": "track"})]
+                       + ([] if same else [Way(3, array("q", [3, 4]), {"highway": "unclassified"})]), profile)
+        for e in net2.edges:
+            if e.way.id == 1:
+                e.role = "main"
+            elif 4 in e.node_ids() and 3 in e.node_ids():
+                e.role = "visible"
+        xy2 = local_xy(loc2)
+        ends2 = extend_ends(net2, xy2, loc2, frozenset({"unclassified"}), 50.0)
+        xy2 = local_xy({**loc2, **ends2["locations"]})
+        assert close_end_gaps(net2, ends2, {3, 4}, xy2) == closed
 
 
 def test_secret_paths_reach_map_over_other_ways():

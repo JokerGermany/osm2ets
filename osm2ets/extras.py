@@ -488,6 +488,9 @@ def bend_room(gap, dh, minor_rank, major_rank, cos_angle, bend_gap: float = BEND
     return np.where(bend, np.maximum(gap, bend_gap), gap)
 
 
+SAME_WAY_GAP_M = 100.0
+
+
 def close_end_gaps(net, ends: dict, goal_nodes: set, xy: dict, gap_m: float = 40.0) -> int:
     """Angeschnittene Straßenenden (``extend_ends``), deren Rest bis zum nächsten Knoten höchstens ``gap_m``
     (Echtmeter) lang ist, ganz aufnehmen, wenn an diesem Knoten ein anderes Stück der Karte endet (etwa ein
@@ -513,7 +516,11 @@ def close_end_gaps(net, ends: dict, goal_nodes: set, xy: dict, gap_m: float = 40
             keep.append(part); keep_src.append(src)
             continue
         length = sum(math.dist(xy[a], xy[b]) for a, b in zip(rest, rest[1:]))
-        if length > gap_m:
+        # derselbe OSM-Weg geht am fernen Knoten auf der Karte weiter: Lücke bis SAME_WAY_GAP_M schließen (sonst fehlt
+        # mitten in einer Straße ein Stück)
+        same = any(o.way.id == e.way.id and o.role not in (None, "taken")
+                   for oi, _ in net.adjacency.get(far, ()) if oi != src for o in [net.edges[oi]])
+        if length > (max(gap_m, SAME_WAY_GAP_M) if same else gap_m):
             keep.append(part); keep_src.append(src)
             continue
         e.role = ROLE_CONNECTOR

@@ -102,7 +102,11 @@ def test_bbox_clipping(synthetic_osm, profile):
     assert lonlat_max[:, 1].max() <= 50.012 + 1e-6 and lonlat_max[:, 0].max() <= 11.5035 + 1e-6
 
 
-def test_scale_parameter(synthetic_osm, profile):
+def test_scale_parameter(synthetic_osm, profile, monkeypatch):
+    # Lücken in Straßen schließt die Pipeline bis zu festen Echtmetern; bei 1:19 reicht die Verlängerung der Enden
+    # 19-mal so weit und erreicht dann ein Sichtstück desselben Wegs – hier nur der Maßstab der Projektion
+    import osm2ets.extras
+    monkeypatch.setattr(osm2ets.extras, "SAME_WAY_GAP_M", 0.0)
     p19 = with_overrides(profile, scale=19)
     m1 = build(str(synthetic_osm), profile, "L1")
     m19 = build(str(synthetic_osm), p19, "L1")
