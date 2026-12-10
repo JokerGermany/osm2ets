@@ -97,6 +97,10 @@ public static partial class Junctions
     private static HashSet<Def>? depotJDefs;
     private static HashSet<Def> DepotJDefs => depotJDefs ??= DepotCatalog.Select(d => d.JDef).ToHashSet();
     public static bool IsDepot(Def d) => DepotJDefs.Contains(d);
+    /// <summary>Strafe (m) für ein Depot auf der anderen Seite einer Straße als das größte Gebäude der Fläche.</summary>
+    public const float OtherSidePenalty = 150f;
+    /// <summary>So viel (m) mehr Geländespanne darf ein Depot auf der Seite des größten Gebäudes haben (halb so viel mehr Abstand zur Zufahrtshöhe).</summary>
+    public static float MainSideRelief = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_MAINSIDE_RELIEF"), System.Globalization.CultureInfo.InvariantCulture, out var msr) ? msr : 3f;
     private static DepotDef? DepotOf(Def d) => DepotCatalog.FirstOrDefault(x => x.JDef == d);
 
     public static bool UseDepots = Environment.GetEnvironmentVariable("OSM2ETS_NO_DEPOTS") is null;
@@ -878,6 +882,22 @@ public static partial class Junctions
         }
         float reach = shape.Outline.Max(v => Vector2.Distance(v, shape.Entrance)) + DepotAccess + 10;
         var gates = gated ? GateRoads(roads, poly) : [];
+        var crossSegs = new List<(Vector2 A, Vector2 B)>();
+        foreach (var rr in roads)
+        {
+            if (rr.Runs.All(x => IsMinorWay(x) || x.Highway == "service")) continue;
+            for (int i = 0; i + 1 < rr.Points.Count; i++) crossSegs.Add((P(rr.Points[i]), P(rr.Points[i + 1])));
+        }
+        bool CrossesRoad(Vector2 a, Vector2 b)
+        {
+            foreach (var (c, d) in crossSegs)
+            {
+                float d1 = Cross2(b - a, c - a), d2 = Cross2(b - a, d - a), d3 = Cross2(d - c, a - c), d4 = Cross2(d - c, b - c);
+                if ((d1 > 0) != (d2 > 0) && (d3 > 0) != (d4 > 0)) return true;
+            }
+            return false;
+        }
+        static float Cross2(Vector2 u, Vector2 v) => u.X * v.Y - u.Y * v.X;
         Spot? best = null;
         float bestScore = bound;
         var why = DepotDebug ? new Dictionary<string, int>() : null;
@@ -897,6 +917,10 @@ public static partial class Junctions
             Vector2 W(Vector2 v, Vector2 at) => at + Rot(th, v - shape.Entrance);
             var zone = shape.Outline.Select(v => W(v, e)).ToArray();
             float score = Vector2.Distance(Centroid(zone), main) - bonus + HostPenalty(r, sx, end);
+            // auf der anderen Straßenseite als das größte Gebäude (Fläche über eine Straße hinweg gemappt): schlechter
+            bool otherSide = CrossesRoad(Centroid(zone), main);
+            if (otherSide) score += OtherSidePenalty;
+            if (DepotDebug2) cur += $" sc={score:0} other={otherSide} host={HostPenalty(r, sx, end):0} best={bestScore:0}";
             if (score - (link is not null && shape.Entrance2 is not null && gates.Count >= 2 ? TwoGateBonus : 0) >= bestScore) { No("schlechter"); return; }
             int inside = 0;
             var samples = local.Select(v => W(v, e)).ToList();
@@ -931,7 +955,9 @@ public static partial class Junctions
             if (dem is not null)
             {
                 var hs = samples.Select(s => dem.HeightAt(s.X, s.Y)).Where(h => !float.IsNaN(h)).ToList();
-                if (hs.Count > 0 && (hs.Max() - hs.Min() > maxRelief || MathF.Abs(hs.Average() - y) > maxOffset))
+                // auf der Seite des größten Gebäudes (dort, wo die Firma wirklich ist) etwas mehr Gefälle zulassen
+                float extra = otherSide ? 0 : MainSideRelief;
+                if (hs.Count > 0 && (hs.Max() - hs.Min() > maxRelief + extra || MathF.Abs(hs.Average() - y) > maxOffset + extra / 2))
                 { No($"Gelände (Spanne {hs.Max() - hs.Min():0} m, Mitte {hs.Average() - y:+0;-0} m)"); return; }
                 if (hs.Count > 0) score += ReliefPenalty * MathF.Max(0, hs.Max() - hs.Min() - DepotGoodRelief);
                 if (score >= bestScore) { No("schlechter (Gelände)"); return; }
