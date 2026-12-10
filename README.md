@@ -442,15 +442,17 @@ This is an approximation from OSM tags, not a survey.
   of the area, then of the buildings and points inside), `named[]` (the same names per object: `brand`/`name`/
   `operator`, `source` = `area`|`building`|`poi`, the object's `tags`), `tags` (category key → values,
   `;`-separated), `reach_m` (length of the access) and `buildings[]` (`center`, `area`, `building`) – see Companies.
+- `car_parks[]`: ground-level car parks on those areas with `osm_way`, `company` (OSM way of the company area),
+  `points` [x, z], `surface`, `access` – see Car parks on company areas.
 - `junctions[]`: nodes with all adjoining road ends and their directions.
 - `qa.low_clearance_crossings`: grade-separated crossings with < 4.5 m clearance.
 
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 137 tests, synthetic networks
+python3 -m pytest                                   # 138 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 87 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, real company names, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 88 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # only tests with this text in their (German) name
 ```
 
@@ -771,7 +773,27 @@ prefab height on a slope (v349-test2) some were 2 m inside the terrain.
 - Without a suitable place the spots stay in the prefab (log: "kein Platz auf der Fläche").
 
 Unchecked in game: the yards on the real company areas (v352: accesses of 27–53 m across terrain, up to 10 % grade)
-and the objects in the storage strip (v354).
+and the objects in the storage strip (v354). Supermarkets (depot kind "retail") get no yard – their loading dock is
+in the prefab (since v369).
+
+**Depot position on the area** (since v367–v369): if the company area spans a road, a spot on the other side of the
+road than the largest building scores 150 m worse; on that building's side 60 % on the area suffices and the terrain
+may span 3 m more (`OSM2ETS_MAINSIDE_RELIEF`). The access from the junction to the depot is 20, 30, 40 or 50 m long;
+longer ones score slightly better (0.5 per metre), so the depot sits further back and leaves room for the car park in
+front. Depots connect with the small T `mod_ger_47` and need only 29 m to a junction with a prefab.
+
+**Car parks on company areas** (since v370; off: `OSM2ETS_NO_CARPARKS=1`): ground-level car parks from OSM
+(`amenity=parking`, also `access=customers`/`private`, not underground, multi-storey or rooftop) lying at least half
+on a connected company area with a placed depot (intermediate format: `car_parks`) get the ground by `surface` as
+land cover: asphalt (also without the tag) `509`, paving stones `share_105`, sett `share_33`, concrete `share_144`,
+grass pavers `share_13`, gravel `share_37`, dirt `0`, grass `82`. On top lie blocks of the parking-space marking
+"parked cars 02 empty" (`778` from `model.base_vehicle.sii`, base game; two rows of 16 spaces back to back,
+10.2 × 40.4 m, a flat decal 4 cm above ground): end to end lengthwise, 6.5 m aisles across, along the long side of the
+area (or across it), offsets in 2 m steps – the layout with most blocks wins. A block lies fully on the area (0.5 m
+margin), clear of depots and yards (1 m), buildings (1 m), roads (1.5 m from the carriageway edge, footways 0.5 m)
+and prefab lanes (3 m), with at most 1.5 m cut/fill and the same bank rule towards roads as the yards. The terrain is
+level under the blocks (mean terrain on the area, pulled to the depot height within 1 m) with a 10 m transition.
+Smaller areas get the ground only. Unchecked in game: how the marking and the grounds look.
 
 Unchecked: what the building looks like per upgrade level.
 

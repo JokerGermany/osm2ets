@@ -40,6 +40,8 @@ public sealed class IntermediateFile
     public double ForestNearM { get; set; } = 300;
     /// <summary>Angebundene Firmenflächen (Gewerbe/Industrie/Handel mit Gebäude): der Writer setzt dort ein Depot.</summary>
     public List<CompanyEntry> Companies { get; set; } = [];
+    /// <summary>Ebenerdige Parkplätze auf angebundenen Firmenflächen (Untergrund und Stellplätze: <see cref="CarParks"/>).</summary>
+    public List<CarParkEntry> CarParks { get; set; } = [];
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -165,6 +167,16 @@ public sealed class BuildingEntry
 /// <summary>Firmenfläche (landuse=commercial|industrial|retail mit Firmengebäude) in Spielkoordinaten [x, z]:
 /// Namen/Marken (erst die Fläche, dann Gebäude und Punkte darin), Kategorie-Tags (Werte ";"-getrennt),
 /// Firmengebäude [x, z, Fläche m², building], Weglänge der Zufahrt von der Strecke.</summary>
+/// <summary>Parkplatz (amenity=parking, ebenerdig) auf einer Firmenfläche: Umriss [x, z], OSM-surface/access, Firmenfläche.</summary>
+public sealed class CarParkEntry
+{
+    public long OsmWay { get; set; }
+    public long Company { get; set; }
+    public List<double[]> Points { get; set; } = [];
+    public string? Surface { get; set; }
+    public string? Access { get; set; }
+}
+
 public sealed class CompanyEntry
 {
     public long OsmWay { get; set; }

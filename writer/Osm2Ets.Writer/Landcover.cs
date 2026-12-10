@@ -41,6 +41,15 @@ public static class Landcover
         ["bare"] = "0",             // dirt
         ["parking"] = "share_37",   // generic gravel 01 01 – Lkw-Parkplatz (ParkingTriggers)
         ["yard"] = "509",           // asphalt parklot base cracks – Firmenhof mit Zufahrt (Yards)
+        // Parkplätze auf Firmenflächen nach OSM-surface (CarParks)
+        ["carpark_asphalt"] = "509",        // asphalt parklot base cracks
+        ["carpark_paving"] = "share_105",   // artificial tiles 01 01 – Pflaster (paving_stones)
+        ["carpark_sett"] = "share_33",      // artificial cobblestone 01 – Kopfsteinpflaster (sett, cobblestone)
+        ["carpark_concrete"] = "share_144", // artificial concrete slab 01 01
+        ["carpark_grasspaver"] = "share_13",// concrete blocks grass – Rasengitter
+        ["carpark_gravel"] = "share_37",    // generic gravel 01 01
+        ["carpark_dirt"] = "0",             // dirt
+        ["carpark_grass"] = "82",           // grass green main
         ["farmland"] = "",          // je Acker aus FieldLooks
     };
     /// <summary>Arten mit Reihen: Material an der Längsseite ausgerichtet.</summary>

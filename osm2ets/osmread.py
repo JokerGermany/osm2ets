@@ -194,6 +194,26 @@ def read_stations(path: str) -> list[tuple[str, str, list[int]]]:
     return out
 
 
+CAR_PARK_LEVELS = ("underground", "multi-storey", "rooftop")
+
+
+def read_car_parks(path: str) -> list[tuple[int, list[int], dict]]:
+    """Ebenerdige Parkplätze (amenity=parking als geschlossener Weg, parking nicht underground/multi-storey/rooftop),
+    auch Kundenparkplätze und private: [(Weg-ID, Knoten-IDs, {surface, access, parking, name})] – der Writer
+    belegt sie auf Firmenflächen mit Untergrund und Stellplätzen."""
+    out = []
+    fp = osmium.FileProcessor(path, osmium.osm.WAY).with_filter(osmium.filter.KeyFilter("amenity"))
+    for w in fp:
+        t = w.tags
+        if t.get("amenity") != "parking" or t.get("parking") in CAR_PARK_LEVELS:
+            continue
+        refs = [n.ref for n in w.nodes]
+        if len(refs) >= 4 and refs[0] == refs[-1]:
+            out.append((w.id, refs, {k: t.get(k) for k in ("surface", "access", "parking", "name") if t.get(k)}))
+    log.info("%d ebenerdige Parkplätze (Flächen) gelesen", len(out))
+    return out
+
+
 def read_node_locations(path: str, node_ids: Iterable[int]) -> dict[int, tuple[float, float]]:
     """Liefert {Knoten-ID: (lon, lat)} für die angefragten Knoten.
 

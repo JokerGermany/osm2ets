@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+using System.Globalization;
+using System.Numerics;
+using TruckLib.ScsMap;
+
+namespace Osm2Ets.Writer;
+
+/// <summary>
+/// Parkplätze auf Firmenflächen (Zwischenformat: car_parks, amenity=parking ebenerdig, auch Kundenparkplätze): Die
+/// OSM-Fläche bekommt den Untergrund nach surface (Bodenbedeckung, <see cref="Landcover"/>), darauf liegen Blöcke der
+/// Stellplatz-Markierung „parked cars 02 empty“ (model.778 aus model.base_vehicle.sii, Grundspiel: zwei Reihen à
+/// 16 Plätze Rücken an Rücken, 10,2 × 40,4 m, ein flaches Decal 4 cm über dem Ursprung). Blöcke stehen in Reihen an
+/// der Längsseite der Fläche, quer dazu mit Fahrgassen dazwischen; nur ganz auf der Fläche, frei von Depots und Höfen,
+/// Gebäuden, Straßen und Prefab-Spuren. Unter den Blöcken wird das Gelände eingeebnet (<see cref="Yards.Flats"/>).
+/// Nur auf Firmenflächen mit gesetztem Depot. Aus: OSM2ETS_NO_CARPARKS=1.
+/// <para>Ungeprüft: Aussehen der Markierung und der Untergründe im Spiel; Maße aus der .pmg (ETS2 1.62).</para>
+/// </summary>
+public static class CarParks
+{
+    public static bool Enabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_CARPARKS") is null;
+    /// <summary>Stellplatz-Markierung: Kürzel, Variante, Look, Bounding-Box (Modellkoordinaten: x quer, y Höhe, z lang).</summary>
+    public const string Token = "778", Variant = "default", Look = "default";
+    public static readonly Vector3 ModelMin = new(-5.10f, 0.0f, -20.18f), ModelMax = new(5.10f, 0.05f, 20.18f);
+    /// <summary>Block quer und lang, Fahrgasse zwischen zwei Blöcken (m).</summary>
+    public const float BlockW = 10.2f, BlockL = 40.36f, Aisle = 6.5f;
+    /// <summary>Abstand zum Rand der Fläche, zu Fahrbahnrändern, Gebäuden, Depots/Höfen, Prefab-Spuren (m).</summary>
+    public const float EdgeClear = 0.5f, RoadClear = 1.5f, BuildingClear = 1f, ZoneClear = 1f, LaneClear = 3f;
+    /// <summary>Auf-/Abtrag unter einem Block höchstens (m); Höhe des Depots übernehmen bis (m).</summary>
+    public const float MaxEarth = 1.5f, DepotSnap = 1f;
+    /// <summary>Raster der Suche: Versatz längs/quer (m).</summary>
+    public const float Step = 2f;
+
+    public sealed record Block(Yards.Box Box, float Level, CarParkEntry Park);
+    public static readonly List<Block> Placed = [];
+
+    /// <summary>Bodenbedeckung (Art in <see cref="Landcover.Materials"/>) nach OSM-surface; ohne Angabe Asphalt.</summary>
+    public static string KindFor(string? surface) => (surface ?? "").Split(';')[0].Trim().ToLowerInvariant() switch
+    {
+        "" or "asphalt" or "paved" or "chipseal" => "carpark_asphalt",
+        "paving_stones" or "paving_stones:30" or "paving_stones:lanes" or "bricks" => "carpark_paving",
+        "sett" or "cobblestone" or "unhewn_cobblestone" or "cobblestone:flattened" => "carpark_sett",
+        "concrete" or "concrete:plates" or "concrete:lanes" => "carpark_concrete",
+        "grass_paver" => "carpark_grasspaver",
+        "gravel" or "fine_gravel" or "compacted" or "pebblestone" or "unpaved" => "carpark_gravel",
+        "dirt" or "ground" or "earth" or "mud" or "sand" => "carpark_dirt",
+        "grass" => "carpark_grass",
+        _ => "carpark_asphalt",
+    };
+
+    static bool InRing(IReadOnlyList<Vector2> r, Vector2 p)
+    {
+        bool inside = false;
+        for (int i = 0, j = r.Count - 1; i < r.Count; j = i++)
+            if ((r[i].Y > p.Y) != (r[j].Y > p.Y) && p.X < (r[j].X - r[i].X) * (p.Y - r[i].Y) / (r[j].Y - r[i].Y) + r[i].X)
+                inside = !inside;
+        return inside;
+    }
+
+    /// <summary>Längsrichtung der Fläche: Richtung der Kanten, nach Länge gewichtet (modulo 90°).</summary>
+    static Vector2 MainAxis(IReadOnlyList<Vector2> ring)
+    {
+        double sx = 0, sy = 0;
+        for (int i = 0, j = ring.Count - 1; i < ring.Count; j = i++)
+        {
+            var d = ring[i] - ring[j]; double l = d.Length();
+            if (l < 1e-3) continue;
+            double a = Math.Atan2(d.Y, d.X) * 4;        // Vierfachwinkel: parallele und senkrechte Kanten zählen gleich
+            sx += l * Math.Cos(a); sy += l * Math.Sin(a);
+        }
+        double ang = Math.Atan2(sy, sx) / 4;
+        return new Vector2((float)Math.Cos(ang), (float)Math.Sin(ang));
+    }
+
+    /// <summary>Parkplätze planen und setzen (nach <see cref="Yards.Plan"/>, vor Gebäuden und Gelände): Untergrund als
+    /// Bodenbedeckung, Blöcke als Modelle, eingeebnete Flächen und Depot-Zonen (Gebäude und Bäume halten Abstand).</summary>
+    public static int Plan(Map map, IntermediateFile input, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]>? styles,
+                           List<string> warnings)
+    {
+        if (input.TerrainGrid is not { Nx: > 1, Nz: > 1 } grid) return 0;
+        var inv = CultureInfo.InvariantCulture;
+        var lanes = PrefabFootprint.All(map);
+        var buildings = input.Buildings.Select(b =>
+        {
+            float a = (float)b.Angle * MathF.PI / 180f;
+            return new Yards.Box(new Vector2((float)b.Center[0], (float)b.Center[1]), new Vector2(MathF.Cos(a), MathF.Sin(a)),
+                                 (float)b.Length / 2, (float)b.Width / 2);
+        }).ToList();
+        var segs = new List<(Vector2 A, Vector2 B, float YA, float YB, float Half, bool Minor, bool Elevated)>();
+        foreach (var r in roads)
+            for (int k = 0; k + 1 < r.Points.Count; k++)
+            {
+                var run = r.Runs.FirstOrDefault(x => x.From <= k && k < x.To) ?? (r.Runs.Count > 0 ? r.Runs[^1] : null);
+                string hw = run?.Highway ?? "";
+                float half = styles is not null && styles.TryGetValue(r, out var st) && k < st.Length
+                    ? st[k].Width / 2 + MathF.Abs(st[k].Offset) : 4f;
+                segs.Add((new Vector2((float)r.Points[k][0], (float)r.Points[k][2]), new Vector2((float)r.Points[k + 1][0], (float)r.Points[k + 1][2]),
+                          (float)r.Points[k][1], (float)r.Points[k + 1][1], half,
+                          hw is "footway" or "path" or "cycleway" or "bridleway" or "steps" or "pedestrian" or "track",
+                          run is { Bridge: true } or { Tunnel: true }));
+            }
+        var zones = Junctions.DepotZones.Select(z => z.ToArray()).ToList();
+        int parks = 0, total = 0;
+        var notes = new List<string>();
+        foreach (var park in input.CarParks)
+        {
+            var depot = Junctions.DepotPlans.FirstOrDefault(d => !d.IsGarage && d.Placed is not null && d.Site.OsmWay == park.Company);
+            if (depot is null || park.Points.Count < 4) continue;
+            var ring = park.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToArray();
+            var min = new Vector2(ring.Min(p => p.X), ring.Min(p => p.Y)); var max = new Vector2(ring.Max(p => p.X), ring.Max(p => p.Y));
+            string kind = KindFor(park.Surface);
+            // Untergrund auf der ganzen Fläche (das Depot-Prefab hat sein eigenes Gelände)
+            input.Landcover.Add(new LandcoverEntry
+            {
+                Osm = $"carpark{park.OsmWay}", Kind = kind,
+                Outer = [.. ring.Append(ring[0]).Select(p => new double[] { p.X, p.Y })],
+            });
+            parks++;
+            // Hindernisse in der Nähe
+            const float reach = BlockL;
+            var nearBox = new Yards.Box((min + max) / 2, Vector2.UnitX, (max.X - min.X) / 2 + reach, (max.Y - min.Y) / 2 + reach);
+            var nb = buildings.Where(b => nearBox.Contains(b.C)).ToList();
+            var nl = lanes.Where(q => nearBox.Contains(q)).ToList();
+            var ns = segs.Where(s => nearBox.Hits(s.A, s.B, 0)).ToList();
+            var nz = zones.Where(z => z.Any(q => nearBox.Contains(q)) || InRing(z, nearBox.C)).ToList();
+            // Höhe: Gelände auf der freien Fläche (Mittelwert ohne Ausreißer), nahe der Depothöhe deren Höhe
+            var hs = new List<float>();
+            for (float x = min.X; x <= max.X; x += 4)
+                for (float z = min.Y; z <= max.Y; z += 4)
+                {
+                    var q = new Vector2(x, z);
+                    if (!InRing(ring, q) || nz.Any(zn => InRing(zn, q))) continue;
+                    float h = grid.HeightAt(x, z);
+                    if (!float.IsNaN(h)) hs.Add(h);
+                }
+            if (hs.Count == 0) { notes.Add($"w{park.OsmWay}: kein Gelände"); continue; }
+            hs.Sort();
+            float level = hs[hs.Count / 2];
+            if (MathF.Abs(level - depot.Y) <= DepotSnap) level = depot.Y;
+
+            bool Free(Yards.Box b)
+            {
+                // ganz auf der Fläche (Rand und Inneres im 2-m-Raster)
+                for (float a = -b.HL - EdgeClear; a <= b.HL + EdgeClear + 0.01f; a += 2)
+                    for (float c = -b.HW - EdgeClear; c <= b.HW + EdgeClear + 0.01f; c += 2)
+                        if (!InRing(ring, b.C + b.U * a + b.V * c)) return false;
+                foreach (var c in b.Corners(EdgeClear)) if (!InRing(ring, c)) return false;
+                foreach (var o in nb) if (b.Overlaps(o, BuildingClear)) return false;
+                foreach (var q in nl) if (b.Contains(q, LaneClear)) return false;
+                foreach (var zn in nz)
+                {
+                    foreach (var q in zn) if (b.Contains(q, ZoneClear)) return false;
+                    foreach (var q in b.Corners()) if (InRing(zn, q)) return false;
+                    for (int i = 0, j = zn.Length - 1; i < zn.Length; j = i++) if (b.Hits(zn[j], zn[i], ZoneClear)) return false;
+                }
+                foreach (var s in ns)
+                {
+                    if (s.Elevated) continue;
+                    if (b.Hits(s.A, s.B, s.Half + (s.Minor ? 0.5f : RoadClear))) return false;
+                }
+                return true;
+            }
+            // Gelände unter dem Block und Böschung zu Straßen daneben (wie bei den Höfen)
+            bool Ground(Yards.Box b)
+            {
+                for (float a = -b.HL; a <= b.HL + 0.01f; a += 4)
+                    for (float c = -b.HW; c <= b.HW + 0.01f; c += 4)
+                    {
+                        var q = b.C + b.U * a + b.V * c;
+                        float h = grid.HeightAt(q.X, q.Y);
+                        if (float.IsNaN(h) || MathF.Abs(h - level) > MaxEarth) return false;
+                    }
+                foreach (var s in ns)
+                {
+                    if (s.Minor || s.Elevated) continue;
+                    float sl = Vector2.Distance(s.A, s.B);
+                    int k = Math.Max(1, (int)MathF.Ceiling(sl / 2));
+                    for (int i = 0; i <= k; i++)
+                    {
+                        float t = (float)i / k;
+                        var q = Vector2.Lerp(s.A, s.B, t);
+                        float gap = MathF.Max(b.Distance(q) - s.Half - Yards.FlatMargin, 0);
+                        if (gap > 20) continue;
+                        if (MathF.Abs(level - (s.YA + (s.YB - s.YA) * t)) > gap * Yards.MaxBank + Yards.BankTol) return false;
+                    }
+                }
+                return true;
+            }
+
+            // Raster: Blöcke längs aneinander, quer mit Fahrgasse; Richtung längs oder quer zur Fläche, Versatz in
+            // Schritten – die Lage mit den meisten Blöcken gewinnt
+            var axis = MainAxis(ring);
+            var mid = (min + max) / 2;
+            float diag = Vector2.Distance(min, max) / 2 + BlockL;
+            List<Yards.Box> best = [];
+            foreach (var u in new[] { axis, new Vector2(-axis.Y, axis.X) })
+            {
+                var v = new Vector2(-u.Y, u.X);
+                float pitchV = BlockW + Aisle;
+                for (float ou = 0; ou < BlockL; ou += Step)
+                    for (float ov = 0; ov < pitchV; ov += Step)
+                    {
+                        var got = new List<Yards.Box>();
+                        for (float a = -diag + ou; a <= diag; a += BlockL)
+                            for (float c = -diag + ov; c <= diag; c += pitchV)
+                            {
+                                var bc = mid + u * a + v * c;
+                                if (!InRing(ring, bc)) continue;
+                                var box = new Yards.Box(bc, u, BlockL / 2, BlockW / 2);
+                                if (Free(box) && Ground(box)) got.Add(box);
+                            }
+                        if (got.Count > best.Count) best = got;
+                    }
+            }
+            foreach (var box in best)
+            {
+                Placed.Add(new Block(box, level, park));
+                Yards.Flats.Add((box, level));
+                var poly = box.Corners().ToList();
+                Junctions.DepotZones.Add(poly);
+                var item = Model.Add(map, new Vector3(box.C.X, level - TerrainFill.FillDrop, box.C.Y), Token, Variant, Look);
+                item.Node.Rotation = OsmBuildings.Facing(box.U);
+                Kdop.ModelBoxes[item] = (ModelMin, ModelMax);
+                item.ViewDistance = 400;
+            }
+            total += best.Count;
+            notes.Add(string.Create(inv, $"w{park.OsmWay} ({kind[8..]}{(park.Surface is null ? ", ohne surface" : "")}): {best.Count} Blöcke à 32 Plätze, eben auf {level:0.0} m"));
+        }
+        if (parks > 0)
+            warnings.Add($"Info: Parkplätze auf Firmenflächen: {parks} mit Untergrund, {total} Stellplatz-Blöcke (parked cars 02 empty) – " + string.Join("; ", notes));
+        return total;
+    }
+}

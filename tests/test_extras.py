@@ -292,6 +292,34 @@ def test_company_area_with_building_exported_with_names(tmp_path, profile):
     assert 2200 < c["buildings"][0]["area"] < 2600   # 60 × 40 m
 
 
+def test_car_parks_on_company_area_exported(tmp_path, profile):
+    """Ebenerdige Parkplätze (auch Kundenparkplätze) zur Hälfte auf einer angebundenen Firmenfläche kommen mit
+    surface/access ins Zwischenformat; Tiefgaragen und Parkplätze außerhalb nicht."""
+    nodes = {1: _pt(-3000, 0), 2: _pt(-200, 0), 3: _pt(3000, 0),
+             21: _pt(0, -150), 31: _pt(60, -150), 32: _pt(150, -150),
+             40: _pt(160, -260), 41: _pt(360, -260), 42: _pt(360, -160), 43: _pt(160, -160),
+             44: _pt(200, -240), 45: _pt(260, -240), 46: _pt(260, -200), 47: _pt(200, -200),
+             70: _pt(280, -250), 71: _pt(340, -250), 72: _pt(340, -190), 73: _pt(280, -190),
+             74: _pt(170, -190), 75: _pt(190, -190), 76: _pt(190, -170), 77: _pt(170, -170),
+             78: _pt(-500, -400), 79: _pt(-450, -400), 80: _pt(-450, -350), 81: _pt(-500, -350)}
+    ways = [(1, [1, 2, 3], {"highway": "motorway", "oneway": "no", "ref": "A 9"}),
+            (2, [2, 21], {"highway": "motorway_link", "oneway": "no"}),
+            (3, [21, 31, 32], {"highway": "unclassified"}),
+            (4, [40, 41, 42, 43, 40], {"landuse": "retail"}),
+            (5, [44, 45, 46, 47, 44], {"building": "retail", "shop": "supermarket"}),
+            (10, [70, 71, 72, 73, 70], {"amenity": "parking", "access": "customers", "surface": "paving_stones"}),
+            (11, [74, 75, 76, 77, 74], {"amenity": "parking", "parking": "underground"}),
+            (12, [78, 79, 80, 81, 78], {"amenity": "parking"})]
+    model = build(str(write_osm(tmp_path / "cp.osm", nodes, ways)), profile, "L1")
+    assert {c["osm_way"] for c in model["companies"]} == {4}
+    parks = model["car_parks"]
+    assert [p["osm_way"] for p in parks] == [10]
+    p = parks[0]
+    assert p["company"] == 4 and p["surface"] == "paving_stones" and p["access"] == "customers"
+    xs = [q[0] for q in p["points"]]; zs = [q[1] for q in p["points"]]
+    assert 55 < max(xs) - min(xs) < 65 and 55 < max(zs) - min(zs) < 65
+
+
 def test_transport_company_tag_and_own_area(tmp_path, profile):
     """company=transport: als Punkt in einer Gewerbefläche färbt er deren Tags; als eigene geschlossene Fläche
     (ohne landuse, ohne Gebäude) wird er selbst Firmenfläche (landuse "transport")."""

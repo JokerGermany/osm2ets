@@ -60,7 +60,7 @@ public static class MapWriter
         // Wasserflächen nur mit Geländeraster (Becken und Wasserspiegel kommen aus den Rasterhöhen)
         TerrainFill.ExtraZoneRects = null;
         TerrainFill.FlatNear = null; TerrainFill.FlatAreaNear = null;
-        Yards.Placed.Clear(); Yards.AccessRoads.Clear();
+        Yards.Placed.Clear(); Yards.AccessRoads.Clear(); Yards.Flats.Clear(); CarParks.Placed.Clear();
         Forests.WaterDistance = null;
         var water = Water.Enabled && input.Water.Count > 0 && input.TerrainGrid is { Nx: > 1, Nz: > 1 } ? new Water.Index(input.Water) : null;
         var waterways = Waterways.Enabled && input.Waterways.Count > 0 && input.TerrainGrid is { Nx: > 1, Nz: > 1 } ? new Waterways.Index(input.Waterways) : null;
@@ -705,6 +705,9 @@ public static class MapWriter
             int ny = Yards.Plan(map, input, valid, styles, warnings);
             if (ny > 0) warnings.Add($"Info: Firmenhöfe: {ny} – Abstellplätze aus dem Depot auf einen eigenen Hof auf der Firmenfläche verlegt");
         }
+        // Parkplätze auf Firmenflächen: Untergrund nach OSM-surface, Stellplatz-Markierungen (nach den Höfen)
+        if (prefabs is not null && CarParks.Enabled && input.CarParks.Count > 0)
+            CarParks.Plan(map, input, valid, styles, warnings);
         if (PrefabFootprint.PitchFixed > 0) warnings.Add($"Info: Neigung von {PrefabFootprint.PitchFixed} Prefab-Knoten an die Prefab-Lage angepasst");
         if (prefabs is not null)
             warnings.Insert(0, $"Info: Kreuzungen mit Prefabs: {junctionPlans.Count} geplant, {junctionsSet} gesetzt, {Junctions.BridgeShifted} von Brücken weggerückt, {Interchanges.OsmAux} Zusatzspuren mit OSM-Länge, {Overlaps.Transitions} gesperrte Zufahrten schräg an den Autobahnrand geführt, {junctionPlans.Count(q => q.Placed is not null && q.Grade != 0)} Übergänge nach dem Gefälle geneigt, {FieldTransPlaced} Feldweg-Übergänge (Schotter → Landstraße)");
@@ -777,7 +780,7 @@ public static class MapWriter
             // Firmenhöfe: eben, Zufahrt als Rampe – als letzte Nachbearbeitung, damit keine Böschung o. Ä. die Ebene
             // wieder verändert; feinere Füllreihen dort. Straßengelände endet vor Hof und Zufahrt und läuft in
             // ihrer Nähe ganz ins Raster (sonst hingen seine großen Quads in den Hof hinein, bis 2 m)
-            if (Yards.Placed.Count > 0)
+            if (Yards.Any)
             {
                 tg2.Post = Yards.Post(tg2.Post);
                 TerrainFill.ExtraZoneRects = [.. TerrainFill.ExtraZoneRects ?? [], .. Yards.ZoneRects()];
@@ -850,7 +853,7 @@ public static class MapWriter
                             var sa2 = new Vector2(pa.X, pa.Z); var sb2 = new Vector2(pb.X, pb.Z);
                             Func<Vector2, Vector2, float, float>? ray0 = others is null || !TerrainFill.ClampColumns || !Overlaps.ExactRoads ? null
                                 : (o, dir, maxD) => others.RayFree(o, dir, maxD, entry, sa2, sb2);
-                            Func<Vector2, Vector2, float, float>? ray = Yards.Placed.Count == 0 ? ray0
+                            Func<Vector2, Vector2, float, float>? ray = !Yards.Any ? ray0
                                 : (o, dir, maxD) => MathF.Min(ray0?.Invoke(o, dir, maxD) ?? maxD, Yards.RayFree(o, dir, maxD, entry));
                             if (TerrainFill.ShapeRoadSide(rd.Left.Terrain, tg2, pa, pb, rd.Left.Terrain.Size, -1, eL, ta, tb, cap, da, db, ray, prefabNear) < 0) bad++;
                             if (TerrainFill.ShapeRoadSide(rd.Right.Terrain, tg2, pa, pb, rd.Right.Terrain.Size, +1, eR, ta, tb, cap, da, db, ray, prefabNear) < 0) bad++;
@@ -886,7 +889,7 @@ public static class MapWriter
             }
             var tf = TerrainFill.Build(map, tg2, valid, styles, obstacles, lanes, cover);
             TerrainFill.Hidden = null;
-            if (Yards.Placed.Count > 0)
+            if (Yards.Any)
             {
                 warnings.Add($"Info: Firmenhöfe: Straßengelände bis an Hof/Zufahrt ganz ins Raster: {TerrainFill.FlatRamped} Punkte, davor gekürzt: {Yards.RaysClamped} Spalten");
                 foreach (var line in Yards.CheckWritten(map)) warnings.Add(line);

@@ -16,7 +16,7 @@ from .config import Profile, validate_geometry
 from .elevation import align_partner_points, apply_elevation, dem_label, open_dem
 from .geometry import NO_NODE, Projector, build_runs, chain_pieces, clip_piece, densify, finalize_piece
 from .network import Network, build_chains
-from .osmread import Way, read_areas, read_node_locations, read_stations, read_ways
+from .osmread import Way, read_areas, read_car_parks, read_node_locations, read_stations, read_ways
 from .qa import crossing_clearances
 
 log = logging.getLogger(__name__)
@@ -487,6 +487,8 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     from .citylimits import place_entries
     places, stats["places"] = place_entries(input_path, profile, projector)
     companies = _companies(company_areas, projector, profile.scale_h)
+    car_parks = _car_parks(input_path, projector, profile.scale_h, companies)
+    stats["car_parks"] = len(car_parks)
     stats["elevation"] = elevation_stats
     stats["elevation"]["implicit_bridges"] = implicit
     stats["industry_access"] = industry_stats
@@ -544,6 +546,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         "city_limits": city_limits,
         "places": places,
         "companies": companies,
+        "car_parks": car_parks,
         "stats": stats,
         "qa": {"min_clearance_m": MIN_CLEARANCE_M, "low_clearance_crossings": low[:200],
                "dropped_short_pieces": dropped_info[:200]},
@@ -570,6 +573,51 @@ def _companies(company_areas: list, projector, scale_h: float) -> list[dict]:
                     "gated": ca.gated, "entrances": ca.entrances,
                     "buildings": [{"center": p, "area": a, "building": b or "yes"} for p, (_, _, a, b) in
                                   zip(game([(x[0], x[1]) for x in ca.buildings]), ca.buildings)]})
+    return out
+
+
+CAR_PARK_ON_COMPANY = 0.5   # Anteil der Parkplatzfläche auf der Firmenfläche
+
+
+def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict]) -> list[dict]:
+    """Ebenerdige Parkplätze, die zu mindestens CAR_PARK_ON_COMPANY auf einer angebundenen Firmenfläche liegen, als
+    Umriss [x, z] (z = Süden) mit surface/access und der Firmenfläche (company: deren OSM-Weg) – der Writer legt dort
+    den Untergrund nach surface an und setzt Stellplatz-Markierungen."""
+    if not companies:
+        return []
+    from shapely.geometry import Polygon
+    from shapely.validation import make_valid
+
+    def poly(pts):
+        g = Polygon(pts)
+        return g if g.is_valid else make_valid(g)
+
+    sites = [(c["osm_way"], poly(c["points"])) for c in companies if len(c["points"]) >= 4]
+    raw = read_car_parks(input_path)
+    if not raw or not sites:
+        return []
+    loc = read_node_locations(input_path, {n for _, refs, _ in raw for n in refs})
+    out = []
+    for wid, refs, tags in raw:
+        ll = [loc[n] for n in refs if n in loc]
+        if len(ll) < 4:
+            continue
+        xy = projector.forward(np.array([p[0] for p in ll]), np.array([p[1] for p in ll])) / scale_h
+        pts = [[round(float(x), 2), round(float(-y), 2)] for x, y in xy]
+        g = poly(pts)
+        if g.is_empty or g.area < 1:
+            continue
+        best, share = None, 0.0
+        for cid, sp in sites:
+            if not sp.intersects(g):
+                continue
+            f = sp.intersection(g).area / g.area
+            if f > share:
+                best, share = cid, f
+        if best is None or share < CAR_PARK_ON_COMPANY:
+            continue
+        out.append({"osm_way": wid, "company": best, "points": pts} | {k: v for k, v in tags.items() if k in ("surface", "access")})
+    log.info("%d Parkplätze auf Firmenflächen", len(out))
     return out
 
 

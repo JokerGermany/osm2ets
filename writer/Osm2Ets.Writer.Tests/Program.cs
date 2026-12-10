@@ -55,6 +55,7 @@ var tests = new List<(string Name, Action Body)>
     ("Firmen: echter Name aus OSM passend zum Depot, eigene Firma mit Fracht der SCS-Firma (nur Grundspiel)", RealCompanyNames),
     ("Firmenhof: Lagerstreifen hinten mit Objekten (Container gestapelt, Paletten in Reihen), sonst Hof ohne Streifen", YardStoreProps),
     ("Firmenhof: Firmenfläche mit Straße hinein – Zufahrt nur zu ihr, nicht zur Straße außen", YardGatedIndustrial),
+    ("Parkplatz auf der Firmenfläche: Untergrund nach surface, Stellplatz-Blöcke frei von Depot, Gebäude und Straße, eben", CarParkBlocks),
     ("Garage: auf einem Acker am Dorf, Stadt für Garage und Kaufpunkt", GarageNearVillage),
     ("Firmen: Depot seitlich an der Hofstraße, wenn es vor der Fläche nicht passt", DepotAtYardRoad),
     ("Garage: an der Spedition (company=transport), eine je Stadt, dann keine Ersatz-Garage", GarageAtTransportCompany),
@@ -2671,6 +2672,59 @@ static void YardGatedIndustrial()
         }
     }
     finally { Junctions.DepotPlans.Clear(); Junctions.DepotZones.Clear(); Yards.Placed.Clear(); Yards.AccessRoads.Clear(); }
+}
+
+static void CarParkBlocks()
+{
+    // Firmenfläche x −150…100, z 10…120 (eben, Höhe 100), Depot im Osten (40…100, 10…60), Gebäude (−30…−10, 50…70),
+    // Service-Weg bei x −40 quer über den Parkplatz (x −140…30, z 20…110, Pflaster)
+    var inner = MakeRoad("s", [[-40, 100, 0], [-40, 100, 55], [-40, 100, 110]], new RunEntry { From = 0, To = 2, Highway = "service", Role = "connector" });
+    int nx = 121, nz = 121;
+    var grid = new TerrainGridEntry { Origin = [-300, -300], Cell = 5, Nx = nx, Nz = nz, Heights = Enumerable.Repeat(100f, nx * nz).ToArray() };
+    var lot = new List<Vector2> { new(-140, 20), new(30, 20), new(30, 110), new(-140, 110), new(-140, 20) };
+    try
+    {
+        Check(CarParks.KindFor(null) == "carpark_asphalt" && CarParks.KindFor("paving_stones") == "carpark_paving"
+              && CarParks.KindFor("gravel") == "carpark_gravel" && CarParks.KindFor("grass_paver") == "carpark_grasspaver", "surface → Untergrund");
+        var input = new IntermediateFile
+        {
+            TerrainGrid = grid,
+            Buildings = [new BuildingEntry { Osm = "w1", Center = [-20, 60], Length = 20, Width = 20, Angle = 0 }],
+            CarParks = [new CarParkEntry { OsmWay = 5, Company = 1, Surface = "paving_stones", Points = [.. lot.Select(p => new double[] { p.X, p.Y })] }],
+        };
+        var ppd = new TruckLib.Models.Ppd.PrefabDescriptor();
+        ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = new Vector3(-15, 0, 40), Direction = Vector3.UnitZ });
+        ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = new Vector3(-15, 0, 0), Direction = Vector3.UnitZ });
+        var map = new Map();
+        var pf = Prefab.Add(map, new Vector3(70, 100, 15), "at_0j005", ppd);
+        var zone = new[] { new Vector2(40, 10), new Vector2(100, 10), new Vector2(100, 60), new Vector2(40, 60) };
+        var site = DepotSite(-150, 100, 10, 120, (70, 35));
+        site.OsmWay = 1;
+        Junctions.DepotPlans.Clear(); Junctions.DepotZones.Clear(); Yards.Flats.Clear(); CarParks.Placed.Clear();
+        Junctions.DepotPlans.Add(new Junctions.DepotPlan { Site = site, Def = Junctions.DepotCatalog.First(d => d.Kind != "garage"), Placed = pf, Zone = zone, Y = 100 });
+        Junctions.DepotZones.Add([.. zone]);
+        var w = new List<string>();
+        int n = CarParks.Plan(map, input, [inner], null, w);
+        Check(n >= 4, $"zu wenige Blöcke: {n} ({string.Join(" | ", w)})");
+        Check(input.Landcover.Any(l => l.Kind == "carpark_paving"), "kein Untergrund (Pflaster) als Bodenbedeckung");
+        Check(Yards.Flats.Count == n && Yards.Flats.All(f => MathF.Abs(f.Level - 100) < 0.01f), "Blöcke nicht eben auf Geländehöhe");
+        var models = map.MapItems.Values.OfType<Model>().Where(m => m.Name.ToString() == CarParks.Token).ToList();
+        Check(models.Count == n, $"{models.Count} Modelle für {n} Blöcke");
+        var bld = new Yards.Box(new Vector2(-20, 60), Vector2.UnitX, 10, 10);
+        foreach (var b in CarParks.Placed.Select(x => x.Box))
+        {
+            Check(b.Corners().All(q => InPoly(q, lot)), "Block ragt aus dem Parkplatz");
+            Check(!b.Overlaps(bld, 0), "Block auf dem Gebäude");
+            Check(!zone.Any(q => b.Contains(q)) && !b.Corners().Any(q => InPoly(q, [.. zone, zone[0]])), "Block im Depot");
+            Check(!b.Hits(new Vector2(-40, 0), new Vector2(-40, 110), 4f), "Block auf dem Service-Weg");
+        }
+        // Blöcke überlappen sich nicht
+        var all = CarParks.Placed.Select(x => x.Box).ToList();
+        for (int i = 0; i < all.Count; i++)
+            for (int j = i + 1; j < all.Count; j++)
+                Check(!all[i].Overlaps(new Yards.Box(all[j].C, all[j].U, all[j].HL - 0.05f, all[j].HW - 0.05f), 0), "Blöcke überlappen");
+    }
+    finally { Junctions.DepotPlans.Clear(); Junctions.DepotZones.Clear(); Yards.Flats.Clear(); CarParks.Placed.Clear(); }
 }
 
 static void YardStoreProps()

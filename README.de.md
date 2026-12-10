@@ -445,6 +445,8 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
   der Fläche, dann der Gebäude und Punkte darin), `named[]` (dieselben Namen je Objekt: `brand`/`name`/`operator`,
   `source` = `area`|`building`|`poi`, `tags` des Objekts), `tags` (Kategorie-Schlüssel → Werte, `;`-getrennt),
   `reach_m` (Weglänge der Zufahrt) und `buildings[]` (`center`, `area`, `building`) – siehe Firmen.
+- `car_parks[]`: ebenerdige Parkplätze auf diesen Flächen mit `osm_way`, `company` (OSM-Weg der Firmenfläche),
+  `points` [x, z], `surface`, `access` – siehe Parkplätze auf Firmenflächen.
 - `junctions[]`: Knoten mit allen angrenzenden Straßenenden und deren Richtung –
   Grundlage für die geplanten Kreuzungs-Prefabs.
 - `qa.low_clearance_crossings`: höhenfreie Kreuzungen mit < 4,5 m Abstand.
@@ -452,9 +454,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 137 Tests, synthetische Netze
+python3 -m pytest                                   # 138 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 87 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 88 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # nur Tests mit diesem Text im Namen
 ```
 
@@ -786,7 +788,29 @@ stehen: Mit der Prefab-Höhe am Hang (v349-test2) lagen sie teils 2 m im Geländ
 - Ohne passende Stelle bleiben die Plätze im Prefab (Protokoll: „kein Platz auf der Fläche“).
 
 Ungeprüft im Spiel: die Höfe auf den echten Firmenflächen (v352: Zufahrten 27–53 m über Gelände, bis 10 % Steigung)
-und die Objekte im Lager (v354).
+und die Objekte im Lager (v354). Supermärkte (Depot-Art „retail“) bekommen keinen Hof – ihre Laderampe ist im
+Prefab (seit v369).
+
+**Lage des Depots auf der Fläche** (seit v367–v369): Liegt die Firmenfläche über eine Straße hinweg, zählt eine
+Stelle auf der anderen Straßenseite als das größte Gebäude 150 m schlechter; auf dessen Seite genügen 60 % auf der
+Fläche, und das Gelände darf 3 m mehr Spanne haben (`OSM2ETS_MAINSIDE_RELIEF`). Die Zufahrt von der Einmündung zum
+Depot ist 20, 30, 40 oder 50 m lang; längere werten etwas besser (0,5 je Meter), damit das Depot weiter hinten steht
+und vorn Platz für den Parkplatz bleibt. Depots hängen mit dem kleinen T `mod_ger_47` an der Straße und brauchen
+nur 29 m bis zu einer Kreuzung mit Prefab.
+
+**Parkplätze auf Firmenflächen** (seit v370; aus: `OSM2ETS_NO_CARPARKS=1`): Ebenerdige Parkplätze aus OSM
+(`amenity=parking`, auch `access=customers`/`private`, nicht Tiefgarage, Parkhaus, Dach), die zur Hälfte auf einer
+angebundenen Firmenfläche mit gesetztem Depot liegen (Zwischenformat: `car_parks`), bekommen den Untergrund nach
+`surface` als Bodenbedeckung: Asphalt (auch ohne Angabe) `509`, Pflaster `share_105`, Kopfsteinpflaster
+`share_33`, Beton `share_144`, Rasengitter `share_13`, Schotter `share_37`, Erde `0`, Gras `82`. Darauf liegen
+Blöcke der Stellplatz-Markierung „parked cars 02 empty“ (`778` aus `model.base_vehicle.sii`, Grundspiel; zwei
+Reihen à 16 Plätze Rücken an Rücken, 10,2 × 40,4 m, flaches Decal 4 cm über dem Boden): längs aneinander, quer mit
+6,5 m Fahrgasse, an der Längsseite der Fläche (oder quer dazu), Versatz in 2-m-Schritten – die Lage mit den meisten
+Blöcken gewinnt. Ein Block liegt ganz auf der Fläche (0,5 m Rand), frei von Depots und Höfen (1 m), Gebäuden (1 m),
+Straßen (1,5 m vom Fahrbahnrand, Fußwege 0,5 m) und Prefab-Spuren (3 m), mit höchstens 1,5 m Auf-/Abtrag und
+Böschung zu Straßen daneben wie bei den Höfen. Unter den Blöcken ist das Gelände eben (Mittel des Geländes auf der
+Fläche, bis 1 m an die Depothöhe gezogen), ringsum 10 m Übergang. Kleinere Flächen bekommen nur den Untergrund.
+Ungeprüft im Spiel: Aussehen der Markierung und der Untergründe.
 
 Ungeprüft: wie das Gebäude je Ausbaustufe aussieht.
 
