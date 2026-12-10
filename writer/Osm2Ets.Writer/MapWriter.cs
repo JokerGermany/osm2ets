@@ -183,7 +183,7 @@ public static class MapWriter
                         if (Junctions.Prepare(jp, prefabs, out var reason)) { junctionPlans.Add(jp); pending.Remove(jp); Junctions.PendingNodes.Remove(jp.OsmNode); progress = true; }
                         else lastReason[jp] = reason ?? "?";
                     }
-                    catch (Exception ex) { lastReason[jp] = $"{ex.GetType().Name}: {ex.Message}"; pending.Remove(jp); }
+                    catch (Exception ex) { lastReason[jp] = $"{ex.GetType().Name}: {ex.Message}"; pending.Remove(jp); if (Junctions.DepotDebug) Console.Error.WriteLine(ex); }
                 }
             }
             foreach (var (jp, reason) in lastReason.Where(kv => !junctionPlans.Contains(kv.Key)))

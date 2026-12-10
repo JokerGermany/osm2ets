@@ -2132,7 +2132,12 @@ public static partial class Junctions
         ushort[]? bestNodes = null; float bestRot = 0;
         // Tankstelle mit einer Zufahrt: Knoten 0 an die Zufahrt, Anlage geradeaus dahinter
         if (p.Def == GASB) { bestNodes = [0]; bestRot = Wrap(Ang(p.Arms[0].Away) - Ang(Out(0))); }
-        else if (DepotOf(p.Def) is { } dep) { bestNodes = [dep.Entrance]; bestRot = Wrap(Ang(p.Arms[0].Away) - Ang(Out(dep.Entrance))); }
+        else if (DepotOf(p.Def) is { } dep)
+        {
+            // Depot: nach dem Eingang drehen; ein zweites Tor hängt am zweiten Arm (Zufahrt dorthin schon passend gelegt)
+            bestNodes = p.Arms.Length == 2 && dep.Second is ushort s2 ? [dep.Entrance, s2] : [dep.Entrance];
+            bestRot = Wrap(Ang(p.Arms[0].Away) - Ang(Out(dep.Entrance)));
+        }
         else
         foreach (var flip in new[] { false, true })
             foreach (var perm in sidePerms)
@@ -2416,6 +2421,16 @@ public static partial class Junctions
             float r = Vector2.Distance(P(V(p.NodePos[p.NodeOf[i]])), P(V(p.Anchor)));
             if (i == p.SnapArm) continue;
             float arc = (float)Interchanges.ArcLengthOf(p.Arms[i].Road);
+            if (IsDepot(p.Def))
+            {
+                // Depot: die Zufahrten enden schon am Tor (zweites Tor weit vom Eingang) – nur ein kurzes Reststück nötig
+                var rd = p.Arms[i].Road;
+                var np = P(V(p.NodePos[p.NodeOf[i]]));
+                float rr = MathF.Min(Vector2.Distance(np, P(V(MapWriter.ToVector(rd.Points[0])))), Vector2.Distance(np, P(V(MapWriter.ToVector(rd.Points[^1])))));
+                if (arc < rr + MinShortTail) { reason = $"{rd.Id} zu kurz ({arc:0} m, nötig {rr + MinShortTail:0} m)"; return false; }
+                p.Bend[i] = 0;
+                continue;
+            }
             if (arc < r + MinTail && OtherEndPending(p.Arms[i].Road, p.Anchor) && arc > r + 1.5f)
             { p.Bend[i] = 0; continue; }   // Nachbar-Prefab schließt dann direkt an
             // kurzer Arm, am anderen Ende kein Prefab: ein kurzes Reststück genügt (ohne Bogen)

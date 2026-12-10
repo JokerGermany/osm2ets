@@ -51,6 +51,9 @@ public static partial class Junctions
         // Lager mit zwei Toren 68 × 100 m (generic_warehouse_01_at): Eingang Süd (Knoten 1, am Firmenpunkt), Tor Nord (0)
         new("Lager mit zwei Toren", new("at_0j004", "/prefab2/depot/generic_warehouse/generic_warehouse_01_at.ppd", "default", "default"), 1, "warehouse",
             [new("stokes", "de_stokes"), new("transinet", "de_trans")], Second: 0),
+        // Logistikhalle 77 × 81 m (logistic_01_at): zwei Tore an derselben Längsseite, 48 m auseinander – Eingang am Firmenpunkt (3), Tor 2
+        new("Logistikhalle", new("at_0j009", "/prefab2/depot/logistic/logistic_01_at.ppd", "default", "default"), 3, "warehouse",
+            [new("lkwlog", "de_lkwlog"), new("tradeaux", "at_tradeaux")], Second: 2),
         // kleiner Supermarkt 60 × 67 m
         new("Supermarkt", new("at_0j00a", "/prefab2/depot/supermarket/supermarket_small_01_at.ppd", "default", "default"), 0, "retail",
             [new("kaarfor", "de_kaarfor_1"), new("sellplan", "de_sellpl_1"), new("eurogoodies", "at_goodies_1")]),
@@ -807,7 +810,9 @@ public static partial class Junctions
     private const float DepotEndBonus = 15f;
     /// <summary>Umgelegte Zufahrt (Firmenfläche mit Straße hinein): Abtastung der Straße (m), Raster der Depoteingänge (m),
     /// gerades Stück vor dem Eingang (m), höchste Länge (m), Wertung je Meter.</summary>
-    private const float LinkStep = 5f, LinkGrid = 8f, LinkLead = 15f, LinkMax = 150f, LinkPenalty = 0.3f, LinkArmMin = 30f, LinkGap = 12f, TwoGateBonus = 40f, MaxShift = 15f, LinkBend = 12f, Lead2 = 10f;
+    private const float LinkStep = 5f, LinkGrid = 8f, LinkLead = 15f, LinkMax = 150f, LinkPenalty = 0.3f, LinkArmMin = 30f, LinkGap = 12f, TwoGateBonus = 40f, MaxShift = 15f, LinkBend = 12f, Lead2 = 10f,
+        LinkKeep = 20f;   // so viel der Straße hinein bleibt mindestens (Platz für das Kreuzungs-Prefab draußen)
+    private static readonly int LinkDirs = int.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_LINKDIRS"), out var ld) ? ld : 8;
     private static float GapAngle(Vector2 a, Vector2 b) => MathF.Atan2(a.X * b.Y - a.Y * b.X, Vector2.Dot(a, b));
 
     /// <summary>
@@ -921,7 +926,7 @@ public static partial class Junctions
                 {
                     if (r2 == r) continue;
                     double len2 = Interchanges.ArcLengthOf(r2);
-                    for (double d2 = LinkStep; d2 <= len2 - 0.01; d2 += LinkStep)
+                    for (double d2 = LinkKeep; d2 <= len2 - 0.01; d2 += LinkStep)
                     {
                         double s2 = ks2 ? d2 : len2 - d2;
                         var ga2 = PointAlong(r2, true, (float)s2);
@@ -1072,7 +1077,7 @@ public static partial class Junctions
         foreach (var (r, keepStart, _) in gates)
             {
                 double len = Interchanges.ArcLengthOf(r);
-                for (double d = LinkStep; d <= len - 0.01; d += LinkStep)
+                for (double d = LinkKeep; d <= len - 0.01; d += LinkStep)
                 {
                     double sx = keepStart ? d : len - d;
                     var a = PointAlong(r, true, (float)sx);
@@ -1086,9 +1091,9 @@ public static partial class Junctions
                         {
                             var e = new Vector2(gx, gz);
                             if (PolyDepth(e, poly) < GateDepth) continue;
-                            for (int k = 0; k < 8; k++)
+                            for (int k = 0; k < LinkDirs; k++)
                             {
-                                float ang = k * MathF.PI / 4;
+                                float ang = k * 2 * MathF.PI / LinkDirs;
                                 var outW = new Vector2(MathF.Cos(ang), MathF.Sin(ang));
                                 var b = e + outW * LinkLead;
                                 var ab = b - a; float lab = ab.Length();
