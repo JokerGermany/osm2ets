@@ -2707,9 +2707,20 @@ static void CarParkBlocks()
         int n = CarParks.Plan(map, input, [inner], null, w);
         Check(n >= 4, $"zu wenige Blöcke: {n} ({string.Join(" | ", w)})");
         Check(input.Landcover.Any(l => l.Kind == "carpark_paving"), "kein Untergrund (Pflaster) als Bodenbedeckung");
-        Check(Yards.Flats.Count == n && Yards.Flats.All(f => MathF.Abs(f.Level - 100) < 0.01f), "Blöcke nicht eben auf Geländehöhe");
+        Check(Yards.Flats.Count >= n && Yards.Flats.All(f => MathF.Abs(f.Level - 100) < 0.01f), "Blöcke nicht eben auf Geländehöhe");
         var models = map.MapItems.Values.OfType<Model>().Where(m => m.Name.ToString() == CarParks.Token).ToList();
         Check(models.Count == n, $"{models.Count} Modelle für {n} Blöcke");
+        // Randreihen: auf dem Parkplatz, Fahrgasse (Modell +z) nach innen
+        var rowToks = CarParks.RowModels.Select(r => r.Token).ToHashSet();
+        var rows = map.MapItems.Values.OfType<Model>().Where(m => rowToks.Contains(m.Name.ToString())).ToList();
+        Check(rows.Count > 0, $"keine Randreihen ({string.Join(" | ", w)})");
+        foreach (var r in rows)
+        {
+            var p = new Vector2(r.Node.Position.X, r.Node.Position.Z);
+            var z = Vector3.Transform(Vector3.UnitZ, r.Node.Rotation);
+            Check(InPoly(p, lot) && InPoly(p + new Vector2(z.X, z.Z) * 6, lot), "Randreihe nicht auf dem Parkplatz oder Fahrgasse nach außen");
+            Check(r.Variant.ToString() == CarParks.RowVariant, "Randreihe ohne Markierung");
+        }
         var bld = new Yards.Box(new Vector2(-20, 60), Vector2.UnitX, 10, 10);
         foreach (var b in CarParks.Placed.Select(x => x.Box))
         {

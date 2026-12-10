@@ -30,6 +30,25 @@ public static class CarParks
     /// <summary>Raster der Suche: Versatz längs/quer (m).</summary>
     public const float Step = 2f;
 
+    /// <summary>Randreihe: fünf Stellplätze mit Markierung und geparkten Autos (Variante „lines“), Kürzel und Bounding-Box
+    /// (cars_parked_5x1_var1–7 aus model.base_vehicle.sii, Dateien in base_vehicle.scs). Markierung z −2,69…2,20; die
+    /// Fahrgasse liegt auf der +z-Seite (dort ragen die Autos hinaus).</summary>
+    public sealed record RowModel(string Token, Vector3 Min, Vector3 Max);
+    public static readonly RowModel[] RowModels =
+    [
+        new("dlc_no_707", new(-7.92f, -0.02f, -2.73f), new(7.86f, 1.85f, 2.25f)),
+        new("dlc_no_709", new(-7.92f, -0.02f, -2.73f), new(7.86f, 2.24f, 2.82f)),
+        new("dlc_no_711", new(-7.92f, -0.02f, -2.69f), new(7.86f, 1.85f, 2.42f)),
+        new("dlc_no_713", new(-7.92f, -0.02f, -2.69f), new(7.86f, 2.24f, 2.97f)),
+        new("dlc_no_715", new(-7.92f, -0.02f, -2.69f), new(7.86f, 1.81f, 2.59f)),
+        new("dlc_it_381", new(-7.92f, -0.03f, -2.69f), new(7.86f, 1.82f, 2.20f)),
+    ];
+    public const string RowVariant = "lines";
+    /// <summary>Randreihe: Länge, Tiefe (Markierung hinten bis Autos vorn), Abstand zwischen zwei Reihen (m).</summary>
+    public const float RowL = 15.8f, RowBack = 2.75f, RowFront = 3.0f, RowGap = 0.2f;
+    static readonly bool RowDebug = Environment.GetEnvironmentVariable("OSM2ETS_ROWDBG") is not null;
+    public static bool RowsEnabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_CARPARK_ROWS") is null;
+
     public sealed record Block(Yards.Box Box, float Level, CarParkEntry Park);
     public static readonly List<Block> Placed = [];
 
@@ -99,7 +118,7 @@ public static class CarParks
                           run is { Bridge: true } or { Tunnel: true }));
             }
         var zones = Junctions.DepotZones.Select(z => z.ToArray()).ToList();
-        int parks = 0, total = 0;
+        int parks = 0, total = 0, totalRows = 0;
         var notes = new List<string>();
         foreach (var park in input.CarParks)
         {
@@ -223,10 +242,56 @@ public static class CarParks
                 item.ViewDistance = 400;
             }
             total += best.Count;
-            notes.Add(string.Create(inv, $"w{park.OsmWay} ({kind[8..]}{(park.Surface is null ? ", ohne surface" : "")}): {best.Count} Blöcke à 32 Plätze, eben auf {level:0.0} m"));
+            // Randreihen: entlang der Kanten der Fläche Reihen à fünf Plätze, Fahrgasse nach innen frei (nicht auf
+            // Blöcken, Gebäuden, Depots); Modelle gemischt, fest je Fläche
+            int rows = 0;
+            if (RowsEnabled)
+            {
+                var taken = best.Select(b => b).ToList();
+                var rnd = new Random((int)(park.OsmWay % int.MaxValue));
+                float area2 = 0;
+                for (int i = 0, j = ring.Length - 1; i < ring.Length; j = i++) area2 += ring[j].X * ring[i].Y - ring[i].X * ring[j].Y;
+                for (int i = 0; i + 1 < ring.Length; i++)
+                {
+                    var a = ring[i]; var b = ring[i + 1];
+                    float len = Vector2.Distance(a, b);
+                    if (len < RowL + 2 * EdgeClear) continue;
+                    var u = (b - a) / len;
+                    var n = area2 > 0 ? new Vector2(-u.Y, u.X) : new Vector2(u.Y, -u.X);   // nach innen
+                    if (!InRing(ring, (a + b) / 2 + n * 3)) n = -n;
+                    for (float t = EdgeClear + RowL / 2; t + RowL / 2 + EdgeClear <= len; t += 1)
+                    {
+                        float depth = RowBack + RowFront;
+                        var c = a + u * t + n * (2 * EdgeClear + 0.1f + depth / 2);
+                        var box = new Yards.Box(c, u, RowL / 2, depth / 2);
+                        var aisle = new Yards.Box(c + n * (depth / 2 + Aisle / 2), u, RowL / 2, Aisle / 2);
+                        string? why = taken.Any(o => box.Overlaps(o, RowGap / 2) || aisle.Overlaps(o, 0)) ? "belegt"
+                            : !Free(box) ? "nicht frei" : !Ground(box) ? "Gelände"
+                            : nb.Any(o => aisle.Overlaps(o, 0)) || nz.Any(zn => aisle.Corners().Any(q => InRing(zn, q)) || zn.Any(q => aisle.Contains(q))) ? "Gasse blockiert"
+                            : aisle.Corners().Count(q => InRing(ring, q)) < 2 ? "Gasse außerhalb" : null;
+                        if (why is not null) { if (RowDebug) Console.Error.WriteLine($"ROWDBG w{park.OsmWay} e{i} t={t:0}: {why}"); continue; }
+                        taken.Add(box);
+                        rows++;
+                        Yards.Flats.Add((box, level));
+                        Junctions.DepotZones.Add([.. box.Corners()]);
+                        var m = RowModels[rnd.Next(RowModels.Length)];
+                        var rot = OsmBuildings.Facing(-n);                // Modell +z zur Fahrgasse (Facing legt −z auf die Richtung)
+                        // Markierung hinten bündig: Modell-z = −RowBack am Rand der Reihe
+                        var back = c - n * (depth / 2);
+                        var origin2 = back + n * RowBack;
+                        var item = Model.Add(map, new Vector3(origin2.X, level - TerrainFill.FillDrop, origin2.Y), m.Token, RowVariant, "default");
+                        item.Node.Rotation = rot;
+                        Kdop.ModelBoxes[item] = (m.Min, m.Max);
+                        item.ViewDistance = 400;
+                        t += RowL + RowGap - 1;
+                    }
+                }
+            }
+            notes.Add(string.Create(inv, $"w{park.OsmWay} ({kind[8..]}{(park.Surface is null ? ", ohne surface" : "")}): {best.Count} Blöcke à 32 Plätze, {rows} Randreihen à 5 Plätze, eben auf {level:0.0} m"));
+            totalRows += rows;
         }
         if (parks > 0)
-            warnings.Add($"Info: Parkplätze auf Firmenflächen: {parks} mit Untergrund, {total} Stellplatz-Blöcke (parked cars 02 empty) – " + string.Join("; ", notes));
+            warnings.Add($"Info: Parkplätze auf Firmenflächen: {parks} mit Untergrund, {total} Stellplatz-Blöcke (parked cars 02 empty), {totalRows} Randreihen (cars parked 5x1) – " + string.Join("; ", notes));
         return total;
     }
 }

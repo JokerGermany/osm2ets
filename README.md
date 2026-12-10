@@ -793,7 +793,11 @@ area (or across it), offsets in 2 m steps – the layout with most blocks wins. 
 margin), clear of depots and yards (1 m), buildings (1 m), roads (1.5 m from the carriageway edge, footways 0.5 m)
 and prefab lanes (3 m), with at most 1.5 m cut/fill and the same bank rule towards roads as the yards. The terrain is
 level under the blocks (mean terrain on the area, pulled to the depot height within 1 m) with a 10 m transition.
-Smaller areas get the ground only. Unchecked in game: how the marking and the grounds look.
+Smaller areas get the ground only. Edge rows (since v371; off: `OSM2ETS_NO_CARPARK_ROWS=1`): along the edges of the
+area lie rows of five spaces with marking and parked cars ("cars parked 5x1" var1–5 and var7, variant `lines`, tokens
+`dlc_no_707` … `dlc_it_381` – despite the name defined in `model.base_vehicle.sii`, files in `base_vehicle.scs`;
+15.8 × 5 m), cars facing the aisle inwards, 6.5 m in front clear of blocks, buildings and depots; models mixed, fixed
+per area. Unchecked in game: how the marking and the grounds look, which way the cars in the edge rows face.
 
 Unchecked: what the building looks like per upgrade level.
 

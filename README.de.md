@@ -810,7 +810,12 @@ Blöcken gewinnt. Ein Block liegt ganz auf der Fläche (0,5 m Rand), frei von De
 Straßen (1,5 m vom Fahrbahnrand, Fußwege 0,5 m) und Prefab-Spuren (3 m), mit höchstens 1,5 m Auf-/Abtrag und
 Böschung zu Straßen daneben wie bei den Höfen. Unter den Blöcken ist das Gelände eben (Mittel des Geländes auf der
 Fläche, bis 1 m an die Depothöhe gezogen), ringsum 10 m Übergang. Kleinere Flächen bekommen nur den Untergrund.
-Ungeprüft im Spiel: Aussehen der Markierung und der Untergründe.
+Randreihen (seit v371; aus: `OSM2ETS_NO_CARPARK_ROWS=1`): Entlang der Kanten der Fläche liegen Reihen à fünf Plätze
+mit Markierung und geparkten Autos („cars parked 5x1“ var1–5 und var7, Variante `lines`, Kürzel `dlc_no_707` …
+`dlc_it_381` – trotz des Namens in `model.base_vehicle.sii` definiert, die Dateien liegen in `base_vehicle.scs`;
+15,8 × 5 m), die Autos zur Fahrgasse nach innen, davor 6,5 m frei von Blöcken, Gebäuden und Depots; Modelle gemischt,
+fest je Fläche.
+Ungeprüft im Spiel: Aussehen der Markierung und der Untergründe, Richtung der Autos in den Randreihen.
 
 Ungeprüft: wie das Gebäude je Ausbaustufe aussieht.
 
