@@ -2015,7 +2015,7 @@ static void DepotWithTee()
         int n = Junctions.PrepareDepots(roads, DepotPpdOf, null, w);
         var plans = Junctions.Find(roads, (_, _) => "ger1", []);
         var dep = plans.SingleOrDefault(p => Junctions.IsDepot(p.Def));
-        var tee = plans.SingleOrDefault(p => p.Def == Junctions.TR1);
+        var tee = plans.SingleOrDefault(p => (p.Def == Junctions.TR1 || p.Def == Junctions.TENTER));
         Check(n == 1 && dep is not null && tee is not null, $"Depot/Einmündung nicht geplant ({string.Join(" | ", w)}; {plans.Count} Pläne)");
         var d = Junctions.DepotPlans.Single();
         Check(d.Def.Prefab.Unit == "at_0j005", $"Depot {d.Def.Prefab.Unit}");
@@ -2912,7 +2912,7 @@ static void FuelSingleAccess()
     int n = Junctions.PrepareFuel(roads, w);
     var plans = Junctions.Find(roads, (_, _) => "ger1", []);
     var gas = plans.SingleOrDefault(p => p.Def == Junctions.GASB);
-    var t = plans.SingleOrDefault(p => p.Def == Junctions.TR1);
+    var t = plans.SingleOrDefault(p => (p.Def == Junctions.TR1 || p.Def == Junctions.TENTER));
     Check(n == 1 && gas is not null && t is not null, $"Tankstelle/Einmündung nicht geplant ({string.Join(" | ", w)}; {plans.Count} Pläne)");
     Check(!roads.Contains(svc), "Geländeweg nicht ersetzt");
     // Einmündung mit mindestens 20 m bis zu den Straßenenden (T-Arm 18 m + Rest)
@@ -2987,7 +2987,7 @@ static void MinorWaysDoNotBlockJunction()
     Check(Interchanges.ArcLengthOf(arm) > 290, $"verbundener Arm {Interchanges.ArcLengthOf(arm):0} m");
     Junctions.Reset();
     var plans = Junctions.Find(roads, (_, _) => "ger1", []);
-    Check(plans.Any(p => p.OsmNode == 1 && p.Def == Junctions.TR1), $"kein T-Prefab an der Kreuzung ({plans.Count} Pläne)");
+    Check(plans.Any(p => p.OsmNode == 1 && (p.Def == Junctions.TR1 || p.Def == Junctions.TENTER)), $"kein T-Prefab an der Kreuzung ({plans.Count} Pläne)");
     // Gegenprobe: ohne Lösen verhinderte der Fußweg das Prefab
     var w2 = R("w", [[-300, 0, 0], [0, 0, 0]], "residential", 5, 1); var e2 = R("e", [[0, 0, 0], [300, 0, 0]], "residential", 1, 6);
     var n2 = R("n", [[0, 0, 0], [0, 0, -200]], "service", 1, 7); var f2 = R("fw", [[0, 0, 0], [0, 0, 7], [-60, 0, 8]], "footway", 1, 8);
@@ -3022,7 +3022,7 @@ static void ShortMinorStubDoesNotBlockJunction()
     Check(!roads.Contains(e) || !roads.Contains(k), "kurzer Arm nicht mit seiner Fortsetzung verbunden");
     Junctions.Reset();
     var plans = Junctions.Find(roads, (_, _) => "ger1", []);
-    Check(plans.Any(p => p.OsmNode == 1 && p.Def == Junctions.TR1), $"kein T-Prefab an der Einmündung ({plans.Count} Pläne)");
+    Check(plans.Any(p => p.OsmNode == 1 && (p.Def == Junctions.TR1 || p.Def == Junctions.TENTER)), $"kein T-Prefab an der Einmündung ({plans.Count} Pläne)");
 }
 
 static void FieldTrackAtBendMoved()

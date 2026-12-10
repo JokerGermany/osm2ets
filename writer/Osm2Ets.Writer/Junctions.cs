@@ -19,6 +19,9 @@ public static partial class Junctions
     public sealed record Def(Interchanges.PrefabDef Prefab, ushort[] Through, ushort[] Side);
 
     public static readonly Def TR1 = new(new("mod_ger_67", "/prefab2/cross_temp/ger/ger_r1_x_r1_t_narrow_tmpl.ppd", "clean", "ger_1"), [1, 2], [0]);
+    // T-Einmündung einer kleinen Zufahrt (Service-Weg, Depot): schmale Ecken, Arm 8 m statt 18 m
+    public static readonly Def TENTER = new(new("mod_ger_47", "/prefab2/cross_temp/ger/ger_r1_narrow_x_r1_t_enter_tmpl.ppd", "clean", "ger_1"), [1, 2], [0]);
+    public static bool UseEnterT = Environment.GetEnvironmentVariable("OSM2ETS_ENTER_T") != "0";
     public static readonly Def XR1 = new(new("mod_ger_63", "/prefab2/cross_temp/ger/ger_r1_x_r1_narrow_tmpl.ppd", "clean", "ger_1"), [1, 3], [0, 2]);
     public static readonly Def TR2 = new(new("2i03c", "/prefab2/cross_temp/ger/ger_r2_no_offset_x_r1_narrow_t_tmpl.ppd", "default", "ger_1"), [1, 2], [0]);
     public static readonly Def XR2 = new(new("ger_2i03f", "/prefab2/cross_temp/ger/ger_r2_no_offset_x_r1_narrow_tmpl.ppd", "default", "ger_1"), [1, 3], [0, 2]);
@@ -1395,6 +1398,12 @@ public static partial class Junctions
             bool r2 = roadTypeAt(list[best.A].R, list[best.A].AtStart) == "ger29"
                    && roadTypeAt(list[best.B].R, list[best.B].AtStart) == "ger29";
             var def = list.Count == 3 ? (r2 ? TR2 : TR1) : (r2 ? XR2 : XR1);
+            if (def == TR1 && UseEnterT)
+            {
+                int side = 3 - best.A - best.B;
+                if (runs[side].Highway == "service") def = TENTER;
+                if (Environment.GetEnvironmentVariable("OSM2ETS_ENTERDBG") == "1") Console.Error.WriteLine($"ENTERDBG {node} side {runs[side].Highway} {list[side].R.Id} thru {runs[best.A].Highway}/{runs[best.B].Highway} -> {def.Prefab.Unit}");
+            }
             // Feldweg-Einmündung als eigenes T-Prefab (OSM2ETS_FIELD_T=fr): fr_r1_x_ger_r1_minim_dirt_t
             if (list.Count == 3 && !r2 && FieldT is not null && list.Any(e => FieldArms.Contains(e.R))) def = FieldT;
             if (UnTNodes.Contains(node) && list.Count == 3)
