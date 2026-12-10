@@ -1751,29 +1751,167 @@ public static partial class Junctions
                         (ends.TryGetValue(id, out var l) ? l : ends[id] = []).Add((r, st));
             warnings.Add($"Info: {pairs} Kreuzungen Landstraße × zwei Feldwege in zwei T-Einmündungen geteilt ({FieldPairGap:0} m Abstand), {shifted} davon von einer Brücke/einem Tunnel weggerückt");
         }
-        int n = 0;
-        foreach (var (node, l) in ends)
+        // Feldweg an einer Stelle, wo die Straße abknickt oder er zu flach abzweigt: Einmündung die Straße entlang an ein
+        // gerades Stück rücken (Feldweg auf den letzten Metern dorthin geführt) – sonst bliebe er unverbunden
+        FlatSteepened = 0;
+        int moved = 0;
+        foreach (var (node, l) in ends.ToList())
         {
             if (l.Count != 3) continue;
             var tr = l.Where(e => RunAt(e).Highway == "track" && !RunAt(e).Oneway && !RunAt(e).Bridge && !RunAt(e).Tunnel).ToList();
             if (tr.Count != 1) continue;
             var m = l.Where(e => e != tr[0]).ToList();
             if (m.Any(e => e.R.Closed || !Plain(RunAt(e))) || m[0].R == m[1].R || tr[0].R.Closed) continue;
+            var a0 = Away(m[0].R, m[0].AtStart); var a1 = Away(m[1].R, m[1].AtStart);
+            var atn = AwayWithin(tr[0].R, tr[0].AtStart, 12);
+            bool bend = Vector2.Dot(a0, a1) > -0.7f;
+            bool flat = MathF.Abs(Vector2.Dot(atn, a0)) > MathF.Cos(40 * MathF.PI / 180) && MathF.Abs(Vector2.Dot(atn, a1)) > MathF.Cos(40 * MathF.PI / 180) || !bend && MathF.Abs(Vector2.Dot(atn, a0)) > MathF.Cos(40 * MathF.PI / 180);
+            if (!bend && !flat) continue;
+            if (MoveTrackJunction(roads, node, tr[0], m)) moved++;
+        }
+        if (moved > 0)
+        {
+            ends.Clear();
+            foreach (var r in roads)
+                foreach (var st in new[] { true, false })
+                    if ((st ? r.Start : r.End) is { Kind: "node", OsmNode: long id })
+                        (ends.TryGetValue(id, out var l) ? l : ends[id] = []).Add((r, st));
+            warnings.Add($"Info: {moved} Feldwege an Knicken/zu flachen Abzweigen: Einmündung an ein gerades Stück gerückt (bis {MoveMax:0} m), Feldweg auf den letzten {FlatBend:0} m dorthin geführt");
+        }
+        int n = 0;
+        long.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_FIELDDBG"), out var dbgNode);
+        foreach (var (node, l) in ends)
+        {
+            if (node == dbgNode) Console.Error.WriteLine($"FIELDDBG {node}: " + string.Join(", ", l.Select(e => $"{e.R.Id} {RunAt(e).Highway} {RunAt(e).Role} len {Interchanges.ArcLengthOf(e.R):0}")));
+            if (l.Count != 3) continue;
+            var tr = l.Where(e => RunAt(e).Highway == "track" && !RunAt(e).Oneway && !RunAt(e).Bridge && !RunAt(e).Tunnel).ToList();
+            if (tr.Count != 1) continue;
+            var m = l.Where(e => e != tr[0]).ToList();
+            if (m.Any(e => e.R.Closed || !Plain(RunAt(e))) || m[0].R == m[1].R || tr[0].R.Closed) continue;
             var a0 = Away(m[0].R, m[0].AtStart); var a1 = Away(m[1].R, m[1].AtStart); var at = Away(tr[0].R, tr[0].AtStart);
-            if (Vector2.Dot(a0, a1) > -0.7f) continue;                                    // durchgehend
             var atNear = AwayWithin(tr[0].R, tr[0].AtStart, 12);                         // Anfang zählt (wie ArmDev)
-            if (MathF.Min(MathF.Abs(Vector2.Dot(at, a0)), MathF.Abs(Vector2.Dot(atNear, a0))) > MathF.Cos(40 * MathF.PI / 180)) continue; // Abzweig nicht zu flach
+            if (node == dbgNode) Console.Error.WriteLine($"FIELDDBG {node}: a0·a1 {Vector2.Dot(a0, a1):0.00} at·a0 {Vector2.Dot(at, a0):0.00} near·a0 {Vector2.Dot(atNear, a0):0.00} plain {string.Join(",", m.Select(e => Plain(RunAt(e))))}");
+            if (Vector2.Dot(a0, a1) > -0.7f) continue;                                    // durchgehend
+            if (MathF.Min(MathF.Abs(Vector2.Dot(at, a0)), MathF.Abs(Vector2.Dot(atNear, a0))) > MathF.Cos(40 * MathF.PI / 180))
+            {
+                // zu flacher Abzweig: Feldweg auf den letzten FlatBend m steiler an die Straße führen (sonst bliebe er unverbunden)
+                if (!SteepenTrack(tr[0], a0)) continue;
+                at = Away(tr[0].R, tr[0].AtStart);
+            }
             if (Interchanges.ArcLengthOf(tr[0].R) < 25 + FieldTransLength) continue;
             // die Landstraße braucht Platz für das T-Prefab (sonst gar kein Prefab und unverbunden)
             if (m.Any(e => Interchanges.ArcLengthOf(e.R) < (FieldT is null ? 20 : 15))) continue;
             var run = RunAt(tr[0]);
+            if (node == dbgNode) Console.Error.WriteLine($"FIELDDBG {node}: Feldweg-T geplant");
             FieldRuns.Add(run);
             run.FieldArm = true;
             FieldArms.Add(tr[0].R);
             n++;
         }
-        if (n > 0) warnings.Add($"Info: {n} Feldwege als T-Einmündung ({(FieldT is null ? "T + Übergang " + FieldTrans.Unit : FieldT.Prefab.Unit)}) an Landstraßen angeschlossen");
+        if (n > 0) warnings.Add($"Info: {n} Feldwege als T-Einmündung ({(FieldT is null ? "T + Übergang " + FieldTrans.Unit : FieldT.Prefab.Unit)}) an Landstraßen angeschlossen" +
+                                (FlatSteepened > 0 ? $", {FlatSteepened} davon zu flach abzweigend – auf den letzten {FlatBend:0} m steiler herangeführt" : ""));
         return n;
+    }
+
+    /// <summary>Zu flach abzweigender Feldweg: die letzten <see cref="FlatBend"/> m durch einen Bogen ersetzen, der
+    /// senkrecht zur Straße (Richtung <paramref name="along"/>) am Knoten ankommt – Feldweg-T-Prefabs brauchen
+    /// mindestens 40°. Nicht bei fast parallelen Wegen (unter 15°) oder kurzen Feldwegen.</summary>
+    private static bool SteepenTrack((RoadEntry R, bool AtStart) t, Vector2 along)
+    {
+        var r = t.R;
+        double len = Interchanges.ArcLengthOf(r);
+        if (len < FlatBend + 25) return false;
+        var away = AwayWithin(r, t.AtStart, FlatBend);
+        float cos = MathF.Abs(Vector2.Dot(away, along));
+        if (cos > MathF.Cos(15 * MathF.PI / 180)) return false;
+        if (!t.AtStart) Connector.Reverse(r);
+        var node = P(r.Points[0]);
+        var pFar = PointAlong(r, true, FlatBend);
+        float yFar = HeightAt(r, true, FlatBend);
+        // Normale der Straße auf der Seite des Feldwegs
+        var n = new Vector2(-along.Y, along.X);
+        if (Vector2.Dot(n, pFar - node) < 0) n = -n;
+        var q = node + n * (FlatBend * 0.45f);
+        // alte Punkte bis FlatBend ersetzen: Knoten, q, dann ab pFar weiter
+        double acc = 0; int k = 0;
+        while (k < r.Points.Count - 1 && acc + Dist(r.Points[k], r.Points[k + 1]) <= FlatBend) { acc += Dist(r.Points[k], r.Points[k + 1]); k++; }
+        var y0 = r.Points[0][1];
+        var head = new List<double[]> { r.Points[0], new double[] { q.X, y0 + (yFar - y0) * 0.45, q.Y }, new double[] { pFar.X, yFar, pFar.Y } };
+        var tail = r.Points.Skip(k + 1).ToList();
+        if (tail.Count > 0 && Vector2.Distance(P(tail[0]), pFar) < 2) tail.RemoveAt(0);
+        int removed = k + 1, added = 3;
+        r.Points = head.Concat(tail).ToList();
+        int shift = added - removed;
+        foreach (var x in r.Runs) { x.From = Math.Max(0, x.From + (x.From > 0 ? shift : 0)); x.To = Math.Max(1, x.To + shift); }
+        r.Runs[0].From = 0; r.Runs[^1].To = r.Points.Count - 1;
+        r.Runs = r.Runs.Where(x => x.To > x.From).ToList();
+        r.LengthM = Interchanges.ArcLengthOf(r);
+        if (!t.AtStart) Connector.Reverse(r);
+        FlatSteepened++;
+        return true;
+    }
+    public const float FlatBend = 25f;
+    public static int FlatSteepened;
+
+    public const float MoveMax = 60f;
+    private static long synthField = -1_900_000;
+
+    /// <summary>Feldweg <paramref name="t"/> an Knoten <paramref name="node"/>: Einmündung auf dem Straßenarm, zu dem er
+    /// hinführt, an ein gerades Stück 15…<see cref="MoveMax"/> m weiter rücken (Straße dort geteilt) und die letzten
+    /// <see cref="FlatBend"/> m des Feldwegs senkrecht dorthin führen.</summary>
+    private static bool MoveTrackJunction(List<RoadEntry> roads, long node, (RoadEntry R, bool AtStart) t, List<(RoadEntry R, bool AtStart)> m)
+    {
+        if (Interchanges.ArcLengthOf(t.R) < FlatBend + 30) return false;
+        var pFar0 = PointAlong(t.R, t.AtStart, FlatBend);
+        var nodeP = P(t.AtStart ? t.R.Points[0] : t.R.Points[^1]);
+        var dir = Vector2.Normalize(pFar0 - nodeP);
+        // Arm, auf den der Feldweg am steilsten trifft (läuft er neben einem Arm her, kommt er an den anderen)
+        var arm = MathF.Abs(Vector2.Dot(dir, Away(m[0].R, m[0].AtStart))) <= MathF.Abs(Vector2.Dot(dir, Away(m[1].R, m[1].AtStart))) ? m[0] : m[1];
+        double alen = Interchanges.ArcLengthOf(arm.R);
+        for (float d = 15; d <= MathF.Min(MoveMax, (float)alen - 30); d += 5)
+        {
+            var x = PointAlong(arm.R, arm.AtStart, d);
+            var tb = x - PointAlong(arm.R, arm.AtStart, d - 8); var tf = PointAlong(arm.R, arm.AtStart, d + 8) - x;
+            if (tb.LengthSquared() < 1 || tf.LengthSquared() < 1) continue;
+            tb = Vector2.Normalize(tb); tf = Vector2.Normalize(tf);
+            if (Vector2.Dot(tb, tf) < MathF.Cos(10 * MathF.PI / 180)) continue;           // nicht gerade genug
+            var nrm = new Vector2(-tf.Y, tf.X);
+            if (Vector2.Dot(nrm, pFar0 - x) < 0) nrm = -nrm;
+            if (Vector2.Dot(nrm, pFar0 - x) < 8) continue;                                  // Feldweg-Punkt zu nah an der Straße
+            var q = x + nrm * (FlatBend * 0.45f);
+            // Anfahrt vom Feldweg zu q: höchstens 100° Knick gegen den weiteren Feldweg
+            var back = PointAlong(t.R, t.AtStart, FlatBend + 8);
+            var din = Vector2.Normalize(pFar0 - back); var dq = q - pFar0;
+            if (MathF.Abs(Vector2.Dot(din, tf)) > MathF.Cos(25 * MathF.PI / 180)) return false;   // Feldweg läuft neben der Straße her
+            if (dq.LengthSquared() > 1 && Vector2.Dot(din, Vector2.Normalize(dq)) < MathF.Cos(100 * MathF.PI / 180)) continue;
+            // ausführen: Straßenarm bei d teilen
+            if (!arm.AtStart) Connector.Reverse(arm.R);
+            long nx = synthField--;
+            float yx = HeightAt(arm.R, true, d);
+            var far = SplitAtArc(arm.R, d, nx);
+            if (far is null) { if (!arm.AtStart) Connector.Reverse(arm.R); return false; }
+            far.Id = arm.R.Id + "f";
+            roads.Add(far);
+            // Feldweg: Anfang an x statt am Knoten
+            var tr = t.R;
+            if (!t.AtStart) Connector.Reverse(tr);
+            float yFar = HeightAt(tr, true, FlatBend);
+            double acc = 0; int k = 0;
+            while (k < tr.Points.Count - 1 && acc + Dist(tr.Points[k], tr.Points[k + 1]) <= FlatBend) { acc += Dist(tr.Points[k], tr.Points[k + 1]); k++; }
+            var tail = tr.Points.Skip(k + 1).ToList();
+            if (tail.Count > 0 && Vector2.Distance(P(tail[0]), pFar0) < 2) tail.RemoveAt(0);
+            var head = new List<double[]> { new double[] { x.X, yx, x.Y }, new double[] { q.X, yx + (yFar - yx) * 0.45, q.Y }, new double[] { pFar0.X, yFar, pFar0.Y } };
+            int shift = head.Count - (k + 1);
+            tr.Points = head.Concat(tail).ToList();
+            foreach (var run in tr.Runs) { if (run.From > 0) run.From += shift; run.To += shift; }
+            tr.Runs[0].From = 0; tr.Runs[^1].To = tr.Points.Count - 1;
+            tr.Runs = tr.Runs.Where(run => run.To > run.From).ToList();
+            tr.Start = new EndInfo { Kind = "node", OsmNode = nx };
+            tr.LengthM = Interchanges.ArcLengthOf(tr);
+            if (!t.AtStart) Connector.Reverse(tr);
+            return true;
+        }
+        return false;
     }
 
     public static bool UseForkShift = Environment.GetEnvironmentVariable("OSM2ETS_NO_FORK_SHIFT") is null;

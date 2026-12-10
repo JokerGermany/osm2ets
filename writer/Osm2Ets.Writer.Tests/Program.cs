@@ -64,6 +64,7 @@ var tests = new List<(string Name, Action Body)>
     ("Wechsel 1+1 → 2+1 ohne Platz für den Übergang: Linie läuft gerade durch, kein S-Bogen", PlainLaneChangeKeepsLine),
     ("Kreuzung mit Fußweg und Feldweg daneben: Wege gelöst, kurzer Arm verbunden, Prefab geplant", MinorWaysDoNotBlockJunction),
     ("Kreuzung 13 m neben einem Feldweg-Stummel: Stummel entfällt, Arm verbunden, Prefab geplant", ShortMinorStubDoesNotBlockJunction),
+    ("Feldweg an einem Knick der Straße: Einmündung an ein gerades Stück gerückt, als Feldweg-T angeschlossen", FieldTrackAtBendMoved),
     ("Gelände am Prefab-Anschluss: Spurpunkt am Knoten sperrt nur jenseits der Knotenlinie", PrefabLaneBoundAtNode),
     ("Ampel: Profil aus der .ppd und Prefab-Flag „Ampeln“, bleibt nach Speichern erhalten", TrafficSignalSwitchesSemaphoresOn),
     ("Land: Knoten von Straßen und Prefabs ja, Gelände und Gebäude nein", CountryOnNetworkNodesOnly),
@@ -3022,6 +3023,32 @@ static void ShortMinorStubDoesNotBlockJunction()
     Junctions.Reset();
     var plans = Junctions.Find(roads, (_, _) => "ger1", []);
     Check(plans.Any(p => p.OsmNode == 1 && p.Def == Junctions.TR1), $"kein T-Prefab an der Einmündung ({plans.Count} Pläne)");
+}
+
+static void FieldTrackAtBendMoved()
+{
+    // Straße von Osten zum Knoten K (0/0), dort Knick nach Norden (z negativ); Feldweg kommt von Osten 15 m neben dem
+    // Ostarm her und endet in K. Am Knick passt kein T – die Einmündung rückt auf den Nordarm, der Feldweg biegt dorthin.
+    RoadEntry R(string id, double[][] pts, string hw, string role, long a, long b)
+    {
+        var r = MakeRoad(id, pts, new RunEntry { From = 0, To = pts.Length - 1, Highway = hw, Role = role });
+        r.Start = TNode(a); r.End = TNode(b); return r;
+    }
+    var east = R("e", [[300, 0, 0], [150, 0, 0], [0, 0, 0]], "unclassified", "connector", 1, 2);
+    var north = R("n", [[0, 0, 0], [0, 0, -100], [0, 0, -200]], "unclassified", "connector", 2, 3);
+    var track = R("t", [[300, 0, -15], [150, 0, -15], [30, 0, -15], [0, 0, 0]], "track", "visible", 4, 2);
+    var roads = new List<RoadEntry> { east, north, track };
+    var w = new List<string>();
+    int n = Junctions.PrepareFieldTees(roads, w);
+    try
+    {
+        Check(n == 1 && Junctions.FieldArms.Contains(track), $"Feldweg nicht angeschlossen ({string.Join(" | ", w)})");
+        Check(track.End?.OsmNode is long id && id != 2 && roads.Any(r => r != track && (r.Start?.OsmNode == id || r.End?.OsmNode == id)),
+              "Feldweg endet nicht an einem neuen Knoten auf der Straße");
+        var endPt = track.Points[^1];
+        Check(Math.Abs(endPt[0]) < 0.5 && endPt[2] < -14, $"Einmündung nicht auf dem Nordarm ({endPt[0]:0}/{endPt[2]:0})");
+    }
+    finally { Junctions.FieldRuns.Clear(); Junctions.FieldArms.Clear(); }
 }
 
 static void SpeedLimitSigns()
