@@ -720,7 +720,8 @@ junction outside stays as in OSM (a junction prefab must fit there). If only res
 (`access=private|no`, `service=driveway`), they are taken over as the works entrance without restriction. The yard
 access also only leads to a road on the area. Intermediate: `companies[].gated`, `companies[].entrances`. If two roads lead in, a depot with two gates (warehouse
 `at_0j004`, logistics halls `at_0j009` and `blkw_1a003` with both gates on one side) is preferred and both are connected – only if both fit. If the junction of a road leading in
-is too close to another junction for a prefab, it moves up to 15 m along the outer road.
+is too close to another junction for a prefab, it moves up to 15 m along the outer road. If two service roads lead in, they are first joined on the plot into one
+road (both outer junctions as in OSM) and the depot is attached to it (`OSM2ETS_GATE_JOIN=0`: off).
 
 **Company yards** (since v352; off: `OSM2ETS_NO_YARDS=1`): the spawn points of a company – unload as well as trailer
 spots – no longer sit inside the depot prefab but in a row on a yard of their own, levelled on the OSM company area,
