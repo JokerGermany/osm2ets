@@ -796,7 +796,7 @@ public static class Overlaps
         var np = new[] { pr[0] + t * (e[0] - pr[0]), pr[1] + t * (e[1] - pr[1]), pr[2] + t * (e[2] - pr[2]) };
         // Randmodell der Autobahn (Bankett außerhalb des Modellrands) liegt über der Fahrbahnhöhe und
         // deckte die Zufahrt dort ab: am Rand EdgeBandLift über der Autobahn, zum Ende hin wieder lift
-        np[1] = Math.Max(np[1], e[1] + (EdgeBandLift - lift));
+        np[1] = Math.Max(np[1], e[1] + (SplitLift - lift));
         if (atStart)
         {
             r.Points.Insert(1, np);
@@ -835,6 +835,9 @@ public static class Overlaps
         for (int k = 0; k < Math.Min(2, n); k++) { var q = atStart ? r.Points[k] : r.Points[n - 1 - k]; pinned.Add((q, q[1])); }
     }
     /// <summary>So hoch über der Autobahn kreuzt eine Zufahrt deren Randmodell (Bankett).</summary>
+    /// <summary>So hoch (m) über der Autobahn liegt der Knoten am Modellrand: Das Randmodell (Bankett) deckte sonst
+    /// das Straßengelände der Zufahrt daneben ab (v365, Betriebsweg an der A 9 bei Harsdorf).</summary>
+    public static float SplitLift = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_SPLIT_LIFT"), System.Globalization.CultureInfo.InvariantCulture, out var sl) ? sl : 0.35f;
     public static float EdgeBandLift = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_BAND_LIFT"), System.Globalization.CultureInfo.InvariantCulture, out var bl) ? bl : 0.08f;
     /// <summary>Zufahrtsenden, deren letztes Stück im Autobahnmodell liegt: dort kein Straßengelände.</summary>
     public static readonly List<(RoadEntry Road, bool AtStart)> InsideEnds = [];

@@ -436,6 +436,13 @@ public static class MapWriter
         foreach (var (ie, ist) in Overlaps.InsideEnds)
         {
             if (ie.Points.Count < 2) continue;
+            // Knoten am Modellrand über das Randmodell (Bankett) der Autobahn heben – sonst deckte es das
+            // Straßengelände der Zufahrt ab (die Höhenangleichung nach TrimStubs hatte ihn wieder gesenkt)
+            if (ie.Points.Count >= 3)
+            {
+                var pe = ie.Points[ist ? 0 : ^1]; var ps = ie.Points[ist ? 1 : ^2];
+                ps[1] = Math.Max(ps[1], pe[1] + Overlaps.SplitLift - Overlaps.StubLift);
+            }
             var e0 = ie.Points[ist ? 0 : ^1]; var e1 = ie.Points[ist ? 1 : ^2];
             var ep = new Vector2((float)e0[0], (float)e0[2]);
             var inward = Vector2.Normalize(new Vector2((float)(e1[0] - e0[0]), (float)(e1[2] - e0[2])));
