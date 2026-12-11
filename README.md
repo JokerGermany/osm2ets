@@ -780,7 +780,10 @@ in the prefab (since v369).
 road than the largest building scores 150 m worse; on that building's side 60 % on the area suffices and the terrain
 may span 3 m more (`OSM2ETS_MAINSIDE_RELIEF`). The access from the junction to the depot is 20, 30, 40 or 50 m long;
 longer ones score slightly better (0.5 per metre), so the depot sits further back and leaves room for the car park in
-front. Depots connect with the small T `mod_ger_47` and need only 29 m to a junction with a prefab.
+front. Depots connect with the small T `mod_ger_47` and need only 29 m to a junction with a prefab. The writer prefers the end of a road from OSM to a junction of its own (bonus 40). Since v372 this
+includes service roads of the company area that are only in the network for show, if they hang on a navigable road
+(no parking aisles, no restrictions): when the depot uses one it becomes drivable and enters the GPS; its end may be
+shortened by 10, 20 or 30 m for that (at least 20 m remain).
 
 **Car parks on company areas** (since v370; off: `OSM2ETS_NO_CARPARKS=1`): ground-level car parks from OSM
 (`amenity=parking`, also `access=customers`/`private`, not underground, multi-storey or rooftop) lying at least half

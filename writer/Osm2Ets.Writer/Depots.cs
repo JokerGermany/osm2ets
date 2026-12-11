@@ -433,6 +433,21 @@ public static partial class Junctions
         {
             // am freien Ende einer Straße (Zufahrt aus OSM), ggf. geradeaus verlängert
             access = spot.Host;
+            if (spot.Ext < -0.5f)
+            {
+                // gekürzt: die letzten Meter lägen im Depot
+                if (!spot.AtStart) Connector.Reverse(access);
+                bool ok = Interchanges.TrimStartExact(access, -spot.Ext);
+                if (!spot.AtStart) Connector.Reverse(access);
+                if (!ok) { how = $"{access.Id} nicht zu kürzen"; return null; }
+                access.LengthM = Interchanges.ArcLengthOf(access);
+            }
+            if (access.Role == MappingConfig.VisibleRole)
+            {
+                // Service-Weg der Fläche wird Zufahrt: befahrbar und im Navi
+                access.Role = "connector";
+                foreach (var x in access.Runs) x.Role = "connector";
+            }
             var pts = access.Points;
             var endPt = spot.AtStart ? pts[0] : pts[^1];
             if (spot.Ext > 0.5f)
@@ -452,7 +467,7 @@ public static partial class Junctions
             }
             var info = new EndInfo { Kind = "node", OsmNode = node };
             if (spot.AtStart) access.Start = info; else access.End = info;
-            how = $"am Ende von {access.Id}" + (spot.Ext > 0.5f ? $" ({spot.Ext:0} m verlängert)" : "");
+            how = $"am Ende von {access.Id}" + (spot.Ext > 0.5f ? $" ({spot.Ext:0} m verlängert)" : spot.Ext < -0.5f ? $" ({-spot.Ext:0} m gekürzt)" : "");
             return access;
         }
         var host = spot.Host;
@@ -510,7 +525,7 @@ public static partial class Junctions
             return trimmed;
         }
         var e0 = spot.Zone.Length > 0 ? spot.EntranceAt : default;
-        var from = e0 - spot.Side * (spot.End || spot.Ext > 0 ? spot.Ext : DepotAccess);
+        var from = e0 - spot.Side * (spot.End || spot.Ext > 0 ? MathF.Max(spot.Ext, 0) : DepotAccess);
         if (!spot.End || spot.Ext > 0.5f)
             trimmed += TrimForDepot(roads, Corridor(from, e0, spot.End ? 5f : DepotTeeHalf), r => r.Runs.All(IsMinorWay) && r != access, warnings);
         return trimmed;
@@ -839,8 +854,38 @@ public static partial class Junctions
 
     /// <summary>Freies Straßenende vor dem Depot: so weit (m) darf die Straße geradeaus verlängert werden.</summary>
     private static readonly float[] DepotEndExt = [0, 5, 10, 15, 20, 30];
+    /// <summary>Kürzungen (m) am freien Ende: Eingang so weit vor dem Ende, der Rest entfällt; bleiben mind. DepotEndKeep m.</summary>
+    private static readonly float[] DepotEndTrim = [10, 20, 30];
+    private const float DepotEndKeep = 20f;
     /// <summary>Vorrang (m) für ein Depot am freien Ende einer Zufahrt vor einer neuen Einmündung.</summary>
-    private const float DepotEndBonus = 15f;
+    /// <summary>Wertungsbonus (m) für ein Depot am Ende einer Straße aus OSM – lieber die vorhandene Einfahrt als eine
+    /// eigene Einmündung (wiegt die längere Zufahrt einer Einmündung, <see cref="DepthBonus"/>, auf).</summary>
+    private const float DepotEndBonus = 40f;
+
+    /// <summary>Sichtstück, das als Zufahrt taugt: nur Service-Wege (keine Fahrgassen, Nebenwege, Sperren), zur Hälfte auf
+    /// der Fläche, an einem Ende an einer Straße des Navi-Netzes.</summary>
+    /// <summary>Höhe der Straße <paramref name="s"/> m vom Ende (atStart: vom Anfang).</summary>
+    private static double HeightAlong(RoadEntry r, bool atStart, float s)
+    {
+        var pts = r.Points; double acc = 0;
+        for (int n = 0; n + 1 < pts.Count; n++)
+        {
+            var a = pts[atStart ? n : pts.Count - 1 - n]; var b = pts[atStart ? n + 1 : pts.Count - 2 - n];
+            double d = Dist(a, b);
+            if (acc + d >= s) { double t = d > 0 ? (s - acc) / d : 0; return a[1] + (b[1] - a[1]) * t; }
+            acc += d;
+        }
+        return (atStart ? pts[^1] : pts[0])[1];
+    }
+
+    private static bool Promotable(RoadEntry r, List<Vector2> poly, Dictionary<long, List<RoadEntry>> ends)
+    {
+        if (r.Points.Count < 2 || !r.Runs.All(x => x.Highway == "service" && x.Access is null && !x.Oneway && !x.Bridge && !x.Tunnel && !IsMinorWay(x)))
+            return false;
+        if (r.Points.Count(q => Inside(P(q), poly)) * 2 < r.Points.Count) return false;
+        bool Nav(EndInfo? e) => e?.OsmNode is long id && ends.TryGetValue(id, out var l) && l.Any(o => o != r && o.Role != MappingConfig.VisibleRole);
+        return Nav(r.Start) || Nav(r.End);
+    }
     /// <summary>Umgelegte Zufahrt (Firmenfläche mit Straße hinein): Abtastung der Straße (m), Raster der Depoteingänge (m),
     /// gerades Stück vor dem Eingang (m), höchste Länge (m), Wertung je Meter.</summary>
     private const float LinkStep = 5f, LinkGrid = 8f, LinkLead = 15f, LinkMax = 150f, LinkPenalty = 0.3f, LinkArmMin = 30f, LinkGap = 12f, TwoGateBonus = 40f, MaxShift = 15f, LinkBend = 12f, Lead2 = 10f,
@@ -938,9 +983,10 @@ public static partial class Junctions
             score += 200f * (1 - (float)inside / samples.Count);
             if (score >= bestScore) { No("schlechter"); return; }
             // frei von Straßen; am Straßenende zählt die eigene Zufahrt bis zum Eingang nicht
-            float skip = end && link is null ? ext + DepotRoadClear + 2 : 0;
-            // umgelegte Straße: ihr Rest hinter dem Anschluss entfällt; der bleibende Teil hält Abstand (unten)
-            bool Ignore(RoadEntry? x) => link is not null && x == r || x != r && Yield(x);
+            float skip = end && link is null ? MathF.Max(ext, 0) + DepotRoadClear + 2 : 0;
+            // umgelegte Straße: ihr Rest hinter dem Anschluss entfällt; der bleibende Teil hält Abstand (unten);
+            // ebenso am gekürzten Ende (ext < 0: die letzten Meter der Straße liegen im Depot und entfallen)
+            bool Ignore(RoadEntry? x) => (link is not null || end && ext < 0) && x == r || x != r && Yield(x);
             if (RoadHit(zone, grid, e, skip, outW, Ignore) || alsoAt is { } a2 && RoadHit(shape.Outline.Select(v => W(v, a2)).ToArray(), grid, e, skip, outW, Ignore))
             { No("Straße im Depot"); return; }
             if (link is not null)
@@ -956,7 +1002,7 @@ public static partial class Junctions
                     if (CorridorHit(Corridor(link[i], link[i + 1], 5f), grid, x => x == r || Yield(x))) { No("Straße kreuzt die umgelegte Zufahrt"); return; }
             }
             // Einmündung und Zufahrt: keine andere Straße kreuzt (Feld-/Fußwege werden gekürzt)
-            var from = e + outW * (end || ext > 0 ? ext : DepotAccess);
+            var from = e + outW * (end || ext > 0 ? MathF.Max(ext, 0) : DepotAccess);
             if ((!end || ext > 0.5f) && CorridorHit(Corridor(from, e, end ? 5f : DepotTeeHalf), grid, x => x == r || Yield(x)))
             { No("Straße kreuzt die Zufahrt"); return; }
             if (stations.Any(st => samples.Any(s => Inside(s, st)) || st.Any(v => Inside(v, zone.ToList())))) { No("Tank-/Rastanlage"); return; }
@@ -1061,7 +1107,10 @@ public static partial class Junctions
             // Zufahrt nur über das Navi-Netz: keine Gleise, keine Sichtstücke (Rolle visible: GPS meidet sie, oft ohne
             // Anschluss – die Firma wäre für Aufträge unerreichbar, v341: EuroGoodies und die Garage), keine gesperrten
             // Wege (access=*, geheim). Sie bleiben Hindernis (Raster).
-            if (r.Closed || r.Points.Count < 2 || MapWriter.IsRail(r) || r.Role == MappingConfig.VisibleRole
+            // Ausnahme: Service-Weg auf der Firmenfläche (Sichtstück), der an einer Navi-Straße hängt – die Einfahrt aus
+            // OSM; das Depot darf an sein Ende (dann wird er befahrbar, MakeAccess), keine eigene Einfahrt nötig
+            bool promote = r.Role == MappingConfig.VisibleRole && Promotable(r, poly, ends);
+            if (r.Closed || r.Points.Count < 2 || MapWriter.IsRail(r) || r.Role == MappingConfig.VisibleRole && !promote
                 || r.Runs.Any(x => x.Access is not null)) continue;
             // nur Straßen an der Fläche (bis zur Depottiefe davor) – je Abschnitt, nicht nur die Stützpunkte (lange
             // gerade Abschnitte bis 500 m haben keinen Stützpunkt neben der Fläche)
@@ -1091,9 +1140,18 @@ public static partial class Junctions
                 float y = (float)(atStart ? r.Points[0][1] : r.Points[^1][1]);
                 foreach (var ext in DepotEndExt)
                     Try(r, 0, true, atStart, ext, pe + dirOut * ext, -dirOut, y, DepotEndBonus, null);
+                // gekürzt (nur Service-Wege der Fläche aus der Ansicht): Eingang ein Stück vor dem Ende (der Rest der
+                // Straße entfällt), mind. DepotEndKeep m bleiben
+                foreach (var k in promote ? DepotEndTrim : [])
+                {
+                    if (len - k < DepotEndKeep) break;
+                    var pk = PointAlong(r, atStart, k);
+                    float yk = (float)HeightAlong(r, atStart, k);
+                    Try(r, 0, true, atStart, -k, pk, -dirOut, yk, DepotEndBonus, null);
+                }
             }
-            // (1) Einmündung
-            if (r.Runs.Any(x => x.Oneway || x.Bridge || x.Tunnel || IsMinorWay(x))) continue;
+            // (1) Einmündung (nicht an Sichtstücken)
+            if (promote || r.Runs.Any(x => x.Oneway || x.Bridge || x.Tunnel || IsMinorWay(x))) continue;
             var cum = new double[r.Points.Count];
             for (int i = 1; i < r.Points.Count; i++) cum[i] = cum[i - 1] + Dist(r.Points[i - 1], r.Points[i]);
             float needA = Need(r.Start), needB = Need(r.End);

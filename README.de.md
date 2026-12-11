@@ -796,7 +796,10 @@ Stelle auf der anderen Straßenseite als das größte Gebäude 150 m schlechter;
 Fläche, und das Gelände darf 3 m mehr Spanne haben (`OSM2ETS_MAINSIDE_RELIEF`). Die Zufahrt von der Einmündung zum
 Depot ist 20, 30, 40 oder 50 m lang; längere werten etwas besser (0,5 je Meter), damit das Depot weiter hinten steht
 und vorn Platz für den Parkplatz bleibt. Depots hängen mit dem kleinen T `mod_ger_47` an der Straße und brauchen
-nur 29 m bis zu einer Kreuzung mit Prefab.
+nur 29 m bis zu einer Kreuzung mit Prefab. Lieber als eine eigene Einmündung nimmt der Writer das Ende einer Straße aus OSM (Bonus 40). Dazu
+zählen seit v372 auch Service-Wege der Firmenfläche, die nur zur Ansicht im Netz sind, wenn sie an einer Navi-Straße
+hängen (keine Fahrgassen, keine Sperren): Hängt das Depot daran, werden sie befahrbar und kommen ins Navi; ihr Ende
+darf dafür um 10, 20 oder 30 m gekürzt werden (mind. 20 m bleiben).
 
 **Parkplätze auf Firmenflächen** (seit v370; aus: `OSM2ETS_NO_CARPARKS=1`): Ebenerdige Parkplätze aus OSM
 (`amenity=parking`, auch `access=customers`/`private`, nicht Tiefgarage, Parkhaus, Dach), die zur Hälfte auf einer
