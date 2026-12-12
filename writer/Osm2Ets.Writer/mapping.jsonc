@@ -114,10 +114,10 @@
       "road_type": "ger24", "width": 14.25, "model_center": -2.375, "offset": 2.375 },
     { "name": "Vierspurig ohne Mitteltrennung", "match": { "oneway": false, "lanes_min": 4 }, "road_type": "ger29", "width": 15 },
     // Service-Weg ohne lanes > 1 / width > 5 m: schmale Zufahrt ger3 = "ger road 1 enter" (passt zum Seitenarm der
-    // Einfahrt-Prefabs mod_ger_47/mod_ger_44). Spuren "no_vehicles" laut Spieldaten: kein KI-Verkehr. Breite geschätzt
+    // Einfahrt-Prefabs mod_ger_47/mod_ger_44). Spuren laut Spieldaten "no_vehicles", KI-Verkehr lässt sich im Editor trotzdem einschalten (No AI vehicles aus). Breite geschätzt
     // (nur die .pmd entpackt, nicht vermessen).
     { "name": "Service-Weg ohne Spur-/Breitenangabe: schmale Zufahrt", "match": { "highway": ["service"], "narrow_max_width": 5 },
-      "road_type": "ger3", "width": 6, "terrain_left": 8, "terrain_right": 8, "ai_vehicles": false },
+      "road_type": "ger3", "width": 6, "terrain_left": 8, "terrain_right": 8, "ai_vehicles": true },
     { "name": "Anschlussstraßen", "match": { "role": ["connector"] }, "road_type": "ger1",
       "terrain_left": 10, "terrain_right": 10 }
   ],
