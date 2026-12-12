@@ -9,7 +9,7 @@ namespace Osm2Ets.Writer;
 /// _midline) und Parkmarkierungen (_parking, _parking_ger, _prk). Vorfahrtsmarkierung (_giveroad) ohne Ampel;
 /// Haltlinien (_stopline, _stoplines_1/_2) an Ampeln und dort, wo das Modell keine Vorfahrtsmarkierung hat. Zebrastreifen (_crosswalk, _crs) nur, wo OSM am Prefab einen Zebrastreifen hat
 /// (crossing:markings=zebra). Teile mit _a/_b für einzelne Arme nur, wo bekannt ist, welches der durchgehenden
-/// Straße Vorfahrt gibt (<see cref="PriorityAxis"/>); Varianten anderer Länder (_at, _ch …) nie. Abzweige und
+/// Straße Vorfahrt gibt (<see cref="ArmParts"/>); Varianten anderer Länder (_at, _ch …) nie. Abzweige und
 /// Ausfahrten (prefab2/fork_temp) bekommen alle Markierungsteile, aber nur in der Variante „wall“. Welche Teile ein Modell hat, steht in seiner .pmg: aus dem Spiel
 /// gelesen, sonst eine Liste der im Editor gesehenen Modelle. Aus: OSM2ETS_NO_PARTS=1.
 /// </summary>
@@ -34,9 +34,15 @@ internal static class PrefabParts
         ["at_2i02y"] = ["_broken_line", "_city_at", "_exit_at", "_giveroad", "_midlines", "_parking", "_prkng_a_at"],
     };
     public const float ZebraReach = 6f;
-    /// <summary>Teile für einzelne Arme (_a/_b): Suffix, das der durchgehenden Straße (Def.Through) Vorfahrt gibt –
-    /// im Editor geprüft (ger_r1_x_r1_narrow_tmpl: _b = Mittellinie auf den Knoten 1/3, Vorfahrt/Haltlinie an 0/2).</summary>
-    private static readonly Dictionary<string, string> PriorityAxis = new() { ["ger_r1_x_r1_narrow_tmpl"] = "_b" };
+    /// <summary>Teile für einzelne Arme (_a/_b), die der durchgehenden Straße (Def.Through) Vorfahrt geben – im Editor
+    /// geprüft: ohne Ampel / mit Ampel.</summary>
+    private static readonly Dictionary<string, (string[] Plain, string[] Signals)> ArmParts = new()
+    {
+        // _b: Mittellinie auf den Knoten 1/3, Vorfahrt achten bzw. Haltlinie an 0/2
+        ["ger_r1_x_r1_narrow_tmpl"] = (["_midlines_b", "_giveroad_b"], ["_midlines_b", "_stopline_a", "_stopline_b"]),
+        // sngb: Mittellinie der durchgehenden Straße, snga: Linie im Seitenarm, gvrb: Vorfahrt achten am Seitenarm
+        ["un_cross_1-1_2-1_t_1-1"] = (["_sngb", "_snga", "_gvrb"], ["_sngb", "_snga", "_stla", "_stlb"]),
+    };
     static readonly System.Text.RegularExpressions.Regex Foreign = new(@"_(at|ch|fr|it|ru|blkw|blke|balt|ib)$");
 
     public static (int Set, int Zebra, int FromPmg) Apply(Map map, List<AreaEntry> zebras, Interchanges.PpdSource? src)
@@ -48,7 +54,7 @@ internal static class PrefabParts
         foreach (var p in map.MapItems.Values.OfType<Prefab>())
         {
             string[]? parts = null;
-            string? axis = null;
+            (string[] Plain, string[] Signals)? arm = null;
             if (src is not null && PrefabFootprint.Descriptor(p) is { } ppd && src.PathOf(ppd) is { } pp)
             {
                 if (pp.Contains("/fork_temp/"))
@@ -66,7 +72,7 @@ internal static class PrefabParts
                 }
                 if (!pp.Contains("/cross_temp/")) continue;   // nur Kreuzungen (keine Depots, Autobahn-Prefabs)
                 if (src.PartsOf(ppd) is { } pl) { parts = pl.ToArray(); fromPmg++; }
-                PriorityAxis.TryGetValue(Path.GetFileNameWithoutExtension(pp), out axis);
+                if (ArmParts.TryGetValue(Path.GetFileNameWithoutExtension(pp), out var ap)) arm = ap;
             }
             if (parts is null && Known.TryGetValue(p.Model.ToString(), out var kn0)) parts = kn0;
             if (parts is null) continue;
@@ -81,14 +87,9 @@ internal static class PrefabParts
             bool hasGive = parts.Any(x => GiveAny.IsMatch(x));
             if (!signals) foreach (var x in parts.Where(x => Give.IsMatch(x))) Add(x);
             if (signals || !hasGive) foreach (var x in parts.Where(x => Stop.IsMatch(x))) Add(x);
-            if (axis is not null)
-            {
-                // Arm-Teile: Mittellinie der durchgehenden Straße; ohne Ampel Vorfahrt achten an den Seitenarmen,
-                // mit Ampel Haltlinien an allen Armen
-                Add("_midlines" + axis);
-                if (!signals && parts.Contains("_giveroad" + axis)) Add("_giveroad" + axis);
-                if (signals) foreach (var x in parts.Where(x => x.StartsWith("_stopline_"))) Add(x);
-            }
+            if (arm is { } am)
+                foreach (var x in signals ? am.Signals : am.Plain)
+                    if (parts.Contains(x)) Add(x);
             if (parts.Any(x => Zebra.IsMatch(x)) && p.Nodes.Count > 0)
             {
                 var c = p.Nodes.Aggregate(Vector2.Zero, (s, n) => s + new Vector2(n.Position.X, n.Position.Z)) / p.Nodes.Count;
