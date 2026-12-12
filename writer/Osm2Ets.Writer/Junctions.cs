@@ -1199,15 +1199,25 @@ public static partial class Junctions
     /// in einem Kreis um das ganze Prefab. Reststücke unter 5 m entfallen; die neuen Enden sind offen ("cut").</summary>
     public static int CutSidewalks(List<RoadEntry> roads, List<Plan> plans)
     {
+        // Feldweg-Arme: der Gehweg läuft über die Einmündung des Feldwegs hinweg (wie Fußwege über Feldwege)
+        bool TrackArm(Plan p, int k)
+        {
+            if (FieldT is null || p.Def != FieldT) return false;   // nur Feldweg-Einmündungen (Arm aus Schotter)
+            int a = Array.IndexOf(p.NodeOf, (ushort)k);
+            return a >= 0 && p.Arms[a].Road is { } ar && ar.Runs.Count > 0 && ar.Runs.All(x => x.Highway == "track");
+        }
         var caps = plans.Where(p => p.NodePos.Length > 0).SelectMany(p =>
         {
-            var c = new Vector2(p.NodePos.Average(n => n.X), p.NodePos.Average(n => n.Z));
+            // Mitte: zwischen den Knoten der durchgehenden Straße (nicht zur Seite eines Arms verschoben)
+            var th = p.Def.Through.Where(t => t < p.NodePos.Length).Select(t => p.NodePos[t]).ToList();
+            var c = th.Count >= 2 ? new Vector2(th.Average(n => n.X), th.Average(n => n.Z))
+                                  : new Vector2(p.NodePos.Average(n => n.X), p.NodePos.Average(n => n.Z));
             // durchgehende Arme (Landstraße mit Bankett) breiter als Seitenarme
             return p.NodePos.Select((n, k) => (A: c, B: new Vector2(n.X, n.Z),
-                                              H: p.Def.Through.Contains((ushort)k) ? SidewalkThroughHalf : SidewalkArmHalf));
+                                              H: TrackArm(p, k) ? 0f : p.Def.Through.Contains((ushort)k) ? SidewalkThroughHalf : SidewalkArmHalf));
         }).ToList();
         // dazu die Fläche zwischen den Armen (konvexe Hülle der Knoten, 1 m Rand): dort liegen die Eckausrundungen
-        var hulls = plans.Where(p => p.NodePos.Length >= 3).Select(p => Hull(p.NodePos.Select(n => new Vector2(n.X, n.Z)).ToList())).ToList();
+        var hulls = plans.Where(p => p.NodePos.Length >= 3 && !Enumerable.Range(0, p.NodePos.Length).Any(k => TrackArm(p, k))).Select(p => Hull(p.NodePos.Select(n => new Vector2(n.X, n.Z)).ToList())).ToList();
         bool InHull(Vector2 q) => hulls.Any(h =>
         {
             bool inside = true;
