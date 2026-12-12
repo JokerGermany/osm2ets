@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import math
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -77,18 +78,28 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     # Wegen teilen (Querungen), bekommen sie einen eigenen Knoten an derselben Stelle – sonst teilten sie die
     # Straße dort und erzwängen Kreuzungen
     sw_detach: dict = {}
-    from .extras import is_sidewalk_way as _is_sw
+    from .extras import is_sidewalk_way as _is_sw0
+    # Testschalter OSM2ETS_FOOT_OVER_TRACKS=1: auch Fuß-/Rad-/Pfade lösen sich von Feldwegen, die sie kreuzen oder
+    # auf denen sie verlaufen – sie liegen dann über dem Feldweg statt mit ihm verknüpft zu sein
+    foot_over = os.environ.get("OSM2ETS_FOOT_OVER_TRACKS") == "1"
+    def _is_sw(t):
+        return _is_sw0(t) or (foot_over and t.get("highway") in ("footway", "path", "cycleway"))
     if any(_is_sw(w.tags) for w in all_ways):
         from array import array as _arr0
         from .osmread import Way as _Way0
         other_nodes = {n for w in all_ways if not _is_sw(w.tags) for n in w.nodes}
+        if foot_over:
+            # nur von Feldwegen lösen; an Straßen bleiben Fußwege wie bisher (Gehwege: immer lösen)
+            track_nodes = {n for w in all_ways if w.tags.get("highway") == "track" for n in w.nodes}
+            road_nodes = other_nodes - track_nodes
         fresh_sw = -1_700_000_000
         out_ways = []
         for w in all_ways:
             if _is_sw(w.tags) and any(n in other_nodes for n in w.nodes):
+                sidewalk = _is_sw0(w.tags)
                 nodes = list(w.nodes)
                 for k, n in enumerate(nodes):
-                    if n in other_nodes:
+                    if n in other_nodes and (sidewalk or not foot_over or n not in road_nodes):
                         sw_detach[fresh_sw] = n
                         nodes[k] = fresh_sw
                         fresh_sw -= 1
