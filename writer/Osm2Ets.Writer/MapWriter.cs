@@ -1020,8 +1020,8 @@ public static class MapWriter
             if (rd.Secret && rd.GpsAvoid) { rd.GpsAvoid = false; secretGps++; }
         if (secretGps > 0) warnings.Add($"Info: {secretGps} Geheimstraßen-Stücke ohne „GPS meiden“");
         var (sigSet, sigMissing) = TrafficSignals.Apply(map, input.Areas.Where(a => a.Kind == "traffic_signals").ToList());
-        var (partSet, partZebra) = PrefabParts.Apply(map, input.Areas.Where(a => a.Kind == "zebra_crossing").ToList());
-        warnings.Add($"Info: Zusatzteile (Vorfahrt, Mittellinien, Parken, Haltlinien) an {partSet} Kreuzungs-Prefabs, {partZebra} mit Zebrastreifen");
+        var (partSet, partZebra, partPmg) = PrefabParts.Apply(map, input.Areas.Where(a => a.Kind == "zebra_crossing").ToList(), prefabs);
+        warnings.Add($"Info: Zusatzteile (Vorfahrt, Mittellinien, Parken, Haltlinien) an {partSet} Prefabs ({partPmg} mit Teileliste aus der .pmg), {partZebra} mit Zebrastreifen");
         if (sigSet > 0) warnings.Add($"Info: {sigSet} Kreuzungen mit Ampel");
         foreach (var m in sigMissing) warnings.Add($"Ampel in OSM, aber Prefab ohne Ampelplätze: {m}");
         // vor den Sperrbaken: Netze mit einem Lkw-Parkplatz sind keine Sackgassen

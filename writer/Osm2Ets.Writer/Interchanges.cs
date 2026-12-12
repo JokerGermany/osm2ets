@@ -446,6 +446,33 @@ public static class Interchanges
             catch { return variants[pmd] = null; }
         }
 
+        private readonly Dictionary<string, List<string>?> partsCache = [];
+        /// <summary>Spielpfad der .ppd (null, wenn nicht über diese Quelle geladen).</summary>
+        public string? PathOf(PrefabDescriptor ppd) => pathOf.TryGetValue(ppd, out var p) ? p : null;
+        /// <summary>Teile (Additional Parts) des Modells zur .ppd: Namen aus der .pmg (neben der .pmd, entpackt oder
+        /// im Archiv); null, wenn die .pmg nicht vorliegt.</summary>
+        public List<string>? PartsOf(PrefabDescriptor ppd)
+        {
+            if (!pathOf.TryGetValue(ppd, out var path)) return null;
+            var pmd = Path.ChangeExtension(path, ".pmd");
+            if (partsCache.TryGetValue(pmd, out var c)) return c;
+            try
+            {
+                Stream? Open(string p)
+                {
+                    if (dir is not null && Path.Combine(dir, p.TrimStart('/')) is var f && File.Exists(f)) return File.OpenRead(f);
+                    foreach (var a in archives)
+                        if (a.TryGetEntry(p, out _) == EntryType.File) return a.Open(p);
+                    return null;
+                }
+                using var sd = Open(pmd);
+                using var sg = Open(Path.ChangeExtension(pmd, ".pmg"));
+                if (sd is null || sg is null) return partsCache[pmd] = null;
+                return partsCache[pmd] = TruckLib.Models.Model.Load(sd, sg).Parts.Select(x => x.Name.ToString()).ToList();
+            }
+            catch { return partsCache[pmd] = null; }
+        }
+
         private Dictionary<string, List<string>[]>? prefabCorners;
         private Dictionary<string, string>? cornerNames;
         private readonly Dictionary<string, string> cornerModels = [];
