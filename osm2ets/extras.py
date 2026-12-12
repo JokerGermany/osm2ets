@@ -601,6 +601,14 @@ def _subtract(intervals: list, cuts: list) -> list:
     return out
 
 
+SIDEWALK_KEYS = ("footway", "cycleway", "path")
+
+
+def is_sidewalk_way(tags) -> bool:
+    """Gemappter Geh-/Radweg einer Straße (footway=sidewalk, cycleway=sidewalk, path=sidewalk)."""
+    return tags.get("highway") in ("footway", "cycleway", "path") and any(tags.get(k) == "sidewalk" for k in SIDEWALK_KEYS)
+
+
 def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, near_m: float,
                   extra_edges=(), blocked=frozenset(), tol_m: float = 5.0, gap_m: float = 40.0,
                   min_m: float = 30.0, keep_off_m: float = 15.0, height=None, slope: float = 0.67,
@@ -675,7 +683,10 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                 grid.setdefault(c, []).append(seg)
 
     def usable(e) -> bool:
-        return e.role is None and e.highway in classes and e.idx not in blocked
+        # gemappte Gehwege einer Straße (footway=sidewalk u. ä.) nicht als eigene Straße: Im Spiel lägen sie als
+        # Fahrbahn neben der Straße und stießen ohne Prefab auf sie; der Gehweg gehört zur Straße (sidewalk=*)
+        return (e.role is None and e.highway in classes and e.idx not in blocked
+                and not is_sidewalk_way(e.way.tags))
 
     geo_cache: dict = {}
 
