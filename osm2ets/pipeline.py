@@ -79,9 +79,9 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     # Straße dort und erzwängen Kreuzungen
     sw_detach: dict = {}
     from .extras import is_sidewalk_way as _is_sw0
-    # Testschalter OSM2ETS_FOOT_OVER_TRACKS=1: auch Fuß-/Rad-/Pfade lösen sich von Feldwegen, die sie kreuzen oder
+    # OSM2ETS_FOOT_OVER_TRACKS=0 schaltet ab: auch Fuß-/Rad-/Pfade lösen sich von Feldwegen, die sie kreuzen oder
     # auf denen sie verlaufen – sie liegen dann über dem Feldweg statt mit ihm verknüpft zu sein
-    foot_over = os.environ.get("OSM2ETS_FOOT_OVER_TRACKS") == "1"
+    foot_over = os.environ.get("OSM2ETS_FOOT_OVER_TRACKS", "1") != "0"
     def _is_sw(t):
         return _is_sw0(t) or (foot_over and t.get("highway") in ("footway", "path", "cycleway"))
     if any(_is_sw(w.tags) for w in all_ways):
