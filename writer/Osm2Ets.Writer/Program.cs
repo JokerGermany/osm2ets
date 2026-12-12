@@ -166,6 +166,13 @@ public static class Program
                 Console.Error.WriteLine($"  {w}");
             return 4;
         }
+        if (prefabs is not null)
+        {
+            var (tpc, tpn) = PrefabTerrainPoints.Apply(map, prefabs);
+            Console.WriteLine(tpc >= 0
+                ? $"Prefab-Knoten: Geländepunkte bei {tpc} Prefabs wie in der .ppd gesetzt" + (tpn > 0 ? $", {tpn} ohne passende .pmd-Variante unverändert" : "")
+                : "Warnung: Geländepunkte der Prefab-Knoten nicht gesetzt (kein Zugriff in dieser TruckLib-Version) – der Editor meldet „Terrain point count doesn't match the saved value!“");
+        }
         int kdop = Kdop.Apply(map);
         Console.WriteLine(kdop >= 0
             ? $"Begrenzungskörper: {kdop} Items selbst berechnet (bisher erst im Editor per 'Map > Recompute map')"

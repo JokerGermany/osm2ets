@@ -455,6 +455,8 @@ public static class Water
             return size;
         }
 
+        public const float WaterMinPiece = 1.5f;
+
         /// <summary>Wasserstreifen setzen (nach dem Füllgelände). Nur Flächen mit Wasserspiegel und nur, wo das
         /// Geländeraster reicht.</summary>
         public Result Emit(Map map, TerrainGridEntry grid)
@@ -478,6 +480,10 @@ public static class Water
                     {
                         float xa = MathF.Max(xa0 - 0.25f, gx0), xb = MathF.Min(xb0 + 0.25f, gx1);
                         if (xb - xa < 0.5f) continue;
+                        // Editor: „Terrain item is too small!“ bei Stücken um 1 m (v378: 10 Wasserstreifen 0,8–1,3 m mit
+                        // 16-m-Schritten) – kurze Streifen auf WaterMinPiece verlängern, Schrittweite nach der Länge wie
+                        // beim Füllgelände
+                        if (xb - xa < WaterMinPiece) { float xc = (xa + xb) / 2; xa = xc - WaterMinPiece / 2; xb = xc + WaterMinPiece / 2; }
                         float maxLen = b.Kind == "river" ? RiverPiece : MaxPiece;
                         int pieces = Math.Max(1, (int)MathF.Ceiling((xb - xa) / maxLen));
                         for (int k = 0; k < pieces; k++)
@@ -490,7 +496,8 @@ public static class Water
                             t.IgnoreCutPlanes = true;
                             t.Collision = false;
                             t.ViewDistance = 1000;
-                            t.StepSize = StepSize.Meters16;
+                            float plen = xq - xp;
+                            t.StepSize = plen < 4 ? StepSize.Meters2 : plen < 16 ? StepSize.Meters4 : StepSize.Meters16;
                             foreach (var side in new[] { t.Left, t.Right })
                             {
                                 side.DetailVegetation = false;

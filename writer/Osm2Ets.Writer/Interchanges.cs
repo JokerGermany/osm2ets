@@ -403,15 +403,42 @@ public static class Interchanges
         public PrefabDescriptor Get(string path)
         {
             if (cache.TryGetValue(path, out var p)) return p;
+            PrefabDescriptor? found = null;
             if (dir is not null)
             {
                 var f = Path.Combine(dir, path.TrimStart('/'));
-                if (File.Exists(f)) return cache[path] = PrefabDescriptor.Open(f);
+                if (File.Exists(f)) found = PrefabDescriptor.Open(f);
             }
-            foreach (var a in archives)
-                if (a.TryGetEntry(path, out _) == EntryType.File)
-                    return cache[path] = PrefabDescriptor.Open(path, a);
-            throw new FileNotFoundException($"Prefab-Beschreibung nicht gefunden: {path}");
+            if (found is null)
+                foreach (var a in archives)
+                    if (a.TryGetEntry(path, out _) == EntryType.File) { found = PrefabDescriptor.Open(path, a); break; }
+            if (found is null) throw new FileNotFoundException($"Prefab-Beschreibung nicht gefunden: {path}");
+            pathOf[found] = path;
+            return cache[path] = found;
+        }
+
+        private readonly Dictionary<PrefabDescriptor, string> pathOf = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<string, List<Token>?> variants = [];
+
+        /// <summary>Varianten des Modells (.pmd neben der .ppd, gleicher Name) in der Reihenfolge der Datei;
+        /// null, wenn die .pmd fehlt oder nicht lesbar ist. Nur die .pmd wird gelesen (Varianten und Looks).</summary>
+        public List<Token>? VariantsOf(PrefabDescriptor ppd)
+        {
+            if (!pathOf.TryGetValue(ppd, out var path)) return null;
+            var pmd = Path.ChangeExtension(path, ".pmd");
+            if (variants.TryGetValue(pmd, out var v)) return v;
+            try
+            {
+                Stream? s = null;
+                if (dir is not null && Path.Combine(dir, pmd.TrimStart('/')) is var f && File.Exists(f)) s = File.OpenRead(f);
+                if (s is null)
+                    foreach (var a in archives)
+                        if (a.TryGetEntry(pmd, out _) == EntryType.File) { s = a.Open(pmd); break; }
+                if (s is null) return variants[pmd] = null;
+                using (s)
+                    return variants[pmd] = TruckLib.Models.Model.Load(s, Stream.Null).Variants.Select(x => x.Name).ToList();
+            }
+            catch { return variants[pmd] = null; }
         }
 
         public void Dispose() { foreach (var a in archives) a.Dispose(); }
@@ -1029,6 +1056,7 @@ public static class Interchanges
         var rotated = Calibrate(ppd, def.Unit, rot);
         var pos = target - rotated[anchorNode] + rotated[0];
         var pf = Prefab.Add(map, pos, def.Unit, ppd, rot);
+        PrefabTerrainPoints.Register(pf, ppd);
         pf.Variant = def.Variant;
         pf.Look = def.Look;
         pf.ViewDistance = 1400; // TruckLib KdopItem.ViewDistanceExtremelyFar

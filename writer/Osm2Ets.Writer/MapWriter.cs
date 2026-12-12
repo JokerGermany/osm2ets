@@ -164,6 +164,7 @@ public static class MapWriter
         var junctionPlans = new List<Junctions.Plan>();
         Junctions.Reset();
         PrefabFootprint.Reset();
+        PrefabTerrainPoints.Reset();
         if (prefabs is not null)
         {
             string TypeAt(RoadEntry r, bool atStart) => mapping.Resolve(atStart ? r.Runs[0] : r.Runs[^1]).RoadType;
@@ -676,6 +677,7 @@ public static class MapWriter
                                 if (delta.Length() > 0.01f) { map.Delete(ftp); ftp = Prefab.Add(map, pos0 + delta, fc.T.Unit, tppd, rot); }
                             }
                             ftp.Variant = fc.T.Variant; ftp.Look = fc.T.Look; ftp.ViewDistance = 1400;
+                            PrefabTerrainPoints.Register(ftp, tppd);
                             int t1 = Vector3.Distance(ftp.Nodes[0].Position, at) < Vector3.Distance(ftp.Nodes[1].Position, at) ? 0 : 1;
                             pf.Attach(ni, ftp, (ushort)t1);
                             var ffr = Junctions.StartsAt(a.Road, ftp.Nodes[1 - t1].Position) ? firstItem[a.Road].Node : lastItem[a.Road].ForwardNode;

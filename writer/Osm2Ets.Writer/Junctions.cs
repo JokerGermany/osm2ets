@@ -3000,6 +3000,7 @@ public static partial class Junctions
     {
         var ppd = src.Get(p.Def.Prefab.PpdPath);
         var pf = Prefab.Add(map, p.Position, p.Def.Prefab.Unit, ppd, p.Rotation);
+        PrefabTerrainPoints.Register(pf, ppd);
         pf.Variant = p.Def.Prefab.Variant;
         pf.Look = p.Def.Prefab.Look;
         pf.ViewDistance = 1400;
