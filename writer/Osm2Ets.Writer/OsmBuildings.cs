@@ -232,8 +232,10 @@ internal static class OsmBuildings
                 float half = s.Width / 2 + MathF.Abs(s.ModelCenter) + MathF.Abs(s.Offset);
                 // Fuß-, Rad- und Feldwege führen in OSM oft dicht an der Hauswand entlang: dort zählt nur, dass
                 // die Wegachse nicht durchs Gebäude läuft (die Wegbreite der Karte ist meist breiter als real)
-                var hw = r.Runs.FirstOrDefault(u => u.From <= i && i < u.To)?.Highway ?? "";
-                if (PathLike.Contains(hw)) half = 0.5f - RoadGap;
+                var run = r.Runs.FirstOrDefault(u => u.From <= i && i < u.To);
+                var hw = run?.Highway ?? "";
+                // asphaltierte Feldwege sind als richtige Straße gebaut (ger3): volle Breite
+                if (PathLike.Contains(hw) && !(hw == "track" && run is not null && !Junctions.IsDirtTrack(run))) half = 0.5f - RoadGap;
                 float pad = half + BankDist;
                 for (int gx = (int)MathF.Floor((MathF.Min(a.X, b.X) - pad) / cell); gx <= (int)MathF.Floor((MathF.Max(a.X, b.X) + pad) / cell); gx++)
                     for (int gz = (int)MathF.Floor((MathF.Min(a.Z, b.Z) - pad) / cell); gz <= (int)MathF.Floor((MathF.Max(a.Z, b.Z) + pad) / cell); gz++)
