@@ -166,7 +166,7 @@ public static class Program
                 Console.Error.WriteLine($"  {w}");
             return 4;
         }
-        if (prefabs is not null)
+        if (prefabs is not null && PrefabTerrainPoints.Enabled)
         {
             var (tpc, tpn) = PrefabTerrainPoints.Apply(map, prefabs);
             Console.WriteLine(tpc >= 0

@@ -15,6 +15,9 @@ namespace Osm2Ets.Writer;
 /// </summary>
 public static class PrefabTerrainPoints
 {
+    /// <summary>OSM2ETS_PREFAB_TP=0: Punktzahlen nicht setzen (Stand bis v380).</summary>
+    public static bool Enabled = Environment.GetEnvironmentVariable("OSM2ETS_PREFAB_TP") != "0";
+
     private static readonly Dictionary<Prefab, PrefabDescriptor> Placed = new(ReferenceEqualityComparer.Instance);
 
     public static void Register(Prefab pf, PrefabDescriptor ppd) => Placed[pf] = ppd;
