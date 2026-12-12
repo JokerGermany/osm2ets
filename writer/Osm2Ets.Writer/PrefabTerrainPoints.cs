@@ -41,6 +41,12 @@ public static class PrefabTerrainPoints
                     Console.Error.WriteLine($"TPDBG {pf.Model} Variante {pf.Variant}: .pmd-Varianten {(vars is null ? "keine .pmd" : string.Join(",", vars))}");
                 continue;
             }
+            if (Environment.GetEnvironmentVariable("OSM2ETS_TPDBG") == "1" && pf.Origin != 0)
+            {
+                var c = ppd.Nodes.Select(n => n.TerrainPoints.TryGetValue(vi, out var l1) ? l1.Count : n.TerrainPoints.TryGetValue(0, out var l2) ? l2.Count : 0).ToList();
+                var rotd = Enumerable.Range(0, c.Count).Select(k => c[(k + pf.Origin) % c.Count]).ToList();
+                Console.Error.WriteLine($"TPORIG {pf.Model} origin {pf.Origin} ppd [{string.Join(",", c)}] gedreht [{string.Join(",", rotd)}] {(c.SequenceEqual(rotd) ? "gleich" : "VERSCHIEDEN")}");
+            }
             bool any = false;
             for (int i = 0; i < Math.Min(pn.Length, ppd.Nodes.Count); i++)
             {

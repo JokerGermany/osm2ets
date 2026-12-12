@@ -205,6 +205,7 @@ public static class MapWriter
         if (Interchanges.LeadSmoothed > 0) warnings.Add($"Info: {Interchanges.LeadSmoothed} Kreuzungsarme in einem Bogen ab dem Prefab-Knoten an die weiterlaufende Straße angeschlossen (statt 8 m gerade und Knick)");
         RProbe("junctions", valid);
         FieldTransPlaced = 0;
+        TransBends.Clear();
         var fieldCuts = new Dictionary<(Junctions.Plan, int), (Vector3 P, Vector3 U, Interchanges.PrefabDef T)>();
         foreach (var jp in junctionPlans)
             for (int i = 0; i < jp.Arms.Length; i++)
@@ -223,18 +224,57 @@ public static class MapWriter
                 u = Vector3.Normalize(u);
                 float L = Junctions.FieldTransLength;
                 if (Interchanges.ArcLengthOf(ar) < L + 15) continue;
-                // Punkte bis L+2 m entfernen, neuen Kopf in L m auf der Anfangsrichtung setzen
-                double acc = 0; int k = 1;
-                for (; k < pts.Count; k++) { acc += Vector3.Distance(ToVector(pts[k - 1]), ToVector(pts[k])); if (acc > L + 2) break; }
-                if (k >= pts.Count - 1) continue;
-                var head = p0 + u * L;
-                var np = new List<double[]> { new double[] { head.X, pts[k][1] * 0 + p0.Y, head.Z } };
-                np.AddRange(pts.Skip(k));
-                int removed = pts.Count - np.Count;
+                // Übergang auf der Achse des Prefab-Arms (nicht der Feldwegrichtung), danach ein Bogen zurück auf den
+                // Feldweg – so lang, wie Feldweg und Umgebung zulassen (TransBendMax…TransBendMin m vom Knoten, keine
+                // andere Straße näher als TransClear m)
+                var inw = jp.Inward.Length > jp.NodeOf[i] ? jp.Inward[jp.NodeOf[i]] : Vector3.Zero; inw.Y = 0;
+                var dOut = inw.LengthSquared() > 1e-4f ? -Vector3.Normalize(inw) : u;
+                if (Vector3.Dot(dOut, u) < MathF.Cos(60 * MathF.PI / 180)) dOut = u;
+                var head = new Vector3(pk.X, p0.Y, pk.Z) + dOut * L;
+                var cum = new List<double> { 0 };
+                for (int q = 1; q < pts.Count; q++) cum.Add(cum[^1] + Vector3.Distance(ToVector(pts[q - 1]) with { Y = 0 }, ToVector(pts[q]) with { Y = 0 }));
+                var others = valid.Where(r => r != ar).SelectMany(r => r.Points).Select(q => new Vector2((float)q[0], (float)q[2])).ToList();
+                List<double[]>? np = null; int jFar = -1;
+                for (float bend = TransBendMax; bend >= TransBendMin && np is null; bend -= 5)
+                {
+                    int jj = cum.FindIndex(c => c >= bend);
+                    if (jj < 1 || jj >= pts.Count - 1 || cum[^1] - cum[jj] < 15) continue;
+                    var pFar = ToVector(pts[jj]); var tF = ToVector(pts[jj + 1]) - pFar; tF.Y = 0;
+                    if (tF.LengthSquared() < 1e-4f) continue;
+                    tF = Vector3.Normalize(tF);
+                    var h2 = new Vector2(head.X, head.Z); var f2 = new Vector2(pFar.X, pFar.Z);
+                    float span = Vector2.Distance(h2, f2);
+                    if (span < 5) continue;
+                    var c1 = h2 + new Vector2(dOut.X, dOut.Z) * (span * 0.4f);
+                    var c2 = f2 - new Vector2(tF.X, tF.Z) * (span * 0.4f);
+                    var curve = Enumerable.Range(1, 7).Select(q => { float t = q / 8f, v = 1 - t; return v * v * v * h2 + 3 * v * v * t * c1 + 3 * v * t * t * c2 + t * t * t * f2; }).ToList();
+                    var pk2 = new Vector2(pk.X, pk.Z);
+                    bool clear = curve.All(c => others.All(o => Vector2.DistanceSquared(o, c) > TransClear * TransClear || Vector2.DistanceSquared(o, pk2) < 20 * 20));
+                    if (!clear && bend - 5 >= TransBendMin) continue;
+                    np = [new double[] { head.X, p0.Y, head.Z }];
+                    for (int q = 0; q < curve.Count; q++)
+                        np.Add([curve[q].X, p0.Y + (pFar.Y - p0.Y) * (q + 1) / 8f, curve[q].Y]);
+                    np.AddRange(pts.Skip(jj));
+                    jFar = jj;
+                    TransBends.Add(bend);
+                }
+                if (np is null)
+                {
+                    // zu kurz für einen Bogen: wie bisher Punkte bis L+2 m entfernen, Kopf in L m
+                    double acc = 0; int k = 1;
+                    for (; k < pts.Count; k++) { acc += Vector3.Distance(ToVector(pts[k - 1]), ToVector(pts[k])); if (acc > L + 2) break; }
+                    if (k >= pts.Count - 1) continue;
+                    np = [new double[] { head.X, p0.Y, head.Z }];
+                    np.AddRange(pts.Skip(k));
+                    jFar = k;
+                }
+                int removed = jFar - (np.Count - (pts.Count - jFar));     // alte Punkte vor jFar minus neue davor
                 if (!st) np.Reverse();
                 ar.Points = np;
                 ar.Runs = ar.Runs.Select(x => st ? x.Span(Math.Max(0, x.From - removed), Math.Max(1, x.To - removed)) : x.Span(x.From, Math.Min(x.To, np.Count - 1))).Where(x => x.To > x.From).ToList();
+                if (st) ar.Runs[0] = ar.Runs[0].Span(0, ar.Runs[0].To); else ar.Runs[^1] = ar.Runs[^1].Span(ar.Runs[^1].From, np.Count - 1);
                 ar.LengthM = Interchanges.ArcLengthOf(ar);
+                u = dOut;
                 // der Übergang hat seinen Ursprungsknoten (0) am Feldweg: die Straße muss dort enden
                 if (st) Connector.Reverse(ar);
                 Junctions.Fixed.Add(ar);
@@ -719,7 +759,7 @@ public static class MapWriter
             CarParks.Plan(map, input, valid, styles, warnings);
         if (PrefabFootprint.PitchFixed > 0) warnings.Add($"Info: Neigung von {PrefabFootprint.PitchFixed} Prefab-Knoten an die Prefab-Lage angepasst");
         if (prefabs is not null)
-            warnings.Insert(0, $"Info: Kreuzungen mit Prefabs: {junctionPlans.Count} geplant, {junctionsSet} gesetzt, {Junctions.BridgeShifted} von Brücken weggerückt, {Interchanges.OsmAux} Zusatzspuren mit OSM-Länge, {Overlaps.Transitions} gesperrte Zufahrten schräg an den Autobahnrand geführt, {junctionPlans.Count(q => q.Placed is not null && q.Grade != 0)} Übergänge nach dem Gefälle geneigt, {FieldTransPlaced} Feldweg-Übergänge (Schotter → Landstraße)");
+            warnings.Insert(0, $"Info: Kreuzungen mit Prefabs: {junctionPlans.Count} geplant, {junctionsSet} gesetzt, {Junctions.BridgeShifted} von Brücken weggerückt, {Interchanges.OsmAux} Zusatzspuren mit OSM-Länge, {Overlaps.Transitions} gesperrte Zufahrten schräg an den Autobahnrand geführt, {junctionPlans.Count(q => q.Placed is not null && q.Grade != 0)} Übergänge nach dem Gefälle geneigt, {FieldTransPlaced} Feldweg-Übergänge (Schotter → Landstraße){(TransBends.Count > 0 ? $", Bogen danach {string.Join("/", TransBends.Select(b => b.ToString("0")))} m" : "")}");
         if (prefabs is not null)
             warnings.Insert(0, $"Info: Anschlussstellen mit Prefabs: {interchangePlans.Count} geplant, {prefabCount / 2} gesetzt");
 
@@ -1277,6 +1317,9 @@ public static class MapWriter
         if (style.Secret is bool secret) road.Secret = secret;
         if (style.AiVehicles is bool ai) road.AiVehicles = ai;
     }
+
+    public const float TransBendMax = 70f, TransBendMin = 25f, TransClear = 6f;
+    public static readonly List<float> TransBends = [];
 
     /// <summary>Richtung des Prefab-Arms an Knoten <paramref name="ni"/>, vom Prefab weg (waagrecht). Aus der
     /// Knotendrehung, Vorzeichen über die Lage zur Prefab-Mitte; ohne brauchbare Drehung <paramref name="fallback"/>.</summary>
