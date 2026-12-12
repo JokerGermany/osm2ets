@@ -51,21 +51,20 @@ public static class PrefabTerrainPoints
             }
             bool any = false;
             int nn = Math.Min(pn.Length, ppd.Nodes.Count);
-            // Ecken (z. B. Gehweg-Ecke) bringen eigene Geländepunkte mit: Knoten 0 der Ecke an Knoten k, Knoten 1 an k+1
-            var extra = new int[nn];
+            // Ecken (z. B. Gehweg-Ecke): an Knoten k gelten die Geländepunkte von Knoten 0 der Ecke statt der des Prefabs
+            // (so speichert es der Editor)
+            var repl = new int?[nn];
             if (CornersEnabled)
                 for (int k = 0; k < nn; k++)
                 {
                     var tok = pn[k].Model.ToString();
                     if (string.IsNullOrEmpty(tok) || src.CornerPpd(tok) is not { } cp) continue;
-                    int Pts(int j) => j < cp.Nodes.Count && cp.Nodes[j].TerrainPoints.TryGetValue(0, out var cl) ? cl.Count : 0;
-                    extra[k] += Pts(0);
-                    extra[(k + 1) % nn] += Pts(1);
+                    repl[k] = cp.Nodes.Count > 0 && cp.Nodes[0].TerrainPoints.TryGetValue(0, out var cl) ? cl.Count : 0;
                 }
             for (int i = 0; i < nn; i++)
             {
                 var tp = ppd.Nodes[i].TerrainPoints;
-                int count = (tp.TryGetValue(vi, out var l) ? l.Count : tp.TryGetValue(0, out var l0) ? l0.Count : 0) + extra[i];
+                int count = repl[i] ?? (tp.TryGetValue(vi, out var l) ? l.Count : tp.TryGetValue(0, out var l0) ? l0.Count : 0);
                 var t = pn[i].Terrain;
                 if ((int)prop.GetValue(t)! == count) continue;
                 prop.SetValue(t, count);
