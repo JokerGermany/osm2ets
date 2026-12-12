@@ -425,7 +425,12 @@ public static class Interchanges
         public List<Token>? VariantsOf(PrefabDescriptor ppd)
         {
             if (!pathOf.TryGetValue(ppd, out var path)) return null;
-            var pmd = Path.ChangeExtension(path, ".pmd");
+            return VariantsOfPmd(Path.ChangeExtension(path, ".pmd"));
+        }
+
+        /// <summary>Varianten eines Modells (.pmd-Pfad im Spiel); null, wenn nicht lesbar.</summary>
+        public List<Token>? VariantsOfPmd(string pmd)
+        {
             if (variants.TryGetValue(pmd, out var v)) return v;
             try
             {
@@ -439,6 +444,75 @@ public static class Interchanges
                     return variants[pmd] = TruckLib.Models.Model.Load(s, Stream.Null).Variants.Select(x => x.Name).ToList();
             }
             catch { return variants[pmd] = null; }
+        }
+
+        private Dictionary<string, List<string>[]>? prefabCorners;
+        private Dictionary<string, string>? cornerNames;
+        private readonly Dictionary<string, string> cornerModels = [];
+
+        /// <summary>Erste Variante des Ecken-Modells (z. B. "default_" oder "default").</summary>
+        public string? CornerVariant(string token) =>
+            cornerModels.TryGetValue(token, out var pmd) && VariantsOfPmd(pmd) is { Count: > 0 } v ? v[0].ToString() : null;
+
+        /// <summary>Ecken-Token mit Namen <paramref name="name"/> (prefab_corner.sii) aus der Liste corner<paramref name="k"/>[]
+        /// des Prefabs <paramref name="unit"/> (prefab*.sii); null, wenn es sie nicht gibt oder die Definitionen fehlen.</summary>
+        public string? CornerToken(string unit, int k, string name)
+        {
+            if (prefabCorners is null)
+            {
+                prefabCorners = []; cornerNames = [];
+                foreach (var (path, text) in DefTexts("prefab"))
+                {
+                    string? cur = null;
+                    foreach (var line in text.Split('\n'))
+                    {
+                        var m = System.Text.RegularExpressions.Regex.Match(line, @"prefab_model\s*:\s*prefab\.(\S+)");
+                        if (m.Success) { cur = m.Groups[1].Value; continue; }
+                        var mc = System.Text.RegularExpressions.Regex.Match(line, @"^\s*corner(\d)\[\]\s*:\s*(\S+)");
+                        if (cur is not null && mc.Success)
+                        {
+                            var arr = prefabCorners.TryGetValue(cur, out var a) ? a : prefabCorners[cur] = Enumerable.Range(0, 8).Select(_ => new List<string>()).ToArray();
+                            arr[int.Parse(mc.Groups[1].Value)].Add(mc.Groups[2].Value);
+                        }
+                    }
+                }
+                foreach (var (path, text) in DefTexts("prefab_corner"))
+                {
+                    string? cur = null;
+                    foreach (var line in text.Split('\n'))
+                    {
+                        var m = System.Text.RegularExpressions.Regex.Match(line, @"prefab_corner\s*:\s*corner\.(\S+)");
+                        if (m.Success) { cur = m.Groups[1].Value; continue; }
+                        var mn = System.Text.RegularExpressions.Regex.Match(line, "^\\s*name\\s*:\\s*\"([^\"]*)\"");
+                        if (cur is not null && mn.Success) cornerNames![cur] = mn.Groups[1].Value;
+                        var md = System.Text.RegularExpressions.Regex.Match(line, "^\\s*model_desc\\s*:\\s*\"([^\"]*)\"");
+                        if (cur is not null && md.Success) { cornerModels[cur] = md.Groups[1].Value; cur = null; }
+                    }
+                }
+            }
+            if (!prefabCorners.TryGetValue(unit, out var lists) || k >= lists.Length) return null;
+            return lists[k].FirstOrDefault(t => cornerNames!.TryGetValue(t, out var nm) && nm == name);
+        }
+
+        /// <summary>Texte der Definitionsdateien def/world/&lt;stem&gt;*.sii (entpackter Ordner, sonst Archive).</summary>
+        private IEnumerable<(string Path, string Text)> DefTexts(string stem)
+        {
+            if (dir is not null && Directory.Exists(Path.Combine(dir, "def", "world")))
+            {
+                foreach (var f in Directory.EnumerateFiles(Path.Combine(dir, "def", "world"), stem + "*.sii"))
+                    if (Path.GetFileName(f).StartsWith(stem + ".") || Path.GetFileName(f) == stem + ".sii")
+                        yield return (f, File.ReadAllText(f));
+                yield break;
+            }
+            foreach (var a in archives)
+            {
+                var p = $"/def/world/{stem}.sii";
+                if (a.TryGetEntry(p, out _) == EntryType.File)
+                {
+                    using var st = a.Open(p); using var rd = new StreamReader(st);
+                    yield return (p, rd.ReadToEnd());
+                }
+            }
         }
 
         public void Dispose() { foreach (var a in archives) a.Dispose(); }

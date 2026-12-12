@@ -207,8 +207,9 @@ public static class MapWriter
         {
             // eigene Gehwege (Pipeline: service "sidewalk") an Kreuzungs-Prefabs unterbrechen – sie liefen sonst
             // quer über die Kreuzungsfläche
+            Junctions.SidewalkEnds.Clear(); Junctions.SidewalkCornersSet = 0;
             int cut = Junctions.CutSidewalks(valid, junctionPlans);
-            if (cut > 0) warnings.Add($"Info: {cut} Gehweg-Abschnitte an Kreuzungen unterbrochen");
+            if (cut > 0) warnings.Add($"Info: {cut} Gehweg-Abschnitte an Kreuzungen unterbrochen, {Junctions.SidewalkEnds.Values.Sum(l => l.Count)} Enden an Kreuzungen (Gehweg-Ecke)");
         }
         FieldTransPlaced = 0;
         TransBends.Clear();
@@ -765,7 +766,7 @@ public static class MapWriter
             CarParks.Plan(map, input, valid, styles, warnings);
         if (PrefabFootprint.PitchFixed > 0) warnings.Add($"Info: Neigung von {PrefabFootprint.PitchFixed} Prefab-Knoten an die Prefab-Lage angepasst");
         if (prefabs is not null)
-            warnings.Insert(0, $"Info: Kreuzungen mit Prefabs: {junctionPlans.Count} geplant, {junctionsSet} gesetzt, {Junctions.BridgeShifted} von Brücken weggerückt, {Interchanges.OsmAux} Zusatzspuren mit OSM-Länge, {Overlaps.Transitions} gesperrte Zufahrten schräg an den Autobahnrand geführt, {junctionPlans.Count(q => q.Placed is not null && q.Grade != 0)} Übergänge nach dem Gefälle geneigt, {FieldTransPlaced} Feldweg-Übergänge (Schotter → Landstraße){(TransBends.Count > 0 ? $", Bogen danach {string.Join("/", TransBends.Select(b => b.ToString("0")))} m" : "")}");
+            warnings.Insert(0, $"Info: Kreuzungen mit Prefabs: {junctionPlans.Count} geplant, {junctionsSet} gesetzt, {Junctions.BridgeShifted} von Brücken weggerückt, {Interchanges.OsmAux} Zusatzspuren mit OSM-Länge, {Overlaps.Transitions} gesperrte Zufahrten schräg an den Autobahnrand geführt, {junctionPlans.Count(q => q.Placed is not null && q.Grade != 0)} Übergänge nach dem Gefälle geneigt, {Junctions.SidewalkCornersSet} Gehweg-Ecken, {FieldTransPlaced} Feldweg-Übergänge (Schotter → Landstraße){(TransBends.Count > 0 ? $", Bogen danach {string.Join("/", TransBends.Select(b => b.ToString("0")))} m" : "")}");
         if (prefabs is not null)
             warnings.Insert(0, $"Info: Anschlussstellen mit Prefabs: {interchangePlans.Count} geplant, {prefabCount / 2} gesetzt");
 

@@ -1267,9 +1267,54 @@ public static partial class Junctions
             roads.Remove(r0);
             roads.AddRange(pieces.Distinct());
             cuts++;
+            // offene Enden an Kreuzungen merken: dort bekommt das Prefab eine Gehweg-Ecke
+            foreach (var pc in pieces.Distinct())
+                foreach (var (e, pt) in new[] { (pc.Start, pc.Points[0]), (pc.End, pc.Points[^1]) })
+                {
+                    if (e?.Kind != "cut") continue;
+                    var q = new Vector2((float)pt[0], (float)pt[2]);
+                    var near = plans.Where(pl => pl.NodePos.Length >= 3)
+                        .Select(pl => (pl, d: Vector2.Distance(q, new Vector2(pl.NodePos.Average(n => n.X), pl.NodePos.Average(n => n.Z)))))
+                        .Where(x => x.d < 30).OrderBy(x => x.d).FirstOrDefault();
+                    if (near.pl is not null) (SidewalkEnds.TryGetValue(near.pl, out var l) ? l : SidewalkEnds[near.pl] = []).Add(q);
+                }
         }
         return cuts;
     }
+    public static readonly Dictionary<Plan, List<Vector2>> SidewalkEnds = [];
+
+    /// <summary>Gehweg-Ecken: Für jeden an der Kreuzung endenden eigenen Gehweg die Ecke des Prefabs zwischen den
+    /// beiden Armen, in deren Winkel er endet, als Gehweg-Ecke „sw_c“ (prefab_corner, falls das Prefab sie hat).
+    /// Ecke k liegt zwischen den .ppd-Knoten k und k+1 (wie im Editor: Knoten 2 = Ecke zum nächsten Knoten).</summary>
+    private static int SidewalkCorners(Plan p, Prefab pf, Interchanges.PpdSource src)
+    {
+        if (!SidewalkEnds.TryGetValue(p, out var ends) || pf.PrefabNodes is not { } pn) return 0;
+        int n = p.NodePos.Length, set = 0;
+        var c = new Vector2(p.NodePos.Average(q => q.X), p.NodePos.Average(q => q.Z));
+        float Ang(Vector2 v) => MathF.Atan2(v.Y - c.Y, v.X - c.X);
+        foreach (var e in ends)
+        {
+            float ae = Ang(e);
+            // Ecke: Knotenpaar k, k+1, dessen Winkelbereich (ohne andere Knoten darin) den Gehweg enthält
+            for (int k = 0; k < n; k++)
+            {
+                float a0 = Ang(new Vector2(p.NodePos[k].X, p.NodePos[k].Z)), a1 = Ang(new Vector2(p.NodePos[(k + 1) % n].X, p.NodePos[(k + 1) % n].Z));
+                bool Between(float x, float lo, float hi) { float span = Norm(hi - lo), off = Norm(x - lo); return off > 0 && off < span; }
+                static float Norm(float a) { while (a < 0) a += 2 * MathF.PI; while (a >= 2 * MathF.PI) a -= 2 * MathF.PI; return a; }
+                // Richtung so wählen, dass kein anderer Knoten im Bereich liegt
+                bool fwd = !Enumerable.Range(0, n).Where(j => j != k && j != (k + 1) % n)
+                    .Any(j => Between(Ang(new Vector2(p.NodePos[j].X, p.NodePos[j].Z)), a0, a1));
+                bool hit = fwd ? Between(ae, a0, a1) : Between(ae, a1, a0);
+                if (!hit) continue;
+                if (src.CornerToken(p.Def.Prefab.Unit, k, "sw_c") is not { } tok) break;
+                pn[k].Model = tok; pn[k].Look = "ger_1"; pn[k].Variant = src.CornerVariant(tok) ?? "default";
+                set++;
+                break;
+            }
+        }
+        return set;
+    }
+    public static int SidewalkCornersSet;
     public const float SidewalkArmHalf = 5f, SidewalkThroughHalf = 6f;
 
     /// <summary>Konvexe Hülle (gegen den Uhrzeigersinn, Andrew).</summary>
@@ -3161,6 +3206,7 @@ public static partial class Junctions
             var inward = p.Inward[k];
             pf.Nodes[k].Rotation = MathEx.GetNodeRotation(StartsAt(p.Arms[i].Road, pf.Nodes[k].Position) ? -inward : inward);
         }
+        SidewalkCornersSet += SidewalkCorners(p, pf, src);
         if (p.Origin != 0) pf.ChangeOrigin(p.Origin);
         // ChangeOrigin ordnet die Knoten um und kann ihre Drehungen dabei neu setzen. Danach
         // passten Knotenrichtung und Straße an 36 Stellen nicht mehr (86–179° daneben): Die
