@@ -159,12 +159,15 @@ def run_key(part, role: str) -> tuple:
         parse_sidewalk(tags, part.reverse),
         sf,
         sb,
+        # Oberfläche nur bei Feldwegen (asphaltierte Feldwege baut der Writer anders); sonst None, damit
+        # andere Straßen nicht an Oberflächenwechseln geteilt werden
+        tags.get("surface") if part.edge.highway == "track" else None,
     )
 
 
 RUN_FIELDS = ("highway", "role", "oneway", "lanes", "bridge", "tunnel", "layer", "ref", "maxspeed", "service",
               "access", "shoulder", "width", "lanes_forward", "lanes_backward", "sidewalk",
-              "speed_forward", "speed_backward")
+              "speed_forward", "speed_backward", "surface")
 
 
 def _lane_count(raw):

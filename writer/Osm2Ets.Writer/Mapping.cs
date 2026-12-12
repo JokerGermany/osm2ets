@@ -375,6 +375,8 @@ public sealed class MatchSpec
     public string? Ref { get; set; }
     /// <summary>OSM service=* (z. B. parking_aisle, driveway).</summary>
     public List<string>? Service { get; set; }
+    /// <summary>OSM surface=* (nur bei Feldwegen vorhanden)</summary>
+    public List<string>? Surface { get; set; }
     /// <summary>Gesperrter Kfz-Zugang (private, no); "none" = frei.</summary>
     public List<string>? Access { get; set; }
 
@@ -405,6 +407,7 @@ public sealed class MatchSpec
         if (NarrowMaxWidth is not null && (run.Lanes > 1 || run.Width > NarrowMaxWidth)) return false;
         if (refRegex is not null && !refRegex.IsMatch(run.Ref ?? "")) return false;
         if (Service is not null && (run.Service is null || !Service.Contains(run.Service))) return false;
+        if (Surface is not null && (run.Surface is null || !Surface.Contains(run.Surface))) return false;
         if (Access is not null && !Access.Contains(run.Access ?? "none")) return false;
         return true;
     }

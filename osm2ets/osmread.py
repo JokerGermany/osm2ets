@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 KEPT_TAGS = (
     "highway", "ref", "name", "oneway", "junction", "lanes", "lanes:forward",
     "lanes:backward", "maxspeed", "bridge", "tunnel", "layer", "service", "shoulder", "width",
-    "sidewalk", "sidewalk:both", "sidewalk:left", "sidewalk:right", "footway", "cycleway", "path",
+    "sidewalk", "surface", "sidewalk:both", "sidewalk:left", "sidewalk:right", "footway", "cycleway", "path",
     "maxspeed:forward", "maxspeed:backward", "source:maxspeed", "maxspeed:type",
     "source:maxspeed:forward", "source:maxspeed:backward",
 )

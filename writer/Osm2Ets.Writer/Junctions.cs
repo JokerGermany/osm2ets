@@ -1204,7 +1204,7 @@ public static partial class Junctions
         {
             if (FieldT is null || p.Def != FieldT) return false;   // nur Feldweg-Einmündungen (Arm aus Schotter)
             int a = Array.IndexOf(p.NodeOf, (ushort)k);
-            return a >= 0 && p.Arms[a].Road is { } ar && ar.Runs.Count > 0 && ar.Runs.All(x => x.Highway == "track");
+            return a >= 0 && p.Arms[a].Road is { } ar && ar.Runs.Count > 0 && ar.Runs.All(IsDirtTrack);
         }
         var caps = plans.Where(p => p.NodePos.Length > 0).SelectMany(p =>
         {
@@ -1373,6 +1373,8 @@ public static partial class Junctions
         }
         return cuts;
     }
+    /// <summary>Feldweg mit unbefestigter Oberfläche (asphaltierte Feldwege bekommen normale Einmündungen).</summary>
+    public static bool IsDirtTrack(RunEntry r) => r.Highway == "track" && r.Surface is not ("asphalt" or "concrete" or "paved");
     public static int SidewalksLedIn;
     private static void LeadIn(RoadEntry pc, bool atStart, Vector2 orig)
     {
@@ -1680,7 +1682,7 @@ public static partial class Junctions
             var def = list.Count == 3 ? (r2 ? TR2 : TR1) : (r2 ? XR2 : XR1);
             if (def == XR1 && UseDirtCross && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B)
                     .All(i => runs[i].Highway is "service" or "track" || list[i].R.Id.StartsWith("depot"))
-                && runs.Any(x => x.Highway == "track")) def = XDIRT;
+                && runs.Any(IsDirtTrack)) def = XDIRT;
             if (def == TR1 && UseEnterT)
             {
                 int side = 3 - best.A - best.B;
@@ -1878,7 +1880,7 @@ public static partial class Junctions
 
     /// <summary>Wege ohne Lkw-Verkehr (nur L5): track, Fuß-/Rad-/Reitwege, Parkplatzgassen …</summary>
     public static bool IsMinorWay(RunEntry r) => !r.FieldArm && (
-        r.Highway is "track" or "path" or "footway" or "cycleway" or "bridleway" or "pedestrian" or "steps"
+        IsDirtTrack(r) || r.Highway is "path" or "footway" or "cycleway" or "bridleway" or "pedestrian" or "steps"
         || (r.Highway == "service" && r.Service is "parking_aisle" or "driveway" or "drive-through" or "emergency_access"));
 
     /// <summary>Feldwege, die als Seitenarm einer T-Einmündung angeschlossen werden (gelten nicht als Nebenweg).</summary>
@@ -1976,7 +1978,7 @@ public static partial class Junctions
             foreach (var (node, l) in ends.ToList())
             {
                 if (l.Count != 4) continue;
-                var tr = l.Where(e => RunAt(e).Highway == "track" && !RunAt(e).Oneway && !RunAt(e).Bridge && !RunAt(e).Tunnel).ToList();
+                var tr = l.Where(e => IsDirtTrack(RunAt(e)) && !RunAt(e).Oneway && !RunAt(e).Bridge && !RunAt(e).Tunnel).ToList();
                 var m = l.Where(e => !tr.Contains(e)).ToList();
                 if (tr.Count != 2 || m.Count != 2 || m.Any(e => e.R.Closed || !Plain(RunAt(e))) || m[0].R == m[1].R || tr[0].R == tr[1].R) continue;
                 var a0 = Away(m[0].R, m[0].AtStart); var a1 = Away(m[1].R, m[1].AtStart);
@@ -2054,7 +2056,7 @@ public static partial class Junctions
         foreach (var (node, l) in ends.ToList())
         {
             if (l.Count != 2) continue;
-            var tr = l.Where(e => RunAt(e).Highway == "track" && !RunAt(e).Oneway && !RunAt(e).Bridge && !RunAt(e).Tunnel).ToList();
+            var tr = l.Where(e => IsDirtTrack(RunAt(e)) && !RunAt(e).Oneway && !RunAt(e).Bridge && !RunAt(e).Tunnel).ToList();
             if (tr.Count != 1) continue;
             var rd = l.First(e => e != tr[0]);
             if (rd.R == tr[0].R || rd.R.Closed || tr[0].R.Closed || !Plain(RunAt(rd))) continue;
@@ -2072,7 +2074,7 @@ public static partial class Junctions
             foreach (var (node, l) in ends.ToList())
             {
                 if (l.Count != 3) continue;
-                var tr = l.Where(e => RunAt(e).Highway == "track" && !RunAt(e).Oneway && !RunAt(e).Bridge && !RunAt(e).Tunnel).ToList();
+                var tr = l.Where(e => IsDirtTrack(RunAt(e)) && !RunAt(e).Oneway && !RunAt(e).Bridge && !RunAt(e).Tunnel).ToList();
                 if (tr.Count != 1 || tr[0].R.Closed) continue;
                 var m = l.Where(e => e != tr[0]).ToList();
                 if (m.Any(e => e.R.Closed || !Plain(RunAt(e))) || m[0].R == m[1].R) continue;
@@ -2147,7 +2149,7 @@ public static partial class Junctions
         foreach (var (node, l) in ends.ToList())
         {
             if (l.Count != 3) continue;
-            var tr = l.Where(e => RunAt(e).Highway == "track" && !RunAt(e).Oneway && !RunAt(e).Bridge && !RunAt(e).Tunnel).ToList();
+            var tr = l.Where(e => IsDirtTrack(RunAt(e)) && !RunAt(e).Oneway && !RunAt(e).Bridge && !RunAt(e).Tunnel).ToList();
             if (tr.Count != 1) continue;
             var m = l.Where(e => e != tr[0]).ToList();
             if (m.Any(e => e.R.Closed || !Plain(RunAt(e))) || m[0].R == m[1].R || tr[0].R.Closed) continue;
@@ -2180,7 +2182,7 @@ public static partial class Junctions
         {
             if (node == dbgNode) Console.Error.WriteLine($"FIELDDBG {node}: " + string.Join(", ", l.Select(e => $"{e.R.Id} {RunAt(e).Highway} {RunAt(e).Role} len {Interchanges.ArcLengthOf(e.R):0}")));
             if (l.Count != 3) continue;
-            var tr = l.Where(e => RunAt(e).Highway == "track" && !RunAt(e).Oneway && !RunAt(e).Bridge && !RunAt(e).Tunnel).ToList();
+            var tr = l.Where(e => IsDirtTrack(RunAt(e)) && !RunAt(e).Oneway && !RunAt(e).Bridge && !RunAt(e).Tunnel).ToList();
             if (tr.Count != 1) continue;
             var m = l.Where(e => e != tr[0]).ToList();
             if (m.Any(e => e.R.Closed || !Plain(RunAt(e))) || m[0].R == m[1].R || tr[0].R.Closed) continue;
