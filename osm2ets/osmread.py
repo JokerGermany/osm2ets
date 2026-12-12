@@ -182,6 +182,10 @@ def read_stations(path: str) -> list[tuple[str, str, list[int]]]:
             kind = "parking_hgv" if t.get("hgv") in ("yes", "designated") else "parking"
         if kind is None and o.is_node() and t.get("highway") == "traffic_signals":
             kind = "traffic_signals"
+        # Zebrastreifen (der Writer setzt am Kreuzungs-Prefab den Zusatzteil _crosswalk)
+        if kind is None and o.is_node() and (t.get("crossing:markings") == "zebra" or t.get("crossing") == "zebra"
+                                             or t.get("crossing_ref") == "zebra"):
+            kind = "zebra_crossing"
         if kind is None:
             continue
         if o.is_node():

@@ -1020,6 +1020,8 @@ public static class MapWriter
             if (rd.Secret && rd.GpsAvoid) { rd.GpsAvoid = false; secretGps++; }
         if (secretGps > 0) warnings.Add($"Info: {secretGps} Geheimstraßen-Stücke ohne „GPS meiden“");
         var (sigSet, sigMissing) = TrafficSignals.Apply(map, input.Areas.Where(a => a.Kind == "traffic_signals").ToList());
+        var (partSet, partZebra) = PrefabParts.Apply(map, input.Areas.Where(a => a.Kind == "zebra_crossing").ToList());
+        warnings.Add($"Info: Zusatzteile (Vorfahrt, Mittellinien, Parken, Haltlinien) an {partSet} Kreuzungs-Prefabs, {partZebra} mit Zebrastreifen");
         if (sigSet > 0) warnings.Add($"Info: {sigSet} Kreuzungen mit Ampel");
         foreach (var m in sigMissing) warnings.Add($"Ampel in OSM, aber Prefab ohne Ampelplätze: {m}");
         // vor den Sperrbaken: Netze mit einem Lkw-Parkplatz sind keine Sackgassen
@@ -1116,7 +1118,7 @@ public static class MapWriter
         int countryNets = Country.Apply(map, input.Profile);
         if (countryNets > 0) warnings.Add($"Info: Land {Country.Id} an {countryNets} Netzen gesetzt (Grenzknoten)");
         else warnings.Add("Info: kein Land gesetzt (Profil ohne Länder-ID oder OSM2ETS_COUNTRY_ID=0) – länderabhängige Modelle wie Ampeln fehlen");
-        if (AreaCheck.Run(map, input.Areas.Where(a => a.Kind is not ("fuel" or "services" or "rest_area" or "traffic_signals" or "parking" or "parking_hgv")).ToList()) is { } ac)
+        if (AreaCheck.Run(map, input.Areas.Where(a => a.Kind is not ("fuel" or "services" or "rest_area" or "traffic_signals" or "zebra_crossing" or "parking" or "parking_hgv")).ToList()) is { } ac)
             warnings.Add($"Info: Lage zu area:highway: {ac.Points} Spurpunkte an Autobahnflächen, {ac.Outside} mehr als {AreaCheck.Tol:0} m außerhalb" +
                          $" ({100.0 * ac.Outside / Math.Max(ac.Points, 1):0.0} %), höchstens {ac.Max:0.0} m" +
                          (ac.Spots.Count > 0 ? "; Stellen: " + string.Join(", ", ac.Spots.Take(6).Select(sp => $"({sp.At.X:0},{sp.At.Y:0}) {sp.N}× bis {sp.Max:0.0} m")) : ""));
