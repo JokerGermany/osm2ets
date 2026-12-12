@@ -207,9 +207,9 @@ public static class MapWriter
         {
             // eigene Gehwege (Pipeline: service "sidewalk") an Kreuzungs-Prefabs unterbrechen – sie liefen sonst
             // quer über die Kreuzungsfläche
-            Junctions.SidewalkEnds.Clear(); Junctions.SidewalkCornersSet = 0;
+            Junctions.SidewalkEnds.Clear(); Junctions.SidewalkCornersSet = 0; Junctions.SidewalksLifted = 0;
             int cut = Junctions.CutSidewalks(valid, junctionPlans);
-            if (cut > 0) warnings.Add($"Info: {cut} Gehweg-Abschnitte an Kreuzungen unterbrochen, {Junctions.SidewalkEnds.Values.Sum(l => l.Count)} Enden an Kreuzungen (Gehweg-Ecke)");
+            if (cut > 0) warnings.Add($"Info: {cut} Gehweg-Abschnitte an Kreuzungen unterbrochen, {Junctions.SidewalkEnds.Values.Sum(l => l.Count)} Enden an Kreuzungen (Gehweg-Ecke), {Junctions.SidewalksLifted} über Feldweg-Einmündungen um {Junctions.SidewalkLift:0.00} m angehoben");
         }
         FieldTransPlaced = 0;
         TransBends.Clear();

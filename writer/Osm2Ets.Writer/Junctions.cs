@@ -1243,6 +1243,22 @@ public static partial class Junctions
             foreach (var p in plans.Where(p => p.NodePos.Length > 0 && p.NodePos.Any(n => Vector2.Distance(new Vector2(n.X, n.Z), q0) < 40)))
                 Console.Error.WriteLine($"SWDBG {p.OsmNode} {p.Def.Prefab.Unit} through [{string.Join(",", p.Def.Through)}] nodes {string.Join(" ", p.NodePos.Select(n => $"({n.X:0.0},{n.Z:0.0})"))} hull {InHull(q0)} cap {InCap(q0)}");
         }
+        // Gehwege, die über eine Feldweg-Einmündung laufen, etwas anheben – sonst verdeckt sie das Prefab
+        var trackMouths = plans.Where(p => p.NodePos.Length > 0).SelectMany(p =>
+            Enumerable.Range(0, p.NodePos.Length).Where(k => TrackArm(p, k)).Select(k => new Vector2(p.NodePos[k].X, p.NodePos[k].Z))).ToList();
+        foreach (var r in roads.Where(r => !r.Closed && r.Runs.All(x => x.Service == "sidewalk")))
+        {
+            double len0 = Interchanges.ArcLengthOf(r);
+            bool over = false;
+            for (double s0 = 0; s0 <= len0 && !over; s0 += 1)
+            {
+                var q = PointAlong(r, true, (float)s0);
+                over = trackMouths.Any(m => Vector2.Distance(m, q) < 14);
+            }
+            if (!over) continue;
+            foreach (var pt in r.Points) pt[1] += SidewalkLift;
+            SidewalksLifted++;
+        }
         int cuts = 0;
         foreach (var r0 in roads.Where(r => !r.Closed && r.Runs.All(x => x.Service == "sidewalk")).ToList())
         {
@@ -1326,6 +1342,9 @@ public static partial class Junctions
     }
     public static int SidewalkCornersSet;
     public const float SidewalkArmHalf = 5f, SidewalkThroughHalf = 6f;
+    /// <summary>Anhebung (m) eines Gehwegs, der über eine Feldweg-Einmündung läuft (OSM2ETS_SIDEWALK_LIFT).</summary>
+    public static float SidewalkLift = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_SIDEWALK_LIFT"), System.Globalization.CultureInfo.InvariantCulture, out var swl) ? swl : 0.2f;
+    public static int SidewalksLifted;
 
     /// <summary>Konvexe Hülle (gegen den Uhrzeigersinn, Andrew).</summary>
     private static List<Vector2> Hull(List<Vector2> pts)
