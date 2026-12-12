@@ -1193,22 +1193,51 @@ public static partial class Junctions
         return far;
     }
 
-    /// <summary>Eigene Gehwege (Pipeline: service "sidewalk") dort entfernen, wo sie über Kreuzungs-Prefabs laufen
-    /// (Kreis um den Prefab-Anker bis zum weitesten Knoten + <see cref="SidewalkGap"/> m); Reststücke unter 5 m
-    /// entfallen. Die neuen Enden sind offen ("cut").</summary>
+    /// <summary>Eigene Gehwege (Pipeline: service "sidewalk") dort entfernen, wo sie über Kreuzungs-Prefabs laufen:
+    /// je Arm ein Streifen von der Prefab-Mitte bis zum Knoten, <see cref="SidewalkArmHalf"/> m zu jeder Seite und um
+    /// den Knoten herum – so endet der Gehweg am Rand des Arms („angedockt“, wie im Editor von Hand gesetzt), nicht
+    /// in einem Kreis um das ganze Prefab. Reststücke unter 5 m entfallen; die neuen Enden sind offen ("cut").</summary>
     public static int CutSidewalks(List<RoadEntry> roads, List<Plan> plans)
     {
-        var circles = plans.Where(p => p.NodePos.Length > 0).Select(p =>
+        var caps = plans.Where(p => p.NodePos.Length > 0).SelectMany(p =>
         {
-            var c = new Vector2(p.Anchor.X, p.Anchor.Z);
-            float r = p.NodePos.Max(n => Vector2.Distance(c, new Vector2(n.X, n.Z))) + SidewalkGap;
-            return (c, r);
+            var c = new Vector2(p.NodePos.Average(n => n.X), p.NodePos.Average(n => n.Z));
+            // durchgehende Arme (Landstraße mit Bankett) breiter als Seitenarme
+            return p.NodePos.Select((n, k) => (A: c, B: new Vector2(n.X, n.Z),
+                                              H: p.Def.Through.Contains((ushort)k) ? SidewalkThroughHalf : SidewalkArmHalf));
         }).ToList();
+        // dazu die Fläche zwischen den Armen (konvexe Hülle der Knoten, 1 m Rand): dort liegen die Eckausrundungen
+        var hulls = plans.Where(p => p.NodePos.Length >= 3).Select(p => Hull(p.NodePos.Select(n => new Vector2(n.X, n.Z)).ToList())).ToList();
+        bool InHull(Vector2 q) => hulls.Any(h =>
+        {
+            bool inside = true;
+            float dmin = float.MaxValue;
+            for (int i = 0; i < h.Count; i++)
+            {
+                var a = h[i]; var b = h[(i + 1) % h.Count]; var ab = b - a;
+                if (ab.X * (q.Y - a.Y) - ab.Y * (q.X - a.X) < 0) inside = false;
+                float t = Math.Clamp(Vector2.Dot(q - a, ab) / Math.Max(1e-6f, ab.LengthSquared()), 0, 1);
+                dmin = MathF.Min(dmin, Vector2.Distance(q, a + ab * t));
+            }
+            return inside || dmin < 1f;
+        });
+        bool InCap(Vector2 q) => InHull(q) || caps.Any(k =>
+        {
+            var ab = k.B - k.A; float l2 = ab.LengthSquared();
+            float t = l2 < 1e-6f ? 0 : Math.Clamp(Vector2.Dot(q - k.A, ab) / l2, 0, 1);
+            return Vector2.Distance(q, k.A + ab * t) < k.H;
+        });
+        if (Environment.GetEnvironmentVariable("OSM2ETS_SWDBG") is { } swd)
+        {
+            var q0 = new Vector2(float.Parse(swd.Split(',')[0], System.Globalization.CultureInfo.InvariantCulture), float.Parse(swd.Split(',')[1], System.Globalization.CultureInfo.InvariantCulture));
+            foreach (var p in plans.Where(p => p.NodePos.Length > 0 && p.NodePos.Any(n => Vector2.Distance(new Vector2(n.X, n.Z), q0) < 40)))
+                Console.Error.WriteLine($"SWDBG {p.OsmNode} {p.Def.Prefab.Unit} through [{string.Join(",", p.Def.Through)}] nodes {string.Join(" ", p.NodePos.Select(n => $"({n.X:0.0},{n.Z:0.0})"))} hull {InHull(q0)} cap {InCap(q0)}");
+        }
         int cuts = 0;
         foreach (var r0 in roads.Where(r => !r.Closed && r.Runs.All(x => x.Service == "sidewalk")).ToList())
         {
             double len = Interchanges.ArcLengthOf(r0);
-            bool In(double s) { var q = PointAlong(r0, true, (float)s); return circles.Any(c => Vector2.Distance(c.c, q) < c.r); }
+            bool In(double s) => InCap(PointAlong(r0, true, (float)s));
             var spans = new List<(double A, double B)>();
             double? a = null;
             for (double s = 0; s <= len; s += 0.5)
@@ -1241,7 +1270,21 @@ public static partial class Junctions
         }
         return cuts;
     }
-    public const float SidewalkGap = 1f;
+    public const float SidewalkArmHalf = 5f, SidewalkThroughHalf = 6f;
+
+    /// <summary>Konvexe Hülle (gegen den Uhrzeigersinn, Andrew).</summary>
+    private static List<Vector2> Hull(List<Vector2> pts)
+    {
+        var p = pts.Distinct().OrderBy(v => v.X).ThenBy(v => v.Y).ToList();
+        if (p.Count < 3) return p;
+        static float Cross(Vector2 o, Vector2 a, Vector2 b) => (a.X - o.X) * (b.Y - o.Y) - (a.Y - o.Y) * (b.X - o.X);
+        var h = new List<Vector2>();
+        foreach (var v in p) { while (h.Count >= 2 && Cross(h[^2], h[^1], v) <= 0) h.RemoveAt(h.Count - 1); h.Add(v); }
+        int lower = h.Count + 1;
+        for (int i = p.Count - 2; i >= 0; i--) { var v = p[i]; while (h.Count >= lower && Cross(h[^2], h[^1], v) <= 0) h.RemoveAt(h.Count - 1); h.Add(v); }
+        h.RemoveAt(h.Count - 1);
+        return h;
+    }
 
     /// <summary>Größte erlaubte Abweichung eines Arms von der Prefab-Richtung (Grad).</summary>
     public const float MaxDeviation = 40f;
