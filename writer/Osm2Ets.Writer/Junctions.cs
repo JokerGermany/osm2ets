@@ -2810,7 +2810,13 @@ public static partial class Junctions
         {
             // Depot: nach dem Eingang drehen; ein zweites Tor hängt am zweiten Arm (Zufahrt dorthin schon passend gelegt)
             bestNodes = p.Arms.Length == 2 && dep.Second is ushort s2 ? [dep.Entrance, s2] : [dep.Entrance];
-            bestRot = Wrap(Ang(p.Arms[0].Away) - Ang(Out(dep.Entrance)));
+            // geplante Lage (Umriss, der Wege auf der Fläche gekürzt hat), nicht die Richtung des letzten Zufahrtsstücks:
+            // eine umgelegte Zufahrt kann zuletzt schräg ankommen und das Depot sonst verdreht stellen
+            var away = p.Arms[0].Away;
+            if (DepotPlans.FirstOrDefault(d => d.Node == p.OsmNode) is { } dp && dp.Side.LengthSquared() > 0.5f
+                && Environment.GetEnvironmentVariable("OSM2ETS_DEPOT_ARMROT") != "1")
+                away = -Vector2.Normalize(dp.Side);
+            bestRot = Wrap(Ang(away) - Ang(Out(dep.Entrance)));
         }
         else
         foreach (var flip in new[] { false, true })

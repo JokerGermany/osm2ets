@@ -150,6 +150,7 @@ public static partial class Junctions
         public bool Tee;                     // Zufahrt mit neuer Einmündung (sonst Ende einer OSM-Straße)
         public Vector2[] Zone = [];          // Umriss in der Welt (geplant, nach dem Setzen aus dem Prefab)
         public float Y;
+        public Vector2 Side;                 // geplante Richtung vom Eingang ins Depot
         public Plan? Plan;
         public Prefab? Placed;
         public string? Company, City;
@@ -383,7 +384,7 @@ public static partial class Junctions
                     }
                     plan = new DepotPlan { Site = site, Def = def, Brand = def.Companies.Any(c => c.Token == brand) ? brand : null, Why = why, Flavor = flavor,
                                            Kind = isGarage ? "garage" : kind == "garage" ? "warehouse" : kind, PlaceName = isGarage ? gcity!.Name : null,
-                                           Node = node, Access = access, Access2 = access2, Tee = !spot.End, Zone = spot.Zone, Y = spot.Y };
+                                           Node = node, Access = access, Access2 = access2, Tee = !spot.End, Zone = spot.Zone, Y = spot.Y, Side = spot.Side };
                     DepotPlans.Add(plan);
                     if (isGarage) garageAt.Add(gcity!.Osm);
                     // Wege auf der Fläche, die dem Depot weichen, kürzen; Raster neu (nächste Depots halten Abstand)
@@ -507,7 +508,7 @@ public static partial class Junctions
         {
             // die übrigen Service-Wege des Grundstücks entfallen: sie führten zu dem, was jetzt das Depot ist, und ihre
             // Anschlüsse lägen oft zu dicht an anderen Kreuzungen
-            foreach (var o in roads.Where(o => o != access && o != access2 && o.Runs.All(x => x.Highway == "service" && !IsMinorWay(x)) && Yields(o, poly, roads, gated)).ToList())
+            foreach (var o in roads.Where(o => o != access && o != access2 && o.Runs.All(x => x.Highway == "service" && !DepotMinor(x)) && Yields(o, poly, roads, gated)).ToList())
             {
                 roads.Remove(o); trimmed++;
                 // wo nur noch zwei Straßen zusammenkommen, wieder eine durchgehende (sonst kurze Stücke neben Kreuzungen)
@@ -520,14 +521,14 @@ public static partial class Junctions
                 if (acc is null || lk is null) continue;
                 var a = P(acc.Points[^(lk.Length + 1)]);
                 foreach (var (p, q) in lk.Prepend(a).Zip(lk))
-                    trimmed += TrimForDepot(roads, Corridor(p, q, 5f), r => r != access && r != access2 && r.Runs.All(IsMinorWay), warnings);
+                    trimmed += TrimForDepot(roads, Corridor(p, q, 5f), r => r != access && r != access2 && r.Runs.All(DepotMinor), warnings);
             }
             return trimmed;
         }
         var e0 = spot.Zone.Length > 0 ? spot.EntranceAt : default;
         var from = e0 - spot.Side * (spot.End || spot.Ext > 0 ? MathF.Max(spot.Ext, 0) : DepotAccess);
         if (!spot.End || spot.Ext > 0.5f)
-            trimmed += TrimForDepot(roads, Corridor(from, e0, spot.End ? 5f : DepotTeeHalf), r => r.Runs.All(IsMinorWay) && r != access, warnings);
+            trimmed += TrimForDepot(roads, Corridor(from, e0, spot.End ? 5f : DepotTeeHalf), r => r.Runs.All(DepotMinor) && r != access, warnings);
         return trimmed;
     }
 
@@ -555,7 +556,7 @@ public static partial class Junctions
         var segs = new List<(Vector2 A, Vector2 B)>();
         foreach (var r in roads)
         {
-            if (r.Points.Count < 2 || MapWriter.IsRail(r) || r.Runs.All(IsMinorWay) || r.Runs.All(x => x.Access is not null)) continue;
+            if (r.Points.Count < 2 || MapWriter.IsRail(r) || r.Runs.All(DepotMinor) || r.Runs.All(x => x.Access is not null)) continue;
             for (int i = 1; i < r.Points.Count; i++) segs.Add((P(r.Points[i - 1]), P(r.Points[i])));
         }
         static float SegDist(Vector2 p, Vector2 a, Vector2 b)
@@ -648,7 +649,7 @@ public static partial class Junctions
                 long node = synthDepot--;
                 if (MakeAccess(roads, best, node, $"garage{pl.Osm}", out var how) is not { } access) { noRoom.Add(pl.Name); continue; }
                 var plan = new DepotPlan { Site = bs.Site, Def = GarageDef, Kind = "garage", Why = bs.Site.Landuse, PlaceName = pl.Name,
-                                           Node = node, Access = access, Tee = !best.End, Zone = best.Zone, Y = best.Y };
+                                           Node = node, Access = access, Tee = !best.End, Zone = best.Zone, Y = best.Y, Side = best.Side };
                 DepotPlans.Add(plan);
                 used.Add(bs.Site.OsmWay);
                 int trimmed = TrimAround(roads, best, bs.Poly, access, warnings);
@@ -690,7 +691,7 @@ public static partial class Junctions
             {
                 var a = P(r.Points[i]); var b = P(r.Points[i + 1]);
                 var run = r.Runs.FirstOrDefault(x => x.From <= i && i < x.To) ?? r.Runs[^1];
-                float clear = IsMinorWay(run) ? DepotPathClear : DepotRoadClear;
+                float clear = DepotMinor(run) ? DepotPathClear : DepotRoadClear;
                 int n = Math.Max(1, (int)(Vector2.Distance(a, b) / 2f));
                 for (int k = 0; k <= n; k++) Put(a + (b - a) * ((float)k / n), clear, r);
             }
@@ -710,11 +711,13 @@ public static partial class Junctions
     /// davor) – Zufahrten, die in OSM auf das Gelände führen. Nicht: Strecke, Anschluss- und Zufahrtsstraßen
     /// zu Prefabs (Tankstelle, andere Depots).
     /// </summary>
+    /// <summary>Für Depots weichende Wege: wie IsMinorWay, dazu auch asphaltierte Feldwege.</summary>
+    private static bool DepotMinor(RunEntry r) => IsMinorWay(r) || r.Highway == "track";
     private static bool Yields(RoadEntry r, List<Vector2> poly, List<RoadEntry> roads, bool gated = false)
     {
         if (r.Closed || r.Points.Count < 2 || r.Role is "core" or "link") return false;
         if (PendingGasB.Any(g => g.Access == r) || PendingGasR.Any(g => g.A0 == r || g.A1 == r) || DepotPlans.Any(d => d.Access == r || d.Access2 == r)) return false;
-        if (r.Runs.All(IsMinorWay)) return true;
+        if (r.Runs.All(DepotMinor)) return true;
         if (JoinedGates.Contains(r)) return false;
         // Firmenfläche mit Straße hinein: Service-Wege darauf gehören zur Firma – das Depot steht an ihrer Stelle
         if (gated && r.Runs.All(x => x.Highway == "service" && !x.Bridge && !x.Tunnel)
@@ -744,7 +747,7 @@ public static partial class Junctions
         foreach (var r in roads.ToList())
         {
             if (!roads.Contains(r) || !yields(r)) continue;
-            float clear = r.Runs.All(IsMinorWay) ? DepotPathClear : DepotRoadClear;
+            float clear = r.Runs.All(DepotMinor) ? DepotPathClear : DepotRoadClear;
             bool In(Vector2 q) => Inside(q, zone) || DistToPoly(q, zone) < clear;
             double len = Interchanges.ArcLengthOf(r);
             if (len < 0.5) continue;
@@ -789,7 +792,7 @@ public static partial class Junctions
                 }
             }
             if (cur is not null) keep.Add(cur);
-            bool minor = r.Runs.All(IsMinorWay);
+            bool minor = r.Runs.All(DepotMinor);
             foreach (var k in keep)
             {
                 bool startFree = k.Start is null || k.Start.Kind == "cut", endFree = k.End is null || k.End.Kind == "cut";
@@ -880,7 +883,7 @@ public static partial class Junctions
 
     private static bool Promotable(RoadEntry r, List<Vector2> poly, Dictionary<long, List<RoadEntry>> ends)
     {
-        if (r.Points.Count < 2 || !r.Runs.All(x => x.Highway == "service" && x.Access is null && !x.Oneway && !x.Bridge && !x.Tunnel && !IsMinorWay(x)))
+        if (r.Points.Count < 2 || !r.Runs.All(x => x.Highway == "service" && x.Access is null && !x.Oneway && !x.Bridge && !x.Tunnel && !DepotMinor(x)))
             return false;
         if (r.Points.Count(q => Inside(P(q), poly)) * 2 < r.Points.Count) return false;
         bool Nav(EndInfo? e) => e?.OsmNode is long id && ends.TryGetValue(id, out var l) && l.Any(o => o != r && o.Role != MappingConfig.VisibleRole);
@@ -920,7 +923,7 @@ public static partial class Junctions
         float Need(EndInfo? e)
         {
             if (e?.OsmNode is not long id || !ends.TryGetValue(id, out var l)) return GasNeedFree;
-            int full = l.Count(r => r.Runs.All(x => !IsMinorWay(x)));
+            int full = l.Count(r => r.Runs.All(x => !DepotMinor(x)));
             return l.Count >= 3 && full >= 3 ? DepotNeedPrefab : GasNeedFree;
         }
         // Fläche: Rahmen und Abtastpunkte des Depots (lokal, 6-m-Raster im Umriss)
@@ -938,7 +941,7 @@ public static partial class Junctions
         var crossSegs = new List<(Vector2 A, Vector2 B)>();
         foreach (var rr in roads)
         {
-            if (rr.Runs.All(x => IsMinorWay(x) || x.Highway == "service")) continue;
+            if (rr.Runs.All(x => DepotMinor(x) || x.Highway == "service")) continue;
             for (int i = 0; i + 1 < rr.Points.Count; i++) crossSegs.Add((P(rr.Points[i]), P(rr.Points[i + 1])));
         }
         bool CrossesRoad(Vector2 a, Vector2 b)
@@ -1129,7 +1132,7 @@ public static partial class Junctions
                 var e = atStart ? r.Start : r.End;
                 var run = atStart ? r.Runs[0] : r.Runs[^1];
                 bool free = e is null || e.Kind == "cut" || e.Kind == "node" && e.OsmNode is long id && ends.TryGetValue(id, out var l) && l.Count == 1;
-                if (!free || len < 15 || run.Oneway || run.Bridge || run.Tunnel || IsMinorWay(run) || run.Access is not null
+                if (!free || len < 15 || run.Oneway || run.Bridge || run.Tunnel || DepotMinor(run) || run.Access is not null
                     || run.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link") continue;
                 var pe = P(atStart ? r.Points[0] : r.Points[^1]);
                 if (!Inside(pe, poly) && DistToPoly(pe, poly) > 25) { No($"Ende {r.Id} weit von der Fläche ({DistToPoly(pe, poly):0} m)"); continue; }
@@ -1151,7 +1154,7 @@ public static partial class Junctions
                 }
             }
             // (1) Einmündung (nicht an Sichtstücken)
-            if (promote || r.Runs.Any(x => x.Oneway || x.Bridge || x.Tunnel || IsMinorWay(x))) continue;
+            if (promote || r.Runs.Any(x => x.Oneway || x.Bridge || x.Tunnel || DepotMinor(x))) continue;
             var cum = new double[r.Points.Count];
             for (int i = 1; i < r.Points.Count; i++) cum[i] = cum[i - 1] + Dist(r.Points[i - 1], r.Points[i]);
             float needA = Need(r.Start), needB = Need(r.End);
@@ -1388,7 +1391,7 @@ public static partial class Junctions
         JoinedGates.Add(r1);
         // übrige Service-Wege des Grundstücks entfallen (Durchgangsknoten wieder verbinden)
         int dropped = 0;
-        foreach (var o in roads.Where(o => o != r1 && o.Runs.All(x => x.Highway == "service" && !IsMinorWay(x)) && Yields(o, poly, roads, true)).ToList())
+        foreach (var o in roads.Where(o => o != r1 && o.Runs.All(x => x.Highway == "service" && !DepotMinor(x)) && Yields(o, poly, roads, true)).ToList())
         {
             roads.Remove(o); dropped++;
             foreach (var e in new[] { o.Start, o.End })
@@ -1413,7 +1416,7 @@ public static partial class Junctions
         {
             if (JoinedGates.Contains(r)) continue;
             if (r.Closed || r.Points.Count < 2 || r.Role == MappingConfig.VisibleRole || MapWriter.IsRail(r)
-                || !r.Runs.All(x => x.Highway == "service" && !x.Oneway && !x.Bridge && !x.Tunnel && x.Access is null && !IsMinorWay(x))) continue;
+                || !r.Runs.All(x => x.Highway == "service" && !x.Oneway && !x.Bridge && !x.Tunnel && x.Access is null && !DepotMinor(x))) continue;
             bool Joined(EndInfo? x) => x?.OsmNode is long id && ends.TryGetValue(id, out var l) && l.Count >= 2;
             bool j0 = Joined(r.Start), j1 = Joined(r.End);
             if (!j0 && !j1) continue;
