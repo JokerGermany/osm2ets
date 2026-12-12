@@ -204,12 +204,15 @@ public static class MapWriter
         if (Interchanges.LeadSmoothed > 0) warnings.Add($"Info: {Interchanges.LeadSmoothed} Kreuzungsarme in einem Bogen ab dem Prefab-Knoten an die weiterlaufende Straße angeschlossen (statt 8 m gerade und Knick)");
         RProbe("junctions", valid);
         FieldTransPlaced = 0;
-        var fieldCuts = new Dictionary<(Junctions.Plan, int), (Vector3 P, Vector3 U)>();
+        var fieldCuts = new Dictionary<(Junctions.Plan, int), (Vector3 P, Vector3 U, Interchanges.PrefabDef T)>();
         foreach (var jp in junctionPlans)
             for (int i = 0; i < jp.Arms.Length; i++)
             {
                 var ar = jp.Arms[i].Road;
-                if (Junctions.FieldT is not null || !Junctions.FieldArms.Contains(ar) || !valid.Contains(ar)) continue;
+                if (!Junctions.FieldArms.Contains(ar) || !valid.Contains(ar)) continue;
+                // eigene Feldweg-Einmündung bringt den Schotter mit; sonst (T + Übergang, Kreuzung mit Feldweg-Arm) Übergang setzen
+                if (Junctions.FieldT is not null && jp.Def == Junctions.FieldT) continue;
+                var transDef = Junctions.FieldT is not null ? Junctions.CrossTrans : Junctions.FieldTrans;
                 var pk = jp.NodePos[jp.NodeOf[i]];
                 bool st = Junctions.StartsAt(ar, pk);
                 var pts = st ? ar.Points : Enumerable.Reverse(ar.Points).ToList();
@@ -234,7 +237,7 @@ public static class MapWriter
                 // der Übergang hat seinen Ursprungsknoten (0) am Feldweg: die Straße muss dort enden
                 if (st) Connector.Reverse(ar);
                 Junctions.Fixed.Add(ar);
-                fieldCuts[(jp, i)] = (pk, u);
+                fieldCuts[(jp, i)] = (pk, u, transDef);
             }
         var (pairs, reversed) = Connector.Plan(valid, Junctions.Fixed);
         if (Connector.Conflicts.Count > 0 && Junctions.ReOrigin(junctionPlans, Connector.Conflicts) is int ro and > 0)
@@ -660,19 +663,19 @@ public static class MapWriter
                         if (fieldCuts.TryGetValue((jp, i), out var fc))
                         {
                             // Übergang: Knoten 1 (Landstraßenseite) am Kreuzungsknoten, Knoten 0 am Feldweg
-                            var tppd = prefabs!.Get(Junctions.FieldTrans.PpdPath);
-                            var loc = Interchanges.CalibrateNodes(tppd, Junctions.FieldTrans.Unit, Quaternion.Identity);
+                            var tppd = prefabs!.Get(fc.T.PpdPath);
+                            var loc = Interchanges.CalibrateNodes(tppd, fc.T.Unit, Quaternion.Identity);
                             var v01 = loc[1] - loc[0];
-                            var rot = Interchanges.YawTo(tppd, Junctions.FieldTrans.Unit, v01, -fc.U);
+                            var rot = Interchanges.YawTo(tppd, fc.T.Unit, v01, -fc.U);
                             var pos0 = at + fc.U * new Vector2(v01.X, v01.Z).Length();
-                            var ftp = Prefab.Add(map, pos0, Junctions.FieldTrans.Unit, tppd, rot);
+                            var ftp = Prefab.Add(map, pos0, fc.T.Unit, tppd, rot);
                             // Lage nachjustieren: Landstraßenknoten genau auf den Kreuzungsknoten
                             {
                                 var nearN = ftp.Nodes.MinBy(nn => Vector3.Distance(nn.Position, at))!;
                                 var delta = at - nearN.Position;
-                                if (delta.Length() > 0.01f) { map.Delete(ftp); ftp = Prefab.Add(map, pos0 + delta, Junctions.FieldTrans.Unit, tppd, rot); }
+                                if (delta.Length() > 0.01f) { map.Delete(ftp); ftp = Prefab.Add(map, pos0 + delta, fc.T.Unit, tppd, rot); }
                             }
-                            ftp.Variant = Junctions.FieldTrans.Variant; ftp.Look = Junctions.FieldTrans.Look; ftp.ViewDistance = 1400;
+                            ftp.Variant = fc.T.Variant; ftp.Look = fc.T.Look; ftp.ViewDistance = 1400;
                             int t1 = Vector3.Distance(ftp.Nodes[0].Position, at) < Vector3.Distance(ftp.Nodes[1].Position, at) ? 0 : 1;
                             pf.Attach(ni, ftp, (ushort)t1);
                             var ffr = Junctions.StartsAt(a.Road, ftp.Nodes[1 - t1].Position) ? firstItem[a.Road].Node : lastItem[a.Road].ForwardNode;
