@@ -304,6 +304,10 @@ public static class Program
         var gameDir = Required(o, "--game");
         var listFile = Required(o, "--paths");
         var outDir = Required(o, "--out");
+        if (!File.Exists(listFile))
+            throw new UsageException($"--paths erwartet eine Textdatei mit einem Pfad je Zeile (z. B. /model2/props/road/at_parking_lines.pmd, Ordner mit / am Ende): {listFile}");
+        if (File.Exists(outDir))
+            throw new UsageException($"--out ist eine Datei, kein Ordner (andere Datei als --paths angeben): {outDir}");
         var wanted = File.ReadAllLines(listFile).Select(l => l.Trim()).Where(l => l.StartsWith('/')).Distinct().ToList();
         var archives = Directory.EnumerateFiles(gameDir, "*.scs").OrderBy(p => p, StringComparer.Ordinal).ToList();
         var found = new HashSet<string>();
