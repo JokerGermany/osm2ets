@@ -2015,8 +2015,9 @@ public static partial class Junctions
     }
     public const float StaggerMax = 15f;
     public static bool UseDirtCross = Environment.GetEnvironmentVariable("OSM2ETS_DIRT_X") != "0";
-    // Kreuzung Landstraße × Zufahrt/Feldweg auf beiden Seiten: kompakt, 15 × 15 m
-    public static readonly Def XDIRT = new(new("ch_2y01k", "/prefab2/cross_temp/ger/ger_r1_dirt_cross_junction.ppd", "default", "ger_1"), [0, 2], [1, 3]);
+    // Kreuzung Landstraße × Zufahrt/Feldweg auf beiden Seiten: kompakt (18 × 16 m, Arme 8–9 m), Asphalt mit Bordstein.
+    // Bis v375 ger_r1_dirt_cross_junction (ch_2y01k) – dessen ganze Fläche ist unbefestigt, auch die Landstraße.
+    public static readonly Def XDIRT = new(new("ger_14006", "/prefab2/cross_temp/ger/ger_r1_minim_x_r1_minim_tmpl.ppd", "default", "ger_1"), [1, 3], [0, 2]);
 
     private static bool MoveTrackJunction(List<RoadEntry> roads, long node, (RoadEntry R, bool AtStart) t, List<(RoadEntry R, bool AtStart)> m, int forceArm = -1)
     {
