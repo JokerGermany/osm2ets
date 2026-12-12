@@ -1,0 +1,11 @@
+// osm2ets-writer – Bildquellen der Firmenlogos für Firmen mit echtem Namen (Option --logos logos.jsonc).
+// Nur die Quellen stehen hier, nicht die Logos selbst (Markenzeichen der Firmen). Beim Erzeugen lädt der Writer
+// die Bilder (PNG) herunter, Zwischenspeicher ~/.cache/osm2ets/logos, und legt sie in das Mod.
+// match: Teil des Firmennamens (ohne Rechtsform, Kleinschreibung, Umlaute ausgeschrieben)
+// source: URL oder lokale PNG-Datei
+{
+  "logos": [
+    { "match": "aldi sued", "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/8c/ALDI_Sued-Logo.svg/250px-ALDI_Sued-Logo.svg.png" },
+    { "match": "strabag", "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b6/Strabag.svg/960px-Strabag.svg.png" }
+  ]
+}

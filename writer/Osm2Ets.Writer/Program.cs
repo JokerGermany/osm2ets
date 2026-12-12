@@ -17,6 +17,8 @@ public static class Program
                  Firmen mit echtem Namen aus OSM (statt Stokes, EuroGoodies …) übernehmen Fracht und
                  Anhänger-Look der SCS-Firma aus den Firmen-Definitionen des Spiels; ohne sie bleiben
                  die SCS-Namen (aus: OSM2ETS_NO_REAL_NAMES=1).
+                 [--logos <logos.jsonc>]  (Firmenlogos dieser Firmen: lädt die dort genannten PNG-Bilder und
+                 legt sie als material/ui/company/small/<firma>.mat/.tobj/.dds neben map/ und def/)
                  [--force] [--verify] [--no-layer-files] [--game <ETS2-Spielordner> | --prefab-dir <ordner>]
                  Mit --game (oder entpackten .ppd-Dateien in --prefab-dir) werden an Autobahn-
                  Anschlussstellen SCS-Prefabs eingesetzt.
@@ -233,6 +235,16 @@ public static class Program
                 Console.WriteLine($"Firma:    {rc.Token} „{rc.Name}“ wie {rc.Source}: {cin.Count} Ladungen an, {cout.Count} ab");
             }
             Console.WriteLine($"Firmen:   {Path.Combine(defDir, $"company.{name}.sii")} ({Junctions.RealCompanies.Count} mit echtem Namen, {files} Frachtdateien)");
+            if (o.GetValueOrDefault("--logos") is { } logosArg)
+            {
+                var logosPath = File.Exists(logosArg) ? logosArg : Path.Combine(AppContext.BaseDirectory, logosArg);
+                if (!File.Exists(logosPath)) throw new UsageException($"Logo-Liste nicht gefunden: {logosArg}");
+                var cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "osm2ets", "logos");
+                var modRoot = Path.GetDirectoryName(Path.GetFullPath(defDir))!;
+                var (nl, notes) = Logos.Write(modRoot, Junctions.RealCompanies, Logos.Load(logosPath), cache);
+                foreach (var note in notes) Console.WriteLine($"Logo:     {note}");
+                Console.WriteLine($"Logos:    {nl} von {Junctions.RealCompanies.Count} in {Path.Combine(modRoot, "material", "ui", "company", "small")}");
+            }
         }
         if (Junctions.CompanyDefs.Count > 0)
         {

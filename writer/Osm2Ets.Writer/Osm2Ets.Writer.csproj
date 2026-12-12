@@ -22,6 +22,7 @@
     <None Update="mapping.jsonc" CopyToOutputDirectory="PreserveNewest" />
     <None Update="buildings.jsonc" CopyToOutputDirectory="PreserveNewest" />
     <None Update="props.jsonc" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="logos.jsonc" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
