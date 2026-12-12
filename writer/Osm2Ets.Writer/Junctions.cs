@@ -1612,8 +1612,9 @@ public static partial class Junctions
         : new("ger_2i03k", "/prefab2/fork_temp/ger/ger_road_dirt_x_r1_end.ppd", "blke_1", "ger_1");
     public const float FieldTransLength = 10f;
     /// <summary>Übergang Feldweg → Landstraße an einem Kreuzungs-Prefab ohne eigenen Feldweg-Arm (versetzte Kreuzung):
-    /// „blkw road dirt x r1 end tmpl“, gleiche Knotenlage wie ger_road_dirt_x_r1_end.</summary>
-    public static readonly Interchanges.PrefabDef CrossTrans = new("blkw_1404k", "/prefab2/fork_temp/blkw/blkw_road_dirt_x_r1_end_tmpl.ppd", "default", "1_blkw");
+    /// „ger r1 dirt x r1 end“ (2y01o, Variante gravel), gleiche Knotenlage wie ger_road_dirt_x_r1_end.
+    /// v379: blkw_road_dirt_x_r1_end_tmpl (blkw_1404k, Kategorie dlc_balkan_w).</summary>
+    public static readonly Interchanges.PrefabDef CrossTrans = new("2y01o", "/prefab2/fork_temp/ger/ger_r1_dirt_x_r1_end.ppd", "gravel", "ger_1");
     /// <summary>Abstand (m) der beiden T-Einmündungen einer Kreuzung mit zwei Feldwegen (Durchgangsknoten ±10 m).</summary>
     public const float FieldPairGap = 20f;
     /// <summary>Halbe Länge eines Feldweg-T-Prefabs längs der Landstraße (m) und Mindestabstand (m) zu Brücke/Tunnel/Einbahn.</summary>
