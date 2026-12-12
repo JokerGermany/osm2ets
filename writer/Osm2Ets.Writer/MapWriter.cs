@@ -209,7 +209,7 @@ public static class MapWriter
             // quer über die Kreuzungsfläche
             Junctions.SidewalkEnds.Clear(); Junctions.SidewalkCornersSet = 0; Junctions.SidewalksLifted = 0;
             int cut = Junctions.CutSidewalks(valid, junctionPlans);
-            if (cut > 0) warnings.Add($"Info: {cut} Gehweg-Abschnitte an Kreuzungen unterbrochen, {Junctions.SidewalkEnds.Values.Sum(l => l.Count)} Enden an Kreuzungen (Gehweg-Ecke), {Junctions.SidewalksLifted} über Feldweg-Einmündungen um {Junctions.SidewalkLift:0.00} m angehoben");
+            if (cut > 0) warnings.Add($"Info: {cut} Gehweg-Abschnitte an Kreuzungen unterbrochen, {Junctions.SidewalkEnds.Values.Sum(l => l.Count)} Enden an Kreuzungen (Gehweg-Ecke), {Junctions.SidewalksLifted} angehoben (Feldweg-Einmündung/Prefab-Rand, {Junctions.SidewalkLift:0.00} m), {Junctions.SidewalksExtended} offene Enden bis an die Kreuzung verlängert, {Junctions.SidewalksLedIn} am Straßenrand bis an einen Seitenarm geführt");
         }
         FieldTransPlaced = 0;
         TransBends.Clear();

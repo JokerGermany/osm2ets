@@ -81,6 +81,8 @@ public static class MinorPush
         foreach (var r in roads)
         {
             if ((tracks ? !IsMinor(r) : links ? !IsLinkOnly(r) : IsMajor(r)) || r.Points.Count < 2) continue;
+            // eigene Gehwege nicht verschieben: sie enden an Kreuzungen (CutSidewalks) und sollen dort an den Arm heranreichen
+            if (tracks && r.Runs.All(x => x.Service == "sidewalk")) continue;
             var mine = nodeOf(r);
             int n = r.Points.Count;
             var push = new Vector2[n];

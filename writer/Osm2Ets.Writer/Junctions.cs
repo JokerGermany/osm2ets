@@ -1213,8 +1213,22 @@ public static partial class Junctions
             var c = th.Count >= 2 ? new Vector2(th.Average(n => n.X), th.Average(n => n.Z))
                                   : new Vector2(p.NodePos.Average(n => n.X), p.NodePos.Average(n => n.Z));
             // durchgehende Arme (Landstraße mit Bankett) breiter als Seitenarme
-            return p.NodePos.Select((n, k) => (A: c, B: new Vector2(n.X, n.Z),
-                                              H: TrackArm(p, k) ? 0f : p.Def.Through.Contains((ushort)k) ? SidewalkThroughHalf : SidewalkArmHalf));
+            // Seitenarme beginnen am Fußpunkt auf der durchgehenden Straße und gelten nur auf ihrer Straßenseite
+            // (sonst schnitte der Streifen des Arms auf der Gegenseite in einen Gehweg dort)
+            Vector2? tdir = th.Count >= 2 ? Vector2.Normalize(new Vector2(th[1].X - th[0].X, th[1].Z - th[0].Z)) : null;
+            return p.NodePos.Select((n, k) =>
+            {
+                var b = new Vector2(n.X, n.Z);
+                bool through = p.Def.Through.Contains((ushort)k);
+                var a = c;
+                Vector2? side = null;
+                if (!through && tdir is { } td)
+                {
+                    a = c + td * Vector2.Dot(b - c, td);
+                    side = b - a;
+                }
+                return (A: a, B: b, H: TrackArm(p, k) ? 0f : through ? SidewalkThroughHalf : SidewalkArmHalf, Side: side);
+            });
         }).ToList();
         // dazu die Fläche zwischen den Armen (konvexe Hülle der Knoten, 1 m Rand): dort liegen die Eckausrundungen
         var hulls = plans.Where(p => p.NodePos.Length >= 3 && !Enumerable.Range(0, p.NodePos.Length).Any(k => TrackArm(p, k))).Select(p => Hull(p.NodePos.Select(n => new Vector2(n.X, n.Z)).ToList())).ToList();
@@ -1231,10 +1245,17 @@ public static partial class Junctions
             }
             return inside || dmin < 1f;
         });
-        bool InCap(Vector2 q) => InHull(q) || caps.Any(k =>
+        // Fläche zwischen den Armen nur mit OSM2ETS_SIDEWALK_HULL=1: sonst führt der Gehweg bis an den Arm heran
+        // (über die Eckausrundung hinweg, angehoben), wie ein Fußweg, der an die Straße anschließt
+        bool useHull = Environment.GetEnvironmentVariable("OSM2ETS_SIDEWALK_HULL") == "1";
+        bool InCap(Vector2 q) => (useHull && InHull(q)) || caps.Any(k =>
         {
+            if (k.Side is { } sd && Vector2.Dot(q - k.A, sd) < 0) return false;
             var ab = k.B - k.A; float l2 = ab.LengthSquared();
-            float t = l2 < 1e-6f ? 0 : Math.Clamp(Vector2.Dot(q - k.A, ab) / l2, 0, 1);
+            // flaches Ende am Arm-Knoten: hinter dem Knoten liegt die angeschlossene Straße, dort darf der Gehweg bleiben
+            float t = l2 < 1e-6f ? 0 : Vector2.Dot(q - k.A, ab) / l2;
+            if (t > 1) return false;
+            t = Math.Max(t, 0);
             return Vector2.Distance(q, k.A + ab * t) < k.H;
         });
         if (Environment.GetEnvironmentVariable("OSM2ETS_SWDBG") is { } swd)
@@ -1243,6 +1264,7 @@ public static partial class Junctions
             foreach (var p in plans.Where(p => p.NodePos.Length > 0 && p.NodePos.Any(n => Vector2.Distance(new Vector2(n.X, n.Z), q0) < 40)))
                 Console.Error.WriteLine($"SWDBG {p.OsmNode} {p.Def.Prefab.Unit} through [{string.Join(",", p.Def.Through)}] nodes {string.Join(" ", p.NodePos.Select(n => $"({n.X:0.0},{n.Z:0.0})"))} hull {InHull(q0)} cap {InCap(q0)}");
         }
+        LiftedIds.Clear();
         // Gehwege, die über eine Feldweg-Einmündung laufen, etwas anheben – sonst verdeckt sie das Prefab
         var trackMouths = plans.Where(p => p.NodePos.Length > 0).SelectMany(p =>
             Enumerable.Range(0, p.NodePos.Length).Where(k => TrackArm(p, k)).Select(k => new Vector2(p.NodePos[k].X, p.NodePos[k].Z))).ToList();
@@ -1257,9 +1279,42 @@ public static partial class Junctions
             }
             if (!over) continue;
             foreach (var pt in r.Points) pt[1] += SidewalkLift;
+            LiftedIds.Add(r.Id);
             SidewalksLifted++;
         }
+        // offene Gehweg-Enden (in der Pipeline abgeschnitten) bis an einen nahen Kreuzungsarm verlängern:
+        // geradeaus bis höchstens SidewalkReach m, endet dort, wo der Arm beginnt
+        int extended = 0;
+        foreach (var r in roads.Where(r => !r.Closed && r.Points.Count >= 2 && r.Runs.All(x => x.Service == "sidewalk")))
+            foreach (var atStart in new[] { true, false })
+            {
+                var e = atStart ? r.Start : r.End;
+                if (e is { Kind: "node" }) continue;
+                var p0 = atStart ? r.Points[0] : r.Points[^1];
+                var p1 = atStart ? r.Points[1] : r.Points[^2];
+                var a = new Vector2((float)p0[0], (float)p0[2]);
+                var d = a - new Vector2((float)p1[0], (float)p1[2]);
+                if (d.LengthSquared() < 1e-4f || InCap(a)) continue;
+                d = Vector2.Normalize(d);
+                float hit = -1;
+                for (float t = 0.5f; t <= SidewalkReach; t += 0.5f) if (InCap(a + d * t)) { hit = t; break; }
+                if (hit < 1.5f) continue;
+                var q = a + d * (hit - 0.5f);
+                var np = new double[] { q.X, p0[1], q.Y };
+                if (atStart)
+                {
+                    r.Points.Insert(0, np);
+                    foreach (var x in r.Runs) { if (x.From > 0) x.From++; x.To++; }
+                    r.Runs[0].From = 0;
+                }
+                else { r.Points.Add(np); r.Runs[^1].To = r.Points.Count - 1; }
+                r.LengthM = Interchanges.ArcLengthOf(r);
+                extended++;
+            }
+        SidewalksExtended = extended;
         int cuts = 0;
+        LiftedEnds.Clear();
+        AllPlans = plans.Where(p => p.NodePos.Length >= 3).ToList(); SidewalksLedIn = 0;
         foreach (var r0 in roads.Where(r => !r.Closed && r.Runs.All(x => x.Service == "sidewalk")).ToList())
         {
             double len = Interchanges.ArcLengthOf(r0);
@@ -1274,6 +1329,8 @@ public static partial class Junctions
             }
             if (a is not null) spans.Add((a.Value, len));
             if (spans.Count == 0) continue;
+            if (Environment.GetEnvironmentVariable("OSM2ETS_SWDBG2") == r0.Id)
+                Console.Error.WriteLine($"SWDBG2 {r0.Id} len {len:0.0} spans {string.Join(" ", spans.Select(x => $"{x.A:0.0}-{x.B:0.0}"))} pts {string.Join(" ", r0.Points.Select(q => $"({q[0]:0.0},{q[2]:0.0})"))}");
             var pieces = new List<RoadEntry>();
             var cur = r0;
             double offset = 0;
@@ -1290,6 +1347,10 @@ public static partial class Junctions
                 cuts++;
             }
             if (cur is not null && Interchanges.ArcLengthOf(cur) >= 5) pieces.Add(cur);
+            // Gehweg endete in OSM an einem Seitenarm, lief aber zuletzt in den Streifen der durchgehenden Straße:
+            // parallel zur Straße (am Rand ihres Streifens) bis an den Seitenarm weiterführen
+            if (spans[0].A < 0.1 && pieces.Count > 0 && pieces[0].Start?.Kind == "cut") LeadIn(pieces[0], true, PointAlong(r0, true, 0));
+            if (spans[^1].B > len - 0.1 && pieces.Count > 0 && pieces[^1].End?.Kind == "cut") LeadIn(pieces[^1], false, PointAlong(r0, true, (float)len));
             roads.Remove(r0);
             roads.AddRange(pieces.Distinct());
             cuts++;
@@ -1302,12 +1363,63 @@ public static partial class Junctions
                     var near = plans.Where(pl => pl.NodePos.Length >= 3)
                         .Select(pl => (pl, d: Vector2.Distance(q, new Vector2(pl.NodePos.Average(n => n.X), pl.NodePos.Average(n => n.Z)))))
                         .Where(x => x.d < 30).OrderBy(x => x.d).FirstOrDefault();
-                    if (near.pl is not null) (SidewalkEnds.TryGetValue(near.pl, out var l) ? l : SidewalkEnds[near.pl] = []).Add(q);
+                    if (near.pl is not null)
+                    {
+                        (SidewalkEnds.TryGetValue(near.pl, out var l) ? l : SidewalkEnds[near.pl] = []).Add(q);
+                        // Ende über dem Prefab-Rand: etwas anheben (nur einmal je Stück)
+                        if (!LiftedIds.Any(id => pc.Id.StartsWith(id)) && LiftedEnds.Add(pc)) { foreach (var p2 in pc.Points) p2[1] += SidewalkLift; SidewalksLifted++; }
+                    }
                 }
         }
         return cuts;
     }
+    public static int SidewalksLedIn;
+    private static void LeadIn(RoadEntry pc, bool atStart, Vector2 orig)
+    {
+        var pt = atStart ? pc.Points[0] : pc.Points[^1];
+        var e = new Vector2((float)pt[0], (float)pt[2]);
+        foreach (var p in AllPlans)
+        {
+            var th = p.Def.Through.Where(t => t < p.NodePos.Length).Select(t => new Vector2(p.NodePos[t].X, p.NodePos[t].Z)).ToList();
+            if (th.Count < 2) continue;
+            var c = (th[0] + th[1]) / 2; var td = Vector2.Normalize(th[1] - th[0]); var nr = new Vector2(-td.Y, td.X);
+            float off = Vector2.Dot(e - c, nr), se = Vector2.Dot(e - c, td);
+            if (MathF.Abs(off) > SidewalkThroughHalf + 2 || MathF.Abs(se) > 30) continue;
+            for (int k = 0; k < p.NodePos.Length; k++)
+            {
+                if (p.Def.Through.Contains((ushort)k)) continue;
+                var b = new Vector2(p.NodePos[k].X, p.NodePos[k].Z);
+                if (MathF.Sign(Vector2.Dot(b - c, nr)) != MathF.Sign(off) || Vector2.Distance(orig, b) > 12) continue;
+                // Achse des Seitenarms (Fußpunkt → Knoten, darüber hinaus die angeschlossene Straße)
+                var fa = c + td * Vector2.Dot(b - c, td); var ad = Vector2.Normalize(b - fa);
+                float DistAxis(Vector2 x) => MathF.Abs(Vector2.Dot(x - fa, new Vector2(-ad.Y, ad.X)));
+                if (DistAxis(e) <= SidewalkArmHalf + 0.5f) continue;
+                // von der Schnittstelle in Richtung des OSM-Endes bis an den Rand des Seitenarms
+                var dir = orig - e; float L = dir.Length();
+                if (L < 1) continue;
+                dir /= L;
+                float tt = -1;
+                for (float t = 0.25f; t <= L; t += 0.25f) if (DistAxis(e + dir * t) <= SidewalkArmHalf + 0.5f) { tt = t; break; }
+                if (tt < 1) continue;
+                var q = e + dir * tt;
+                var np = new double[] { q.X, pt[1], q.Y };
+                if (atStart)
+                {
+                    pc.Points.Insert(0, np);
+                    foreach (var x in pc.Runs) { if (x.From > 0) x.From++; x.To++; }
+                    pc.Runs[0].From = 0;
+                }
+                else { pc.Points.Add(np); pc.Runs[^1].To = pc.Points.Count - 1; }
+                pc.LengthM = Interchanges.ArcLengthOf(pc);
+                SidewalksLedIn++;
+                return;
+            }
+        }
+    }
+    private static List<Plan> AllPlans = [];
     public static readonly Dictionary<Plan, List<Vector2>> SidewalkEnds = [];
+    private static readonly HashSet<RoadEntry> LiftedEnds = [];
+    private static readonly HashSet<string> LiftedIds = [];
 
     /// <summary>Gehweg-Ecken: Für jeden an der Kreuzung endenden eigenen Gehweg die Ecke des Prefabs zwischen den
     /// beiden Armen, in deren Winkel er endet, als Gehweg-Ecke „sw_c“ (prefab_corner, falls das Prefab sie hat).
@@ -1344,7 +1456,8 @@ public static partial class Junctions
     public const float SidewalkArmHalf = 5f, SidewalkThroughHalf = 6f;
     /// <summary>Anhebung (m) eines Gehwegs, der über eine Feldweg-Einmündung läuft (OSM2ETS_SIDEWALK_LIFT).</summary>
     public static float SidewalkLift = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_SIDEWALK_LIFT"), System.Globalization.CultureInfo.InvariantCulture, out var swl) ? swl : 0.2f;
-    public static int SidewalksLifted;
+    public static int SidewalksLifted, SidewalksExtended;
+    public const float SidewalkReach = 15f;
 
     /// <summary>Konvexe Hülle (gegen den Uhrzeigersinn, Andrew).</summary>
     private static List<Vector2> Hull(List<Vector2> pts)
