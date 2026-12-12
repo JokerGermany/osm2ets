@@ -73,11 +73,33 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     excl_service = lod.exclude_service if lod.exclude_service is not None else profile.exclude_service
     excl_access = lod.exclude_access if lod.exclude_access is not None else profile.exclude_access
     all_ways = read_ways(input_path, lod.all_classes | extra_classes, excl_access, excl_service)
-    sidewalk_stats = None
-    if ext.get("sidewalks_from_ways", True):
-        # gemappte Gehwege (footway=sidewalk) als Gehweg der Straße daneben (sidewalk:<seite>=yes)
-        from .extras import infer_sidewalks
-        sidewalk_stats = infer_sidewalks(input_path, all_ways)
+    # Gehwege als eigene Wege (footway=sidewalk u. ä.) hängen nicht am Straßennetz: an Knoten, die sie mit anderen
+    # Wegen teilen (Querungen), bekommen sie einen eigenen Knoten an derselben Stelle – sonst teilten sie die
+    # Straße dort und erzwängen Kreuzungen
+    sw_detach: dict = {}
+    from .extras import is_sidewalk_way as _is_sw
+    if any(_is_sw(w.tags) for w in all_ways):
+        from array import array as _arr0
+        from .osmread import Way as _Way0
+        other_nodes = {n for w in all_ways if not _is_sw(w.tags) for n in w.nodes}
+        fresh_sw = -1_700_000_000
+        out_ways = []
+        for w in all_ways:
+            if _is_sw(w.tags) and any(n in other_nodes for n in w.nodes):
+                nodes = list(w.nodes)
+                for k, n in enumerate(nodes):
+                    if n in other_nodes:
+                        sw_detach[fresh_sw] = n
+                        nodes[k] = fresh_sw
+                        fresh_sw -= 1
+                w = _Way0(id=w.id, nodes=_arr0("q", nodes), tags=w.tags)
+            out_ways.append(w)
+        all_ways = out_ways
+    sidewalk_raw, sidewalk_stats = [], None
+    if ext.get("separate_sidewalks", True):
+        # Gehwege als eigener Weg in OSM (footway=sidewalk, neben Straßen mit sidewalk=separate): eigenes Gehweg-Objekt
+        from .extras import sidewalk_ways
+        sidewalk_raw, sidewalk_stats = sidewalk_ways(input_path, all_ways)
     stub_len = float(ext.get("restricted_stub_m", 0))
     blocked_ways: list = []
     if stub_len > 0 and excl_access and "service" in (lod.all_classes | extra_classes):
@@ -182,8 +204,8 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         for e in net2.edges:
             if e.role == "blocked":
                 cand.update(e.node_ids())
-        loc = read_node_locations(input_path, {n for n in cand | set(detach.values()) if n > 0})
-        for fid, orig in detach.items():
+        loc = read_node_locations(input_path, {n for n in cand | set(detach.values()) | set(sw_detach.values()) if n > 0})
+        for fid, orig in list(detach.items()) + list(sw_detach.items()):
             if orig in loc:
                 loc[fid] = loc[orig]
         xy = local_xy(loc)
@@ -391,7 +413,10 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     for c in chains:
         needed.update(c.node_ids())
     log.info("Lese Koordinaten für %d Knoten ...", len(needed))
-    locations = read_node_locations(input_path, {n for n in needed if n > 0})
+    locations = read_node_locations(input_path, {n for n in needed if n > 0} | {sw_detach[n] for n in needed if n in sw_detach})
+    for fid, orig in sw_detach.items():
+        if fid in needed and orig in locations:
+            locations[fid] = locations[orig]
     for st in (ends_stats, vis_stats, stub_stats, rail_stats):
         if st:
             locations.update(st["locations"])   # berechnete Endpunkte (Verlängerungen, Sichtstücke, Gleise)
@@ -493,6 +518,10 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     places, stats["places"] = place_entries(input_path, profile, projector)
     companies = _companies(company_areas, projector, profile.scale_h)
     car_parks = _car_parks(input_path, projector, profile.scale_h, companies)
+    sidewalks = []
+    for w, ll in sidewalk_raw:
+        sxy = projector.forward(np.array([p[0] for p in ll]), np.array([p[1] for p in ll])) / profile.scale_h
+        sidewalks.append({"osm_way": w.id, "points": [[round(float(x), 2), round(float(-y), 2)] for x, y in sxy]})
     stats["car_parks"] = len(car_parks)
     stats["elevation"] = elevation_stats
     stats["elevation"]["implicit_bridges"] = implicit
@@ -501,7 +530,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     stats["escape_lanes"] = escape_stats
     stats["restricted_stubs"] = ({k: v for k, v in stub_stats.items() if k in ("ends", "edges")}
                                  if stub_stats else None)
-    stats["sidewalks_from_ways"] = sidewalk_stats
+    stats["separate_sidewalks"] = sidewalk_stats
     stats["services_access"] = services_stats
     stats["end_extensions"] = ({k: v for k, v in ends_stats.items() if k in ("ends", "edges")}
                                | {"partial": len(ends_stats["partial"])}) if ends_stats else None
@@ -553,6 +582,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         "places": places,
         "companies": companies,
         "car_parks": car_parks,
+        "sidewalks": sidewalks,
         "stats": stats,
         "qa": {"min_clearance_m": MIN_CLEARANCE_M, "low_clearance_crossings": low[:200],
                "dropped_short_pieces": dropped_info[:200]},

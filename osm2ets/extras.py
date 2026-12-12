@@ -683,10 +683,9 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                 grid.setdefault(c, []).append(seg)
 
     def usable(e) -> bool:
-        # gemappte Gehwege einer Straße (footway=sidewalk u. ä.) nicht als eigene Straße: Im Spiel lägen sie als
-        # Fahrbahn neben der Straße und stießen ohne Prefab auf sie; der Gehweg gehört zur Straße (sidewalk=*)
-        return (e.role is None and e.highway in classes and e.idx not in blocked
-                and not is_sidewalk_way(e.way.tags))
+        # gemappte Gehwege einer Straße (footway=sidewalk u. ä.) sind dabei: der Writer baut sie als eigenen
+        # Fußweg (Straßentyp „un sidewalk road“), an Kreuzungen abgehängt wie andere Fußwege
+        return e.role is None and e.highway in classes and e.idx not in blocked
 
     geo_cache: dict = {}
 
@@ -1202,73 +1201,72 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
     return stats
 
 
-def infer_sidewalks(input_path: str, road_ways: list, near_m: float = 12.0, share: float = 0.6) -> dict:
-    """Gehwege als eigene Wege (footway=sidewalk u. ä.) der Straße zuordnen, neben der sie verlaufen: Stichproben
-    alle 5 m, nächste Straße bis ``near_m`` m; liegen mindestens ``share`` der Stichproben auf einer Seite derselben
-    Straße, bekommt sie dort sidewalk:<seite>=yes (Seite in Richtung der OSM-Linie). Nur Seiten ohne eigene Angabe."""
+
+def separate_sides(tags) -> set:
+    """Seiten einer Straße (in Richtung der OSM-Linie) mit Gehweg als eigenem Weg (sidewalk*=separate)."""
+    sides = set()
+    if tags.get("sidewalk") == "separate" or tags.get("sidewalk:both") == "separate":
+        sides |= {"left", "right"}
+    for side in ("left", "right"):
+        if tags.get(f"sidewalk:{side}") == "separate":
+            sides.add(side)
+    return sides
+
+
+def sidewalk_ways(input_path: str, road_ways: list, near_m: float = 12.0, share: float = 0.6) -> tuple:
+    """Gehwege, die als eigener Weg gemappt sind und im Spiel ein eigenes Gehweg-Objekt bekommen: Wege mit
+    footway/cycleway/path=sidewalk sowie Fuß-/Rad-/sonstige Wege, die neben einer Straße mit sidewalk*=separate auf
+    dieser Seite verlaufen (Stichproben alle 5 m bis ``near_m`` m, mindestens ``share`` auf dieser Seite).
+    Rückgabe: (Liste (Weg, [(lon, lat)…]), Statistik)."""
     from .osmread import read_node_locations, read_ways
-    sws = [w for w in read_ways(input_path, frozenset({"footway", "cycleway", "path"})) if is_sidewalk_way(w.tags)]
-    stats = {"sidewalk_ways": len(sws), "sides_set": 0}
-    if not sws:
-        return stats
-    roads = [w for w in road_ways if w.tags.get("highway") not in ("footway", "cycleway", "path", "track", "steps",
-                                                                      "bridleway", "pedestrian")]
-    loc = read_node_locations(input_path, {n for w in sws + roads for n in w.nodes if n > 0})
+    cands = read_ways(input_path, frozenset({"footway", "cycleway", "path"}))
+    tagged = [w for w in cands if is_sidewalk_way(w.tags)]
+    roads = [w for w in road_ways if separate_sides(w.tags)]
+    others = [w for w in cands if not is_sidewalk_way(w.tags)]
+    stats = {"tagged": len(tagged), "beside_separate": 0, "roads_separate": len(roads)}
+    need = {n for w in tagged + roads + others for n in w.nodes if n > 0}
+    loc = read_node_locations(input_path, need) if need else {}
     xy = local_xy(loc)
-    cell = near_m
-    grid: dict = {}
-    segs = []
-    for w in roads:
-        pts = [xy.get(n) for n in w.nodes]
-        for k in range(len(pts) - 1):
-            a, b = pts[k], pts[k + 1]
-            if a is None or b is None:
-                continue
-            i = len(segs)
-            segs.append((w, a, b))
-            for gx in range(int(min(a[0], b[0]) // cell) - 1, int(max(a[0], b[0]) // cell) + 2):
-                for gy in range(int(min(a[1], b[1]) // cell) - 1, int(max(a[1], b[1]) // cell) + 2):
-                    grid.setdefault((gx, gy), []).append(i)
-    votes: dict = {}
-    for sw in sws:
-        pts = [xy.get(n) for n in sw.nodes]
-        pts = [p for p in pts if p is not None]
-        samples = []
-        for k in range(len(pts) - 1):
-            (x0, y0), (x1, y1) = pts[k], pts[k + 1]
-            L = math.hypot(x1 - x0, y1 - y0)
-            for j in range(max(1, int(L // 5))):
-                t = (j + 0.5) / max(1, int(L // 5))
-                samples.append((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t))
-        tally: dict = {}
-        for (px, py) in samples:
-            best = None
-            for i in grid.get((int(px // cell), int(py // cell)), ()):
-                w, (ax, ay), (bx, by) = segs[i]
-                dx, dy = bx - ax, by - ay
-                L2 = dx * dx + dy * dy
-                if L2 < 1e-6:
+    picked = list(tagged)
+    if roads and others:
+        cell = near_m
+        grid: dict = {}
+        segs = []
+        for w in roads:
+            pts = [xy.get(n) for n in w.nodes]
+            for k in range(len(pts) - 1):
+                a, b = pts[k], pts[k + 1]
+                if a is None or b is None:
                     continue
-                t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / L2))
-                d = math.hypot(px - ax - dx * t, py - ay - dy * t)
-                if d <= near_m and (best is None or d < best[0]):
-                    side = "left" if dx * (py - ay) - dy * (px - ax) > 0 else "right"
-                    best = (d, w.id, side)
-            if best:
-                tally[(best[1], best[2])] = tally.get((best[1], best[2]), 0) + 1
-        if not tally or not samples:
-            continue
-        (wid, side), n = max(tally.items(), key=lambda kv: kv[1])
-        if n >= 3 and n >= share * len(samples):
-            votes.setdefault(wid, set()).add(side)
-    by_id = {w.id: w for w in roads}
-    for wid, sides in votes.items():
-        t = by_id[wid].tags
-        if t.get("sidewalk") is not None:
-            continue
-        for side in sides:
-            key = f"sidewalk:{side}"
-            if t.get(key) is None and t.get("sidewalk:both") is None:
-                t[key] = "yes"
-                stats["sides_set"] += 1
-    return stats
+                segs.append((w, a, b))
+                for gx in range(int(min(a[0], b[0]) // cell) - 1, int(max(a[0], b[0]) // cell) + 2):
+                    for gy in range(int(min(a[1], b[1]) // cell) - 1, int(max(a[1], b[1]) // cell) + 2):
+                        grid.setdefault((gx, gy), []).append(len(segs) - 1)
+        for w in others:
+            pts = [p for p in (xy.get(n) for n in w.nodes) if p is not None]
+            samples = []
+            for k in range(len(pts) - 1):
+                (x0, y0), (x1, y1) = pts[k], pts[k + 1]
+                m = max(1, int(math.hypot(x1 - x0, y1 - y0) // 5))
+                samples += [(x0 + (x1 - x0) * (j + 0.5) / m, y0 + (y1 - y0) * (j + 0.5) / m) for j in range(m)]
+            hits = 0
+            for (px, py) in samples:
+                best = None
+                for i in grid.get((int(px // cell), int(py // cell)), ()):
+                    r, (ax, ay), (bx, by) = segs[i]
+                    dx, dy = bx - ax, by - ay
+                    L2 = dx * dx + dy * dy
+                    if L2 < 1e-6:
+                        continue
+                    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / L2))
+                    d = math.hypot(px - ax - dx * t, py - ay - dy * t)
+                    if d <= near_m and (best is None or d < best[0]):
+                        side = "left" if dx * (py - ay) - dy * (px - ax) > 0 else "right"
+                        best = (d, side in separate_sides(r.tags))
+                if best and best[1]:
+                    hits += 1
+            if samples and hits >= 3 and hits >= share * len(samples):
+                picked.append(w)
+                stats["beside_separate"] += 1
+    out = [(w, [loc[n] for n in w.nodes if n in loc]) for w in picked]
+    return [(w, ll) for w, ll in out if len(ll) >= 2], stats

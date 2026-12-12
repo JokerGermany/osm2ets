@@ -8,8 +8,10 @@ def test_sidewalk_tagged_ways_are_recognised():
     assert not is_sidewalk_way({"highway": "track", "footway": "sidewalk"})
 
 
-def test_separate_sidewalk_counts():
-    from osm2ets.geometry import parse_sidewalk
-    assert parse_sidewalk({"sidewalk": "separate"}) == "both"
-    assert parse_sidewalk({"sidewalk:left": "separate"}) == "left"
-    assert parse_sidewalk({"sidewalk:left": "separate"}, reverse=True) == "right"
+
+def test_sidewalk_ways_selection():
+    from osm2ets.extras import separate_sides
+    assert separate_sides({"sidewalk": "separate"}) == {"left", "right"}
+    assert separate_sides({"sidewalk:left": "separate"}) == {"left"}
+    assert separate_sides({"sidewalk:both": "separate"}) == {"left", "right"}
+    assert separate_sides({"sidewalk": "both"}) == set()

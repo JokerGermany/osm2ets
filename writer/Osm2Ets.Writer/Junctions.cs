@@ -1193,6 +1193,56 @@ public static partial class Junctions
         return far;
     }
 
+    /// <summary>Eigene Gehwege (Pipeline: service "sidewalk") dort entfernen, wo sie über Kreuzungs-Prefabs laufen
+    /// (Kreis um den Prefab-Anker bis zum weitesten Knoten + <see cref="SidewalkGap"/> m); Reststücke unter 5 m
+    /// entfallen. Die neuen Enden sind offen ("cut").</summary>
+    public static int CutSidewalks(List<RoadEntry> roads, List<Plan> plans)
+    {
+        var circles = plans.Where(p => p.NodePos.Length > 0).Select(p =>
+        {
+            var c = new Vector2(p.Anchor.X, p.Anchor.Z);
+            float r = p.NodePos.Max(n => Vector2.Distance(c, new Vector2(n.X, n.Z))) + SidewalkGap;
+            return (c, r);
+        }).ToList();
+        int cuts = 0;
+        foreach (var r0 in roads.Where(r => !r.Closed && r.Runs.All(x => x.Service == "sidewalk")).ToList())
+        {
+            double len = Interchanges.ArcLengthOf(r0);
+            bool In(double s) { var q = PointAlong(r0, true, (float)s); return circles.Any(c => Vector2.Distance(c.c, q) < c.r); }
+            var spans = new List<(double A, double B)>();
+            double? a = null;
+            for (double s = 0; s <= len; s += 0.5)
+            {
+                bool inside = In(s);
+                if (inside && a is null) a = s;
+                if (!inside && a is not null) { spans.Add((a.Value, s)); a = null; }
+            }
+            if (a is not null) spans.Add((a.Value, len));
+            if (spans.Count == 0) continue;
+            var pieces = new List<RoadEntry>();
+            var cur = r0;
+            double offset = 0;
+            foreach (var (sa, sb) in spans)
+            {
+                // cur beginnt bei offset: bis sa behalten, sa…sb entfernen
+                RoadEntry? rest = sb - offset < Interchanges.ArcLengthOf(cur) - 0.1 ? SplitAtArc(cur, sb - offset, synthField--) : null;
+                RoadEntry? mid = sa - offset > 0.1 ? SplitAtArc(cur, sa - offset, synthField--) : null;
+                if (sa - offset > 0.1) { if (Interchanges.ArcLengthOf(cur) >= 5) { cur.End = new EndInfo { Kind = "cut" }; pieces.Add(cur); } }
+                if (rest is null) { cur = null!; break; }
+                rest.Start = new EndInfo { Kind = "cut" };
+                rest.Id = r0.Id + "g" + cuts;
+                cur = rest; offset = sb;
+                cuts++;
+            }
+            if (cur is not null && Interchanges.ArcLengthOf(cur) >= 5) pieces.Add(cur);
+            roads.Remove(r0);
+            roads.AddRange(pieces.Distinct());
+            cuts++;
+        }
+        return cuts;
+    }
+    public const float SidewalkGap = 1f;
+
     /// <summary>Größte erlaubte Abweichung eines Arms von der Prefab-Richtung (Grad).</summary>
     public const float MaxDeviation = 40f;
 

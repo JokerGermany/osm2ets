@@ -47,11 +47,11 @@ class Projector:
 def parse_sidewalk(tags, reverse: bool = False):
     """Gehweg an der Straße nach sidewalk=* bzw. sidewalk:left/right/both=*: "left", "right", "both" oder
     None – Seiten in Richtung der Straßenlinie (bei umgedrehtem Stück getauscht). "separate" (Gehweg als
-    eigener Weg in OSM) zählt als Gehweg – im Spiel wird er Teil der Straße; "no" zählt nicht."""
-    yes = {"yes", "separate"}
+    eigener Weg in OSM, im Spiel eigenes Gehweg-Objekt) und "no" zählen nicht."""
+    yes = {"yes"}
     v = tags.get("sidewalk")
     left = right = False
-    if v in ("both", "yes", "separate"):
+    if v in ("both", "yes"):
         left = right = True
     elif v == "left":
         left = True
@@ -147,7 +147,10 @@ def run_key(part, role: str) -> tuple:
         parse_layer(tags),
         tags.get("ref"),
         tags.get("maxspeed"),
-        tags.get("service"),
+        # gemappter Gehweg einer Straße (footway=sidewalk u. ä.): im Feld service als "sidewalk" (der Writer baut
+        # ihn als eigenen Fußweg); Geh-/Radwege haben sonst kein service=*
+        "sidewalk" if part.edge.highway in ("footway", "cycleway", "path")
+        and any(tags.get(k) == "sidewalk" for k in ("footway", "cycleway", "path")) else tags.get("service"),
         tags.get("access"),
         tags.get("shoulder"),
         parse_width(tags),

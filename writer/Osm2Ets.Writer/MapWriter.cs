@@ -204,6 +204,12 @@ public static class MapWriter
         if (Junctions.Dragged > 0) warnings.Add($"Info: {Junctions.Dragged} Arme weggerückter Kreuzungen seitlich mitgezogen (Versatz weich ausgeglichen, {Junctions.DraggedOn} davon über den nächsten Knoten hinaus)");
         if (Interchanges.LeadSmoothed > 0) warnings.Add($"Info: {Interchanges.LeadSmoothed} Kreuzungsarme in einem Bogen ab dem Prefab-Knoten an die weiterlaufende Straße angeschlossen (statt 8 m gerade und Knick)");
         RProbe("junctions", valid);
+        {
+            // eigene Gehwege (Pipeline: service "sidewalk") an Kreuzungs-Prefabs unterbrechen – sie liefen sonst
+            // quer über die Kreuzungsfläche
+            int cut = Junctions.CutSidewalks(valid, junctionPlans);
+            if (cut > 0) warnings.Add($"Info: {cut} Gehweg-Abschnitte an Kreuzungen unterbrochen");
+        }
         FieldTransPlaced = 0;
         TransBends.Clear();
         var fieldCuts = new Dictionary<(Junctions.Plan, int), (Vector3 P, Vector3 U, Interchanges.PrefabDef T)>();
