@@ -42,6 +42,6 @@ def test_parse_sidewalk():
     assert parse_sidewalk({"sidewalk": "left"}, reverse=True) == "right"
     assert parse_sidewalk({"sidewalk:right": "yes"}) == "right"
     assert parse_sidewalk({"sidewalk:left": "yes", "sidewalk:right": "yes"}) == "both"
-    assert parse_sidewalk({"sidewalk": "separate"}) is None
+    assert parse_sidewalk({"sidewalk": "separate"}) == "both"   # eigener Weg in OSM: im Spiel Teil der Straße
     assert parse_sidewalk({"sidewalk": "no"}) is None
     assert parse_sidewalk({}) is None

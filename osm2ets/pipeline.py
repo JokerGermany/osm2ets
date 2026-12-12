@@ -73,6 +73,11 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     excl_service = lod.exclude_service if lod.exclude_service is not None else profile.exclude_service
     excl_access = lod.exclude_access if lod.exclude_access is not None else profile.exclude_access
     all_ways = read_ways(input_path, lod.all_classes | extra_classes, excl_access, excl_service)
+    sidewalk_stats = None
+    if ext.get("sidewalks_from_ways", True):
+        # gemappte Gehwege (footway=sidewalk) als Gehweg der Straße daneben (sidewalk:<seite>=yes)
+        from .extras import infer_sidewalks
+        sidewalk_stats = infer_sidewalks(input_path, all_ways)
     stub_len = float(ext.get("restricted_stub_m", 0))
     blocked_ways: list = []
     if stub_len > 0 and excl_access and "service" in (lod.all_classes | extra_classes):
@@ -496,6 +501,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     stats["escape_lanes"] = escape_stats
     stats["restricted_stubs"] = ({k: v for k, v in stub_stats.items() if k in ("ends", "edges")}
                                  if stub_stats else None)
+    stats["sidewalks_from_ways"] = sidewalk_stats
     stats["services_access"] = services_stats
     stats["end_extensions"] = ({k: v for k, v in ends_stats.items() if k in ("ends", "edges")}
                                | {"partial": len(ends_stats["partial"])}) if ends_stats else None

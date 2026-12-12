@@ -46,12 +46,12 @@ class Projector:
 
 def parse_sidewalk(tags, reverse: bool = False):
     """Gehweg an der Straße nach sidewalk=* bzw. sidewalk:left/right/both=*: "left", "right", "both" oder
-    None – Seiten in Richtung der Straßenlinie (bei umgedrehtem Stück getauscht). "separate" (eigener
-    Weg in OSM) und "no" zählen nicht."""
-    yes = {"yes"}
+    None – Seiten in Richtung der Straßenlinie (bei umgedrehtem Stück getauscht). "separate" (Gehweg als
+    eigener Weg in OSM) zählt als Gehweg – im Spiel wird er Teil der Straße; "no" zählt nicht."""
+    yes = {"yes", "separate"}
     v = tags.get("sidewalk")
     left = right = False
-    if v in ("both", "yes"):
+    if v in ("both", "yes", "separate"):
         left = right = True
     elif v == "left":
         left = True
