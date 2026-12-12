@@ -950,7 +950,9 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
         comp_len[r] = comp_len.get(r, 0.0) + (b - a)
         comp_anchor[r] = comp_anchor.get(r, False) or anc
 
-    keep = [comp_anchor[find(i)] or comp_len[find(i)] >= min_m for i in range(len(pieces))]
+    # Parkplatzeinfahrten (pipeline._parking_entries) sind absichtlich kurz: bleiben, wenn sie an einem Sichtstück hängen
+    entry = [net.edges[ei].way.tags.get("parking_entry") == "yes" for ei, _, _, _ in pieces]
+    keep = [comp_anchor[find(i)] or comp_len[find(i)] >= min_m or entry[i] for i in range(len(pieces))]
 
     # kurze Stummel ohne Kreuzung, die an einem Ende frei enden (offenes Ende oder Sackgasse),
     # z. B. 11 m Feldweg an einer Einmündung zweier Sichtstücke: ihr Straßengelände stand als Keil
@@ -968,7 +970,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                         use[n] = use.get(n, 0) + 1
         changed = False
         for i, (ei, a, b, _) in enumerate(pieces):
-            if not keep[i] or b - a >= min_m or any(x < b and y > a for x, y in anchors.get(ei, [])):
+            if not keep[i] or entry[i] or b - a >= min_m or any(x < b and y > a for x, y in anchors.get(ei, [])):
                 continue
             free = [n is None or (use.get(n, 0) <= 1 and n not in sel_nodes) for n in ends(i)]
             if any(free) and not all(free):

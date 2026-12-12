@@ -74,6 +74,13 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     excl_service = lod.exclude_service if lod.exclude_service is not None else profile.exclude_service
     excl_access = lod.exclude_access if lod.exclude_access is not None else profile.exclude_access
     all_ways = read_ways(input_path, lod.all_classes | extra_classes, excl_access, excl_service)
+    # Parkplatzeinfahrten: Parkplatzgassen (service=parking_aisle) zählen nicht als Straße, ihr Anfang an einer
+    # Straße aber schon – sonst fehlt dort die Einmündung. Vom Anschlussknoten bis in den Parkplatz (erster Knoten
+    # auf einer amenity=parking-Fläche), höchstens PARKING_ENTRY_MAX_M; als gewöhnlicher Service-Weg.
+    # OSM2ETS_NO_PARKING_ENTRY=1 schaltet ab.
+    if "parking_aisle" in excl_service and "service" in (lod.all_classes | extra_classes) \
+            and os.environ.get("OSM2ETS_NO_PARKING_ENTRY") != "1":
+        all_ways = all_ways + _parking_entries(input_path, all_ways, excl_access)
     # Gehwege als eigene Wege (footway=sidewalk u. ä.) hängen nicht am Straßennetz: an Knoten, die sie mit anderen
     # Wegen teilen (Querungen), bekommen sie einen eigenen Knoten an derselben Stelle – sonst teilten sie die
     # Straße dort und erzwängen Kreuzungen
@@ -665,6 +672,60 @@ def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict]
             continue
         out.append({"osm_way": wid, "company": best, "points": pts} | {k: v for k, v in tags.items() if k in ("surface", "access")})
     log.info("%d Parkplätze auf Firmenflächen", len(out))
+    return out
+
+
+PARKING_ENTRY_MAX_M = 60.0
+PARKING_ENTRY_ARM_M = 28.0
+PARKING_ENTRY_MIN_M = 5.0
+
+
+def _parking_entries(input_path: str, ways: list, excl_access: frozenset) -> list:
+    """Anfangsstücke von Parkplatzgassen an Straßen der Auswahl (siehe build)."""
+    from array import array as _arr
+    from shapely.geometry import Point, Polygon
+    aisles = [w for w in read_ways(input_path, frozenset({"service"}), excl_access, frozenset())
+              if w.tags.get("service") == "parking_aisle"]
+    if not aisles:
+        return []
+    road_nodes = {n for w in ways for n in w.nodes}
+    cand = [w for w in aisles if w.nodes[0] in road_nodes or w.nodes[-1] in road_nodes]
+    if not cand:
+        return []
+    parks = read_car_parks(input_path)
+    loc = read_node_locations(input_path, {n for w in cand for n in w.nodes} | {n for _, refs, _ in parks for n in refs})
+    polys = []
+    for _, refs, _ in parks:
+        ll = [loc[n] for n in refs if n in loc]
+        if len(ll) >= 4:
+            g = Polygon(ll)
+            if g.is_valid:
+                polys.append(g)
+    lat0 = next(iter(loc.values()))[1]
+    mx, mz = 111320.0 * np.cos(np.radians(lat0)), 110540.0
+    def dist(a, b):
+        return float(np.hypot((a[0] - b[0]) * mx, (a[1] - b[1]) * mz))
+    out = []
+    for w in cand:
+        nodes = list(w.nodes) if w.nodes[0] in road_nodes else list(w.nodes)[::-1]
+        if any(n not in loc for n in nodes):
+            continue
+        keep, length, inside = [nodes[0]], 0.0, False
+        for a, b in zip(nodes, nodes[1:]):
+            length += dist(loc[a], loc[b])
+            keep.append(b)
+            if b in road_nodes:
+                break
+            inside = inside or any(g.contains(Point(loc[b])) for g in polys)
+            # bis in den Parkplatz und lang genug für eine Einmündung (Arm des Kreuzungs-Prefabs)
+            if inside and length >= PARKING_ENTRY_ARM_M or length >= PARKING_ENTRY_MAX_M:
+                break
+        # nur echte Einfahrten: endet auf einer Parkplatzfläche, die Einmündung selbst liegt nicht auf ihr
+        if not inside or length < PARKING_ENTRY_MIN_M or any(g.contains(Point(loc[nodes[0]])) for g in polys):
+            continue
+        tags = {k: v for k, v in w.tags.items() if k not in ("service",)} | {"parking_entry": "yes"}
+        out.append(Way(id=w.id, nodes=_arr("q", keep), tags=tags))
+    log.info("%d Parkplatzeinfahrten (Anfang von Parkplatzgassen an Straßen)", len(out))
     return out
 
 

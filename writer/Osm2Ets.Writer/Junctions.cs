@@ -1676,12 +1676,16 @@ public static partial class Junctions
             // durchgehendes Paar: zweispurig in beide Richtungen, möglichst gegenüberliegend
             (int A, int B) best = (-1, -1);
             float bestDot = 1;
+            int bestRank = -1;
+            // unter den ausreichend gegenüberliegenden Paaren (≥ 120°) das der wichtigsten Straßen, dann das geradeste
+            float lim = -MathF.Cos(60 * MathF.PI / 180);
             for (int i = 0; i < arms.Length; i++)
                 for (int j = i + 1; j < arms.Length; j++)
                 {
                     if (runs[i].Oneway || runs[j].Oneway) continue;
                     float d = Vector2.Dot(arms[i].Away, arms[j].Away);
-                    if (d < bestDot) { bestDot = d; best = (i, j); }
+                    int rk = d <= lim ? Math.Min(RoadRank(runs[i].Highway), RoadRank(runs[j].Highway)) : -1;
+                    if (rk > bestRank || rk == bestRank && d < bestDot) { bestDot = d; best = (i, j); bestRank = rk; }
                 }
             if (best.A < 0 || bestDot > -MathF.Cos(60 * MathF.PI / 180))
             {
