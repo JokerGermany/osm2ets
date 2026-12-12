@@ -2722,6 +2722,17 @@ static void CarParkBlocks()
             Check(InPoly(p - new Vector2(f.X, f.Z) * 4.5f, lot), "Auto ragt mit dem Heck aus dem Parkplatz");
         }
         Check(map.MapItems.Values.OfType<TrafficArea>().Any(t => t.Rule.ToString() == CarParks.ContextRule), "keine Kontext-Fläche über dem Parkplatz");
+        // Randreihen: Markierung als Kurve, Plätze links der Fahrtrichtung = auf dem Parkplatz
+        var lines = map.MapItems.Values.OfType<Curve>().Where(c => c.Subcurves[0].Model.ToString() == CarParks.LineCurve).ToList();
+        Check(lines.Count > 0, $"keine Randreihen-Markierung ({string.Join(" | ", w)})");
+        foreach (var c in lines)
+        {
+            var a = new Vector2(c.Node.Position.X, c.Node.Position.Z); var b = new Vector2(c.ForwardNode.Position.X, c.ForwardNode.Position.Z);
+            Check(MathF.Abs(Vector2.Distance(a, b) - CarParks.RowL) < 0.01f, "Länge der Randreihe passt nicht zu den Plätzen");
+            var fd = Vector2.Normalize(b - a); var left = new Vector2(fd.Y, -fd.X);
+            Check(InPoly((a + b) / 2 + left * 4f, lot), "Plätze der Randreihe nicht auf dem Parkplatz (Seite der Kurve)");
+            Check(c.Subcurves[0].CenterPartVariation.ToString() == CarParks.LineCenter && c.Subcurves[0].FirstPart.ToString() == CarParks.LineStart, "Variante der Markierung");
+        }
         var bld = new Yards.Box(new Vector2(-20, 60), Vector2.UnitX, 10, 10);
         foreach (var b in CarParks.Placed.Select(x => x.Box))
         {

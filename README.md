@@ -796,10 +796,13 @@ area (or across it), offsets in 2 m steps – the layout with most blocks wins. 
 margin), clear of depots and yards (1 m), buildings (1 m), roads (1.5 m from the carriageway edge, footways 0.5 m)
 and prefab lanes (3 m), with at most 1.5 m cut/fill and the same bank rule towards roads as the yards. The terrain is
 level under the blocks (mean terrain on the area, pulled to the depot height within 1 m) with a 10 m transition.
-Smaller areas get the ground only. Edge rows (since v371; off: `OSM2ETS_NO_CARPARK_ROWS=1`): along the edges of the area lie rows of six spaces
-(15 × 5 m, without marking), with a 6.5 m aisle in front clear of blocks, buildings and depots. Parked cars (since v373;
+Smaller areas get the ground only. Edge rows (since v371; off: `OSM2ETS_NO_CARPARK_ROWS=1`): along the edges of the area lie rows of five spaces
+(15.5 × 5.05 m), with a 6.5 m aisle in front clear of blocks, buildings and depots. The marking is the curve "at parking
+lines" (`curve.at_2i00j`, `base.scs`; since v374) with start `d0_p_l_s`, centre `d0_p_l`, end `d0_p_l_e`, as SCS
+places it in Eindhoven: base line on the edge of the row, spaces to the left of the curve direction (inwards), 3.06 m
+wide; length 0.218 m + 5 × 3.06 m so nothing is stretched; colour 1 (white), view distance 200. Parked cars (since v373;
 off: `OSM2ETS_NO_PARKED_CARS=1`): one hookup from the pool `traffic.parked.car.common` per space – 2 × 16 in the
-blocks on the marking's 2.5 m grid, 6 per edge row – node at the front, parked forwards, fixed seed, as SCS does it
+blocks on the marking's 2.5 m grid, 5 per edge row (front 0.3 m before the base line) – node at the front, parked forwards, fixed seed, as SCS does it
 (e.g. Eindhoven); the game spawns a car there or none at runtime. Over each car park lies the context area
 `commerce_s` ("[context][zone] Commercial zone - small"): per the SCS wiki more cars park there by day than at night.
 Unchecked in game: how the marking and the grounds look, which way the cars face, whether the pool delivers cars without a country definition at the spot.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 using System.Globalization;
 using System.Numerics;
+using TruckLib;
 using TruckLib.ScsMap;
 
 namespace Osm2Ets.Writer;
@@ -40,9 +41,14 @@ public static class CarParks
     /// .pmg); Abstand der Autofront zur Mittellinie (m).</summary>
     public const int BlockStalls = 16;
     public const float StallW = 2.5f, FrontGap = 0.5f;
-    /// <summary>Randreihe ohne Markierung: Stellplätze, Tiefe, Abstand der Front zum Rand der Reihe, Abstand zwischen Reihen (m).</summary>
-    public const int RowStalls = 6;
-    public const float RowL = RowStalls * StallW, RowDepth = 5f, RowGap = 0.5f;
+    /// <summary>Randreihe: Markierung als Kurve „at parking lines“ (curve.at_2i00j, base.scs), Variante d0_p_l – Grundlinie
+    /// entlang der Kurve, Plätze links davon (in Fahrtrichtung der Kurve), 3,06 m breit, 5,05 m tief; Anfangsstück 0,218 m
+    /// (erste Trennlinie), je Platz ein Mittelstück, der letzte Platz ist das Endstück (aus der .pmg). Wie in Eindhoven:
+    /// Farbe 1 (weiß), Sichtweite 200, Autos vorwärts eingeparkt mit der Front 0,3 m vor der Grundlinie.</summary>
+    public const string LineCurve = "at_2i00j", LineStart = "d0_p_l_s", LineCenter = "d0_p_l", LineEnd = "d0_p_l_e";
+    public const float LineStallW = 3.06f, LineStartL = 0.218f, LineFront = 0.3f;
+    public const int RowStalls = 5;
+    public const float RowL = LineStartL + RowStalls * LineStallW, RowDepth = 5.05f, RowGap = 0.5f;
     public static bool HookupsEnabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_PARKED_CARS") is null;
     static readonly bool RowDebug = Environment.GetEnvironmentVariable("OSM2ETS_ROWDBG") is not null;
     public static bool RowsEnabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_CARPARK_ROWS") is null;
@@ -300,11 +306,25 @@ public static class CarParks
                         rows++;
                         Yards.Flats.Add((box, level));
                         Junctions.DepotZones.Add([.. box.Corners()]);
-                        // Autos vorwärts zum Rand eingeparkt: Front am Rand der Reihe
+                        // Markierung: Kurve auf der Grundlinie (Rand der Reihe), Plätze links davon = nach innen
+                        var f = new Vector2(-n.Y, n.X);
+                        var baseMid = c - n * (depth / 2);
+                        var p0 = baseMid - f * (RowL / 2); var p1 = baseMid + f * (RowL / 2);
+                        float gy = level - TerrainFill.FillDrop;
+                        var cv = Curve.Add(map, new Vector3(p0.X, gy, p0.Y), new Vector3(p1.X, gy, p1.Y), LineCurve);
+                        var sc = cv.Subcurves[0];
+                        sc.FirstPart = LineStart; sc.CenterPartVariation = LineCenter; sc.LastPart = LineEnd;
+                        sc.Look = "default"; sc.Stretch = 1; sc.Scale = 1;
+                        sc.Seed = (uint)(park.OsmWay * 31 + rows);
+                        cv.ColorVariant = (Nibble)1;
+                        cv.UseLinearPath = true;
+                        cv.Collision = true; cv.Shadows = true;
+                        cv.ViewDistance = 200;
+                        // Autos vorwärts eingeparkt: Front kurz vor der Grundlinie, Blick zum Rand
                         if (HookupsEnabled)
                             for (int k = 0; k < RowStalls; k++)
                             {
-                                var front = c + u * (-RowL / 2 + StallW * (k + 0.5f)) - n * (depth / 2 - FrontGap);
+                                var front = p0 + f * (LineStartL + LineStallW * (k + 0.5f)) + n * LineFront;
                                 AddCar(map, front, -n, level);
                                 cars++;
                             }
@@ -316,7 +336,7 @@ public static class CarParks
             totalRows += rows;
         }
         if (parks > 0)
-            warnings.Add($"Info: Parkplätze auf Firmenflächen: {parks} mit Untergrund, {total} Stellplatz-Blöcke (parked cars 02 empty), {totalRows} Randreihen, {cars} Stellplätze mit geparkten Autos je nach Tageszeit ({CarPool}, Kontext {ContextRule}) – " + string.Join("; ", notes));
+            warnings.Add($"Info: Parkplätze auf Firmenflächen: {parks} mit Untergrund, {total} Stellplatz-Blöcke (parked cars 02 empty), {totalRows} Randreihen (at parking lines), {cars} Stellplätze mit geparkten Autos je nach Tageszeit ({CarPool}, Kontext {ContextRule}) – " + string.Join("; ", notes));
         return total;
     }
 }

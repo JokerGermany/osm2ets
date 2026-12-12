@@ -813,10 +813,13 @@ Blöcken gewinnt. Ein Block liegt ganz auf der Fläche (0,5 m Rand), frei von De
 Straßen (1,5 m vom Fahrbahnrand, Fußwege 0,5 m) und Prefab-Spuren (3 m), mit höchstens 1,5 m Auf-/Abtrag und
 Böschung zu Straßen daneben wie bei den Höfen. Unter den Blöcken ist das Gelände eben (Mittel des Geländes auf der
 Fläche, bis 1 m an die Depothöhe gezogen), ringsum 10 m Übergang. Kleinere Flächen bekommen nur den Untergrund.
-Randreihen (seit v371; aus: `OSM2ETS_NO_CARPARK_ROWS=1`): Entlang der Kanten der Fläche liegen Reihen à sechs Plätze
-(15 × 5 m, ohne Markierung), davor 6,5 m Fahrgasse frei von Blöcken, Gebäuden und Depots. Geparkte Autos (seit v373;
+Randreihen (seit v371; aus: `OSM2ETS_NO_CARPARK_ROWS=1`): Entlang der Kanten der Fläche liegen Reihen à fünf Plätze
+(15,5 × 5,05 m), davor 6,5 m Fahrgasse frei von Blöcken, Gebäuden und Depots. Die Markierung ist die Kurve „at parking
+lines“ (`curve.at_2i00j`, `base.scs`; seit v374) mit Anfang `d0_p_l_s`, Mitte `d0_p_l`, Ende `d0_p_l_e`, wie SCS sie
+in Eindhoven setzt: Grundlinie auf dem Rand der Reihe, Plätze links in Fahrtrichtung der Kurve (nach innen), 3,06 m
+breit; Länge 0,218 m + 5 × 3,06 m, damit nichts gestreckt wird; Farbe 1 (weiß), Sichtweite 200. Geparkte Autos (seit v373;
 aus: `OSM2ETS_NO_PARKED_CARS=1`): je Stellplatz – in den Blöcken 2 × 16 im Raster der Markierung (2,5 m), in den
-Randreihen 6 – ein Hookup aus dem Pool `traffic.parked.car.common` (Knoten an der Front, vorwärts eingeparkt, fester
+Randreihen 5 (Front 0,3 m vor der Grundlinie) – ein Hookup aus dem Pool `traffic.parked.car.common` (Knoten an der Front, vorwärts eingeparkt, fester
 Seed), wie SCS es macht (z. B. Eindhoven); das Spiel setzt dort zur Laufzeit ein Auto oder keins. Über jedem
 Parkplatz liegt die Kontextfläche `commerce_s` („[context][zone] Commercial zone - small“): laut SCS-Wiki parken dort
 tagsüber mehr Autos als nachts.
