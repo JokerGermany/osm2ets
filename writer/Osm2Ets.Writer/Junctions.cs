@@ -1314,7 +1314,7 @@ public static partial class Junctions
         SidewalksExtended = extended;
         int cuts = 0;
         LiftedEnds.Clear();
-        AllPlans = plans.Where(p => p.NodePos.Length >= 3).ToList(); SidewalksLedIn = 0;
+        AllPlans = plans.Where(p => p.NodePos.Length >= 3).ToList(); SidewalksLedIn = 0; LedIn.Clear();
         foreach (var r0 in roads.Where(r => !r.Closed && r.Runs.All(x => x.Service == "sidewalk")).ToList())
         {
             double len = Interchanges.ArcLengthOf(r0);
@@ -1356,9 +1356,9 @@ public static partial class Junctions
             cuts++;
             // offene Enden an Kreuzungen merken: dort bekommt das Prefab eine Gehweg-Ecke
             foreach (var pc in pieces.Distinct())
-                foreach (var (e, pt) in new[] { (pc.Start, pc.Points[0]), (pc.End, pc.Points[^1]) })
+                foreach (var (e, pt, st) in new[] { (pc.Start, pc.Points[0], true), (pc.End, pc.Points[^1], false) })
                 {
-                    if (e?.Kind != "cut") continue;
+                    if (e?.Kind != "cut" || LedIn.Contains((pc, st))) continue;
                     var q = new Vector2((float)pt[0], (float)pt[2]);
                     var near = plans.Where(pl => pl.NodePos.Length >= 3)
                         .Select(pl => (pl, d: Vector2.Distance(q, new Vector2(pl.NodePos.Average(n => n.X), pl.NodePos.Average(n => n.Z)))))
@@ -1414,11 +1414,14 @@ public static partial class Junctions
                 else { pc.Points.Add(np); pc.Runs[^1].To = pc.Points.Count - 1; }
                 pc.LengthM = Interchanges.ArcLengthOf(pc);
                 SidewalksLedIn++;
+                LedIn.Add((pc, atStart));
                 return;
             }
         }
     }
     private static List<Plan> AllPlans = [];
+    // an einen Seitenarm herangeführte Enden: dort hat die Straße keinen Gehweg, also keine Gehweg-Ecke
+    private static readonly HashSet<(RoadEntry, bool)> LedIn = [];
     public static readonly Dictionary<Plan, List<Vector2>> SidewalkEnds = [];
     private static readonly HashSet<RoadEntry> LiftedEnds = [];
     private static readonly HashSet<string> LiftedIds = [];
