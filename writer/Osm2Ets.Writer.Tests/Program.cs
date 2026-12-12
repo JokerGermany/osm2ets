@@ -2710,17 +2710,18 @@ static void CarParkBlocks()
         Check(Yards.Flats.Count >= n && Yards.Flats.All(f => MathF.Abs(f.Level - 100) < 0.01f), "Blöcke nicht eben auf Geländehöhe");
         var models = map.MapItems.Values.OfType<Model>().Where(m => m.Name.ToString() == CarParks.Token).ToList();
         Check(models.Count == n, $"{models.Count} Modelle für {n} Blöcke");
-        // Randreihen: auf dem Parkplatz, Fahrgasse (Modell +z) nach innen
-        var rowToks = CarParks.RowModels.Select(r => r.Token).ToHashSet();
-        var rows = map.MapItems.Values.OfType<Model>().Where(m => rowToks.Contains(m.Name.ToString())).ToList();
-        Check(rows.Count > 0, $"keine Randreihen ({string.Join(" | ", w)})");
-        foreach (var r in rows)
+        // geparkte Autos als Hookups (Pool traffic.parked.car.common, Front am Knoten) auf dem Parkplatz, 32 je Block
+        var cars = map.MapItems.Values.OfType<Hookup>().Where(h => h.Name == CarParks.CarPool).ToList();
+        Check(cars.Count >= 32 * n, $"{cars.Count} Hookups für {n} Blöcke ({string.Join(" | ", w)})");
+        foreach (var h in cars)
         {
-            var p = new Vector2(r.Node.Position.X, r.Node.Position.Z);
-            var z = Vector3.Transform(Vector3.UnitZ, r.Node.Rotation);
-            Check(InPoly(p, lot) && InPoly(p + new Vector2(z.X, z.Z) * 6, lot), "Randreihe nicht auf dem Parkplatz oder Fahrgasse nach außen");
-            Check(r.Variant.ToString() == CarParks.RowVariant, "Randreihe ohne Markierung");
+            var p = new Vector2(h.Node.Position.X, h.Node.Position.Z);
+            Check(InPoly(p, lot), "Hookup nicht auf dem Parkplatz");
+            Check(h.NodeAlignment == HookupNodeAlignment.Front && h.FixedSeed, "Hookup nicht an der Front / ohne festen Seed");
+            var f = Vector3.Transform(-Vector3.UnitZ, h.Node.Rotation);
+            Check(InPoly(p - new Vector2(f.X, f.Z) * 4.5f, lot), "Auto ragt mit dem Heck aus dem Parkplatz");
         }
+        Check(map.MapItems.Values.OfType<TrafficArea>().Any(t => t.Rule.ToString() == CarParks.ContextRule), "keine Kontext-Fläche über dem Parkplatz");
         var bld = new Yards.Box(new Vector2(-20, 60), Vector2.UnitX, 10, 10);
         foreach (var b in CarParks.Placed.Select(x => x.Box))
         {

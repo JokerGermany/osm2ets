@@ -30,27 +30,34 @@ public static class CarParks
     /// <summary>Raster der Suche: Versatz längs/quer (m).</summary>
     public const float Step = 2f;
 
-    /// <summary>Randreihe: fünf Stellplätze mit Markierung und geparkten Autos (Variante „lines“), Kürzel und Bounding-Box
-    /// (cars_parked_5x1_var1–7 aus model.base_vehicle.sii, Dateien in base_vehicle.scs). Markierung z −2,69…2,20; die
-    /// Fahrgasse liegt auf der +z-Seite (dort ragen die Autos hinaus).</summary>
-    public sealed record RowModel(string Token, Vector3 Min, Vector3 Max);
-    public static readonly RowModel[] RowModels =
-    [
-        new("dlc_no_707", new(-7.92f, -0.02f, -2.73f), new(7.86f, 1.85f, 2.25f)),
-        new("dlc_no_709", new(-7.92f, -0.02f, -2.73f), new(7.86f, 2.24f, 2.82f)),
-        new("dlc_no_711", new(-7.92f, -0.02f, -2.69f), new(7.86f, 1.85f, 2.42f)),
-        new("dlc_no_713", new(-7.92f, -0.02f, -2.69f), new(7.86f, 2.24f, 2.97f)),
-        new("dlc_no_715", new(-7.92f, -0.02f, -2.69f), new(7.86f, 1.81f, 2.59f)),
-        new("dlc_it_381", new(-7.92f, -0.03f, -2.69f), new(7.86f, 1.82f, 2.20f)),
-    ];
-    public const string RowVariant = "lines";
-    /// <summary>Randreihe: Länge, Tiefe (Markierung hinten bis Autos vorn), Abstand zwischen zwei Reihen (m).</summary>
-    public const float RowL = 15.8f, RowBack = 2.75f, RowFront = 3.0f, RowGap = 0.2f;
+    /// <summary>Geparkte Autos: Hookup aus dem Pool „traffic.parked.car.common“ je Stellplatz, Knoten an der Front des
+    /// Autos (wie SCS, z. B. Eindhoven). Das Spiel setzt dort zur Laufzeit ein Auto oder keins, je nach Tageszeit und
+    /// Kontext (Gewerbe: tagsüber mehr als nachts, siehe <see cref="ContextRule"/>).</summary>
+    public const string CarPool = "traffic.parked.car.common";
+    /// <summary>Kontext-Fläche über dem Parkplatz: „[context][zone] Commercial zone - small (car parks at shops, offices,...)“.</summary>
+    public const string ContextRule = "commerce_s";
+    /// <summary>Stellplätze im Block: 2 Reihen à 16, 2,5 m breit (Linien bei z = −20 … 20), Reihen x ±0,18…5,1 (aus der
+    /// .pmg); Abstand der Autofront zur Mittellinie (m).</summary>
+    public const int BlockStalls = 16;
+    public const float StallW = 2.5f, FrontGap = 0.5f;
+    /// <summary>Randreihe ohne Markierung: Stellplätze, Tiefe, Abstand der Front zum Rand der Reihe, Abstand zwischen Reihen (m).</summary>
+    public const int RowStalls = 6;
+    public const float RowL = RowStalls * StallW, RowDepth = 5f, RowGap = 0.5f;
+    public static bool HookupsEnabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_PARKED_CARS") is null;
     static readonly bool RowDebug = Environment.GetEnvironmentVariable("OSM2ETS_ROWDBG") is not null;
     public static bool RowsEnabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_CARPARK_ROWS") is null;
 
     public sealed record Block(Yards.Box Box, float Level, CarParkEntry Park);
     public static readonly List<Block> Placed = [];
+
+    /// <summary>Hookup für ein geparktes Auto: Knoten an der Front, Blick in Richtung <paramref name="dir"/>.</summary>
+    static void AddCar(Map map, Vector2 front, Vector2 dir, float level)
+    {
+        var h = Hookup.Add(map, new Vector3(front.X, level - TerrainFill.FillDrop, front.Y), CarPool);
+        h.Node.Rotation = OsmBuildings.Facing(dir);
+        h.NodeAlignment = HookupNodeAlignment.Front;
+        h.FixedSeed = true;
+    }
 
     /// <summary>Bodenbedeckung (Art in <see cref="Landcover.Materials"/>) nach OSM-surface; ohne Angabe Asphalt.</summary>
     public static string KindFor(string? surface) => (surface ?? "").Split(';')[0].Trim().ToLowerInvariant() switch
@@ -118,7 +125,7 @@ public static class CarParks
                           run is { Bridge: true } or { Tunnel: true }));
             }
         var zones = Junctions.DepotZones.Select(z => z.ToArray()).ToList();
-        int parks = 0, total = 0, totalRows = 0;
+        int parks = 0, total = 0, totalRows = 0, cars = 0;
         var notes = new List<string>();
         foreach (var park in input.CarParks)
         {
@@ -134,6 +141,16 @@ public static class CarParks
                 Outer = [.. ring.Append(ring[0]).Select(p => new double[] { p.X, p.Y })],
             });
             parks++;
+            // Kontext „kleine Gewerbezone“: geparkte Autos tagsüber häufiger als nachts
+            if (HookupsEnabled)
+            {
+                float yA = grid.HeightAt(ring[0].X, ring[0].Y);
+                var tpoly = ring.Select(p => new Vector3(p.X, float.IsNaN(yA) ? (float)depot.Y : grid.HeightAt(p.X, p.Y) is var h && !float.IsNaN(h) ? h : yA, p.Y)).ToList();
+                double sa = 0;
+                for (int i = 0; i < tpoly.Count; i++) { var p = tpoly[i]; var q = tpoly[(i + 1) % tpoly.Count]; sa += (double)p.X * q.Z - (double)q.X * p.Z; }
+                if (sa < 0) tpoly.Reverse();
+                TrafficArea.Add(map, tpoly, ContextRule);
+            }
             // Hindernisse in der Nähe
             const float reach = BlockL;
             var nearBox = new Yards.Box((min + max) / 2, Vector2.UnitX, (max.X - min.X) / 2 + reach, (max.Y - min.Y) / 2 + reach);
@@ -240,6 +257,16 @@ public static class CarParks
                 item.Node.Rotation = OsmBuildings.Facing(box.U);
                 Kdop.ModelBoxes[item] = (ModelMin, ModelMax);
                 item.ViewDistance = 400;
+                // je Stellplatz ein Hookup: Autos vorwärts eingeparkt, Front zur Mittellinie
+                if (HookupsEnabled)
+                    foreach (var side in new[] { -1f, 1f })
+                        for (int k = 0; k < BlockStalls; k++)
+                        {
+                            float along = -BlockStalls * StallW / 2 + StallW * (k + 0.5f);
+                            var front = box.C + box.U * along + box.V * (side * (0.18f + FrontGap));
+                            AddCar(map, front, -box.V * side, level);
+                            cars++;
+                        }
             }
             total += best.Count;
             // Randreihen: entlang der Kanten der Fläche Reihen à fünf Plätze, Fahrgasse nach innen frei (nicht auf
@@ -248,7 +275,6 @@ public static class CarParks
             if (RowsEnabled)
             {
                 var taken = best.Select(b => b).ToList();
-                var rnd = new Random((int)(park.OsmWay % int.MaxValue));
                 float area2 = 0;
                 for (int i = 0, j = ring.Length - 1; i < ring.Length; j = i++) area2 += ring[j].X * ring[i].Y - ring[i].X * ring[j].Y;
                 for (int i = 0; i + 1 < ring.Length; i++)
@@ -261,7 +287,7 @@ public static class CarParks
                     if (!InRing(ring, (a + b) / 2 + n * 3)) n = -n;
                     for (float t = EdgeClear + RowL / 2; t + RowL / 2 + EdgeClear <= len; t += 1)
                     {
-                        float depth = RowBack + RowFront;
+                        float depth = RowDepth;
                         var c = a + u * t + n * (2 * EdgeClear + 0.1f + depth / 2);
                         var box = new Yards.Box(c, u, RowL / 2, depth / 2);
                         var aisle = new Yards.Box(c + n * (depth / 2 + Aisle / 2), u, RowL / 2, Aisle / 2);
@@ -274,24 +300,23 @@ public static class CarParks
                         rows++;
                         Yards.Flats.Add((box, level));
                         Junctions.DepotZones.Add([.. box.Corners()]);
-                        var m = RowModels[rnd.Next(RowModels.Length)];
-                        var rot = OsmBuildings.Facing(-n);                // Modell +z zur Fahrgasse (Facing legt −z auf die Richtung)
-                        // Markierung hinten bündig: Modell-z = −RowBack am Rand der Reihe
-                        var back = c - n * (depth / 2);
-                        var origin2 = back + n * RowBack;
-                        var item = Model.Add(map, new Vector3(origin2.X, level - TerrainFill.FillDrop, origin2.Y), m.Token, RowVariant, "default");
-                        item.Node.Rotation = rot;
-                        Kdop.ModelBoxes[item] = (m.Min, m.Max);
-                        item.ViewDistance = 400;
+                        // Autos vorwärts zum Rand eingeparkt: Front am Rand der Reihe
+                        if (HookupsEnabled)
+                            for (int k = 0; k < RowStalls; k++)
+                            {
+                                var front = c + u * (-RowL / 2 + StallW * (k + 0.5f)) - n * (depth / 2 - FrontGap);
+                                AddCar(map, front, -n, level);
+                                cars++;
+                            }
                         t += RowL + RowGap - 1;
                     }
                 }
             }
-            notes.Add(string.Create(inv, $"w{park.OsmWay} ({kind[8..]}{(park.Surface is null ? ", ohne surface" : "")}): {best.Count} Blöcke à 32 Plätze, {rows} Randreihen à 5 Plätze, eben auf {level:0.0} m"));
+            notes.Add(string.Create(inv, $"w{park.OsmWay} ({kind[8..]}{(park.Surface is null ? ", ohne surface" : "")}): {best.Count} Blöcke à 32 Plätze, {rows} Randreihen à {RowStalls} Plätze, eben auf {level:0.0} m"));
             totalRows += rows;
         }
         if (parks > 0)
-            warnings.Add($"Info: Parkplätze auf Firmenflächen: {parks} mit Untergrund, {total} Stellplatz-Blöcke (parked cars 02 empty), {totalRows} Randreihen (cars parked 5x1) – " + string.Join("; ", notes));
+            warnings.Add($"Info: Parkplätze auf Firmenflächen: {parks} mit Untergrund, {total} Stellplatz-Blöcke (parked cars 02 empty), {totalRows} Randreihen, {cars} Stellplätze mit geparkten Autos je nach Tageszeit ({CarPool}, Kontext {ContextRule}) – " + string.Join("; ", notes));
         return total;
     }
 }
