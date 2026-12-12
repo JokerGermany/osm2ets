@@ -7,7 +7,7 @@ namespace Osm2Ets.Writer;
 /// <summary>
 /// Zusatzteile (Additional Parts) der Kreuzungs-Prefabs (prefab2/cross_temp). Immer: Mittellinien (_midlines,
 /// _midline) und Parkmarkierungen (_parking, _parking_ger, _prk). Vorfahrtsmarkierung (_giveroad) ohne Ampel;
-/// Haltlinien (_stopline, _stoplines_1/_2) an Ampeln und dort, wo das Modell keine Vorfahrtsmarkierung hat. Zebrastreifen (_crosswalk, _crs) nur, wo OSM am Prefab einen Zebrastreifen hat
+/// Haltlinien (_stopline, _stoplines_1/_2) an Ampeln und dort, wo das Modell keine Vorfahrtsmarkierung hat. Zebrastreifen (_crosswalk) nur, wo OSM am Prefab einen Zebrastreifen hat
 /// (crossing:markings=zebra). Teile mit _a/_b für einzelne Arme nur, wo bekannt ist, welches der durchgehenden
 /// Straße Vorfahrt gibt (<see cref="ArmParts"/>); Varianten anderer Länder (_at, _ch …) nie. Abzweige und
 /// Ausfahrten (prefab2/fork_temp) bekommen alle Markierungsteile, aber nur in der Variante „wall“. Welche Teile ein Modell hat, steht in seiner .pmg: aus dem Spiel
@@ -21,7 +21,7 @@ internal static class PrefabParts
         Give = new(@"^_giveroad$"),
         GiveAny = new(@"^_(giveroad|gvr|gr_)"),   // auch die Teile für einzelne Arme
         Stop = new(@"^_(stopline|stoplines_\d)$"),
-        Zebra = new(@"^_(crosswalk|crs)$");
+        Zebra = new(@"^_crosswalk$");
     /// <summary>Teile je Prefab-Unit, wie sie der Editor anbietet.</summary>
     private static readonly Dictionary<string, string[]> Known = new()
     {
@@ -40,8 +40,14 @@ internal static class PrefabParts
     {
         // _b: Mittellinie auf den Knoten 1/3, Vorfahrt achten bzw. Haltlinie an 0/2
         ["ger_r1_x_r1_narrow_tmpl"] = (["_midlines_b", "_giveroad_b"], ["_midlines_b", "_stopline_a", "_stopline_b"]),
-        // sngb: Mittellinie der durchgehenden Straße, snga: Linie im Seitenarm, gvrb: Vorfahrt achten am Seitenarm
-        ["un_cross_1-1_2-1_t_1-1"] = (["_sngb", "_snga", "_gvrb"], ["_sngb", "_snga", "_stla", "_stlb"]),
+        // im Editor gewählt: _snga Mittellinie der durchgehenden Straße, _crs Randlinie über die Einmündung des
+        // Seitenarms (keine Vorfahrt-achten-Linie, _sngb wäre die Linie im Seitenarm)
+        ["un_cross_1-1_2-1_t_1-1"] = (["_snga", "_crs"], ["_snga", "_stla", "_stlb"]),
+    };
+    /// <summary>Wie <see cref="ArmParts"/>, wenn der Seitenarm die wichtigere Straße ist (Junctions.SidePriority).</summary>
+    private static readonly Dictionary<string, (string[] Plain, string[] Signals)> ArmPartsSide = new()
+    {
+        ["ger_r1_x_r1_narrow_tmpl"] = (["_midlines_a", "_giveroad_a"], ["_midlines_a", "_stopline_a", "_stopline_b"]),
     };
     static readonly System.Text.RegularExpressions.Regex Foreign = new(@"_(at|ch|fr|it|ru|blkw|blke|balt|ib)$");
 
@@ -72,7 +78,9 @@ internal static class PrefabParts
                 }
                 if (!pp.Contains("/cross_temp/")) continue;   // nur Kreuzungen (keine Depots, Autobahn-Prefabs)
                 if (src.PartsOf(ppd) is { } pl) { parts = pl.ToArray(); fromPmg++; }
-                if (ArmParts.TryGetValue(Path.GetFileNameWithoutExtension(pp), out var ap)) arm = ap;
+                var stem = Path.GetFileNameWithoutExtension(pp);
+                if (Junctions.SidePriority.Contains(p) && ArmPartsSide.TryGetValue(stem, out var aps)) arm = aps;
+                else if (ArmParts.TryGetValue(stem, out var ap)) arm = ap;
             }
             if (parts is null && Known.TryGetValue(p.Model.ToString(), out var kn0)) parts = kn0;
             if (parts is null) continue;

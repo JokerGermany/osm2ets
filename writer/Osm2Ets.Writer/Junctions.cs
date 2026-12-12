@@ -1375,6 +1375,14 @@ public static partial class Junctions
     }
     /// <summary>Feldweg mit unbefestigter Oberfläche (asphaltierte Feldwege bekommen normale Einmündungen).</summary>
     public static bool IsDirtTrack(RunEntry r) => r.Highway == "track" && r.Surface is not ("asphalt" or "concrete" or "paved");
+    /// <summary>Prefabs, deren Seitenarm eine wichtigere Straße ist als die durchgehende.</summary>
+    public static readonly HashSet<Prefab> SidePriority = new(ReferenceEqualityComparer.Instance);
+    public static int RoadRank(string hw) => hw switch
+    {
+        "motorway" or "trunk" => 9, "motorway_link" or "trunk_link" => 8, "primary" or "primary_link" => 7,
+        "secondary" or "secondary_link" => 6, "tertiary" or "tertiary_link" => 5,
+        "unclassified" or "residential" or "living_street" or "road" => 4, "service" => 3, "track" => 2, _ => 1,
+    };
     public static int SidewalksLedIn;
     private static void LeadIn(RoadEntry pc, bool atStart, Vector2 orig)
     {
@@ -3377,6 +3385,21 @@ public static partial class Junctions
             }
         p.Placed = pf;
         PrefabFootprint.Register(pf, ppd);
+        // Seitenarm wichtiger als die durchgehende Straße (z. B. Tankstellenzufahrt als „durchgehend“): Markierungen danach
+        if (p.Def.Side.Length > 0 && p.NodeOf.Length == p.Arms.Length)
+        {
+            int RankAt(int i)
+            {
+                var r = p.Arms[i].Road; if (r.Runs.Count == 0) return 0;
+                var run = StartsAt(r, pf.Nodes.MinBy(nd => Vector3.DistanceSquared(nd.Position, p.NodePos[p.NodeOf[i]]))!.Position) ? r.Runs[0] : r.Runs[^1];
+                return RoadRank(run.Highway);
+            }
+            int th = -1, sd = -1;
+            for (int i = 0; i < p.Arms.Length; i++)
+                if (p.Def.Through.Contains(p.NodeOf[i])) th = Math.Max(th, RankAt(i)); else sd = Math.Max(sd, RankAt(i));
+            if (Environment.GetEnvironmentVariable("OSM2ETS_PARTDBG") == "1") Console.Error.WriteLine($"PARTDBG {pf.Model} th {th} sd {sd} {string.Join(",", p.Arms.Select((a, i) => $"{p.NodeOf[i]}:{string.Join("/", a.Road.Runs.Select(x => x.Highway).Distinct())}"))}");
+            if (th >= 0 && sd > th) SidePriority.Add(pf);
+        }
         return pf;
     }
 }
