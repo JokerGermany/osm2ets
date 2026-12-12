@@ -17,6 +17,8 @@ public static class PrefabTerrainPoints
 {
     /// <summary>OSM2ETS_PREFAB_TP=0: Punktzahlen nicht setzen (Stand bis v380).</summary>
     public static bool Enabled = Environment.GetEnvironmentVariable("OSM2ETS_PREFAB_TP") != "0";
+    /// <summary>OSM2ETS_CORNER_TP=0: Geländepunkte der Ecken nicht mitzählen.</summary>
+    public static bool CornersEnabled = Environment.GetEnvironmentVariable("OSM2ETS_CORNER_TP") != "0";
 
     private static readonly Dictionary<Prefab, PrefabDescriptor> Placed = new(ReferenceEqualityComparer.Instance);
 
@@ -48,10 +50,22 @@ public static class PrefabTerrainPoints
                 Console.Error.WriteLine($"TPORIG {pf.Model} origin {pf.Origin} ppd [{string.Join(",", c)}] gedreht [{string.Join(",", rotd)}] {(c.SequenceEqual(rotd) ? "gleich" : "VERSCHIEDEN")}");
             }
             bool any = false;
-            for (int i = 0; i < Math.Min(pn.Length, ppd.Nodes.Count); i++)
+            int nn = Math.Min(pn.Length, ppd.Nodes.Count);
+            // Ecken (z. B. Gehweg-Ecke) bringen eigene Geländepunkte mit: Knoten 0 der Ecke an Knoten k, Knoten 1 an k+1
+            var extra = new int[nn];
+            if (CornersEnabled)
+                for (int k = 0; k < nn; k++)
+                {
+                    var tok = pn[k].Model.ToString();
+                    if (string.IsNullOrEmpty(tok) || src.CornerPpd(tok) is not { } cp) continue;
+                    int Pts(int j) => j < cp.Nodes.Count && cp.Nodes[j].TerrainPoints.TryGetValue(0, out var cl) ? cl.Count : 0;
+                    extra[k] += Pts(0);
+                    extra[(k + 1) % nn] += Pts(1);
+                }
+            for (int i = 0; i < nn; i++)
             {
                 var tp = ppd.Nodes[i].TerrainPoints;
-                int count = tp.TryGetValue(vi, out var l) ? l.Count : tp.TryGetValue(0, out var l0) ? l0.Count : 0;
+                int count = (tp.TryGetValue(vi, out var l) ? l.Count : tp.TryGetValue(0, out var l0) ? l0.Count : 0) + extra[i];
                 var t = pn[i].Terrain;
                 if ((int)prop.GetValue(t)! == count) continue;
                 prop.SetValue(t, count);

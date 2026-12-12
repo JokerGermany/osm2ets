@@ -449,6 +449,13 @@ public static class Interchanges
         private Dictionary<string, List<string>[]>? prefabCorners;
         private Dictionary<string, string>? cornerNames;
         private readonly Dictionary<string, string> cornerModels = [];
+        private readonly Dictionary<string, string> cornerDescs = [];
+        /// <summary>.ppd einer Ecke (prefab_corner prefab_desc), null ohne Definition.</summary>
+        public PrefabDescriptor? CornerPpd(string token)
+        {
+            if (!cornerDescs.TryGetValue(token, out var path)) return null;
+            try { return Get(path); } catch { return null; }
+        }
 
         /// <summary>Erste Variante des Ecken-Modells (z. B. "default_" oder "default").</summary>
         public string? CornerVariant(string token) =>
@@ -486,7 +493,9 @@ public static class Interchanges
                         var mn = System.Text.RegularExpressions.Regex.Match(line, "^\\s*name\\s*:\\s*\"([^\"]*)\"");
                         if (cur is not null && mn.Success) cornerNames![cur] = mn.Groups[1].Value;
                         var md = System.Text.RegularExpressions.Regex.Match(line, "^\\s*model_desc\\s*:\\s*\"([^\"]*)\"");
-                        if (cur is not null && md.Success) { cornerModels[cur] = md.Groups[1].Value; cur = null; }
+                        if (cur is not null && md.Success) cornerModels[cur] = md.Groups[1].Value;
+                        var mp = System.Text.RegularExpressions.Regex.Match(line, "^\\s*prefab_desc\\s*:\\s*\"([^\"]*)\"");
+                        if (cur is not null && mp.Success) cornerDescs[cur] = mp.Groups[1].Value;
                     }
                 }
             }
