@@ -1782,7 +1782,7 @@ public static partial class Junctions
         if (hairpins > 0) warnings.Add($"Info: {hairpins} Feldwege, die am Straßenende spitz umkehren, im Bogen angeschlossen");
         // Versetzte Kreuzung: Feldweg zweigt kaum StaggerMax m neben einer Einmündung auf der Gegenseite ab (dazwischen
         // passt kein zweites Prefab) – Feldweg an den Knoten der Einmündung rücken, dort eine Kreuzung mit vier Armen
-        int staggered = 0;
+        int staggered = 0, staggeredT = 0;
         if (UseDirtCross)
             foreach (var (node, l) in ends.ToList())
             {
@@ -1805,10 +1805,7 @@ public static partial class Junctions
                     var pTr = PointAlong(tr[0].R, tr[0].AtStart, FlatBend);
                     var sAway = AwayWithin(side[0].R, side[0].AtStart, 12);
                     if (Vector2.Dot(sAway, pTr - p2) > 0) continue;                       // gleiche Straßenseite
-                    if (!RetargetTrack(tr[0], p2, n2)) continue;
-                    var ts = sh.AtStart ? sh.R.Points[^1] : sh.R.Points[0];
-                    if (tr[0].AtStart) tr[0].R.Points[0] = ts.ToArray(); else tr[0].R.Points[^1] = ts.ToArray();
-                    var srun = RunAt(tr[0]); srun.FieldArm = true; FieldRuns.Add(srun); FieldArms.Add(tr[0].R);
+                    if (Interchanges.ArcLengthOf(tr[0].R) < FlatBend + 30) continue;
                     // übrige zwei Straßenarme am alten Knoten zu einer Straße verbinden (der kurze Arm allein passt an kein Prefab)
                     var o = m.First(e => e != sh);
                     if (sh.AtStart) Connector.Reverse(sh.R);
@@ -1820,18 +1817,39 @@ public static partial class Junctions
                     sh.R.End = o.R.End;
                     sh.R.LengthM = Interchanges.ArcLengthOf(sh.R);
                     roads.Remove(o.R);
+                    // über einfache Knoten (nur zwei Straßen) weiter verbinden, damit Platz für eine eigene Einmündung bleibt
+                    for (int guard = 0; guard < 6 && Interchanges.ArcLengthOf(sh.R) < MoveMax + 30; guard++)
+                    {
+                        if (sh.R.End is not { Kind: "node", OsmNode: long ne } || !ends.TryGetValue(ne, out var le) || le.Count != 2) break;
+                        var nx2 = le.FirstOrDefault(e => e.R != sh.R && e.R != o.R);
+                        if (nx2.R is null || nx2.R.Closed || !Plain(RunAt(nx2))) break;
+                        if (!nx2.AtStart) Connector.Reverse(nx2.R);
+                        int off2 = sh.R.Points.Count - 1;
+                        sh.R.Points = sh.R.Points.Concat(nx2.R.Points.Skip(1)).ToList();
+                        foreach (var run in nx2.R.Runs) { run.From += off2; run.To += off2; }
+                        sh.R.Runs = sh.R.Runs.Concat(nx2.R.Runs).ToList();
+                        sh.R.End = nx2.R.End;
+                        sh.R.LengthM = Interchanges.ArcLengthOf(sh.R);
+                        roads.Remove(nx2.R);
+                        le.Clear();
+                    }
+                    var armN2 = (sh.R, true);                   // verbundene Straße beginnt jetzt an n2
+                    // bevorzugt: eigene Feldweg-Einmündung (at r1 x r1 t minim field) mindestens 15 m von n2 weg
+                    if (UseStaggerTee && MoveTrackJunction(roads, node, tr[0], [armN2, armN2], 0, 21, 22)) { staggeredT++; break; }
+                    if (!RetargetTrack(tr[0], p2, n2)) break;
+                    var srun = RunAt(tr[0]); srun.FieldArm = true; FieldRuns.Add(srun); FieldArms.Add(tr[0].R);
                     staggered++;
                     break;
                 }
             }
-        if (staggered > 0)
+        if (staggered + staggeredT > 0)
         {
             ends.Clear();
             foreach (var r in roads)
                 foreach (var st in new[] { true, false })
                     if ((st ? r.Start : r.End) is { Kind: "node", OsmNode: long id })
                         (ends.TryGetValue(id, out var l) ? l : ends[id] = []).Add((r, st));
-            warnings.Add($"Info: {staggered} Feldwege bis {StaggerMax:0} m neben einer Einmündung auf der Gegenseite: an deren Knoten gerückt, Kreuzung {XDIRT.Prefab.Unit}");
+            warnings.Add($"Info: {staggeredT + staggered} Feldwege bis {StaggerMax:0} m neben einer Einmündung auf der Gegenseite: {staggeredT} als eigene Feldweg-Einmündung die Straße entlang gerückt, {staggered} an deren Knoten gerückt (Kreuzung {XDIRT.Prefab.Unit})");
         }
         // Feldweg an einer Stelle, wo die Straße abknickt oder er zu flach abzweigt: Einmündung die Straße entlang an ein
         // gerades Stück rücken (Feldweg auf den letzten Metern dorthin geführt) – sonst bliebe er unverbunden
@@ -2014,13 +2032,14 @@ public static partial class Junctions
         return true;
     }
     public const float StaggerMax = 15f;
+    public static bool UseStaggerTee = Environment.GetEnvironmentVariable("OSM2ETS_STAGGER_T") != "0";
     public static bool UseDirtCross = Environment.GetEnvironmentVariable("OSM2ETS_DIRT_X") != "0";
     // Kreuzung Landstraße × Zufahrt/Feldweg auf beiden Seiten: „ger r1 narrow x r1 enter“ – Landstraße in voller Breite
     // (Knoten 1/3), zwei schmale Einfahrten 5 m versetzt (Knoten 0/2). v375: ger_r1_dirt_cross_junction (ganze Fläche
     // unbefestigt), v376: ger_r1_minim_x_r1_minim (verengt auch die Landstraße).
     public static readonly Def XDIRT = new(new("mod_ger_44", "/prefab2/cross_temp/ger/ger_r1_narrow_x_r1_enter_tmpl.ppd", "clean", "ger_1"), [1, 3], [0, 2]);
 
-    private static bool MoveTrackJunction(List<RoadEntry> roads, long node, (RoadEntry R, bool AtStart) t, List<(RoadEntry R, bool AtStart)> m, int forceArm = -1)
+    private static bool MoveTrackJunction(List<RoadEntry> roads, long node, (RoadEntry R, bool AtStart) t, List<(RoadEntry R, bool AtStart)> m, int forceArm = -1, float dMin = 15, float rest = 30)
     {
         if (Interchanges.ArcLengthOf(t.R) < FlatBend + 30) return false;
         var pFar0 = PointAlong(t.R, t.AtStart, FlatBend);
@@ -2030,7 +2049,9 @@ public static partial class Junctions
         var arm = forceArm >= 0 ? m[forceArm]
             : MathF.Abs(Vector2.Dot(dir, Away(m[0].R, m[0].AtStart))) <= MathF.Abs(Vector2.Dot(dir, Away(m[1].R, m[1].AtStart))) ? m[0] : m[1];
         double alen = Interchanges.ArcLengthOf(arm.R);
-        for (float d = 15; d <= MathF.Min(MoveMax, (float)alen - 30); d += 5)
+        bool dbgM = Environment.GetEnvironmentVariable("OSM2ETS_MOVEDBG") == "1";
+        if (dbgM) Console.Error.WriteLine($"MOVEDBG {node} arm {arm.R.Id} alen {alen:0} dMin {dMin} rest {rest}");
+        for (float d = dMin; d <= MathF.Min(MoveMax, (float)alen - rest); d += 2)
         {
             var x = PointAlong(arm.R, arm.AtStart, d);
             var tb = x - PointAlong(arm.R, arm.AtStart, d - 8); var tf = PointAlong(arm.R, arm.AtStart, d + 8) - x;
@@ -2045,6 +2066,7 @@ public static partial class Junctions
             var back = PointAlong(t.R, t.AtStart, FlatBend + 8);
             var din = Vector2.Normalize(pFar0 - back); var dq = q - pFar0;
             if (MathF.Abs(Vector2.Dot(din, tf)) > MathF.Cos(25 * MathF.PI / 180)) return false;   // Feldweg läuft neben der Straße her
+            if (dbgM) Console.Error.WriteLine($"MOVEDBG  d {d} x {x} straight {Vector2.Dot(tb, tf):0.00} side {Vector2.Dot(nrm, pFar0 - x):0.0} par {Vector2.Dot(din, tf):0.00} turn {(dq.LengthSquared() > 1 ? Vector2.Dot(din, Vector2.Normalize(dq)) : 1):0.00}");
             if (dq.LengthSquared() > 1 && Vector2.Dot(din, Vector2.Normalize(dq)) < MathF.Cos(100 * MathF.PI / 180)) continue;
             // ausführen: Straßenarm bei d teilen
             if (!arm.AtStart) Connector.Reverse(arm.R);
