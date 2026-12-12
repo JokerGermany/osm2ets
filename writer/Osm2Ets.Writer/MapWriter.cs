@@ -667,8 +667,12 @@ public static class MapWriter
                             var tppd = prefabs!.Get(fc.T.PpdPath);
                             var loc = Interchanges.CalibrateNodes(tppd, fc.T.Unit, Quaternion.Identity);
                             var v01 = loc[1] - loc[0];
-                            var rot = Interchanges.YawTo(tppd, fc.T.Unit, v01, -fc.U);
-                            var pos0 = at + fc.U * new Vector2(v01.X, v01.Z).Length();
+                            // Achse des Kreuzungsarms statt der Feldwegrichtung: beide Prefabs teilen den Knoten, er hat
+                            // nur eine Richtung. v380/v381 lag der Übergang entlang des Feldwegs, 4,7° gegen den Arm
+                            // verdreht (Knick mitten in der Prefab-Verbindung). Der Feldweg biegt danach ab.
+                            var uOut = ArmAxisOut(pf, ni, fc.U);
+                            var rot = Interchanges.YawTo(tppd, fc.T.Unit, v01, -uOut);
+                            var pos0 = at + uOut * new Vector2(v01.X, v01.Z).Length();
                             var ftp = Prefab.Add(map, pos0, fc.T.Unit, tppd, rot);
                             // Lage nachjustieren: Landstraßenknoten genau auf den Kreuzungsknoten
                             {
@@ -1272,6 +1276,23 @@ public static class MapWriter
         if (style.GpsAvoid is bool avoid) road.GpsAvoid = avoid;
         if (style.Secret is bool secret) road.Secret = secret;
         if (style.AiVehicles is bool ai) road.AiVehicles = ai;
+    }
+
+    /// <summary>Richtung des Prefab-Arms an Knoten <paramref name="ni"/>, vom Prefab weg (waagrecht). Aus der
+    /// Knotendrehung, Vorzeichen über die Lage zur Prefab-Mitte; ohne brauchbare Drehung <paramref name="fallback"/>.</summary>
+    internal static Vector3 ArmAxisOut(Prefab pf, int ni, Vector3 fallback)
+    {
+        var node = pf.Nodes[ni];
+        var f = Vector3.Transform(-Vector3.UnitZ, node.Rotation); f.Y = 0;
+        if (f.LengthSquared() < 1e-6f) return fallback;
+        f = Vector3.Normalize(f);
+        var center = Vector3.Zero;
+        foreach (var n in pf.Nodes) center += n.Position;
+        center /= pf.Nodes.Count;
+        var away = node.Position - center; away.Y = 0;
+        if (Vector3.Dot(f, away) < 0) f = -f;
+        // Sicherung: weicht die Achse stark vom Feldweg ab, stimmt etwas mit der Knotendrehung nicht
+        return Vector3.Dot(f, Vector3.Normalize(new Vector3(fallback.X, 0, fallback.Z))) < MathF.Cos(45 * MathF.PI / 180) ? fallback : f;
     }
 
     /// <summary>Mindestlänge eines Straßenstücks je Auflösung (TruckLib Road.MinLength).</summary>
