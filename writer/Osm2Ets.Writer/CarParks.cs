@@ -87,8 +87,10 @@ public static class CarParks
     public const float ParkRoadShift = 6f;
     /// <summary>Halbe Fahrbahn (m) einer Parkplatz-Zufahrt (ger4).</summary>
     public const float ParkRoadHalf = 2.25f;
+    /// <summary>Mindestlänge (m) einer Fortsetzung, damit das gemeinsame Ende mitwandern darf.</summary>
+    public const float LooseMinLen = 30f;
     /// <summary>Auslauf (m) der Verschiebung zu festen Enden und Glättungsdurchgänge.</summary>
-    public const float ParkTaper = 18f; public const int ParkSmooth = 4;
+    public const float ParkTaper = 18f, ParkFixedLen = 8f; public const int ParkSmooth = 4;
     /// <summary>So viel (m) je Seite ist ein Gebäudemodell meist größer als sein OSM-Rechteck.</summary>
     public const float BuildingGrow = 1f;
     static readonly HashSet<long> MovedNodes = [];
@@ -195,7 +197,8 @@ public static class CarParks
         bool Loose(EndInfo? e) => e?.Kind == "node" && e.OsmNode is long id && !MovedNodes.Contains(id)
             && roads.Where(o => o != r && (o.Start?.OsmNode == id || o.End?.OsmNode == id))
                     .All(o => o.Runs.All(x => x.Highway is "footway" or "path" or "cycleway" or "bridleway" or "pedestrian" or "steps")
-                              || o.Runs.Any(x => x.Highway == "service" && x.Service is null or "car_park_road" && x.OsmWays.Intersect(run.OsmWays).Any()))
+                              || o.Runs.Any(x => x.Highway == "service" && x.Service is null or "car_park_road" && x.OsmWays.Intersect(run.OsmWays).Any())
+                                 && Interchanges.ArcLengthOf(o) >= LooseMinLen)   // kurze Fortsetzung zu einer Kreuzung: Ende bleibt fest
             && roads.Count(o => o != r && (o.Start?.OsmNode == id || o.End?.OsmNode == id) && o.Runs.Any(x => x.Highway == "service")) <= 1;
         if (r.Start?.OsmNode is long sid0 && MovedNodes.Contains(sid0) || r.End?.OsmNode is long eid0 && MovedNodes.Contains(eid0)) { }
         bool looseS = Loose(r.Start), looseE = Loose(r.End);
@@ -222,7 +225,7 @@ public static class CarParks
             else sh = dl >= dr ? Math.Min(0, dl - need) : Math.Max(0, need - dr);
             sh = Math.Clamp(sh, -(dr - keep), dl - keep);
             sh = Math.Clamp(sh, -ParkRoadShift, ParkRoadShift);
-            float taper = Math.Min(1, Math.Min(arc[k] - a0, a1 - arc[k]) / ParkTaper);
+            float taper = Math.Clamp((Math.Min(arc[k] - a0, a1 - arc[k]) - ParkFixedLen) / ParkTaper, 0, 1);
             shifts[k] = nn * sh * taper;
         }
         // Verschiebungen glätten (nur innen, Enden bleiben wie berechnet): keine Knicke am Übergang zu festen Enden
@@ -232,8 +235,7 @@ public static class CarParks
             for (int k = 1; k < last; k++)
                 if (shifts[k] != Vector2.Zero || shifts[k - 1] != Vector2.Zero || shifts[k + 1] != Vector2.Zero)
                     sm[k] = (shifts[k - 1] + 2 * shifts[k] + shifts[k + 1]) / 4;
-            if (!looseS) sm[0] = Vector2.Zero;
-            if (!looseE) sm[last] = Vector2.Zero;
+            for (int k = 0; k <= last; k++) if (Math.Min(arc[k] - a0, a1 - arc[k]) < ParkFixedLen) sm[k] = Vector2.Zero;
             shifts = sm;
         }
         for (int k = 0; k <= last; k++)
