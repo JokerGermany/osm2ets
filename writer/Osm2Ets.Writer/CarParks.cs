@@ -56,6 +56,7 @@ public static class CarParks
     public static int MarkParkRoads(List<RoadEntry> roads, List<CarParkEntry> parks)
     {
         if (Environment.GetEnvironmentVariable("OSM2ETS_NO_PARK_ROADS") == "1" || parks.Count == 0) return 0;
+        MovedNodes.Clear();
         var rings = parks.Where(p => p.Points.Count >= 3).Select(p => p.Points.Select(q => new Vector2((float)q[0], (float)q[1])).ToArray()).ToList();
         int n = 0;
         foreach (var r in roads)
@@ -69,9 +70,102 @@ public static class CarParks
                     float l = Vector2.Distance(a, b); all += l;
                     if (rings.Any(g => InRing(g, (a + b) / 2))) inside += l;
                 }
-                if (all > 0 && inside >= 0.5f * all) { run.Service = "car_park_road"; n++; }
+                if (all > 0 && inside >= 0.5f * all) { run.Service = "car_park_road"; n++; CenterOnPark(r, run, rings, roads); }
             }
         return n;
+    }
+    /// <summary>Größte seitliche Verschiebung (m) einer Parkplatz-Zufahrt.</summary>
+    public const float ParkRoadShift = 6f;
+    static readonly HashSet<long> MovedNodes = [];
+    /// <summary>Abstand (m) Achse der Zufahrt – Rand der Fläche, den eine Randreihe neben ihr braucht: halbe Fahrbahn
+    /// 2,25 + Abstand 0,5 + Reihe RowDepth + zweimal EdgeClear + 0,1 + Reserve.</summary>
+    public const float ParkRowNeed = 2.25f + 0.5f + RowDepth + 2 * EdgeClear + 0.1f + 0.6f;
+    /// <summary>Zufahrt auf dem Parkplatz quer zur Fahrtrichtung in die Mitte der Fläche rücken (höchstens
+    /// ParkRoadShift, Enden bleiben, zu ihnen hin auf 10 m auslaufend): ist eine Seite breiter, haben danach beide Seiten
+    /// Platz für Stellplatz-Reihen.</summary>
+    static void CenterOnPark(RoadEntry r, RunEntry run, List<Vector2[]> rings, List<RoadEntry> roads)
+    {
+        if (Environment.GetEnvironmentVariable("OSM2ETS_NO_PARK_CENTER") == "1") return;
+        // Abschnitte des Laufs auf höchstens 5 m teilen, damit die Verschiebung der Fläche folgen kann
+        {
+            var pts = new List<double[]>(); var map = new int[r.Points.Count];
+            for (int k = 0; k < r.Points.Count; k++)
+            {
+                map[k] = pts.Count; pts.Add(r.Points[k]);
+                if (k + 1 >= r.Points.Count || k < run.From || k >= run.To) continue;
+                var a = r.Points[k]; var b = r.Points[k + 1];
+                double len = Math.Sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[2] - a[2]) * (b[2] - a[2]));
+                int m = (int)Math.Ceiling(len / 5);
+                for (int j = 1; j < m; j++)
+                {
+                    double f = (double)j / m;
+                    pts.Add([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]);
+                }
+            }
+            foreach (var x in r.Runs) { x.From = map[x.From]; x.To = x.To < map.Length ? map[x.To] : pts.Count - 1; }
+            r.Points = pts;
+        }
+        int last = r.Points.Count - 1;
+        var P = r.Points.Select(q => new Vector2((float)q[0], (float)q[2])).ToArray();
+        var arc = new float[P.Length];
+        for (int k = 1; k < P.Length; k++) arc[k] = arc[k - 1] + Vector2.Distance(P[k - 1], P[k]);
+        var shifts = new Vector2[P.Length];
+        // Enden, an denen nur Fuß-/Radwege hängen, dürfen mitwandern (deren Ende folgt); sonst bleiben sie fest
+        // … oder nur die Fortsetzung derselben Parkplatz-Zufahrt (Knoten nur durch einen angehängten Fußweg geteilt)
+        bool Loose(EndInfo? e) => e?.Kind == "node" && e.OsmNode is long id && !MovedNodes.Contains(id)
+            && roads.Where(o => o != r && (o.Start?.OsmNode == id || o.End?.OsmNode == id))
+                    .All(o => o.Runs.All(x => x.Highway is "footway" or "path" or "cycleway" or "bridleway" or "pedestrian" or "steps")
+                              || o.Runs.Any(x => x.Highway == "service" && x.Service is null or "car_park_road" && x.OsmWays.Intersect(run.OsmWays).Any()))
+            && roads.Count(o => o != r && (o.Start?.OsmNode == id || o.End?.OsmNode == id) && o.Runs.Any(x => x.Highway == "service")) <= 1;
+        if (r.Start?.OsmNode is long sid0 && MovedNodes.Contains(sid0) || r.End?.OsmNode is long eid0 && MovedNodes.Contains(eid0)) { }
+        bool looseS = Loose(r.Start), looseE = Loose(r.End);
+        float a0 = looseS ? -1e9f : 0, a1 = looseE ? 1e9f : arc[last];
+        for (int k = Math.Max(run.From, looseS ? 0 : 1); k <= Math.Min(run.To, looseE ? last : last - 1); k++)
+        {
+            var ring = rings.FirstOrDefault(g => InRing(g, P[k]));
+            if (ring is null) continue;
+            var t = Vector2.Normalize(P[Math.Min(k + 1, last)] - P[Math.Max(k - 1, 0)]); var nn = new Vector2(-t.Y, t.X);
+            float dl = RayToRing(ring, P[k], nn), dr = RayToRing(ring, P[k], -nn);
+            if (float.IsInfinity(dl) || float.IsInfinity(dr)) continue;
+            // Verschiebung s (nach links positiv): links bleibt dl−s, rechts dr+s. Ziel: beide Seiten ≥ need (Platz für
+            // eine Reihe); reicht die Breite nicht für zwei, bekommt die breitere Seite eine ganze Reihe
+            const float need = ParkRowNeed, keep = 3f;
+            float sh = 0;
+            if (dl + dr >= 2 * need) { if (dl < need) sh = dl - need; else if (dr < need) sh = need - dr; }
+            else if (dl >= dr) { if (dl < need) sh = dl - need; }
+            else if (dr < need) sh = need - dr;
+            sh = Math.Clamp(sh, -(dr - keep), dl - keep);
+            sh = Math.Clamp(sh, -ParkRoadShift, ParkRoadShift);
+            float taper = Math.Min(1, Math.Min(arc[k] - a0, a1 - arc[k]) / 10f);
+            shifts[k] = nn * sh * taper;
+        }
+        for (int k = 0; k <= last; k++)
+        {
+            if (shifts[k] == Vector2.Zero) continue;
+            var old = (r.Points[k][0], r.Points[k][2]);
+            r.Points[k][0] += shifts[k].X; r.Points[k][2] += shifts[k].Y;
+            if (k == 0 && r.Start?.OsmNode is long sn) MovedNodes.Add(sn);
+            if (k == last && r.End?.OsmNode is long en) MovedNodes.Add(en);
+            if (k == 0 || k == last)   // angehängte Wege mitnehmen
+                foreach (var o in roads.Where(o => o != r))
+                    foreach (var q in new[] { o.Points[0], o.Points[^1] })
+                        if (Math.Abs(q[0] - old.Item1) < 0.01 && Math.Abs(q[2] - old.Item2) < 0.01) { q[0] = r.Points[k][0]; q[2] = r.Points[k][2]; }
+        }
+        r.LengthM = Interchanges.ArcLengthOf(r);
+    }
+    static float RayToRing(Vector2[] ring, Vector2 o, Vector2 d)
+    {
+        float best = float.PositiveInfinity;
+        for (int i = 0; i < ring.Length; i++)
+        {
+            var a = ring[i]; var b = ring[(i + 1) % ring.Length]; var e = b - a;
+            float den = d.X * e.Y - d.Y * e.X;
+            if (MathF.Abs(den) < 1e-6f) continue;
+            var w = a - o;
+            float t = (w.X * e.Y - w.Y * e.X) / den, u = (w.X * d.Y - w.Y * d.X) / den;
+            if (t > 0 && u >= 0 && u <= 1) best = MathF.Min(best, t);
+        }
+        return best;
     }
     static readonly bool RowDebug = Environment.GetEnvironmentVariable("OSM2ETS_ROWDBG") is not null;
     public static bool RowsEnabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_CARPARK_ROWS") is null;
