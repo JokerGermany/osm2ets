@@ -386,6 +386,7 @@ public static class MapWriter
             styles.Clear();
             foreach (var entry in valid)
             {
+                Overlaps.CloseRunGaps(entry);
                 if (Validate(entry, out var pts, out var ros) is { } verr) throw new InvalidOperationException($"{entry.Id}: {verr}");
                 styles[entry] = Enumerable.Range(0, pts.Count - 1).Select(i => mapping.Resolve(entry.Runs[ros[i]])).ToArray();
                 if (Overlaps.Through.Contains(entry))

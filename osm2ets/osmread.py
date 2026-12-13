@@ -40,11 +40,20 @@ class Way:
 RESTRICTED_ACCESS = frozenset({"no", "private"})
 
 
+_CLOSED_VEHICLE_VALUES = frozenset({"no", "private", "agricultural", "forestry", "agricultural;forestry"})
+
+
 def restricted_access(tags) -> str | None:
-    """Kfz-Zugang gesperrt (access=no|private ohne Freigabe für Kfz): Wert des Tags, sonst None."""
+    """Kfz-Zugang gesperrt: access=no|private ohne Freigabe für Kfz (Wert des Tags), oder Pkw ausdrücklich
+    gesperrt (motorcar, sonst motor_vehicle, sonst vehicle = no/private/agricultural/forestry → "no"); sonst None."""
+    for k in ("motorcar", "motor_vehicle", "vehicle"):
+        v = tags.get(k)
+        if v in _ALLOWED_VEHICLE_VALUES:
+            return None
+        if v in _CLOSED_VEHICLE_VALUES:
+            return "no"
     value = tags.get("access")
-    if value in RESTRICTED_ACCESS and not any(tags.get(k) in _ALLOWED_VEHICLE_VALUES
-                                              for k in ("motor_vehicle", "motorcar", "vehicle")):
+    if value in RESTRICTED_ACCESS:
         return value
     return None
 

@@ -856,6 +856,21 @@ public static class Overlaps
         }
     }
 
+    /// <summary>Läufe lückenlos machen (nach Kürzungen): sortiert, jeder beginnt am Ende des vorigen, der letzte
+    /// endet am letzten Abschnitt; leere entfallen.</summary>
+    internal static void CloseRunGaps(RoadEntry r)
+    {
+        int segs = r.Points.Count - 1;
+        if (segs < 1 || r.Runs.Count == 0) return;
+        var runs = r.Runs.OrderBy(x => x.From).ToList();
+        runs[0].From = 0;
+        for (int i = 1; i < runs.Count; i++) runs[i].From = Math.Min(Math.Max(runs[i].From, runs[i - 1].From), segs);
+        for (int i = 0; i < runs.Count - 1; i++) runs[i].To = runs[i + 1].From;
+        runs[^1].To = segs;
+        r.Runs = runs.Where(x => x.To > x.From).ToList();
+        if (r.Runs.Count == 0) { runs[^1].From = 0; runs[^1].To = segs; r.Runs = [runs[^1]]; }
+    }
+
     internal static void CutEnd(RoadEntry r, bool atStart, float dist)
     {
         if (!atStart) Connector.Reverse(r);
