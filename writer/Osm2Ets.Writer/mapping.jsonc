@@ -52,7 +52,10 @@
     //   (schmale Asphaltstraße); beide mit Spuren "no_vehicles" (kein KI-Verkehr).
     // asphaltierter Feldweg (surface=asphalt): Asphalt-Feldweg gibt es im Grundspiel nicht, daher
     // „ger road 1 enter“ (ger3) ohne Spurmarkierung (Variante no_lanes), sonst wie ein Feldweg
-    { "name": "Feldweg asphaltiert", "match": { "highway": ["track"], "surface": ["asphalt"] },
+    { "name": "Feldweg asphaltiert, Einbahn (oneway=yes)", "match": { "highway": ["track"], "surface": ["asphalt", "concrete", "paved"], "oneway": true },
+      "road_type": "ger5", "width": 6.5, "terrain_left": 6, "terrain_right": 6,
+      "secret": true, "gps_avoid": true, "ai_vehicles": false },
+    { "name": "Feldweg asphaltiert", "match": { "highway": ["track"], "surface": ["asphalt", "concrete", "paved"] },
       "road_type": "ger3", "width": 6, "terrain_left": 6, "terrain_right": 6,
       "right": { "look": "ger_1", "variant": "no_lanes" },
       "secret": true, "gps_avoid": true, "ai_vehicles": false },
