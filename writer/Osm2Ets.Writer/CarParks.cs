@@ -50,6 +50,29 @@ public static class CarParks
     public const int RowStalls = 5;
     public const float RowL = LineStartL + RowStalls * LineStallW, RowDepth = 5.05f, RowGap = 0.5f;
     public static bool HookupsEnabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_PARKED_CARS") is null;
+    /// <summary>Service-Wege ohne service=*, die überwiegend auf einer Parkplatzfläche liegen (Zufahrt mitten durch
+    /// den Parkplatz): Lauf mit service "car_park_road" (mapping: schmale Fahrbahn), damit daneben Stellplätze passen.
+    /// OSM2ETS_NO_PARK_ROADS=1 schaltet ab.</summary>
+    public static int MarkParkRoads(List<RoadEntry> roads, List<CarParkEntry> parks)
+    {
+        if (Environment.GetEnvironmentVariable("OSM2ETS_NO_PARK_ROADS") == "1" || parks.Count == 0) return 0;
+        var rings = parks.Where(p => p.Points.Count >= 3).Select(p => p.Points.Select(q => new Vector2((float)q[0], (float)q[1])).ToArray()).ToList();
+        int n = 0;
+        foreach (var r in roads)
+            foreach (var run in r.Runs)
+            {
+                if (run.Highway != "service" || run.Service is not null || run.Oneway || run.Lanes > 1) continue;
+                float inside = 0, all = 0;
+                for (int k = run.From; k < run.To; k++)
+                {
+                    var a = new Vector2((float)r.Points[k][0], (float)r.Points[k][2]); var b = new Vector2((float)r.Points[k + 1][0], (float)r.Points[k + 1][2]);
+                    float l = Vector2.Distance(a, b); all += l;
+                    if (rings.Any(g => InRing(g, (a + b) / 2))) inside += l;
+                }
+                if (all > 0 && inside >= 0.5f * all) { run.Service = "car_park_road"; n++; }
+            }
+        return n;
+    }
     static readonly bool RowDebug = Environment.GetEnvironmentVariable("OSM2ETS_ROWDBG") is not null;
     public static bool RowsEnabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_CARPARK_ROWS") is null;
 
@@ -127,7 +150,8 @@ public static class CarParks
                     ? st[k].Width / 2 + MathF.Abs(st[k].Offset) : 4f;
                 segs.Add((new Vector2((float)r.Points[k][0], (float)r.Points[k][2]), new Vector2((float)r.Points[k + 1][0], (float)r.Points[k + 1][2]),
                           (float)r.Points[k][1], (float)r.Points[k + 1][1], half,
-                          hw is "footway" or "path" or "cycleway" or "bridleway" or "steps" or "pedestrian" or "track",
+                          hw is "footway" or "path" or "cycleway" or "bridleway" or "steps" or "pedestrian" or "track"
+                          || run?.Service == "car_park_road",   // Zufahrt auf dem Parkplatz: Reihen bis an den Rand (Fahrgasse)
                           run is { Bridge: true } or { Tunnel: true }));
             }
         var zones = Junctions.DepotZones.Select(z => z.ToArray()).ToList();
