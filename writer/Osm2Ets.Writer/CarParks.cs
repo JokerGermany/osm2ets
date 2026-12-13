@@ -110,8 +110,35 @@ public static class CarParks
             var off = l < 1e-4f ? N(b, c) * d : m / l * MathF.Min(d / MathF.Max(Vector2.Dot(m / l, N(b, c)), 0.5f), 2 * d);
             var q = b + off; outp.Add([q.X, q.Y]);
         }
+        // fast konvexe Fläche: konvexe Hülle der um d versetzten Kanten – ohne Zacken an kurzen Kanten und Kerben
+        float Area(IList<Vector2> R) { float a = 0; for (int i = 0; i < R.Count; i++) a += R[i].X * R[(i + 1) % R.Count].Y - R[(i + 1) % R.Count].X * R[i].Y; return MathF.Abs(a) / 2; }
+        var hull0 = Hull(P);
+        if (Area(hull0) <= 1.2f * Area(P))
+        {
+            var cand = new List<Vector2>();
+            for (int i = 0; i < n; i++)
+            {
+                var a = P[i]; var b = P[(i + 1) % n]; if (Vector2.Distance(a, b) < 1e-3f) continue;
+                var t = Vector2.Normalize(b - a); var nn = new Vector2(t.Y, -t.X) * sgn * d;
+                cand.Add(a + nn); cand.Add(b + nn);
+            }
+            var h = Hull(cand);
+            if (h.Count >= 3) { outp = h.Select(q => new double[] { q.X, q.Y }).ToList(); }
+        }
         outp.Add((double[])outp[0].Clone());
         p.Points = outp;
+    }
+    static List<Vector2> Hull(List<Vector2> pts)
+    {
+        var P = pts.Distinct().OrderBy(q => q.X).ThenBy(q => q.Y).ToList();
+        if (P.Count < 3) return P;
+        float Cross(Vector2 o, Vector2 a, Vector2 b) => (a.X - o.X) * (b.Y - o.Y) - (a.Y - o.Y) * (b.X - o.X);
+        var H = new List<Vector2>();
+        foreach (var q in P) { while (H.Count >= 2 && Cross(H[^2], H[^1], q) <= 0) H.RemoveAt(H.Count - 1); H.Add(q); }
+        int lo = H.Count + 1;
+        for (int i = P.Count - 2; i >= 0; i--) { var q = P[i]; while (H.Count >= lo && Cross(H[^2], H[^1], q) <= 0) H.RemoveAt(H.Count - 1); H.Add(q); }
+        H.RemoveAt(H.Count - 1);
+        return H;
     }
     /// <summary>Abstand (m) Achse der Zufahrt – Rand der Fläche, den eine Randreihe neben ihr braucht: halbe Fahrbahn
     /// 2,25 + Abstand 0,5 + Reihe RowDepth + zweimal EdgeClear + 0,1 + Reserve.</summary>
