@@ -80,7 +80,7 @@ public static class MapWriter
             valid.Add(entry);
         }
         foreach (var e in valid) foreach (var x in e.Runs) x.OsmLanes = x.Lanes;
-        int parkRoads = CarParks.MarkParkRoads(valid, input.CarParks);
+        int parkRoads = CarParks.MarkParkRoads(valid, input.CarParks, input.Buildings);
         if (parkRoads > 0) warnings.Add($"Info: {parkRoads} Service-Wege auf Parkplätzen schmal gebaut (Platz für Stellplätze)");
         int turnLanes = TurnLaneRuns(valid);
         if (turnLanes > 0) warnings.Add($"Info: {turnLanes} kurze dreispurige Abschnitte vor Kreuzungen als Abbiegespur gewertet (zweispurig gebaut)");
