@@ -87,6 +87,8 @@ public static class CarParks
     public const float ParkRoadShift = 6f;
     /// <summary>Halbe Fahrbahn (m) einer Parkplatz-Zufahrt (ger4).</summary>
     public const float ParkRoadHalf = 2.25f;
+    /// <summary>Auslauf (m) der Verschiebung zu festen Enden und Glättungsdurchgänge.</summary>
+    public const float ParkTaper = 18f; public const int ParkSmooth = 4;
     /// <summary>So viel (m) je Seite ist ein Gebäudemodell meist größer als sein OSM-Rechteck.</summary>
     public const float BuildingGrow = 1f;
     static readonly HashSet<long> MovedNodes = [];
@@ -220,8 +222,19 @@ public static class CarParks
             else sh = dl >= dr ? Math.Min(0, dl - need) : Math.Max(0, need - dr);
             sh = Math.Clamp(sh, -(dr - keep), dl - keep);
             sh = Math.Clamp(sh, -ParkRoadShift, ParkRoadShift);
-            float taper = Math.Min(1, Math.Min(arc[k] - a0, a1 - arc[k]) / 10f);
+            float taper = Math.Min(1, Math.Min(arc[k] - a0, a1 - arc[k]) / ParkTaper);
             shifts[k] = nn * sh * taper;
+        }
+        // Verschiebungen glätten (nur innen, Enden bleiben wie berechnet): keine Knicke am Übergang zu festen Enden
+        for (int it = 0; it < ParkSmooth; it++)
+        {
+            var sm = (Vector2[])shifts.Clone();
+            for (int k = 1; k < last; k++)
+                if (shifts[k] != Vector2.Zero || shifts[k - 1] != Vector2.Zero || shifts[k + 1] != Vector2.Zero)
+                    sm[k] = (shifts[k - 1] + 2 * shifts[k] + shifts[k + 1]) / 4;
+            if (!looseS) sm[0] = Vector2.Zero;
+            if (!looseE) sm[last] = Vector2.Zero;
+            shifts = sm;
         }
         for (int k = 0; k <= last; k++)
         {
