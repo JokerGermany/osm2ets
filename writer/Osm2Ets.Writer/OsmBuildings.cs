@@ -74,6 +74,52 @@ internal static class OsmBuildings
     /// Luxemburg als ein deutscher Wohnblock.</summary>
     public const float OtherKindCost = 0.5f;
     public const float VarietyCost = 0.15f;  // so viel schlechter darf ein Modell zur Abwechslung sein
+    /// <summary>Größte Verschiebung (m) eines Gebäudes, das sonst auf einer Fahrbahn läge.</summary>
+    /// <summary>Abstand (m) eines Fußwegs (Achse) von der Gebäudewand: Modell etwas größer als OSM + halbe Wegbreite.</summary>
+    public const float PathWallGap = 2.5f;
+    /// <summary>Fuß-, Rad- und Reitwege, die in OSM über ein Gebäude laufen oder an der Wand kleben, neben die Wand legen
+    /// (quer zur Längsseite, auf die nähere Seite): das Gebäude hat Vorrang. Wegenden im Gebäude (Eingang) bleiben.</summary>
+    public static int PathsOffBuildings(List<RoadEntry> roads, List<BuildingEntry> buildings)
+    {
+        if (Environment.GetEnvironmentVariable("OSM2ETS_NO_PATH_WALLS") == "1") return 0;
+        var paths = roads.Where(r => r.Runs.All(x => x.Highway is "footway" or "path" or "cycleway" or "bridleway" or "pedestrian")).ToList();
+        if (paths.Count == 0) return 0;
+        int moved = 0;
+        foreach (var b in buildings)
+        {
+            if (b.Area < 60) continue;
+            var c = new Vector2((float)b.Center[0], (float)b.Center[1]);
+            float ang = (float)(b.Angle * Math.PI / 180);
+            var u = new Vector2(MathF.Cos(ang), MathF.Sin(ang)); var n = new Vector2(-u.Y, u.X);
+            float hl = (float)b.Length / 2, hw = (float)b.Width / 2, R = MathF.Sqrt(hl * hl + hw * hw) + PathWallGap;
+            foreach (var r in paths)
+                for (int i = 1; i < r.Points.Count - 1; i++)
+                {
+                    var p = new Vector2((float)r.Points[i][0], (float)r.Points[i][2]);
+                    if (Vector2.DistanceSquared(p, c) > R * R) continue;
+                    var d = p - c; float x = Vector2.Dot(d, u), y = Vector2.Dot(d, n);
+                    if (MathF.Abs(x) > hl + PathWallGap || MathF.Abs(y) > hw + PathWallGap) continue;
+                    // an die nähere Längs- oder Stirnseite
+                    float outY = hw + PathWallGap - MathF.Abs(y), outX = hl + PathWallGap - MathF.Abs(x);
+                    var q = outY <= outX ? c + u * x + n * (MathF.Sign(y == 0 ? 1 : y) * (hw + PathWallGap))
+                                         : c + u * (MathF.Sign(x == 0 ? 1 : x) * (hl + PathWallGap)) + n * y;
+                    r.Points[i][0] = q.X; r.Points[i][2] = q.Y;
+                    moved++;
+                }
+        }
+        return moved;
+    }
+    public const float MaxShift = 6f;
+    public static int Shifted, Shrunk;
+    static IEnumerable<Vector2> ShiftsFor(Vector2 u, Vector2 nrm)
+    {
+        // Raster aus Quer- und Längsverschiebungen (1 m), nach Weite geordnet
+        var l = new List<(float D, Vector2 V)>();
+        for (int a = -(int)MaxShift; a <= MaxShift; a++)
+            for (int b = -(int)MaxShift; b <= MaxShift; b++)
+                if (a * a + b * b <= MaxShift * MaxShift) l.Add((a * a + b * b, nrm * a + u * b));
+        return l.OrderBy(x => x.D).Select(x => x.V);
+    }
     public const float RoadGap = 2f;         // Abstand zum Fahrbahnrand (Modellbreite)
     public const float BankDist = 20f;       // näher am Fahrbahnrand nur, wenn die Straße etwa auf
     public const float BankHeight = 2f;      //   Geländehöhe liegt (sonst steht das Haus in der Böschung)
@@ -216,6 +262,7 @@ internal static class OsmBuildings
         var byKind = new Dictionary<string, int>();
         var byCountry = new Dictionary<string, int>();
         int placed = 0, items = 0, tiled = 0, noModel = 0, onRoad = 0, onPrefab = 0, steep = 0;
+        Shifted = 0; ref int shifted = ref Shifted; Shrunk = 0; ref int shrunk = ref Shrunk;
         var pads = new List<Pad>();
         if (input.Buildings.Count == 0) return new(0, 0, 0, 0, 0, 0, 0, byKind, byCountry, pads);
 
@@ -236,8 +283,6 @@ internal static class OsmBuildings
                 var hw = run?.Highway ?? "";
                 // asphaltierte Feldwege sind als richtige Straße gebaut (ger3): volle Breite
                 if (PathLike.Contains(hw) && !(hw == "track" && run is not null && !Junctions.IsDirtTrack(run))) half = 0.5f - RoadGap;
-                // Drive-in: führt in OSM dicht am Gebäude entlang (Schalterfenster) – nur die Achse darf nicht hindurch
-                else if (run?.Service == "drive-through") half = 0.5f - RoadGap;
                 // Service-Wege sind in der Karte breiter als meist real (ger3 6 m, Zufahrten oft 3–4 m): 2 m halbe Breite
                 else if (hw == "service") half = MathF.Min(half, 2f);
                 bool pathAxis = half < 0;   // nur die Achse zählt (Fuß-/Feldweg, Drive-in)
@@ -282,6 +327,34 @@ internal static class OsmBuildings
             }
             return best;
         }
+        bool AxisCrosses(Vector2 c, Vector2 u, Vector2 n, float hl, float hw)
+        {
+            if (hl <= 0 || hw <= 0) return false;
+            float r = MathF.Sqrt(hl * hl + hw * hw);
+            var seen = new HashSet<(Vector3, Vector3)>();
+            for (int gx = (int)MathF.Floor((c.X - r) / cell); gx <= (int)MathF.Floor((c.X + r) / cell); gx++)
+                for (int gz = (int)MathF.Floor((c.Y - r) / cell); gz <= (int)MathF.Floor((c.Y + r) / cell); gz++)
+                {
+                    if (!segs.TryGetValue((gx, gz), out var l)) continue;
+                    foreach (var (a, b, _, pathAxis) in l)
+                    {
+                        if (!pathAxis || !seen.Add((a, b))) continue;
+                        // Segment im Gebäude-System, an [-hl,hl]×[-hw,hw] abschneiden (Liang-Barsky)
+                        var p0 = new Vector2(a.X, a.Z) - c; var p1 = new Vector2(b.X, b.Z) - c;
+                        float x0 = Vector2.Dot(p0, u), y0 = Vector2.Dot(p0, n), dx = Vector2.Dot(p1, u) - x0, dy = Vector2.Dot(p1, n) - y0;
+                        float t0 = 0, t1 = 1; bool ok = true;
+                        foreach (var (pp, qq) in new[] { (-dx, x0 + hl), (dx, hl - x0), (-dy, y0 + hw), (dy, hw - y0) })
+                        {
+                            if (MathF.Abs(pp) < 1e-9f) { if (qq < 0) { ok = false; break; } continue; }
+                            float t = qq / pp;
+                            if (pp < 0) t0 = MathF.Max(t0, t); else t1 = MathF.Min(t1, t);
+                            if (t0 > t1) { ok = false; break; }
+                        }
+                        if (ok) return true;
+                    }
+                }
+            return false;
+        }
         bool NearLane(Vector2 q)
         {
             for (int dx = -1; dx <= 1; dx++)
@@ -313,30 +386,51 @@ internal static class OsmBuildings
             var rot = Facing(negZ);
             float sx = m.LongIsX ? ch.ScaleLong : ch.ScaleShort, sz = m.LongIsX ? ch.ScaleShort : ch.ScaleLong;
             var scale = new Vector3(sx, ch.ScaleY, sz);
-            float tileLen = (float)(b.Length / ch.Tiles);
-            // Lage prüfen: je Kachel Ecken, Kantenmitten und Mitte
+            // Lage prüfen: je Kachel Ecken, Kantenmitten und Mitte. Liegt das Gebäude auf einer Fahrbahn (z. B. Drive-in
+            // dicht an der Wand), um bis zu MaxShift m quer oder längs verschoben erneut versuchen
             var tiles = new List<(Vector2 C, float H)>();
-            bool skip = false;
+            bool skip = false, failRoad = false, failPrefab = false;
             float hmin = float.PositiveInfinity, hmax = float.NegativeInfinity;
-            float rowW = (float)(b.Width / ch.Rows);
+            var center0 = center;
+            float tileLen = 0, rowW = 0, bl = 0, bw = 0, fac = 1;
+            // passt es nirgends, das Modell bis auf 80 % verkleinert erneut versuchen
+            foreach (var f in new[] { 1f, 0.9f, 0.8f })
+            {
+            fac = f; bl = (float)b.Length * f; bw = (float)b.Width * f;
+            tileLen = bl / ch.Tiles; rowW = bw / ch.Rows;
+            foreach (var shift in ShiftsFor(u, nrm))
+            {
+                center = center0 + shift;
+                tiles.Clear(); skip = false; failRoad = failPrefab = false;
+                hmin = float.PositiveInfinity; hmax = float.NegativeInfinity;
             for (int k = 0; k < ch.Tiles * ch.Rows && !skip; k++)
             {
                 int i = k % ch.Tiles, j = k / ch.Tiles;
-                var tc = center + u * (float)((i + 0.5) * tileLen - b.Length / 2) + nrm * ((j + 0.5f) * rowW - (float)b.Width / 2);
+                var tc = center + u * ((i + 0.5f) * tileLen - bl / 2) + nrm * ((j + 0.5f) * rowW - bw / 2);
                 foreach (var (fl, fw) in new[] { (0f, 0f), (-0.5f, -0.5f), (0.5f, -0.5f), (0.5f, 0.5f), (-0.5f, 0.5f), (0f, -0.5f), (0f, 0.5f), (-0.5f, 0f), (0.5f, 0f) })
                 {
                     var q = tc + u * (fl * tileLen) + nrm * (fw * rowW);
                     // Wege, bei denen nur die Achse zählt, dürfen den Rand streifen (Modell oft etwas größer als OSM)
                     bool outline = MathF.Abs(fl) == 0.5f && i is var _ && (i == 0 || i == ch.Tiles - 1) || MathF.Abs(fw) == 0.5f && (j == 0 || j == ch.Rows - 1);
-                    var nq = Nearest(q, paths: !outline);
+                    var nq = Nearest(q, paths: !outline || shift != Vector2.Zero);
                     float hq = terrain?.Invoke(q.X, q.Y) ?? float.NaN;
                     if (float.IsNaN(hq)) hq = float.IsNaN(nq.Y) ? 0 : nq.Y;
-                    if (nq.Edge < RoadGap || (nq.Edge < BankDist && MathF.Abs(nq.Y - hq) > BankHeight)) { onRoad++; skip = true; if (Debug) Console.Error.WriteLine($"BROAD {b.Kind} {b.Osm} q {q} p {nq.P} rand {nq.Edge:0.0} m, Höhe Fahrbahn−Gelände {nq.Y - hq:0.0} m"); break; }
-                    if (NearLane(q) || prefabDisks.Any(d => Vector2.DistanceSquared(d.C, q) < d.R * d.R) || Junctions.InDepot(q, DepotGap)) { onPrefab++; skip = true; if (Debug) Console.Error.WriteLine($"BPREFAB {b.Kind} {b.Osm}"); break; }
+                    if (nq.Edge < RoadGap || (nq.Edge < BankDist && MathF.Abs(nq.Y - hq) > BankHeight)) { failRoad = true; skip = true; if (Debug) Console.Error.WriteLine($"BROAD {b.Kind} {b.Osm} q {q} p {nq.P} rand {nq.Edge:0.0} m, Höhe Fahrbahn−Gelände {nq.Y - hq:0.0} m"); break; }
+                    if (NearLane(q) || prefabDisks.Any(d => Vector2.DistanceSquared(d.C, q) < d.R * d.R) || Junctions.InDepot(q, DepotGap)) { failPrefab = true; skip = true; if (Debug) Console.Error.WriteLine($"BPREFAB {b.Kind} {b.Osm}"); break; }
                     hmin = MathF.Min(hmin, hq); hmax = MathF.Max(hmax, hq);
                 }
                 tiles.Add((tc, 0));
             }
+                // Wegachsen zwischen den Prüfpunkten: kein Fuß-/Feldweg quer durchs (verschobene) Gebäude
+                if (!skip && AxisCrosses(center, u, nrm, bl / 2 - (shift == Vector2.Zero ? 0.5f : 0f), bw / 2 - (shift == Vector2.Zero ? 0.5f : 0f)))
+                { failRoad = true; skip = true; if (Debug) Console.Error.WriteLine($"BAXIS {b.Kind} {b.Osm} shift {shift}"); }
+                if (!skip) { if (shift != Vector2.Zero) shifted++; break; }
+                if (failPrefab) break;   // Prefab: nicht verschieben
+            }
+            if (!skip || failPrefab) break;
+            }
+            if (!skip && fac < 1) { shrunk++; sx *= fac; sz *= fac; scale = new Vector3(sx, ch.ScaleY, sz); }
+            if (skip) { if (failRoad) onRoad++; else onPrefab++; }
             if (skip) continue;
             if (Debug) Console.Error.WriteLine($"BTILT {hmax - hmin:0.00} {b.Kind} {m.Min[1]:0.00} {b.Osm}");
             // Hanglage: das Modell so weit anheben, wie sein Sockel unter y = 0 reicht (höchstens um den
@@ -349,7 +443,7 @@ internal static class OsmBuildings
             {
                 // zu steil zum Hineinstellen: Gelände unter dem Gebäude einebnen (Mitte zwischen Berg und Tal)
                 baseY = (hmin + hmax) / 2;
-                pads.Add(new Pad(center, u, (float)b.Length / 2, (float)b.Width / 2, baseY));
+                pads.Add(new Pad(center, u, bl / 2, bw / 2, baseY));
                 flatten = false;
             }
             if (flatten) { steep++; if (Debug) Console.Error.WriteLine($"BSTEEP {b.Kind} {b.Osm} {hmax - hmin:0.0} m"); continue; }

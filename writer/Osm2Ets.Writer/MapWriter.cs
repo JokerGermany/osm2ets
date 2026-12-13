@@ -351,6 +351,8 @@ public static class MapWriter
             MinorPush.Apply(valid, run => { var st = mapping.Resolve(run); return (st.Width / 2, st.ModelCenter); }, pfObs, warnings, links: true);
             MinorPush.Apply(valid, run => { var st = mapping.Resolve(run); return (st.Width / 2, st.ModelCenter); }, pfObs, warnings);
             MinorPush.Apply(valid, run => { var st = mapping.Resolve(run); return (st.Width / 2, st.ModelCenter); }, pfObs, warnings, tracks: true);
+            int offWalls = OsmBuildings.PathsOffBuildings(valid, input.Buildings);
+            if (offWalls > 0) warnings.Add($"Info: {offWalls} Punkte von Fußwegen aus Gebäuden heraus neben die Wand gelegt");
             // eingefügte Prüfpunkte, die gerade geblieben sind, wieder entfernen
             if (MinorPush.Enabled)
                 foreach (var e in valid)
@@ -1110,6 +1112,7 @@ public static class MapWriter
                 input.TerrainGrid is { Nx: > 1, Nz: > 1 } tgb ? (x, z) => tgb.HeightAt(x, z) : null);
         if (buildingResult is { } br)
         {
+            if (OsmBuildings.Shifted > 0) warnings.Add($"Info: {OsmBuildings.Shifted} Gebäude bis {OsmBuildings.MaxShift:0} m von einer Fahrbahn weggerückt, {OsmBuildings.Shrunk} dafür bis auf 80 % verkleinert");
             warnings.Add($"Info: Gebäude: {br.Placed} von {input.Buildings.Count} gesetzt ({br.Items} Modelle, {br.Tiled} aus mehreren zusammengesetzt, {br.Pads.Count} am Hang eingeebnet); " +
                          $"weggelassen: {br.NoModel} ohne passendes Modell, {br.OnRoad} zu nah an Fahrbahn oder Böschung, {br.OnPrefab} an Prefabs, {br.Steep} zu steiles Gelände; " +
                          "Arten: " + string.Join(", ", br.ByKind.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key} {kv.Value}")) +

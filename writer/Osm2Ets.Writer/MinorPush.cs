@@ -32,6 +32,15 @@ public static class MinorPush
 
     /// <summary>Feld-/Fußwege usw.: werden zuletzt von allen übrigen Straßen weggeschoben (tracks: true),
     /// damit z. B. ein Feldweg neben einer Zufahrt nicht auf deren Fahrbahn liegt.</summary>
+    /// <summary>Strecke (m) um einen gemeinsamen Knoten, in der ein angeschlossener Weg nicht geschoben wird.</summary>
+    public const float ConnectedFree = 12f;
+    static bool NearSharedEnd(RoadEntry r, RoadEntry o, Vector2 p, float dist)
+    {
+        foreach (var (e, q) in new[] { (r.Start, r.Points[0]), (r.End, r.Points[^1]) })
+            if (e?.Kind == "node" && e.OsmNode is long id && (o.Start?.OsmNode == id || o.End?.OsmNode == id)
+                && Vector2.Distance(p, new Vector2((float)q[0], (float)q[2])) < dist) return true;
+        return false;
+    }
     private static bool IsMinor(RoadEntry r) => r.Runs.All(Junctions.IsMinorWay);
 
     private static bool IsMain(RoadEntry r) => r.Runs.Any(x => x.Highway is "motorway" or "trunk");
@@ -115,7 +124,10 @@ public static class MinorPush
                 foreach (var k in cand)
                 {
                     var o = obs[k];
-                    if (!links && o.R is not null && nodeOf(o.R).Overlaps(mine)) continue;     // angeschlossen
+                    // angeschlossen: nur nahe dem gemeinsamen Knoten nicht schieben (sonst liefe ein Fußweg, der an einer
+                    // Straße beginnt, auf ganzer Länge über deren Fahrbahn, z. B. neben einem Drive-in)
+                    if (!links && o.R is not null && nodeOf(o.R).Overlaps(mine)
+                        && (!tracks || NearSharedEnd(r, o.R, p, ConnectedFree))) continue;
                     float dz = MathF.Abs(o.Y - (float)r.Points[i][1]);
                     if (dz > MaxDz) continue;
                     var ab = o.B - o.A; float l2 = ab.LengthSquared(); if (l2 < 1e-6f) continue;
