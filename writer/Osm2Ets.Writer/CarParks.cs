@@ -92,7 +92,7 @@ public static class CarParks
     static readonly HashSet<long> MovedNodes = [];
     static readonly HashSet<long> Grown = [];
     /// <summary>Vergrößerung (m) einer Parkplatzfläche mit Zufahrt mitten hindurch, rundum.</summary>
-    public const float ParkGrow = 5f;
+    public const float ParkGrow = 6f;
     /// <summary>Umriss rundum um d nach außen versetzen (Gehrung, Ecken höchstens 2·d).</summary>
     static void Grow(CarParkEntry p, float d)
     {
@@ -115,7 +115,7 @@ public static class CarParks
     }
     /// <summary>Abstand (m) Achse der Zufahrt – Rand der Fläche, den eine Randreihe neben ihr braucht: halbe Fahrbahn
     /// 2,25 + Abstand 0,5 + Reihe RowDepth + zweimal EdgeClear + 0,1 + Reserve.</summary>
-    public const float ParkRowNeed = 2.25f + 0.5f + RowDepth + 2 * EdgeClear + 0.1f + 0.6f;
+    public const float ParkRowNeed = 2.25f + 0.9f + RowDepth + EdgeClear + 1.0f;   // halbe Fahrbahn, Abstand, Reihe, Rand
     /// <summary>Zufahrt auf dem Parkplatz quer zur Fahrtrichtung in die Mitte der Fläche rücken (höchstens
     /// ParkRoadShift, Enden bleiben, zu ihnen hin auf 10 m auslaufend): ist eine Seite breiter, haben danach beide Seiten
     /// Platz für Stellplatz-Reihen.</summary>
@@ -177,16 +177,20 @@ public static class CarParks
             if (ring is null) continue;
             var t = Vector2.Normalize(P[Math.Min(k + 1, last)] - P[Math.Max(k - 1, 0)]); var nn = new Vector2(-t.Y, t.X);
             // Fuß-/Radwege neben der Zufahrt begrenzen die Seite wie der Rand der Fläche (halbe Wegbreite 1,5 m)
-            float dl = MathF.Min(MathF.Min(RayToRing(ring, P[k], nn), RayToPaths(paths, P[k], nn) - 1.5f), RayToPaths(walls, P[k], nn) - BuildingClear),
-                  dr = MathF.Min(MathF.Min(RayToRing(ring, P[k], -nn), RayToPaths(paths, P[k], -nn) - 1.5f), RayToPaths(walls, P[k], -nn) - BuildingClear);
+            float ringL = RayToRing(ring, P[k], nn), ringR = RayToRing(ring, P[k], -nn);
+            float dl = MathF.Min(MathF.Min(ringL, RayToPaths(paths, P[k], nn) - 1.5f), RayToPaths(walls, P[k], nn) - BuildingClear),
+                  dr = MathF.Min(MathF.Min(ringR, RayToPaths(paths, P[k], -nn) - 1.5f), RayToPaths(walls, P[k], -nn) - BuildingClear);
             if (float.IsInfinity(dl) || float.IsInfinity(dr)) continue;
-            // Verschiebung s (nach links positiv): links bleibt dl−s, rechts dr+s. Ziel: beide Seiten ≥ need (Platz für
-            // eine Reihe); reicht die Breite nicht für zwei, bekommt die breitere Seite eine ganze Reihe
+            // Verschiebung s (nach links positiv): links bleibt dl−s, rechts dr+s. Die Reihe kommt an den Rand der Fläche,
+            // die Zufahrt rückt dicht daneben: so bleibt auf der anderen Seite (Fußweg, Gebäude) so viel Platz wie möglich.
+            // Begrenzt der Flächenrand beide oder keine Seite, rückt sie zur schmaleren; reicht die Breite nicht für zwei
+            // Reihen, bekommt die breitere Seite eine ganze Reihe
             const float need = ParkRowNeed, keep = 3f;
-            float sh = 0;
-            if (dl + dr >= 2 * need) { if (dl < need) sh = dl - need; else if (dr < need) sh = need - dr; }
-            else if (dl >= dr) { if (dl < need) sh = dl - need; }
-            else if (dr < need) sh = need - dr;
+            bool edgeL = dl >= ringL - 0.01f, edgeR = dr >= ringR - 0.01f;
+            bool towardLeft = edgeL != edgeR ? edgeL : dl <= dr;
+            float sh;
+            if (dl + dr >= 2 * need) sh = towardLeft ? dl - need : need - dr;
+            else sh = dl >= dr ? Math.Min(0, dl - need) : Math.Max(0, need - dr);
             sh = Math.Clamp(sh, -(dr - keep), dl - keep);
             sh = Math.Clamp(sh, -ParkRoadShift, ParkRoadShift);
             float taper = Math.Min(1, Math.Min(arc[k] - a0, a1 - arc[k]) / 10f);
