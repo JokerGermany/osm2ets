@@ -221,7 +221,7 @@ internal static class OsmBuildings
 
         // Fahrbahnen (alle Straßen und Gleise) und Prefab-Spurpunkte in Raster
         const float cell = 50f;
-        var segs = new Dictionary<(int, int), List<(Vector3 A, Vector3 B, float Half)>>();
+        var segs = new Dictionary<(int, int), List<(Vector3 A, Vector3 B, float Half, bool Path)>>();
         foreach (var r in roads)
         {
             if (!styles.TryGetValue(r, out var st) || r.Points.Count < 2) continue;
@@ -236,12 +236,17 @@ internal static class OsmBuildings
                 var hw = run?.Highway ?? "";
                 // asphaltierte Feldwege sind als richtige Straße gebaut (ger3): volle Breite
                 if (PathLike.Contains(hw) && !(hw == "track" && run is not null && !Junctions.IsDirtTrack(run))) half = 0.5f - RoadGap;
-                float pad = half + BankDist;
+                // Drive-in: führt in OSM dicht am Gebäude entlang (Schalterfenster) – nur die Achse darf nicht hindurch
+                else if (run?.Service == "drive-through") half = 0.5f - RoadGap;
+                // Service-Wege sind in der Karte breiter als meist real (ger3 6 m, Zufahrten oft 3–4 m): 2 m halbe Breite
+                else if (hw == "service") half = MathF.Min(half, 2f);
+                bool pathAxis = half < 0;   // nur die Achse zählt (Fuß-/Feldweg, Drive-in)
+                float pad = MathF.Max(half, 0) + BankDist;
                 for (int gx = (int)MathF.Floor((MathF.Min(a.X, b.X) - pad) / cell); gx <= (int)MathF.Floor((MathF.Max(a.X, b.X) + pad) / cell); gx++)
                     for (int gz = (int)MathF.Floor((MathF.Min(a.Z, b.Z) - pad) / cell); gz <= (int)MathF.Floor((MathF.Max(a.Z, b.Z) + pad) / cell); gz++)
                     {
                         if (!segs.TryGetValue((gx, gz), out var l)) segs[(gx, gz)] = l = [];
-                        l.Add((a, b, half));
+                        l.Add((a, b, half, pathAxis));
                     }
             }
         }
@@ -261,12 +266,13 @@ internal static class OsmBuildings
         }).ToList();
 
         // nächster Fahrbahnpunkt: (Abstand zum Rand, Punkt, Höhe der Fahrbahn)
-        (float Edge, Vector2 P, float Y) Nearest(Vector2 q)
+        (float Edge, Vector2 P, float Y) Nearest(Vector2 q, bool paths = true)
         {
             (float, Vector2, float) best = (float.PositiveInfinity, q, float.NaN);
             if (!segs.TryGetValue(((int)MathF.Floor(q.X / cell), (int)MathF.Floor(q.Y / cell)), out var l)) return best;
-            foreach (var (a, b, half) in l)
+            foreach (var (a, b, half, pathAxis) in l)
             {
+                if (pathAxis && !paths) continue;
                 var a2 = new Vector2(a.X, a.Z); var ab = new Vector2(b.X, b.Z) - a2;
                 float l2 = ab.LengthSquared();
                 float t = l2 < 1e-8f ? 0 : Math.Clamp(Vector2.Dot(q - a2, ab) / l2, 0, 1);
@@ -320,10 +326,12 @@ internal static class OsmBuildings
                 foreach (var (fl, fw) in new[] { (0f, 0f), (-0.5f, -0.5f), (0.5f, -0.5f), (0.5f, 0.5f), (-0.5f, 0.5f), (0f, -0.5f), (0f, 0.5f), (-0.5f, 0f), (0.5f, 0f) })
                 {
                     var q = tc + u * (fl * tileLen) + nrm * (fw * rowW);
-                    var nq = Nearest(q);
+                    // Wege, bei denen nur die Achse zählt, dürfen den Rand streifen (Modell oft etwas größer als OSM)
+                    bool outline = MathF.Abs(fl) == 0.5f && i is var _ && (i == 0 || i == ch.Tiles - 1) || MathF.Abs(fw) == 0.5f && (j == 0 || j == ch.Rows - 1);
+                    var nq = Nearest(q, paths: !outline);
                     float hq = terrain?.Invoke(q.X, q.Y) ?? float.NaN;
                     if (float.IsNaN(hq)) hq = float.IsNaN(nq.Y) ? 0 : nq.Y;
-                    if (nq.Edge < RoadGap || (nq.Edge < BankDist && MathF.Abs(nq.Y - hq) > BankHeight)) { onRoad++; skip = true; if (Debug) Console.Error.WriteLine($"BROAD {b.Kind} {b.Osm} rand {nq.Edge:0.0} m, Höhe Fahrbahn−Gelände {nq.Y - hq:0.0} m"); break; }
+                    if (nq.Edge < RoadGap || (nq.Edge < BankDist && MathF.Abs(nq.Y - hq) > BankHeight)) { onRoad++; skip = true; if (Debug) Console.Error.WriteLine($"BROAD {b.Kind} {b.Osm} q {q} p {nq.P} rand {nq.Edge:0.0} m, Höhe Fahrbahn−Gelände {nq.Y - hq:0.0} m"); break; }
                     if (NearLane(q) || prefabDisks.Any(d => Vector2.DistanceSquared(d.C, q) < d.R * d.R) || Junctions.InDepot(q, DepotGap)) { onPrefab++; skip = true; if (Debug) Console.Error.WriteLine($"BPREFAB {b.Kind} {b.Osm}"); break; }
                     hmin = MathF.Min(hmin, hq); hmax = MathF.Max(hmax, hq);
                 }
