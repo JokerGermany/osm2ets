@@ -363,6 +363,7 @@ public static class CarParks
                 Outer = [.. ring.Append(ring[0]).Select(p => new double[] { p.X, p.Y })],
             });
             parks++;
+            TerrainFill.FineAreas.Add(ring);
             // Kontext „kleine Gewerbezone“: geparkte Autos tagsüber häufiger als nachts
             if (HookupsEnabled)
             {

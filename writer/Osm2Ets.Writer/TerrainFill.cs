@@ -141,6 +141,14 @@ public static class TerrainFill
         FineWaterCells.Clear();
         if (FinePrefabLanes is not null)
             foreach (var c in FinePrefabLanes) PrefabCells.Add(((int)MathF.Floor(c.X / PrefabCell), (int)MathF.Floor(c.Y / PrefabCell)));
+        // Flächen mit eigenem Untergrund (Parkplätze): feines Raster, sonst malen 16-m-Quads Zacken über den Rand
+        foreach (var ring in FineAreas)
+        {
+            if (ring.Length < 3) continue;
+            int i0 = (int)MathF.Floor(ring.Min(q => q.X) / PrefabCell), i1 = (int)MathF.Floor(ring.Max(q => q.X) / PrefabCell);
+            int j0 = (int)MathF.Floor(ring.Min(q => q.Y) / PrefabCell), j1 = (int)MathF.Floor(ring.Max(q => q.Y) / PrefabCell);
+            for (int i = i0; i <= i1; i++) for (int j = j0; j <= j1; j++) PrefabCells.Add((i, j));
+        }
         CoverCap.ConeLowered = 0; CoverCap.ConeRaised = 0; CoverCap.CoverLowered = 0;
         // mit CoverCap begrenzen Fahrbahnen das Füllgelände über ihre tatsächliche Oberfläche;
         // RoadCap nur noch für Brücken (Überbau) und Prefabs
@@ -613,6 +621,8 @@ public static class TerrainFill
     public static int ZonePieces;
     private const float PrefabCell = 8f, PrefabReach = 10f;
     private static readonly HashSet<(int, int)> PrefabCells = [];
+    /// <summary>Umrisse (x, z), über denen das Füllgelände feine Quads bekommt (Parkplatz-Untergrund).</summary>
+    public static readonly List<Vector2[]> FineAreas = [];
     private static readonly HashSet<(int, int)> FineWaterCells = [];
     public static int FinePieces;
 
