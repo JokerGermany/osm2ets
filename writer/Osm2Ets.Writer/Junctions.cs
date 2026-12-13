@@ -1385,6 +1385,43 @@ public static partial class Junctions
         "secondary" or "secondary_link" => 6, "tertiary" or "tertiary_link" => 5,
         "unclassified" or "residential" or "living_street" or "road" => 4, "service" => 3, "track" => 2, _ => 1,
     };
+    /// <summary>Kürzeste Verbindung (m) zwischen zwei Kreuzungsknoten, die zu einem Knoten zusammengefasst werden.</summary>
+    public const float CollapseMax = 8f;
+    /// <summary>Zwei Kreuzungen, die nur eine sehr kurze Straße verbindet (z. B. Drive-in-Ausfahrt 6 m neben einer
+    /// Parkplatzeinfahrt), passen nicht mit zwei Prefabs: die Verbindung entfällt, die Straßen des einen Knotens
+    /// enden am anderen – eine Kreuzung mit höchstens vier Armen. OSM2ETS_NO_COLLAPSE=1 schaltet ab.</summary>
+    public static int CollapseShortLinks(List<RoadEntry> roads)
+    {
+        if (Environment.GetEnvironmentVariable("OSM2ETS_NO_COLLAPSE") == "1") return 0;
+        int n = 0;
+        for (bool again = true; again;)
+        {
+            again = false;
+            var deg = new Dictionary<long, int>();
+            foreach (var r in roads)
+                foreach (var e in new[] { r.Start, r.End })
+                    if (e?.Kind == "node" && e.OsmNode is long id) deg[id] = deg.GetValueOrDefault(id) + 1;
+            foreach (var link in roads.ToList())
+            {
+                if (link.Start?.OsmNode is not long a || link.End?.OsmNode is not long b || a == b) continue;
+                if (link.Start.Kind != "node" || link.End.Kind != "node") continue;
+                if (Interchanges.ArcLengthOf(link) >= CollapseMax || link.Runs.Any(x => x.Oneway)) continue;
+                int da = deg.GetValueOrDefault(a), db = deg.GetValueOrDefault(b);
+                if (da < 3 || db < 3 || da + db - 2 > 4) continue;
+                if (link.Runs.Any(x => x.Highway is "motorway" or "trunk" or "motorway_link" or "trunk_link")) continue;
+                var pa = link.Points[0];
+                roads.Remove(link);
+                foreach (var r in roads)
+                {
+                    if (r.Start?.Kind == "node" && r.Start.OsmNode == b) { r.Start.OsmNode = a; r.Points[0] = (double[])pa.Clone(); r.LengthM = Interchanges.ArcLengthOf(r); }
+                    if (r.End?.Kind == "node" && r.End.OsmNode == b) { r.End.OsmNode = a; r.Points[^1] = (double[])pa.Clone(); r.LengthM = Interchanges.ArcLengthOf(r); }
+                }
+                n++; again = true;
+                break;
+            }
+        }
+        return n;
+    }
     public static int SidewalksLedIn;
     private static void LeadIn(RoadEntry pc, bool atStart, Vector2 orig)
     {
@@ -1699,8 +1736,7 @@ public static partial class Junctions
                    && roadTypeAt(list[best.B].R, list[best.B].AtStart) == "ger29";
             var def = list.Count == 3 ? (r2 ? TR2 : TR1) : (r2 ? XR2 : XR1);
             if (def == XR1 && UseDirtCross && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B)
-                    .All(i => runs[i].Highway is "service" or "track" || list[i].R.Id.StartsWith("depot"))
-                && runs.Any(IsDirtTrack)) def = XDIRT;
+                    .All(i => runs[i].Highway is "service" or "track" || list[i].R.Id.StartsWith("depot"))) def = XDIRT;
             if (def == TR1 && UseEnterT)
             {
                 int side = 3 - best.A - best.B;
@@ -1899,7 +1935,7 @@ public static partial class Junctions
     /// <summary>Wege ohne Lkw-Verkehr (nur L5): track, Fuß-/Rad-/Reitwege, Parkplatzgassen …</summary>
     public static bool IsMinorWay(RunEntry r) => !r.FieldArm && (
         IsDirtTrack(r) || r.Highway is "path" or "footway" or "cycleway" or "bridleway" or "pedestrian" or "steps"
-        || (r.Highway == "service" && r.Service is "parking_aisle" or "driveway" or "drive-through" or "emergency_access"));
+        || (r.Highway == "service" && r.Service is "parking_aisle" or "driveway" or "emergency_access"));
 
     /// <summary>Feldwege, die als Seitenarm einer T-Einmündung angeschlossen werden (gelten nicht als Nebenweg).</summary>
     public static readonly HashSet<RunEntry> FieldRuns = [];

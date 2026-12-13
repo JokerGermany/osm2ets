@@ -78,7 +78,7 @@ network:
   # Wege mit access=no/private werden ignoriert, außer Kfz sind explizit erlaubt.
   exclude_access: ["no", "private"]
   # service-Wege dieser Arten zählen nicht als Straße.
-  exclude_service: [parking_aisle, driveway, drive-through, emergency_access]
+  exclude_service: [parking_aisle, driveway, emergency_access]
 
 # Befahrbare Straßenklassen (alles, worüber Zusatzstraßen der Detailstufen führen dürfen).
 # Nicht dabei: track (Feld-/Waldwege), path, footway, cycleway, bridleway, pedestrian –
