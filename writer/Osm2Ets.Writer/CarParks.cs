@@ -240,12 +240,13 @@ public static class CarParks
     public static readonly List<Block> Placed = [];
 
     /// <summary>Hookup für ein geparktes Auto: Knoten an der Front, Blick in Richtung <paramref name="dir"/>.</summary>
-    static void AddCar(Map map, Vector2 front, Vector2 dir, float level)
+    static Hookup AddCar(Map map, Vector2 front, Vector2 dir, float level)
     {
         var h = Hookup.Add(map, new Vector3(front.X, level - TerrainFill.FillDrop, front.Y), CarPool);
         h.Node.Rotation = OsmBuildings.Facing(dir);
         h.NodeAlignment = HookupNodeAlignment.Front;
         h.FixedSeed = true;
+        return h;
     }
 
     /// <summary>Bodenbedeckung (Art in <see cref="Landcover.Materials"/>) nach OSM-surface; ohne Angabe Asphalt.</summary>
@@ -479,13 +480,16 @@ public static class CarParks
                         taken.Add(box);
                         rows++;
                         Yards.Flats.Add((box, level));
-                        Junctions.DepotZones.Add([.. box.Corners()]);
+                        List<Vector2> zone = [.. box.Corners()];
+                        Junctions.DepotZones.Add(zone); Junctions.ParkRowZones.Add(zone);
+                        var rowItems = new List<MapItem>(); Junctions.ParkRowItems[zone] = rowItems;
                         // Markierung: Kurve auf der Grundlinie (Rand der Reihe), Plätze links davon = nach innen
                         var f = new Vector2(-n.Y, n.X);
                         var baseMid = c - n * (depth / 2);
                         var p0 = baseMid - f * (RowL / 2); var p1 = baseMid + f * (RowL / 2);
                         float gy = level - TerrainFill.FillDrop;
                         var cv = Curve.Add(map, new Vector3(p0.X, gy, p0.Y), new Vector3(p1.X, gy, p1.Y), LineCurve);
+                        rowItems.Add(cv);
                         var sc = cv.Subcurves[0];
                         sc.FirstPart = LineStart; sc.CenterPartVariation = LineCenter; sc.LastPart = LineEnd;
                         sc.Look = "default"; sc.Stretch = 1; sc.Scale = 1;
@@ -499,7 +503,7 @@ public static class CarParks
                             for (int k = 0; k < RowStalls; k++)
                             {
                                 var front = p0 + f * (LineStartL + LineStallW * (k + 0.5f)) + n * LineFront;
-                                AddCar(map, front, -n, level);
+                                rowItems.Add(AddCar(map, front, -n, level));
                                 cars++;
                             }
                         return true;

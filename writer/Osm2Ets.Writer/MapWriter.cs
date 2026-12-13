@@ -1114,6 +1114,7 @@ public static class MapWriter
                 input.TerrainGrid is { Nx: > 1, Nz: > 1 } tgb ? (x, z) => tgb.HeightAt(x, z) : null);
         if (buildingResult is { } br)
         {
+            if (Junctions.ParkRowsRemoved > 0) warnings.Add($"Info: {Junctions.ParkRowsRemoved} Stellplatz-Reihen einem Gebäude gewichen");
             if (OsmBuildings.Shifted > 0) warnings.Add($"Info: {OsmBuildings.Shifted} Gebäude bis {OsmBuildings.MaxShift:0} m von einer Fahrbahn weggerückt, {OsmBuildings.Shrunk} dafür bis auf 80 % verkleinert");
             warnings.Add($"Info: Gebäude: {br.Placed} von {input.Buildings.Count} gesetzt ({br.Items} Modelle, {br.Tiled} aus mehreren zusammengesetzt, {br.Pads.Count} am Hang eingeebnet); " +
                          $"weggelassen: {br.NoModel} ohne passendes Modell, {br.OnRoad} zu nah an Fahrbahn oder Böschung, {br.OnPrefab} an Prefabs, {br.Steep} zu steiles Gelände; " +

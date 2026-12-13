@@ -162,6 +162,28 @@ public static partial class Junctions
     public static readonly List<DepotPlan> DepotPlans = [];
     /// <summary>Umrisse der gesetzten Depots in der Welt (Gebäude, Bäume, Parkplätze halten Abstand).</summary>
     public static readonly List<List<Vector2>> DepotZones = [];
+    /// <summary>Stellplatz-Reihen unter den DepotZones: nur Markierung und Autos, Gebäude dürfen bis
+    /// <see cref="ParkRowGap"/> heran.</summary>
+    public static readonly HashSet<List<Vector2>> ParkRowZones = new(ReferenceEqualityComparer.Instance);
+    /// <summary>Kartenobjekte (Markierung, Autos) je Stellplatz-Reihe, damit ein Gebäude sie verdrängen kann.</summary>
+    public static readonly Dictionary<List<Vector2>, List<TruckLib.ScsMap.MapItem>> ParkRowItems = new(ReferenceEqualityComparer.Instance);
+    public static int ParkRowsRemoved;
+    /// <summary>Stellplatz-Reihen entfernen, die in das Rechteck (Mitte, Achsen, halbe Seiten) ragen; Anzahl.</summary>
+    public static int RemoveParkRows(TruckLib.ScsMap.Map map, Vector2 c, Vector2 u, Vector2 v, float hl, float hw)
+    {
+        var rect = new List<Vector2> { c + u * hl + v * hw, c - u * hl + v * hw, c - u * hl - v * hw, c + u * hl - v * hw };
+        int n = 0;
+        foreach (var z in ParkRowZones.ToList())
+        {
+            bool hit = z.Any(q => Inside(q, rect) || DistToPoly(q, rect) < ParkRowGap) || rect.Any(q => Inside(q, z) || DistToPoly(q, z) < ParkRowGap);
+            if (!hit) continue;
+            if (ParkRowItems.TryGetValue(z, out var items)) foreach (var it in items) map.Delete(it);
+            ParkRowItems.Remove(z); ParkRowZones.Remove(z); DepotZones.Remove(z);
+            n++; ParkRowsRemoved++;
+        }
+        return n;
+    }
+    public const float ParkRowGap = 0.5f;
     /// <summary>company_def-Einträge für def/company/&lt;firma&gt;/editor/&lt;stadt&gt;.sii.</summary>
     public static readonly List<(string Company, string City, string Prefab)> CompanyDefs = [];
 
@@ -302,7 +324,7 @@ public static partial class Junctions
     /// </summary>
     public static int PrepareDepots(List<RoadEntry> roads, Func<string, PrefabDescriptor> ppdOf, TerrainGridEntry? dem, List<string> warnings)
     {
-        DepotPlans.Clear(); DepotZones.Clear(); CompanyDefs.Clear(); JoinedGates.Clear();
+        DepotPlans.Clear(); DepotZones.Clear(); ParkRowZones.Clear(); ParkRowItems.Clear(); ParkRowsRemoved = 0; CompanyDefs.Clear(); JoinedGates.Clear();
         if (!UseDepots || CompanySites.Count == 0 && GaragePlaces.Count == 0) return 0;
         var shapes = new Dictionary<DepotDef, DepotShape>();
         foreach (var d in DepotCatalog)
@@ -1513,7 +1535,7 @@ public static partial class Junctions
     /// <summary>Gesetzte Depots: Umriss aus der Lage des Prefabs (Zone für Gebäude/Bäume/Parkplätze).</summary>
     public static void FinishDepots(Map map, Func<string, PrefabDescriptor> ppdOf, List<Plan> plans, List<string> warnings)
     {
-        DepotZones.Clear();
+        DepotZones.Clear(); ParkRowZones.Clear(); ParkRowItems.Clear(); ParkRowsRemoved = 0;
         foreach (var d in DepotPlans)
         {
             d.Plan = plans.FirstOrDefault(p => p.OsmNode == d.Node && IsDepot(p.Def));
@@ -1541,12 +1563,14 @@ public static partial class Junctions
     }
 
     /// <summary>Liegt der Punkt in einem Depot (oder näher als <paramref name="margin"/> m daran)?</summary>
-    public static bool InDepot(Vector2 q, float margin = 0)
+    public static bool InDepot(Vector2 q, float margin = 0, bool rows = true)
     {
         foreach (var z in DepotZones)
         {
+            if (!rows && ParkRowZones.Contains(z)) continue;
             if (z.Count < 3) continue;
-            if (Inside(q, z) || (margin > 0 && DistToPoly(q, z) < margin)) return true;
+            float mg = ParkRowZones.Contains(z) ? MathF.Min(margin, ParkRowGap) : margin;
+            if (Inside(q, z) || (mg > 0 && DistToPoly(q, z) < mg)) return true;
         }
         return false;
     }
