@@ -723,7 +723,7 @@ def _parking_entries(input_path: str, ways: list, excl_access: frozenset) -> lis
         # nur echte Einfahrten: endet auf einer Parkplatzfläche, die Einmündung selbst liegt nicht auf ihr
         if not inside or length < PARKING_ENTRY_MIN_M or any(g.contains(Point(loc[nodes[0]])) for g in polys):
             continue
-        tags = {k: v for k, v in w.tags.items() if k not in ("service",)} | {"parking_entry": "yes"}
+        tags = {k: v for k, v in w.tags.items() if k not in ("service",)} | {"parking_entry": "yes", "service": "parking_entry"}
         out.append(Way(id=w.id, nodes=_arr("q", keep), tags=tags))
     log.info("%d Parkplatzeinfahrten (Anfang von Parkplatzgassen an Straßen)", len(out))
     return out

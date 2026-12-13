@@ -1377,6 +1377,8 @@ public static partial class Junctions
     public static bool IsDirtTrack(RunEntry r) => r.Highway == "track" && r.Surface is not ("asphalt" or "concrete" or "paved");
     /// <summary>Prefabs, deren Seitenarm eine wichtigere Straße ist als die durchgehende.</summary>
     public static readonly HashSet<Prefab> SidePriority = new(ReferenceEqualityComparer.Instance);
+    /// <summary>Wie RoadRank; Parkplatzeinfahrten (Pipeline: service=parking_entry) unter gewöhnlichen Service-Wegen.</summary>
+    public static int RunRank(RunEntry r) => r.Service == "parking_entry" ? 2 : RoadRank(r.Highway);
     public static int RoadRank(string hw) => hw switch
     {
         "motorway" or "trunk" => 9, "motorway_link" or "trunk_link" => 8, "primary" or "primary_link" => 7,
@@ -1677,14 +1679,15 @@ public static partial class Junctions
             (int A, int B) best = (-1, -1);
             float bestDot = 1;
             int bestRank = -1;
-            // unter den ausreichend gegenüberliegenden Paaren (≥ 120°) das der wichtigsten Straßen, dann das geradeste
-            float lim = -MathF.Cos(60 * MathF.PI / 180);
+            // unter den fast gegenüberliegenden Paaren (≥ 150°) das der wichtigsten Straßen, dann das geradeste;
+            // stärker geknickt passt der Arm nicht mehr ans Prefab (höchstens MaxArmDeg)
+            float lim = -MathF.Cos(30 * MathF.PI / 180);
             for (int i = 0; i < arms.Length; i++)
                 for (int j = i + 1; j < arms.Length; j++)
                 {
                     if (runs[i].Oneway || runs[j].Oneway) continue;
                     float d = Vector2.Dot(arms[i].Away, arms[j].Away);
-                    int rk = d <= lim ? Math.Min(RoadRank(runs[i].Highway), RoadRank(runs[j].Highway)) : -1;
+                    int rk = d <= lim ? Math.Min(RunRank(runs[i]), RunRank(runs[j])) : -1;
                     if (rk > bestRank || rk == bestRank && d < bestDot) { bestDot = d; best = (i, j); bestRank = rk; }
                 }
             if (best.A < 0 || bestDot > -MathF.Cos(60 * MathF.PI / 180))
@@ -3396,7 +3399,7 @@ public static partial class Junctions
             {
                 var r = p.Arms[i].Road; if (r.Runs.Count == 0) return 0;
                 var run = StartsAt(r, pf.Nodes.MinBy(nd => Vector3.DistanceSquared(nd.Position, p.NodePos[p.NodeOf[i]]))!.Position) ? r.Runs[0] : r.Runs[^1];
-                return RoadRank(run.Highway);
+                return RunRank(run);
             }
             int th = -1, sd = -1;
             for (int i = 0; i < p.Arms.Length; i++)
