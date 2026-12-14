@@ -92,7 +92,7 @@ public static class CarParks
     public const float AisleHalf = 3f;
     public static bool AislesEnabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_AISLE_ROWS") != "1";
     /// <summary>Halbe Breite (m), mit der ein Fußweg für Reihen zählt (plus 0,5 Zuschlag = 1 m zur Achse).</summary>
-    public const float FootwayRowHalf = 0.5f;
+    public const float FootwayRowHalf = 0f;
     /// <summary>Mindestlänge (m) einer Fortsetzung, damit das gemeinsame Ende mitwandern darf.</summary>
     public const float LooseMinLen = 30f;
     /// <summary>Auslauf (m) der Verschiebung zu festen Enden und Glättungsdurchgänge.</summary>
@@ -154,7 +154,7 @@ public static class CarParks
     /// 2,25 + Abstand 0,5 + Reihe RowDepth + zweimal EdgeClear + 0,1 + Reserve.</summary>
     public const float ParkRowNeed = 2.25f + 0.55f + RowDepth + RoadRowEdge + 0.1f;
     /// <summary>Abstand (m) einer Reihe an der Zufahrt zum Flächenrand (Markierung darf bis fast an den Rand).</summary>
-    public const float RoadRowEdge = 0.1f;   // halbe Fahrbahn, Abstand, Reihe, Rand
+    public const float RoadRowEdge = -0.3f;   // halbe Fahrbahn, Abstand, Reihe, Rand
     /// <summary>Zufahrt auf dem Parkplatz quer zur Fahrtrichtung in die Mitte der Fläche rücken (höchstens
     /// ParkRoadShift, Enden bleiben, zu ihnen hin auf 10 m auslaufend): ist eine Seite breiter, haben danach beide Seiten
     /// Platz für Stellplatz-Reihen.</summary>
