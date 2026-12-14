@@ -76,7 +76,7 @@ internal static class OsmBuildings
     public const float VarietyCost = 0.15f;  // so viel schlechter darf ein Modell zur Abwechslung sein
     /// <summary>Größte Verschiebung (m) eines Gebäudes, das sonst auf einer Fahrbahn läge.</summary>
     /// <summary>Abstand (m) eines Fußwegs (Achse) von der Gebäudewand: Modell etwas größer als OSM + halbe Wegbreite.</summary>
-    public const float PathWallGap = 2.5f;
+    public const float PathWallGap = 1.8f;
     /// <summary>Fuß-, Rad- und Reitwege, die in OSM über ein Gebäude laufen oder an der Wand kleben, neben die Wand legen
     /// (quer zur Längsseite, auf die nähere Seite): das Gebäude hat Vorrang. Wegenden im Gebäude (Eingang) bleiben.</summary>
     public static int PathsOffBuildings(List<RoadEntry> roads, List<BuildingEntry> buildings)

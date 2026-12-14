@@ -47,7 +47,8 @@ public static class CarParks
     /// Farbe 1 (weiß), Sichtweite 200, Autos vorwärts eingeparkt mit der Front 0,3 m vor der Grundlinie.</summary>
     public const string LineCurve = "at_2i00j", LineStart = "d0_p_l_s", LineCenter = "d0_p_l", LineEnd = "d0_p_l_e";
     public const float LineStallW = 3.06f, LineStartL = 0.218f, LineFront = 0.3f;
-    public const int RowStalls = 5;
+    public const int RowStalls = 5, MinStalls = 2;
+    public static float RowLen(int stalls) => LineStartL + stalls * LineStallW;
     public const float RowL = LineStartL + RowStalls * LineStallW, RowDepth = 5.05f, RowGap = 0.5f;
     public static bool HookupsEnabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_PARKED_CARS") is null;
     /// <summary>Service-Wege ohne service=*, die überwiegend auf einer Parkplatzfläche liegen (Zufahrt mitten durch
@@ -87,10 +88,12 @@ public static class CarParks
     public const float ParkRoadShift = 6f;
     /// <summary>Halbe Fahrbahn (m) einer Parkplatz-Zufahrt (ger4).</summary>
     public const float ParkRoadHalf = 2.25f;
+    /// <summary>Halbe Breite (m), mit der ein Fußweg für Reihen zählt (plus 0,5 Zuschlag = 1 m zur Achse).</summary>
+    public const float FootwayRowHalf = 0.5f;
     /// <summary>Mindestlänge (m) einer Fortsetzung, damit das gemeinsame Ende mitwandern darf.</summary>
     public const float LooseMinLen = 30f;
     /// <summary>Auslauf (m) der Verschiebung zu festen Enden und Glättungsdurchgänge.</summary>
-    public const float ParkTaper = 18f, ParkFixedLen = 8f; public const int ParkSmooth = 4;
+    public const float ParkTaper = 10f, ParkFixedLen = 8f; public const int ParkSmooth = 4;
     /// <summary>So viel (m) je Seite ist ein Gebäudemodell meist größer als sein OSM-Rechteck.</summary>
     public const float BuildingGrow = 1f;
     static readonly HashSet<long> MovedNodes = [];
@@ -357,6 +360,8 @@ public static class CarParks
                 string hw = run?.Highway ?? "";
                 float half = styles is not null && styles.TryGetValue(r, out var st) && k < st.Length
                     ? st[k].Width / 2 + MathF.Abs(st[k].Offset) : 4f;
+                // Fußweg: Markierung darf bis an seinen Rand (eigentlich ~2 m breit, Modell 3 m) – mit dem Zuschlag 0,5 unten 1 m
+                if (hw is "footway" or "path" or "cycleway" or "bridleway" or "pedestrian") half = MathF.Min(half, FootwayRowHalf);
                 segs.Add((new Vector2((float)r.Points[k][0], (float)r.Points[k][2]), new Vector2((float)r.Points[k + 1][0], (float)r.Points[k + 1][2]),
                           (float)r.Points[k][1], (float)r.Points[k + 1][1], half,
                           hw is "footway" or "path" or "cycleway" or "bridleway" or "steps" or "pedestrian" or "track"
@@ -515,11 +520,11 @@ public static class CarParks
             if (RowsEnabled)
             {
                 var taken = best.Select(b => b).ToList();
-                bool PlaceRow(Vector2 c, Vector2 u, Vector2 n, bool roadAisle, string label)
+                bool PlaceRow(Vector2 c, Vector2 u, Vector2 n, bool roadAisle, string label, int stalls = RowStalls)
                 {
-                        float depth = RowDepth;
-                        var box = new Yards.Box(c, u, RowL / 2, depth / 2);
-                        var aisle = new Yards.Box(c + n * (depth / 2 + Aisle / 2), u, RowL / 2, Aisle / 2);
+                        float depth = RowDepth, rl = RowLen(stalls);
+                        var box = new Yards.Box(c, u, rl / 2, depth / 2);
+                        var aisle = new Yards.Box(c + n * (depth / 2 + Aisle / 2), u, rl / 2, Aisle / 2);
                         string? why = taken.Any(o => box.Overlaps(o, RowGap / 2) || !roadAisle && aisle.Overlaps(o, 0)) ? "belegt"
                             : !Free(box, roadAisle ? RoadRowEdge : EdgeClear) ? "nicht frei" : !Ground(box) ? "Gelände"
                             : roadAisle ? null
@@ -535,7 +540,7 @@ public static class CarParks
                         // Markierung: Kurve auf der Grundlinie (Rand der Reihe), Plätze links davon = nach innen
                         var f = new Vector2(-n.Y, n.X);
                         var baseMid = c - n * (depth / 2);
-                        var p0 = baseMid - f * (RowL / 2); var p1 = baseMid + f * (RowL / 2);
+                        var p0 = baseMid - f * (rl / 2); var p1 = baseMid + f * (rl / 2);
                         float gy = level - TerrainFill.FillDrop;
                         var cv = Curve.Add(map, new Vector3(p0.X, gy, p0.Y), new Vector3(p1.X, gy, p1.Y), LineCurve);
                         rowItems.Add(cv);
@@ -549,7 +554,7 @@ public static class CarParks
                         cv.ViewDistance = 200;
                         // Autos vorwärts eingeparkt: Front kurz vor der Grundlinie, Blick zum Rand
                         if (HookupsEnabled)
-                            for (int k = 0; k < RowStalls; k++)
+                            for (int k = 0; k < stalls; k++)
                             {
                                 var front = p0 + f * (LineStartL + LineStallW * (k + 0.5f)) + n * LineFront;
                                 rowItems.Add(AddCar(map, front, -n, level));
@@ -578,19 +583,22 @@ public static class CarParks
                     }
                     float lenR = acc[^1];
                     foreach (var side in new[] { 1f, -1f })
-                        for (float t = RowL / 2; t + RowL / 2 <= lenR; t += 1)
+                        for (int st = RowStalls; st >= MinStalls; st--)
                         {
-                            if (!OnPark(t - RowL / 2) || !OnPark(t + RowL / 2)) continue;
-                            var p0 = At(t - RowL / 2); var p1 = At(t + RowL / 2); var pm = At(t);
-                            float chord = Vector2.Distance(p0, p1);
-                            if (chord < RowL * 0.97f) continue;
-                            var uu = (p1 - p0) / chord;
-                            // Abweichung der Mitte von der Sehne: Reihe weiter nach außen, damit sie die Fahrbahn nicht berührt
-                            var mid0 = (p0 + p1) / 2; var m = new Vector2(-uu.Y, uu.X);
-                            float bulge = Vector2.Dot(pm - mid0, m) * side;
-                            var cc = mid0 + m * side * (Math.Max(0, bulge) + ParkRoadHalf + 0.55f + RowDepth / 2);
-                            if (!InRing(ring, cc)) continue;
-                            if (PlaceRow(cc, uu, -m * side, true, $"Zufahrt {rd.Id} s{side} t={t:0}")) t += RowL + RowGap - 1;
+                            float rl = RowLen(st);
+                            for (float t = rl / 2; t + rl / 2 <= lenR; t += 1)
+                            {
+                                if (!OnPark(t - rl / 2) || !OnPark(t + rl / 2)) continue;
+                                var p0 = At(t - rl / 2); var p1 = At(t + rl / 2); var pm = At(t);
+                                float chord = Vector2.Distance(p0, p1);
+                                if (chord < rl * 0.97f) continue;
+                                var uu = (p1 - p0) / chord;
+                                var mid0 = (p0 + p1) / 2; var m = new Vector2(-uu.Y, uu.X);
+                                float bulge = Vector2.Dot(pm - mid0, m) * side;
+                                var cc = mid0 + m * side * (Math.Max(0, bulge) + ParkRoadHalf + 0.55f + RowDepth / 2);
+                                if (!InRing(ring, cc)) continue;
+                                if (PlaceRow(cc, uu, -m * side, true, $"Zufahrt {rd.Id} s{side} n{st} t={t:0}", st)) t += rl + RowGap - 1;
+                            }
                         }
                 }
                 float area2 = 0;
