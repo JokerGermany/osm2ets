@@ -89,8 +89,7 @@
     // daneben Stellplatz-Reihen passen; ger4 hat keine Spuren für KI-Verkehr
     { "name": "Service-Weg auf einem Parkplatz: schmal",
       "match": { "highway": ["service"], "service": ["car_park_road"] },
-      "road_type": "ger4", "width": 4.5, "terrain_left": 6, "terrain_right": 6,
-      "left": { "left_edge": "ger_sh_as_15", "right_edge": "ger_sh_as_15" }, "right": { "left_edge": "ger_sh_as_15", "right_edge": "ger_sh_as_15" } },
+      "road_type": "ger4", "width": 4.5, "terrain_left": 6, "terrain_right": 6 },
     { "name": "Parkplatzgasse, Grundstückszufahrt, Drive-in, Notzufahrt: nicht im Navi",
       "match": { "highway": ["service"], "service": ["parking_aisle", "driveway", "drive-through", "emergency_access"] },
       "road_type": "ger4", "width": 4.5, "terrain_left": 6, "terrain_right": 6,

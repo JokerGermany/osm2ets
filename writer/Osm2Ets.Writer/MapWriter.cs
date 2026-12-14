@@ -612,6 +612,13 @@ public static class MapWriter
                     styleChanges++;
                 }
                 RegisterSector(map, road);
+                if (entry.Runs[runOfSegment[i]].Service == "car_park_road")
+                    foreach (var side in new[] { road.Left, road.Right })
+                    {
+                        // Zufahrt auf dem Parkplatz: Gelände daneben Parkplatz-Asphalt (Farbe „light“ = Standard), kein Seitenrand
+                        side.Terrain.QuadData.BrushMaterials[0] = new Material(new Token(Landcover.Materials["carpark_asphalt"]));
+                        side.LeftEdge = default; side.RightEdge = default;
+                    }
                 speedInfo[road] = new SpeedLimits.Info(entry.Runs[runOfSegment[i]], style);
                 if (entry.Runs[runOfSegment[i]].Oneway) OneWayRoads.Add(road);
                 if (i == 0) firstItem[entry] = road;
