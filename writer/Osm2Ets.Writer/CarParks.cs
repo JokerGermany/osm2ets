@@ -77,7 +77,7 @@ public static class CarParks
                     // Fläche mit Zufahrt mitten hindurch rundum etwas größer: Platz für Reihen auf beiden Seiten
                     for (int pi = 0; pi < parks.Count; pi++)
                         if (!Grown.Contains(parks[pi].OsmWay) && parks[pi].Points.Count >= 3 && InRing(rings[pi], new Vector2((float)r.Points[(run.From + run.To) / 2][0], (float)r.Points[(run.From + run.To) / 2][2])))
-                        { Grow(parks[pi], ParkGrow); rings[pi] = parks[pi].Points.Select(q => new Vector2((float)q[0], (float)q[1])).ToArray(); Grown.Add(parks[pi].OsmWay); }
+                        if (ParkGrow > 0) { Grow(parks[pi], ParkGrow); rings[pi] = parks[pi].Points.Select(q => new Vector2((float)q[0], (float)q[1])).ToArray(); Grown.Add(parks[pi].OsmWay); }
                     CenterOnPark(r, run, rings, roads, buildings ?? []);
                 }
             }
@@ -96,7 +96,7 @@ public static class CarParks
     static readonly HashSet<long> MovedNodes = [];
     static readonly HashSet<long> Grown = [];
     /// <summary>Vergrößerung (m) einer Parkplatzfläche mit Zufahrt mitten hindurch, rundum.</summary>
-    public const float ParkGrow = 6f;
+    public const float ParkGrow = 0f;
     /// <summary>Umriss rundum um d nach außen versetzen (Gehrung, Ecken höchstens 2·d).</summary>
     static void Grow(CarParkEntry p, float d)
     {
@@ -146,7 +146,9 @@ public static class CarParks
     }
     /// <summary>Abstand (m) Achse der Zufahrt – Rand der Fläche, den eine Randreihe neben ihr braucht: halbe Fahrbahn
     /// 2,25 + Abstand 0,5 + Reihe RowDepth + zweimal EdgeClear + 0,1 + Reserve.</summary>
-    public const float ParkRowNeed = 2.25f + 0.9f + RowDepth + EdgeClear + 1.0f;   // halbe Fahrbahn, Abstand, Reihe, Rand
+    public const float ParkRowNeed = 2.25f + 0.55f + RowDepth + RoadRowEdge + 0.1f;
+    /// <summary>Abstand (m) einer Reihe an der Zufahrt zum Flächenrand (Markierung darf bis fast an den Rand).</summary>
+    public const float RoadRowEdge = 0.1f;   // halbe Fahrbahn, Abstand, Reihe, Rand
     /// <summary>Zufahrt auf dem Parkplatz quer zur Fahrtrichtung in die Mitte der Fläche rücken (höchstens
     /// ParkRoadShift, Enden bleiben, zu ihnen hin auf 10 m auslaufend): ist eine Seite breiter, haben danach beide Seiten
     /// Platz für Stellplatz-Reihen.</summary>
@@ -411,13 +413,13 @@ public static class CarParks
             float level = hs[hs.Count / 2];
             if (MathF.Abs(level - depot.Y) <= DepotSnap) level = depot.Y;
 
-            bool Free(Yards.Box b)
+            bool Free(Yards.Box b, float edge = EdgeClear)
             {
                 // ganz auf der Fläche (Rand und Inneres im 2-m-Raster)
-                for (float a = -b.HL - EdgeClear; a <= b.HL + EdgeClear + 0.01f; a += 2)
-                    for (float c = -b.HW - EdgeClear; c <= b.HW + EdgeClear + 0.01f; c += 2)
+                for (float a = -b.HL - edge; a <= b.HL + edge + 0.01f; a += 2)
+                    for (float c = -b.HW - edge; c <= b.HW + edge + 0.01f; c += 2)
                         if (!InRing(ring, b.C + b.U * a + b.V * c)) return false;
-                foreach (var c in b.Corners(EdgeClear)) if (!InRing(ring, c)) return false;
+                foreach (var c in b.Corners(edge)) if (!InRing(ring, c)) return false;
                 foreach (var o in nb) if (b.Overlaps(o, BuildingClear)) return false;
                 foreach (var q in nl) if (b.Contains(q, LaneClear)) return false;
                 foreach (var zn in nz)
@@ -519,7 +521,7 @@ public static class CarParks
                         var box = new Yards.Box(c, u, RowL / 2, depth / 2);
                         var aisle = new Yards.Box(c + n * (depth / 2 + Aisle / 2), u, RowL / 2, Aisle / 2);
                         string? why = taken.Any(o => box.Overlaps(o, RowGap / 2) || !roadAisle && aisle.Overlaps(o, 0)) ? "belegt"
-                            : !Free(box) ? "nicht frei" : !Ground(box) ? "Gelände"
+                            : !Free(box, roadAisle ? RoadRowEdge : EdgeClear) ? "nicht frei" : !Ground(box) ? "Gelände"
                             : roadAisle ? null
                             : nb.Any(o => aisle.Overlaps(o, 0)) || nz.Any(zn => aisle.Corners().Any(q => InRing(zn, q)) || zn.Any(q => aisle.Contains(q))) ? "Gasse blockiert"
                             : aisle.Corners().Count(q => InRing(ring, q)) < 2 ? "Gasse außerhalb" : null;
@@ -586,7 +588,7 @@ public static class CarParks
                             // Abweichung der Mitte von der Sehne: Reihe weiter nach außen, damit sie die Fahrbahn nicht berührt
                             var mid0 = (p0 + p1) / 2; var m = new Vector2(-uu.Y, uu.X);
                             float bulge = Vector2.Dot(pm - mid0, m) * side;
-                            var cc = mid0 + m * side * (Math.Max(0, bulge) + ParkRoadHalf + 0.5f + 0.4f + RowDepth / 2);
+                            var cc = mid0 + m * side * (Math.Max(0, bulge) + ParkRoadHalf + 0.55f + RowDepth / 2);
                             if (!InRing(ring, cc)) continue;
                             if (PlaceRow(cc, uu, -m * side, true, $"Zufahrt {rd.Id} s{side} t={t:0}")) t += RowL + RowGap - 1;
                         }
