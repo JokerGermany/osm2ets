@@ -22,6 +22,12 @@ public static partial class Junctions
     // T-Einmündung einer kleinen Zufahrt (Service-Weg, Depot): schmale Ecken, Arm 8 m statt 18 m
     public static readonly Def TENTER = new(new("mod_ger_47", "/prefab2/cross_temp/ger/ger_r1_narrow_x_r1_t_enter_tmpl.ppd", "clean", "ger_1"), [1, 2], [0]);
     public static bool UseEnterT = Environment.GetEnvironmentVariable("OSM2ETS_ENTER_T") != "0";
+    // Zufahrten als "ger road 1 minim" (ger4): Landstraße × minim (T, Kreuzung versetzt) und minim × minim
+    public static readonly Def TMINIM = new(new("mod_ger_45", "/prefab2/cross_temp/ger/ger_r1_narrow_x_r1_minim_t_tmpl.ppd", "clean", "ger_1"), [1, 2], [0]);
+    public static readonly Def XMINIM = new(new("mod_ger_46", "/prefab2/cross_temp/ger/ger_r1_narrow_x_r1_minim_tmpl.ppd", "clean", "ger_1"), [1, 3], [0, 2]);
+    public static readonly Def TMM = new(new("mod_ger_42", "/prefab2/cross_temp/ger/ger_r1_minim_x_r1_t_minim_tmpl.ppd", "clean", "ger_1"), [1, 2], [0]);
+    public static readonly Def XMM = new(new("ger_14006", "/prefab2/cross_temp/ger/ger_r1_minim_x_r1_minim_tmpl.ppd", "default", "ger_1"), [1, 3], [0, 2]);
+    public static bool UseMinim = Environment.GetEnvironmentVariable("OSM2ETS_MINIM_X") != "0";
     public static readonly Def XR1 = new(new("mod_ger_63", "/prefab2/cross_temp/ger/ger_r1_x_r1_narrow_tmpl.ppd", "clean", "ger_1"), [1, 3], [0, 2]);
     public static readonly Def TR2 = new(new("2i03c", "/prefab2/cross_temp/ger/ger_r2_no_offset_x_r1_narrow_t_tmpl.ppd", "default", "ger_1"), [1, 2], [0]);
     public static readonly Def XR2 = new(new("ger_2i03f", "/prefab2/cross_temp/ger/ger_r2_no_offset_x_r1_narrow_tmpl.ppd", "default", "ger_1"), [1, 3], [0, 2]);
@@ -1737,10 +1743,15 @@ public static partial class Junctions
             var def = list.Count == 3 ? (r2 ? TR2 : TR1) : (r2 ? XR2 : XR1);
             if (def == XR1 && UseDirtCross && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B)
                     .All(i => runs[i].Highway is "service" or "track" || list[i].R.Id.StartsWith("depot"))) def = XDIRT;
+            bool Minim(int i) => roadTypeAt(list[i].R, list[i].AtStart) is "ger4";
+            if (UseMinim && def == XDIRT && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B).All(i => Minim(i) || runs[i].Highway == "track"))
+                def = Minim(best.A) && Minim(best.B) ? XMM : XMINIM;
+            else if (UseMinim && def == XR1 && Enumerable.Range(0, 4).All(Minim)) def = XMM;
             if (def == TR1 && UseEnterT)
             {
                 int side = 3 - best.A - best.B;
                 if (runs[side].Highway == "service" || list[side].R.Id.StartsWith("depot")) def = TENTER;
+                if (UseMinim && Minim(side)) def = Minim(best.A) && Minim(best.B) ? TMM : TMINIM;
                 if (Environment.GetEnvironmentVariable("OSM2ETS_ENTERDBG") == "1") Console.Error.WriteLine($"ENTERDBG {node} side {runs[side].Highway} {list[side].R.Id} thru {runs[best.A].Highway}/{runs[best.B].Highway} -> {def.Prefab.Unit}");
             }
             // Feldweg-Einmündung als eigenes T-Prefab (OSM2ETS_FIELD_T=fr): fr_r1_x_ger_r1_minim_dirt_t
@@ -1951,6 +1962,9 @@ public static partial class Junctions
     /// „ger r1 dirt x r1 end“ (2y01o, Variante gravel), gleiche Knotenlage wie ger_road_dirt_x_r1_end.
     /// v379: blkw_road_dirt_x_r1_end_tmpl (blkw_1404k, Kategorie dlc_balkan_w).</summary>
     public static readonly Interchanges.PrefabDef CrossTrans = new("2y01o", "/prefab2/fork_temp/ger/ger_r1_dirt_x_r1_end.ppd", "dirt", "ger_1");
+    /// <summary>Übergang Feldweg → minim-Arm (mod_ger_46 u. ä.): „ger r1 minim dirt x r1 minim end“ (ch_4202a), 5 m.</summary>
+    public static readonly Interchanges.PrefabDef CrossTransMinim = new("ch_4202a", "/prefab2/fork_temp/ger/ger_r1_dirt_x_minim_end.ppd", "dirt", "ger_1");
+    public const float CrossTransMinimLength = 5f;
     /// <summary>Abstand (m) der beiden T-Einmündungen einer Kreuzung mit zwei Feldwegen (Durchgangsknoten ±10 m).</summary>
     public const float FieldPairGap = 20f;
     /// <summary>Halbe Länge eines Feldweg-T-Prefabs längs der Landstraße (m) und Mindestabstand (m) zu Brücke/Tunnel/Einbahn.</summary>

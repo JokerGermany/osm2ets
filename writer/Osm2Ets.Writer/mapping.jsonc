@@ -148,8 +148,9 @@
     // Service-Weg ohne lanes > 1 / width > 5 m: schmale Zufahrt ger3 = "ger road 1 enter" (passt zum Seitenarm der
     // Einfahrt-Prefabs mod_ger_47/mod_ger_44). Spuren laut Spieldaten "no_vehicles", KI-Verkehr lässt sich im Editor trotzdem einschalten (No AI vehicles aus). Breite geschätzt
     // (nur die .pmd entpackt, nicht vermessen).
+    // v429: "ger road 1 minim" (ger4) statt ger3 – passt zu den minim-Kreuzungen mod_ger_45/46, ger_14006/mod_ger_42
     { "name": "Service-Weg ohne Spur-/Breitenangabe: schmale Zufahrt", "match": { "highway": ["service"], "narrow_max_width": 5 },
-      "road_type": "ger3", "width": 6, "terrain_left": 8, "terrain_right": 8, "ai_vehicles": true },
+      "road_type": "ger4", "width": 4.5, "terrain_left": 8, "terrain_right": 8, "ai_vehicles": true },
     { "name": "Anschlussstraßen", "match": { "role": ["connector"] }, "road_type": "ger1",
       "terrain_left": 10, "terrain_right": 10 }
   ],

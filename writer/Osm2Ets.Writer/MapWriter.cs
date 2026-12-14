@@ -226,6 +226,8 @@ public static class MapWriter
                 // eigene Feldweg-Einmündung bringt den Schotter mit; sonst (T + Übergang, Kreuzung mit Feldweg-Arm) Übergang setzen
                 if (Junctions.FieldT is not null && jp.Def == Junctions.FieldT) continue;
                 var transDef = Junctions.FieldT is not null ? Junctions.CrossTrans : Junctions.FieldTrans;
+                bool minimArm = jp.Def == Junctions.XMINIM || jp.Def == Junctions.XMM || jp.Def == Junctions.TMINIM || jp.Def == Junctions.TMM;
+                if (minimArm) transDef = Junctions.CrossTransMinim;
                 var pk = jp.NodePos[jp.NodeOf[i]];
                 bool st = Junctions.StartsAt(ar, pk);
                 var pts = st ? ar.Points : Enumerable.Reverse(ar.Points).ToList();
@@ -233,7 +235,7 @@ public static class MapWriter
                 var u = ToVector(pts[1]) - p0; u.Y = 0;
                 if (u.LengthSquared() < 1e-4f) continue;
                 u = Vector3.Normalize(u);
-                float L = Junctions.FieldTransLength;
+                float L = minimArm ? Junctions.CrossTransMinimLength : Junctions.FieldTransLength;
                 if (Interchanges.ArcLengthOf(ar) < L + 15) continue;
                 // Übergang auf der Achse des Prefab-Arms (nicht der Feldwegrichtung), danach ein Bogen zurück auf den
                 // Feldweg – so lang, wie Feldweg und Umgebung zulassen (TransBendMax…TransBendMin m vom Knoten, keine
