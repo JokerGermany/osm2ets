@@ -368,7 +368,8 @@ public static class CarParks
                 segs.Add((new Vector2((float)r.Points[k][0], (float)r.Points[k][2]), new Vector2((float)r.Points[k + 1][0], (float)r.Points[k + 1][2]),
                           (float)r.Points[k][1], (float)r.Points[k + 1][1], half,
                           hw is "footway" or "path" or "cycleway" or "bridleway" or "steps" or "pedestrian" or "track"
-                          || run?.Service == "car_park_road",   // Zufahrt auf dem Parkplatz: Reihen bis an den Rand (Fahrgasse)
+                          || run?.Service == "car_park_road"    // Zufahrt auf dem Parkplatz: Reihen bis an den Rand (Fahrgasse)
+                          || hw == "service" && run?.Service is null or "parking_entry" or "drive-through",   // schmale Zufahrten ebenso
                           run is { Bridge: true } or { Tunnel: true }));
             }
         var zones = Junctions.DepotZones.Select(z => z.ToArray()).ToList();
@@ -656,16 +657,21 @@ public static class CarParks
                 {
                     var a = ring[i]; var b = ring[i + 1];
                     float len = Vector2.Distance(a, b);
-                    if (len < RowL + 2 * EdgeClear) continue;
+                    if (len < RowLen(MinStalls) + 2 * EdgeClear) continue;
                     var u = (b - a) / len;
                     var n = area2 > 0 ? new Vector2(-u.Y, u.X) : new Vector2(u.Y, -u.X);   // nach innen
                     if (!InRing(ring, (a + b) / 2 + n * 3)) n = -n;
-                    for (float t = EdgeClear + RowL / 2; t + RowL / 2 + EdgeClear <= len; t += 1)
+                    // fünf Plätze, wo sie passen; danach kürzere Reihen in die Lücken
+                    for (int st = RowStalls; st >= MinStalls; st--)
                     {
-                        float depth = RowDepth;
-                        var c = a + u * t + n * (2 * EdgeClear + 0.1f + depth / 2);
-                        if (!PlaceRow(c, u, n, false, $"e{i} t={t:0}")) continue;
-                        t += RowL + RowGap - 1;
+                        float rl = RowLen(st);
+                        for (float t = EdgeClear + rl / 2; t + rl / 2 + EdgeClear <= len; t += 1)
+                        {
+                            float depth = RowDepth;
+                            var c = a + u * t + n * (EdgeClear + 0.1f + depth / 2);
+                            if (!PlaceRow(c, u, n, false, $"e{i} n{st} t={t:0}", st)) continue;
+                            t += rl + RowGap - 1;
+                        }
                     }
                 }
             }

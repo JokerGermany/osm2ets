@@ -2728,7 +2728,8 @@ static void CarParkBlocks()
         foreach (var c in lines)
         {
             var a = new Vector2(c.Node.Position.X, c.Node.Position.Z); var b = new Vector2(c.ForwardNode.Position.X, c.ForwardNode.Position.Z);
-            Check(MathF.Abs(Vector2.Distance(a, b) - CarParks.RowL) < 0.01f, "Länge der Randreihe passt nicht zu den Plätzen");
+            float dl = Vector2.Distance(a, b);
+            Check(Enumerable.Range(CarParks.MinStalls, CarParks.RowStalls - CarParks.MinStalls + 1).Any(st => MathF.Abs(dl - CarParks.RowLen(st)) < 0.01f), "Länge der Randreihe passt nicht zu den Plätzen");
             var fd = Vector2.Normalize(b - a); var left = new Vector2(fd.Y, -fd.X);
             Check(InPoly((a + b) / 2 + left * 4f, lot), "Plätze der Randreihe nicht auf dem Parkplatz (Seite der Kurve)");
             Check(c.Subcurves[0].CenterPartVariation.ToString() == CarParks.LineCenter && c.Subcurves[0].FirstPart.ToString() == CarParks.LineStart, "Variante der Markierung");
