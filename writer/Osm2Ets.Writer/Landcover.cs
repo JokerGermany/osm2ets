@@ -42,7 +42,7 @@ public static class Landcover
         ["parking"] = "share_37",   // generic gravel 01 01 – Lkw-Parkplatz (ParkingTriggers)
         ["yard"] = "509",           // asphalt parklot base cracks – Firmenhof mit Zufahrt (Yards)
         // Parkplätze auf Firmenflächen nach OSM-surface (CarParks)
-        ["carpark_asphalt"] = "509",        // asphalt parklot base cracks
+        ["carpark_asphalt"] = "blke_9",     // asphalt parklot var 2 (terrain_material.sii, Grundspiel)
         ["carpark_paving"] = "share_105",   // artificial tiles 01 01 – Pflaster (paving_stones)
         ["carpark_sett"] = "share_33",      // artificial cobblestone 01 – Kopfsteinpflaster (sett, cobblestone)
         ["carpark_concrete"] = "share_144", // artificial concrete slab 01 01
