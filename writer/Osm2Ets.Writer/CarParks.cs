@@ -619,13 +619,37 @@ public static class CarParks
                     }, ParkRoadHalf, $"Zufahrt {rd.Id}");
                 }
                 if (AislesEnabled)
-                    for (int ai = 0; ai < park.Aisles.Count; ai++)
+                {
+                    // je gerades Stück einer Gasse (fast gleiche Richtung zusammengefasst), längste zuerst: die Reihen
+                    // stehen so an den langen Seiten eines Gassenrings, Rücken an Rücken, nicht quer in den Ecken
+                    var pieces = new List<List<Vector2>>();
+                    // Knoten, an denen eine andere Gasse anschließt, teilen ebenfalls (ein Stück je Seite eines Rings)
+                    var joints = park.Aisles.SelectMany(al => new[] { al[0], al[^1] }).Select(q => new Vector2((float)q[0], (float)q[1])).ToList();
+                    foreach (var al in park.Aisles)
                     {
-                        var pts = park.Aisles[ai].Select(q => new Vector2((float)q[0], (float)q[1])).ToList();
-                        if (pts.Count < 2) continue;
-                        RowsAlong(pts, _ => true, AisleHalf, $"Gasse {ai}");
+                        var pts = al.Select(q => new Vector2((float)q[0], (float)q[1])).ToList();
+                        var cur = new List<Vector2> { pts[0] };
+                        for (int k = 1; k < pts.Count; k++)
+                        {
+                            if (cur.Count >= 2 && joints.Any(j => Vector2.Distance(j, cur[^1]) < 1f)) { pieces.Add(cur); cur = [cur[^1]]; }
+                            if (cur.Count >= 2)
+                            {
+                                var d0 = Vector2.Normalize(cur[^1] - cur[^2]); var d1 = pts[k] - cur[^1];
+                                if (d1.Length() > 1e-3f && Vector2.Dot(d0, Vector2.Normalize(d1)) < MathF.Cos(25 * MathF.PI / 180))
+                                { pieces.Add(cur); cur = [cur[^1]]; }
+                            }
+                            cur.Add(pts[k]);
+                        }
+                        if (cur.Count >= 2) pieces.Add(cur);
+                    }
+                    float Len(List<Vector2> l) { float a = 0; for (int k = 1; k < l.Count; k++) a += Vector2.Distance(l[k - 1], l[k]); return a; }
+                    int pi2 = 0;
+                    foreach (var pc in pieces.OrderByDescending(Len))
+                    {
+                        RowsAlong(pc, _ => true, AisleHalf, $"Gasse {pi2++}");
                         aislesUsed++;
                     }
+                }
                 float area2 = 0;
                 for (int i = 0, j = ring.Length - 1; i < ring.Length; j = i++) area2 += ring[j].X * ring[i].Y - ring[i].X * ring[j].Y;
                 for (int i = 0; i + 1 < ring.Length; i++)
