@@ -650,7 +650,18 @@ def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict]
     raw = read_car_parks(input_path)
     if not raw or not sites:
         return []
-    loc = read_node_locations(input_path, {n for _, refs, _ in raw for n in refs})
+    # Fahrgassen (service=parking_aisle) – der Writer setzt beiderseits Stellplatz-Reihen
+    aisle_ways = [w for w in read_ways(input_path, frozenset({"service"}), frozenset(), frozenset())
+                  if w.tags.get("service") == "parking_aisle"]
+    loc = read_node_locations(input_path, {n for _, refs, _ in raw for n in refs} | {n for w in aisle_ways for n in w.nodes})
+    aisle_lines = []
+    for w in aisle_ways:
+        ll = [loc[n] for n in w.nodes if n in loc]
+        if len(ll) < 2:
+            continue
+        xy = projector.forward(np.array([p[0] for p in ll]), np.array([p[1] for p in ll])) / scale_h
+        aisle_lines.append([[round(float(x), 2), round(float(-y), 2)] for x, y in xy])
+    from shapely.geometry import LineString
     out = []
     for wid, refs, tags in raw:
         ll = [loc[n] for n in refs if n in loc]
@@ -670,7 +681,15 @@ def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict]
                 best, share = cid, f
         if best is None or share < CAR_PARK_ON_COMPANY:
             continue
-        out.append({"osm_way": wid, "company": best, "points": pts} | {k: v for k, v in tags.items() if k in ("surface", "access")})
+        aisles = []
+        for a in aisle_lines:
+            ls = LineString(a)
+            if ls.length > 0 and ls.intersection(g).length >= 0.5 * ls.length:
+                aisles.append(a)
+        entry = {"osm_way": wid, "company": best, "points": pts} | {k: v for k, v in tags.items() if k in ("surface", "access")}
+        if aisles:
+            entry["aisles"] = aisles
+        out.append(entry)
     log.info("%d Parkplätze auf Firmenflächen", len(out))
     return out
 
