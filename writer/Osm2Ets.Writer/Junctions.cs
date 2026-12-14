@@ -1743,7 +1743,7 @@ public static partial class Junctions
             var def = list.Count == 3 ? (r2 ? TR2 : TR1) : (r2 ? XR2 : XR1);
             if (def == XR1 && UseDirtCross && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B)
                     .All(i => runs[i].Highway is "service" or "track" || list[i].R.Id.StartsWith("depot"))) def = XDIRT;
-            bool Minim(int i) => roadTypeAt(list[i].R, list[i].AtStart) is "ger4";
+            bool Minim(int i) => roadTypeAt(list[i].R, list[i].AtStart) is "ger4" or "ger5";   // minim, einspurige Einbahn (Drive-in)
             if (UseMinim && def == XDIRT && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B).All(i => Minim(i) || runs[i].Highway == "track"))
                 def = Minim(best.A) && Minim(best.B) ? XMM : XMINIM;
             else if (UseMinim && def == XR1 && Enumerable.Range(0, 4).All(Minim)) def = XMM;
