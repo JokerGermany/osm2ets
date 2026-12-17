@@ -88,6 +88,8 @@ public static class CarParks
     public const float ParkRoadShift = 6f;
     /// <summary>Halbe Fahrbahn (m) einer Parkplatz-Zufahrt (ger4).</summary>
     public const float ParkRoadHalf = 2.25f;
+    /// <summary>Abstand (m) zwischen dicht gepackten Reihen an einer Zufahrt/Gasse.</summary>
+    public const float PackGap = 0.3f;
     /// <summary>Halbe Breite (m) einer OSM-Fahrgasse auf dem Parkplatz (nur Asphalt, keine Straße).</summary>
     public const float AisleHalf = 3f;
     public static bool AislesEnabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_AISLE_ROWS") != "1";
@@ -529,7 +531,7 @@ public static class CarParks
             if (RowsEnabled)
             {
                 var taken = best.Select(b => b).ToList();
-                bool PlaceRow(Vector2 c, Vector2 u, Vector2 n, bool roadAisle, string label, int stalls = RowStalls)
+                bool PlaceRow(Vector2 c, Vector2 u, Vector2 n, bool roadAisle, string label, int stalls = RowStalls, bool commit = true)
                 {
                         float depth = RowDepth, rl = RowLen(stalls);
                         var box = new Yards.Box(c, u, rl / 2, depth / 2);
@@ -539,7 +541,8 @@ public static class CarParks
                             : roadAisle ? null
                             : nb.Any(o => aisle.Overlaps(o, 0)) || nz.Any(zn => aisle.Corners().Any(q => InRing(zn, q)) || zn.Any(q => aisle.Contains(q))) ? "Gasse blockiert"
                             : aisle.Corners().Count(q => InRing(ring, q)) < 2 ? "Gasse außerhalb" : null;
-                        if (why is not null) { if (RowDebug) Console.Error.WriteLine($"ROWDBG w{park.OsmWay} {label}: {why}"); return false; }
+                        if (why is not null) { if (RowDebug && commit) Console.Error.WriteLine($"ROWDBG w{park.OsmWay} {label}: {why}"); return false; }
+                        if (!commit) return true;
                         taken.Add(box);
                         rows++;
                         Yards.Flats.Add((box, level));
@@ -585,27 +588,44 @@ public static class CarParks
                         return pts[^1];
                     }
                     float lenR = acc[^1];
+                    // Reihe mit st Plätzen, linkes Ende bei s (Bogenlänge): prüfen oder setzen
+                    bool Try(float side, float s0, int st, bool commit)
+                    {
+                        float rl = RowLen(st), t = s0 + rl / 2;
+                        if (s0 < 0 || s0 + rl > lenR) return false;
+                        if (!onPark(s0) || !onPark(s0 + rl)) return false;
+                        var p0 = At(s0); var p1 = At(s0 + rl); var pm = At(t);
+                        float chord = Vector2.Distance(p0, p1);
+                        if (chord < rl * 0.97f) return false;
+                        var uu = (p1 - p0) / chord;
+                        var mid0 = (p0 + p1) / 2; var m = new Vector2(-uu.Y, uu.X);
+                        float bulge = Vector2.Dot(pm - mid0, m) * side;
+                        var cc = mid0 + m * side * (Math.Max(0, bulge) + half + 0.55f + RowDepth / 2);
+                        if (!InRing(ring, cc)) return false;
+                        var probe = new Yards.Box(cc, uu, rl / 2, RowDepth / 2);
+                        if (aisleSegs.Any(sg => probe.Hits(sg.A, sg.B, AisleHalf + 0.3f))) return false;
+                        return PlaceRow(cc, uu, -m * side, true, $"{id} s{side} n{st} t={t:0}", st, commit);
+                    }
+                    // dicht gepackt: am ersten freien Platz so viele Plätze wie gehen (bis 5) als Reihe, die nächste
+                    // Reihe direkt dahinter; ein einzelner Platz nur als Fortsetzung einer Reihe (Lücke füllen)
                     foreach (var side in new[] { 1f, -1f })
-                        for (int st = RowStalls; st >= MinStalls; st--)
+                    {
+                        float lastEnd = float.NegativeInfinity;
+                        for (float s0 = 0; s0 + RowLen(1) <= lenR; )
                         {
-                            float rl = RowLen(st);
-                            for (float t = rl / 2; t + rl / 2 <= lenR; t += 1)
+                            int k = 0;
+                            for (int st = RowStalls; st >= 1; st--)
+                                if (Try(side, s0, st, false)) { k = st; break; }
+                            bool adj = s0 - lastEnd < 1.0f;
+                            if (k >= MinStalls || k == 1 && adj)
                             {
-                                if (!onPark(t - rl / 2) || !onPark(t + rl / 2)) continue;
-                                var p0 = At(t - rl / 2); var p1 = At(t + rl / 2); var pm = At(t);
-                                float chord = Vector2.Distance(p0, p1);
-                                if (chord < rl * 0.97f) continue;
-                                var uu = (p1 - p0) / chord;
-                                var mid0 = (p0 + p1) / 2; var m = new Vector2(-uu.Y, uu.X);
-                                float bulge = Vector2.Dot(pm - mid0, m) * side;
-                                var cc = mid0 + m * side * (Math.Max(0, bulge) + half + 0.55f + RowDepth / 2);
-                                if (!InRing(ring, cc)) continue;
-                                // nicht auf eine (andere) Fahrgasse
-                                var probe = new Yards.Box(cc, uu, rl / 2, RowDepth / 2);
-                                if (aisleSegs.Any(sg => probe.Hits(sg.A, sg.B, AisleHalf + 0.3f))) continue;
-                                if (PlaceRow(cc, uu, -m * side, true, $"{id} s{side} n{st} t={t:0}", st)) t += rl + RowGap - 1;
+                                Try(side, s0, k, true);
+                                lastEnd = s0 + RowLen(k);
+                                s0 = lastEnd + PackGap;
                             }
+                            else s0 += 0.25f;
                         }
+                    }
                 }
                 foreach (var rd in roads.Where(rr => rr.Runs.Any(x => x.Service == "car_park_road")))
                 {
