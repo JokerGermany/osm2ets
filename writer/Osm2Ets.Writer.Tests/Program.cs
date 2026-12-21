@@ -96,6 +96,7 @@ var tests = new List<(string Name, Action Body)>
     ("Zu enge Gabelung: Verlängerung ohne Versatz an versetztem, schrägem Ende der Zweirichtungsstraße", TightSplitOffset),
     ("Weggerückte Kreuzung: Arm zieht den Versatz mit, weich über den einfachen Knoten hinaus", DragArmAcrossPlainNode),
     ("Kreuzungsarm ohne geraden Einlauf: Bogen ab dem Prefab-Knoten, tangential und ohne Überschwingen", JunctionArmFromNode),
+    ("Parkplatzrand: Rasterpunkte auf die schräge Kante, kein Quad halb drinnen; Kante rückt mit den Reihen hinaus", ParkEdgeSnap),
 };
 
 int failed = 0, run = 0;
@@ -811,6 +812,37 @@ static void DragArmAcrossPlainNode()
     Junctions.DragArm(p, arm2, true, new Vector2(0, 1), 18);
     Check(arm2.Points[^1][0] == 0 && arm2.Points[1][0] < -5, $"Ende bewegt oder Arm nicht versetzt: {arm2.Points[1][0]:0.00} … {arm2.Points[^1][0]:0.00}");
     Junctions.Reset();
+}
+
+void ParkEdgeSnap()
+{
+    // 6° gedrehtes Rechteck 20 × 30 m im 4 × 2-m-Raster
+    var (sn, cs) = MathF.SinCos(6 * MathF.PI / 180);
+    System.Numerics.Vector2 R(float x, float y) => new(x * cs - y * sn, x * sn + y * cs);
+    var ring = new[] { R(-10, -15), R(10, -15), R(10, 15), R(-10, 15) };
+    var g = new System.Numerics.Vector3[13, 25];
+    for (int i = 0; i <= 12; i++) for (int j = 0; j <= 24; j++) g[i, j] = new(-24 + 4 * i, 5, -24 + 2 * j);
+    if (ParkEdges.Snap(g, [ring]) == 0) throw new Exception("nichts verschoben");
+    static float Tri(System.Numerics.Vector2 a, System.Numerics.Vector2 b, System.Numerics.Vector2 c) => ((b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X)) / 2;
+    float inside = 0, all = 0;
+    for (int i = 0; i < 12; i++)
+        for (int j = 0; j < 24; j++)
+        {
+            System.Numerics.Vector2 V(int x, int y) => new(g[x, y].X, g[x, y].Z);
+            var (a, b, c, d) = (V(i, j), V(i + 1, j), V(i + 1, j + 1), V(i, j + 1));
+            float area = Tri(a, b, c) + Tri(a, c, d);
+            if (area < -0.01f) throw new Exception($"Quad {i},{j} umgeklappt");
+            all += area;
+            var m = (a + b + c + d) / 4; var l = new System.Numerics.Vector2(m.X * cs + m.Y * sn, -m.X * sn + m.Y * cs);
+            if (MathF.Abs(l.X) < 10 && MathF.Abs(l.Y) < 15) inside += area;
+        }
+    if (MathF.Abs(all - 48 * 48) > 0.5f) throw new Exception($"Gesamtfläche {all}");
+    if (MathF.Abs(inside - 600) > 2) throw new Exception($"bemalte Fläche {inside} statt 600 m²");
+    // Reihe ragt 0,5 m über die rechte Kante: die ganze Kante rückt hinaus, die übrigen bleiben
+    var box = new System.Numerics.Vector2[] { new(-10, -15), new(10, -15), new(10, 15), new(-10, 15) };
+    var grown = ParkEdges.Grow(box, [[new(5, -5), new(10.5f, -5), new(10.5f, 5), new(5, 5)]]);
+    if (grown.Length != 4 || MathF.Abs(grown.Max(q => q.X) - 10.5f) > 0.01f || grown.Count(q => q.X > 10.4f) != 2 || MathF.Abs(grown.Min(q => q.X) + 10) > 0.01f)
+        throw new Exception("Kante nicht als Ganzes verschoben");
 }
 
 static void JunctionArmFromNode()

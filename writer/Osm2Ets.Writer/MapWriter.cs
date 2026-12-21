@@ -60,7 +60,7 @@ public static class MapWriter
         // Wasserflächen nur mit Geländeraster (Becken und Wasserspiegel kommen aus den Rasterhöhen)
         TerrainFill.ExtraZoneRects = null;
         TerrainFill.FlatNear = null; TerrainFill.FlatAreaNear = null;
-        Yards.Placed.Clear(); Yards.AccessRoads.Clear(); Yards.Flats.Clear(); CarParks.Placed.Clear(); TerrainFill.FineAreas.Clear();
+        Yards.Placed.Clear(); Yards.AccessRoads.Clear(); Yards.Flats.Clear(); CarParks.Placed.Clear(); TerrainFill.FineAreas.Clear(); ParkEdges.Shapes.Clear(); ParkEdges.Moved = 0;
         Forests.WaterDistance = null;
         var water = Water.Enabled && input.Water.Count > 0 && input.TerrainGrid is { Nx: > 1, Nz: > 1 } ? new Water.Index(input.Water) : null;
         var waterways = Waterways.Enabled && input.Waterways.Count > 0 && input.TerrainGrid is { Nx: > 1, Nz: > 1 } ? new Waterways.Index(input.Waterways) : null;

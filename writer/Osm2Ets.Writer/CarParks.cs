@@ -401,14 +401,17 @@ public static class CarParks
             var depot = Junctions.DepotPlans.FirstOrDefault(d => !d.IsGarage && d.Placed is not null && d.Site.OsmWay == park.Company);
             if (depot is null || park.Points.Count < 4) continue;
             var ring = park.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToArray();
+            if (Vector2.Distance(ring[0], ring[^1]) < 0.01f) ring = ring[..^1];      // Schlusspunkt nur einmal
             var min = new Vector2(ring.Min(p => p.X), ring.Min(p => p.Y)); var max = new Vector2(ring.Max(p => p.X), ring.Max(p => p.Y));
             string kind = KindFor(park.Surface);
             // Untergrund auf der ganzen Fläche (das Depot-Prefab hat sein eigenes Gelände)
-            input.Landcover.Add(new LandcoverEntry
+            var ground = new LandcoverEntry
             {
                 Osm = $"carpark{park.OsmWay}", Kind = kind,
                 Outer = [.. ring.Append(ring[0]).Select(p => new double[] { p.X, p.Y })],
-            });
+            };
+            input.Landcover.Add(ground);
+            var rowGround = new List<Vector2[]>();     // Flächen unter den Reihen: der Umriss wächst kantenweise mit
             parks++;
             TerrainFill.FineAreas.Add(ring);
             // Kontext „kleine Gewerbezone“: geparkte Autos tagsüber häufiger als nachts
@@ -580,7 +583,7 @@ public static class CarParks
                             bool path = segs.Any(g => g.Minor && g.Half <= FootwayRowHalf && back.Hits(g.A, g.B, 1.5f));
                             float grow = path ? PathStrip : 0.2f;
                             var under = new Yards.Box(c - n * (grow / 2), u, rl / 2 + 0.3f, (depth + grow) / 2).Corners().ToArray();
-                            input.Landcover.Add(new LandcoverEntry { Osm = $"carparkrow{park.OsmWay}", Kind = kind, Outer = [.. under.Append(under[0]).Select(p => new double[] { p.X, p.Y })] });
+                            rowGround.Add(under);
                         }
                         List<Vector2> zone = [.. box.Corners()];
                         Junctions.DepotZones.Add(zone); Junctions.ParkRowZones.Add(zone);
@@ -772,6 +775,10 @@ public static class CarParks
                 }
                 RoadAndAisleRows(MinStalls);
             }
+            var shape = ParkEdges.Grow(ring, rowGround);
+            ground.Outer = [.. shape.Append(shape[0]).Select(p => new double[] { p.X, p.Y })];
+            ParkEdges.Shapes.Add(shape);
+            TerrainFill.FineAreas.Add(shape);
             notes.Add(string.Create(inv, $"w{park.OsmWay} ({kind[8..]}{(park.Surface is null ? ", ohne surface" : "")}): {best.Count} Blöcke à 32 Plätze, {rows} Randreihen à {RowStalls} Plätze, eben auf {level:0.0} m"));
             totalRows += rows;
         }

@@ -266,11 +266,11 @@ public static class Landcover
             {
                 case Road r:
                     foreach (var side in new[] { r.Left.Terrain, r.Right.Terrain })
-                        if (Paint(side, r.Node.Position, Dir(r.Node.Position, r.ForwardNode.Position), ix, byKind, ref quads, ref rotated)) sides++;
+                        if (Paint(side, true, r.Node.Position, (r.Node.Position + r.ForwardNode.Position) / 2, Dir(r.Node.Position, r.ForwardNode.Position), ix, byKind, ref quads, ref rotated)) sides++;
                     break;
                 case Terrain t:
                     foreach (var side in new[] { t.Left.Terrain, t.Right.Terrain })
-                        if (Paint(side, t.Node.Position, Dir(t.Node.Position, t.ForwardNode.Position), ix, byKind, ref quads, ref rotated)) sides++;
+                        if (Paint(side, false, t.Node.Position, t.Node.Position, Dir(t.Node.Position, t.ForwardNode.Position), ix, byKind, ref quads, ref rotated)) sides++;
                     break;
                 case Prefab p:
                     foreach (var n in p.PrefabNodes)
@@ -288,20 +288,35 @@ public static class Landcover
     /// <summary>Richtung eines Elements (Anfangs- zum Endknoten) in Grad, x-z-Ebene.</summary>
     static float Dir(Vector3 a, Vector3 b) => MathF.Atan2(b.Z - a.Z, b.X - a.X) * 180f / MathF.PI;
 
-    static bool Paint(RoadTerrain side, Vector3 origin, float dir, Index ix, Dictionary<string, int> byKind, ref int painted, ref int rotated)
+    static bool Paint(RoadTerrain side, bool road, Vector3 origin, Vector3 axis, float dir, Index ix, Dictionary<string, int> byKind, ref int painted, ref int rotated)
     {
         var q = side.QuadData;
         if (side.Size <= 0 || q.BrushMaterials.Count == 0) return false;
         if (q.BrushMaterials[0].Name == new Token(Dirt)) q.BrushMaterials[0] = new Material(Default);
         if (ix.Count == 0 || q.Offsets.Count == 0 || q.Quads.Count != q.Cols * q.Rows) return true;
+        // Zufahrt auf einem Parkplatz: außerhalb der OSM-Fläche Gras wie überall
+        if (ParkEdges.Enabled && q.BrushMaterials[0].Name == new Token(Materials["carpark_asphalt"])) q.BrushMaterials[0] = new Material(Default);
+        ParkEdges.Apply(side, origin);
         var at = new Dictionary<(int, int), Vector3>(q.Offsets.Count);
         foreach (var o in q.Offsets) at[(o.X, o.Y)] = origin + o.Data;       // Weltachsen ab Anfangsknoten
         for (int i = 0; i < q.Cols; i++)
             for (int j = 0; j < q.Rows; j++)
             {
-                if (!at.TryGetValue((i, j), out var p00) || !at.TryGetValue((i + 1, j), out var p10) ||
-                    !at.TryGetValue((i, j + 1), out var p01) || !at.TryGetValue((i + 1, j + 1), out var p11)) continue;
-                var c = (p00 + p10 + p01 + p11) / 4;
+                // Straßengelände: Reihe 0 (Fahrbahnrand) hat keine Punkte; auf Parkplätzen wie knapp innerhalb von Reihe 1,
+                // sonst bliebe zwischen Fahrbahn und Parkplatz ein grüner Streifen
+                bool edge = road && j == 0 && ParkEdges.Enabled && !at.ContainsKey((i, 0));
+                Vector3 p00, p10;
+                if (edge)
+                {
+                    if (!at.TryGetValue((i, 1), out var e0) || !at.TryGetValue((i + 1, 1), out var e1)) continue;
+                    var mid = (e0 + e1) / 2; var to = axis - mid; to.Y = 0;
+                    var near = mid + to * MathF.Min(1, 0.1f / MathF.Max(0.1f, to.Length()));
+                    if (ix.KindAt(new Vector2(near.X, near.Z))?.StartsWith("carpark") != true) continue;
+                    p00 = p10 = near;
+                }
+                else if (!at.TryGetValue((i, j), out p00) | !at.TryGetValue((i + 1, j), out p10)) continue;
+                if (!at.TryGetValue((i, j + 1), out var p01) || !at.TryGetValue((i + 1, j + 1), out var p11)) continue;
+                var c = edge ? p00 : (p00 + p10 + p01 + p11) / 4;
                 if (ix.MaterialAt(new Vector2(c.X, c.Z)) is not { } m) continue;
                 int k = i * q.Rows + j;
                 var quad = q.Quads[k];
