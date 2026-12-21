@@ -88,6 +88,13 @@ public static class CarParks
     public const float ParkRoadShift = 6f;
     /// <summary>Halbe Fahrbahn (m) einer Parkplatz-Zufahrt (ger4).</summary>
     public const float ParkRoadHalf = 2.25f;
+    /// <summary>Mindestabstand (m) einer Reihe an der Zufahrt zu schmalen Straßen. Kleiner als der Sollabstand 0,55,
+    /// damit leichte Knicke der Zufahrt die Reihe nicht verdrängen.</summary>
+    public const float AisleRowClear = 0.3f;
+    /// <summary>Freie Tiefe (m) vor einer Randreihe, wenn eine schmale Zufahrt davor liegt (4,5 m Fahrbahn + Rand).</summary>
+    public const float RoadAisle = 5f;
+    /// <summary>Abstand (m) einer Reihe zur Achse eines Fußwegs, der sie quer trifft (halbe Wegbreite 1,5 + Rand).</summary>
+    public const float FootwayCross = 1.6f;
     /// <summary>Abstand (m) zwischen dicht gepackten Reihen an einer Zufahrt/Gasse.</summary>
     public const float PackGap = 0.3f;
     /// <summary>Halbe Breite (m) einer OSM-Fahrgasse auf dem Parkplatz (nur Asphalt, keine Straße).</summary>
@@ -154,9 +161,9 @@ public static class CarParks
     }
     /// <summary>Abstand (m) Achse der Zufahrt – Rand der Fläche, den eine Randreihe neben ihr braucht: halbe Fahrbahn
     /// 2,25 + Abstand 0,5 + Reihe RowDepth + zweimal EdgeClear + 0,1 + Reserve.</summary>
-    public const float ParkRowNeed = 2.25f + 0.55f + RowDepth + RoadRowEdge + 0.1f;
+    public const float ParkRowNeed = 2.25f + 0.55f + RowDepth - 0.3f + 0.1f;
     /// <summary>Abstand (m) einer Reihe an der Zufahrt zum Flächenrand (Markierung darf bis fast an den Rand).</summary>
-    public const float RoadRowEdge = -0.3f;   // halbe Fahrbahn, Abstand, Reihe, Rand
+    public const float RoadRowEdge = -0.45f;   // halbe Fahrbahn, Abstand, Reihe, Rand
     /// <summary>Zufahrt auf dem Parkplatz quer zur Fahrtrichtung in die Mitte der Fläche rücken (höchstens
     /// ParkRoadShift, Enden bleiben, zu ihnen hin auf 10 m auslaufend): ist eine Seite breiter, haben danach beide Seiten
     /// Platz für Stellplatz-Reihen.</summary>
@@ -447,7 +454,11 @@ public static class CarParks
                 foreach (var s in ns)
                 {
                     if (s.Elevated) continue;
-                    if (b.Hits(s.A, s.B, s.Half + (s.Minor ? 0.5f : RoadClear))) return false;
+                    // Fußweg (Half 0): längs neben der Reihe bis 0,5 m an die Achse, quer dazu die ganze Wegbreite frei
+                    bool foot = s.Half <= FootwayRowHalf && s.Minor, across = foot && Vector2.Distance(s.A, s.B) > 0.1f
+                        && MathF.Abs(Vector2.Dot(Vector2.Normalize(s.B - s.A), b.U)) < 0.7f;
+                    float clear = across ? FootwayCross : foot ? 0.5f : s.Minor ? edge < 0 ? AisleRowClear : 0.5f : RoadClear;
+                    if (b.Hits(s.A, s.B, s.Half + clear)) return false;
                 }
                 return true;
             }
@@ -536,7 +547,10 @@ public static class CarParks
                         float depth = RowDepth, rl = RowLen(stalls);
                         var box = new Yards.Box(c, u, rl / 2, depth / 2);
                         var aisle = new Yards.Box(c + n * (depth / 2 + Aisle / 2), u, rl / 2, Aisle / 2);
-                        string? why = taken.Any(o => box.Overlaps(o, RowGap / 2) || !roadAisle && aisle.Overlaps(o, 0)) ? "belegt"
+                        // liegt eine schmale Zufahrt in der Gasse, ist sie die Gasse: Reihen dahinter stören erst ab 5 m
+                        var need = !roadAisle && segs.Any(g => g.Minor && g.Half > 1 && aisle.Hits(g.A, g.B, 0))
+                            ? new Yards.Box(c + n * (depth / 2 + RoadAisle / 2), u, rl / 2, RoadAisle / 2) : aisle;
+                        string? why = taken.Any(o => box.Overlaps(o, RowGap / 2) || !roadAisle && need.Overlaps(o, 0)) ? "belegt"
                             : !Free(box, roadAisle ? RoadRowEdge : EdgeClear) ? "nicht frei" : !Ground(box) ? "Gelände"
                             : roadAisle ? null
                             : nb.Any(o => aisle.Overlaps(o, 0)) || nz.Any(zn => aisle.Corners().Any(q => InRing(zn, q)) || zn.Any(q => aisle.Contains(q))) ? "Gasse blockiert"
@@ -577,7 +591,7 @@ public static class CarParks
                 // zuerst Reihen beiderseits einer Zufahrt (service car_park_road) oder einer OSM-Fahrgasse
                 // (service=parking_aisle, nur Asphalt): die Linie ist die Fahrgasse; entlang nach Bogenlänge, Reihe nur
                 // wo die Linie auf Reihenlänge fast gerade ist
-                void RowsAlong(List<Vector2> pts, Func<float, bool> onPark, float half, string id)
+                void RowsAlong(List<Vector2> pts, Func<float, bool> onPark, float half, string id, int minK)
                 {
                     var acc = new List<float> { 0 };
                     for (int k = 1; k < pts.Count; k++) acc.Add(acc[^1] + Vector2.Distance(pts[k - 1], pts[k]));
@@ -617,7 +631,7 @@ public static class CarParks
                             for (int st = RowStalls; st >= 1; st--)
                                 if (Try(side, s0, st, false)) { k = st; break; }
                             bool adj = s0 - lastEnd < 1.0f;
-                            if (k >= MinStalls || k == 1 && adj)
+                            if (k >= minK || k >= 1 && adj)
                             {
                                 Try(side, s0, k, true);
                                 lastEnd = s0 + RowLen(k);
@@ -627,6 +641,8 @@ public static class CarParks
                         }
                     }
                 }
+                void RoadAndAisleRows(int minK)
+                {
                 foreach (var rd in roads.Where(rr => rr.Runs.Any(x => x.Service == "car_park_road")))
                 {
                     var pts = rd.Points.Select(q => new Vector2((float)q[0], (float)q[2])).ToList();
@@ -637,7 +653,7 @@ public static class CarParks
                         int k = 1; while (k < pts.Count - 1 && acc0[k] < d) k++;
                         var run = rd.Runs.FirstOrDefault(x => x.From <= k - 1 && k - 1 < x.To);
                         return run?.Service == "car_park_road";
-                    }, ParkRoadHalf, $"Zufahrt {rd.Id}");
+                    }, ParkRoadHalf, $"Zufahrt {rd.Id}", minK);
                 }
                 if (AislesEnabled)
                 {
@@ -667,10 +683,12 @@ public static class CarParks
                     int pi2 = 0;
                     foreach (var pc in pieces.OrderByDescending(Len))
                     {
-                        RowsAlong(pc, _ => true, AisleHalf, $"Gasse {pi2++}");
+                        RowsAlong(pc, _ => true, AisleHalf, $"Gasse {pi2++}", minK);
                         aislesUsed++;
                     }
                 }
+                }
+                RoadAndAisleRows(3);   // kurze 2er-Reihen erst nach den Randreihen, sonst verdrängen sie längere
                 float area2 = 0;
                 for (int i = 0, j = ring.Length - 1; i < ring.Length; j = i++) area2 += ring[j].X * ring[i].Y - ring[i].X * ring[j].Y;
                 for (int i = 0; i + 1 < ring.Length; i++)
@@ -694,6 +712,7 @@ public static class CarParks
                         }
                     }
                 }
+                RoadAndAisleRows(MinStalls);
             }
             notes.Add(string.Create(inv, $"w{park.OsmWay} ({kind[8..]}{(park.Surface is null ? ", ohne surface" : "")}): {best.Count} Blöcke à 32 Plätze, {rows} Randreihen à {RowStalls} Plätze, eben auf {level:0.0} m"));
             totalRows += rows;
