@@ -338,6 +338,9 @@ public static class CarParks
         _ => "carpark_asphalt",
     };
 
+    /// <summary>Untergrund mit aufgemalten Stellplatzlinien?</summary>
+    static bool Marked(string kind) => kind is not ("carpark_gravel" or "carpark_dirt" or "carpark_grass" or "carpark_grasspaver");
+
     static bool InRing(IReadOnlyList<Vector2> r, Vector2 p)
     {
         bool inside = false;
@@ -378,13 +381,112 @@ public static class CarParks
         if (hs.Count == 0) return null;
         hs.Sort();
         float level = hs[hs.Count / 2];
-        return MathF.Abs(level - depotY) <= DepotSnap ? depotY : level;
+        return MathF.Abs(level - depotY) <= DepotSnap ? depotY : level;   // NaN (kein Depot): level
+    }
+
+    /// <summary>Höhe eines Parkplatzes ohne Depot: Ausgleichsebene durch das Gelände (der Platz folgt dem Hang), bei
+    /// weniger als <see cref="SlopeMin"/> m Unterschied waagrecht im Median.</summary>
+    static Yards.Flat? PlaneOf(Vector2[] ring, TerrainGridEntry grid, List<Vector2[]> zones)
+    {
+        if (LevelOf(ring, grid, zones, float.NaN) is not { } med) return null;
+        var min = new Vector2(ring.Min(p => p.X), ring.Min(p => p.Y)); var max = new Vector2(ring.Max(p => p.X), ring.Max(p => p.Y));
+        var q = new List<(Vector2 P, float H)>();
+        for (float x = min.X; x <= max.X; x += 4)
+            for (float z = min.Y; z <= max.Y; z += 4)
+            {
+                var v = new Vector2(x, z);
+                if (!InRing(ring, v) || zones.Any(zn => InRing(zn, v))) continue;
+                float h = grid.HeightAt(x, z);
+                if (!float.IsNaN(h)) q.Add((v, h));
+            }
+        var c = q.Aggregate(Vector2.Zero, (a, b) => a + b.P) / q.Count;
+        var area = new Yards.Box(c, Vector2.UnitX, 0, 0);
+        double sxx = 0, szz = 0, sxz = 0, sxh = 0, szh = 0, mh = q.Average(b => b.H);
+        foreach (var (v, h) in q) { var d = v - c; sxx += d.X * d.X; szz += d.Y * d.Y; sxz += d.X * d.Y; sxh += d.X * (h - mh); szh += d.Y * (h - mh); }
+        double det = sxx * szz - sxz * sxz;
+        if (det < 1e-3) return new(area, med);
+        var g = new Vector2((float)((sxh * szz - szh * sxz) / det), (float)((szh * sxx - sxh * sxz) / det));
+        float range = ring.Max(v => Vector2.Dot(g, v)) - ring.Min(v => Vector2.Dot(g, v));
+        if (range < SlopeMin || g.Length() > SlopeMax) return new(area, med);
+        return new(area, (float)mh, g);
+    }
+    /// <summary>Ab so viel Höhenunterschied (m) folgt ein Parkplatz ohne Depot dem Gelände, höchstens mit diesem Gefälle.</summary>
+    public const float SlopeMin = 0.5f, SlopeMax = 0.08f;
+
+    /// <summary>Mittellinie eines Parkplatzes, der ein Streifen für eine Fahrgasse mit je einer Reihe an beiden Längsseiten
+    /// ist (Breite 14,6–19 m auf ganzer Länge), sonst null. OSM zeichnet die Gasse dort oft neben der Mitte.</summary>
+    internal static List<Vector2>? StripLane(Vector2[] ring)
+    {
+        var u = MainAxis(ring); var v = new Vector2(-u.Y, u.X);
+        float Ext(Vector2 a) => ring.Max(p => Vector2.Dot(p, a)) - ring.Min(p => Vector2.Dot(p, a));
+        if (Ext(v) > Ext(u)) (u, v) = (v, u);
+        float t0 = ring.Min(p => Vector2.Dot(p, u)), t1 = ring.Max(p => Vector2.Dot(p, u));
+        if (t1 - t0 < StripMin) return null;
+        float s0 = ring.Min(p => Vector2.Dot(p, v)) - 1;
+        var mid = new List<Vector2>(); int n = 0, ok = 0;
+        for (float t = t0 + 0.5f; t <= t1 - 0.5f; t += 4)
+        {
+            var o = u * t + v * s0;
+            // Schnitte der Querlinie mit dem Umriss
+            var hits = new List<float>();
+            for (int i = 0; i < ring.Length; i++)
+            {
+                var a = ring[i]; var e = ring[(i + 1) % ring.Length] - a;
+                float den = v.X * e.Y - v.Y * e.X;
+                if (MathF.Abs(den) < 1e-6f) continue;
+                var w = a - o;
+                float d = (w.X * e.Y - w.Y * e.X) / den, f = (w.X * v.Y - w.Y * v.X) / den;
+                if (f >= 0 && f < 1) hits.Add(d);
+            }
+            n++;
+            if (hits.Count != 2) continue;
+            float wid = MathF.Abs(hits[1] - hits[0]);
+            if (wid < 2 * RowDepth + 4.5f || wid > 2 * RowDepth + 9) continue;
+            ok++; mid.Add(o + v * ((hits[0] + hits[1]) / 2));
+        }
+        return n > 0 && ok >= 0.85f * n && mid.Count >= 2 ? mid : null;
+    }
+    public const float StripMin = 25;
+
+    /// <summary>Parkplatzeinfahrten (service=parking_entry), die die Pipeline mit einem anderen Weg zu einer Straße verbunden
+    /// hat (Feldweg hinter dem Parkplatz), als eigene Straße abtrennen: beide enden dort frei auf dem Platz.</summary>
+    const long SplitNode = -3_000_000;
+    public static int SplitEntries(List<RoadEntry> roads)
+    {
+        int n = 0;
+        for (int k = 0; k < roads.Count; k++)
+        {
+            var r = roads[k];
+            if (r.Closed || r.Runs.Count < 2 || !r.Runs.Any(x => x.Service == "parking_entry")) continue;
+            int i = r.Runs.FindIndex(x => x.Service == "parking_entry");
+            int cutRun = i > 0 ? i : r.Runs.FindIndex(x => x.Service != "parking_entry");
+            int c = r.Runs[cutRun].From;
+            if (c <= 0 || c >= r.Points.Count - 1) continue;
+            var far = new RoadEntry
+            {
+                Id = r.Id + "e", Chain = r.Chain, Piece = r.Piece, Start = new EndInfo { Kind = "node", OsmNode = SplitNode - 2 * n }, End = r.End,
+                Points = r.Points.Skip(c).Select(p => (double[])p.Clone()).ToList(),
+                Runs = r.Runs.Skip(cutRun).Select(x => x.Span(x.From - c, x.To - c)).ToList(),
+            };
+            r.Points = r.Points.Take(c + 1).ToList(); r.Runs = r.Runs.Take(cutRun).ToList();
+            r.End = new EndInfo { Kind = "node", OsmNode = SplitNode - 2 * n - 1 };   // eigener Knoten: Ende bleibt liegen
+            foreach (var x in new[] { r, far }) { x.Role = x.Runs[0].Role is { Length: > 0 } role ? role : r.Role; x.LengthM = Interchanges.ArcLengthOf(x); }
+            roads.Add(far); n++;
+        }
+        return n;
     }
 
     /// <summary>Eine Parkplatzeinfahrt (service=parking_entry) muss so weit (m) hinter den Rand der Fläche reichen, …</summary>
     public const float EntryInside = 2f;
     /// <summary>… mindestens so lang sein (m) und höchstens so steil auf die Höhe des Platzes führen.</summary>
     public const float EntryMin = 6f, EntryGrade = 0.06f;
+    /// <summary>Reicht der Arm des Kreuzungs-Prefabs schon auf den Platz: nur noch so viel Straße (m) dahinter.</summary>
+    public const float EntryStub = 3f;
+    /// <summary>Parkplatz ohne Depot: Abstand (m) der Reihen zu den Spuren eines Kreuzungs-Prefabs (dessen Fahrbahn drückt
+    /// das Gelände daneben nach unten) und Tiefe (m) der ebenen Fläche hinter den Reihen.</summary>
+    public const float MouthClear = 4f, RowBehind = 1.5f;
+    /// <summary>Abstand (m) der eingeebneten Gasse vom Ende dieses Arms.</summary>
+    public const float ArmClear = 9f;
     /// <summary>Halbe Breite (m) der eingeebneten Gasse, die eine gekürzte Einfahrt fortsetzt.</summary>
     public const float LaneFlatHalf = 3f;
     /// <summary>Weggelassene Stücke gekürzter Einfahrten: die Gasse bleibt für die Reihen frei und wird eben.</summary>
@@ -402,10 +504,14 @@ public static class CarParks
         int n = 0;
         foreach (var park in input.CarParks)
         {
-            var depot = Junctions.DepotPlans.FirstOrDefault(d => !d.IsGarage && d.Site.OsmWay == park.Company);
-            if (depot is null || park.Points.Count < 4) continue;
+            var depot = park.Company == 0 ? null : Junctions.DepotPlans.FirstOrDefault(d => !d.IsGarage && d.Site.OsmWay == park.Company);
+            if (depot is null && park.Company != 0 || park.Points.Count < 4) continue;
             var ring = park.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToArray();
-            if (LevelOf(ring, grid, zones, (float)depot.Y) is not { } level) continue;
+            if (Vector2.Distance(ring[0], ring[^1]) < 0.01f) ring = ring[..^1];
+            var plane = depot is null ? PlaneOf(ring, grid, zones)
+                : LevelOf(ring, grid, zones, depot.Y) is { } lv ? new Yards.Flat(new Yards.Box(ring[0], Vector2.UnitX, 0, 0), lv) : null;
+            if (plane is not { } level) continue;
+            var strip = StripLane(ring);
             foreach (var r in roads)
             {
                 if (r.Runs.Count != 1 || r.Runs[0].Service != "parking_entry" || r.Points.Count < 2 || !styles.TryGetValue(r, out var st) || st.Length != r.Points.Count - 1) continue;
@@ -415,12 +521,16 @@ public static class CarParks
                 bool in0 = InRing(ring, V(0)), in1 = InRing(ring, V(last));
                 bool rev = in0 && !in1;
                 if (!in0 && !in1) continue;
-                if (in0 && in1) continue;     // Anschluss liegt schon auf der Fläche
+                if (in0 && in1)     // der Arm des Kreuzungs-Prefabs reicht schon auf die Fläche
+                {
+                    bool p0 = r.Start?.Kind == "prefab", p1 = r.End?.Kind == "prefab";
+                    if (p0 == p1) continue;
+                    rev = p1;
+                }
                 int free = rev ? 0 : last;
-                if (roads.Any(o => o != r && o.Points.Any(q => Vector2.Distance(new((float)q[0], (float)q[2]), V(free)) < 0.5f))) continue;
+                if (roads.Any(o => o != r && !o.Runs.All(x => x.Highway is "track" or "footway" or "path" or "cycleway") && o.Points.Any(q => Vector2.Distance(new((float)q[0], (float)q[2]), V(free)) < 0.5f))) continue;
                 var pts = rev ? Enumerable.Reverse(r.Points).ToList() : r.Points.ToList();
                 var sty = rev ? Enumerable.Reverse(st).ToArray() : st;
-                float surf = level - TerrainFill.FillDrop + EntryLift;
                 // Länge bis zum Rand der Fläche
                 var arc = new float[pts.Count]; float cross = 0; bool seen = false;
                 Vector2 W(int k) => new((float)pts[k][0], (float)pts[k][2]);
@@ -430,7 +540,10 @@ public static class CarParks
                     for (float f = 0; !seen && f <= 1; f += 0.05f)
                         if (InRing(ring, Vector2.Lerp(W(k - 1), W(k), f))) { seen = true; cross = arc[k - 1] + f * (arc[k] - arc[k - 1]); }
                 }
-                float cut = MathF.Max(MathF.Max(cross + EntryInside, EntryMin), MathF.Abs((float)pts[0][1] - surf) / EntryGrade);
+                float cut = in0 && in1 ? EntryStub : MathF.Max(cross + EntryInside, EntryMin);
+                int s1 = 1; while (s1 < pts.Count - 1 && arc[s1] < cut) s1++;
+                float surf = level.At(W(s1)) - TerrainFill.FillDrop + EntryLift;
+                cut = MathF.Max(cut, MathF.Abs((float)pts[0][1] - surf) / EntryGrade);
                 if (cut > arc[^1] - 3) continue;
                 int seg = 1; while (arc[seg] < cut) seg++;
                 // kein Stummel unter 2 m am Ende
@@ -443,12 +556,15 @@ public static class CarParks
                 for (int k = seg; k < pts.Count; k++)
                 {
                     var to = W(k);
-                    if (Vector2.Distance(from, to) > 0.05f) CutLanes.Add((from, to, sty[k - 1].Width / 2 + MathF.Abs(sty[k - 1].Offset)));
+                    if (strip is null && Vector2.Distance(from, to) > 0.05f) CutLanes.Add((from, to, MathF.Min(ParkRoadHalf, sty[k - 1].Width / 2 + MathF.Abs(sty[k - 1].Offset))));
                     from = to;
                 }
-                FlatLanes.AddRange(CutLanes.Skip(cuts0).Select(l => (l.A, l.B)));
                 var lap = new Vector2((float)end[0], (float)end[2]);
-                FlatLanes.Add((lap, lap + Vector2.Normalize(W(seg - 1) - lap) * MathF.Min(LaneFlatLap, cut / 2)));
+                if (strip is not null)
+                    for (int k = 1; k < strip.Count; k++) CutLanes.Add((strip[k - 1], strip[k], ParkRoadHalf));
+                // eben nur mit Abstand zum Arm des Kreuzungs-Prefabs (sonst läge das Gelände über seiner Fahrbahn)
+                FlatLanes.AddRange(CutLanes.Skip(cuts0).Select(l => (l.A, l.B)).Where(l => !(in0 && in1) || Vector2.Distance((l.A + l.B) / 2, W(0)) > ArmClear));
+                if (!(in0 && in1)) FlatLanes.Add((lap, lap + Vector2.Normalize(W(seg - 1) - lap) * MathF.Min(LaneFlatLap, cut / 2)));
                 ShortEntries.Add(r);
                 float y0 = (float)pts[0][1];
                 var keep = pts.Take(seg).Select(q => (double[])q.Clone()).Append(end).ToList();
@@ -520,8 +636,9 @@ public static class CarParks
         var notes = new List<string>();
         foreach (var park in input.CarParks)
         {
-            var depot = Junctions.DepotPlans.FirstOrDefault(d => !d.IsGarage && d.Placed is not null && d.Site.OsmWay == park.Company);
-            if (depot is null || park.Points.Count < 4) continue;
+            // auf einer Firmenfläche nur mit gesetztem Depot; Parkplätze mit eigener Einfahrt ohne Firma immer
+            var depot = park.Company == 0 ? null : Junctions.DepotPlans.FirstOrDefault(d => !d.IsGarage && d.Placed is not null && d.Site.OsmWay == park.Company);
+            if (depot is null && park.Company != 0 || park.Points.Count < 4) continue;
             var ring = park.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToArray();
             if (Vector2.Distance(ring[0], ring[^1]) < 0.01f) ring = ring[..^1];      // Schlusspunkt nur einmal
             var min = new Vector2(ring.Min(p => p.X), ring.Min(p => p.Y)); var max = new Vector2(ring.Max(p => p.X), ring.Max(p => p.Y));
@@ -540,7 +657,7 @@ public static class CarParks
             if (HookupsEnabled)
             {
                 float yA = grid.HeightAt(ring[0].X, ring[0].Y);
-                var tpoly = ring.Select(p => new Vector3(p.X, float.IsNaN(yA) ? (float)depot.Y : grid.HeightAt(p.X, p.Y) is var h && !float.IsNaN(h) ? h : yA, p.Y)).ToList();
+                var tpoly = ring.Select(p => new Vector3(p.X, float.IsNaN(yA) ? depot?.Y ?? 0 : grid.HeightAt(p.X, p.Y) is var h && !float.IsNaN(h) ? h : yA, p.Y)).ToList();
                 double sa = 0;
                 for (int i = 0; i < tpoly.Count; i++) { var p = tpoly[i]; var q = tpoly[(i + 1) % tpoly.Count]; sa += (double)p.X * q.Z - (double)q.X * p.Z; }
                 if (sa < 0) tpoly.Reverse();
@@ -553,7 +670,9 @@ public static class CarParks
             var nl = lanes.Where(q => nearBox.Contains(q)).ToList();
             var ns = segs.Where(s => nearBox.Hits(s.A, s.B, 0)).ToList();
             var nz = zones.Where(z => z.Any(q => nearBox.Contains(q)) || InRing(z, nearBox.C)).ToList();
-            if (LevelOf(ring, grid, nz, depot.Y) is not { } level) { notes.Add($"w{park.OsmWay}: kein Gelände"); continue; }
+            var plane = depot is null ? PlaneOf(ring, grid, nz)
+                : LevelOf(ring, grid, nz, depot.Y) is { } lv ? new Yards.Flat(new Yards.Box(ring[0], Vector2.UnitX, 0, 0), lv) : null;
+            if (plane is not { } level) { notes.Add($"w{park.OsmWay}: kein Gelände"); continue; }
 
             var aisleSegs = new List<(Vector2 A, Vector2 B)>();
             // Fahrgasse, die als Straße gebaut ist (parking_entry): dort gilt die Straße in ihrer tatsächlichen Lage und Breite,
@@ -592,7 +711,7 @@ public static class CarParks
                         if (!InRing(ring, b.C + b.U * a + b.V * c)) return false;
                 foreach (var c in b.Corners(edge)) if (!InRing(ring, c)) return false;
                 foreach (var o in nb) if (b.Overlaps(o, BuildingClear)) return false;
-                foreach (var q in nl) if (b.Contains(q, edge < 0 ? AisleLaneClear : LaneClear)) return false;
+                foreach (var q in nl) if (b.Contains(q, depot is null ? MouthClear : edge < 0 ? AisleLaneClear : LaneClear)) return false;
                 foreach (var zn in nz)
                 {
                     foreach (var q in zn) if (b.Contains(q, ZoneClear)) return false;
@@ -618,7 +737,7 @@ public static class CarParks
                     {
                         var q = b.C + b.U * a + b.V * c;
                         float h = grid.HeightAt(q.X, q.Y);
-                        if (float.IsNaN(h) || MathF.Abs(h - level) > MaxEarth) return false;
+                        if (float.IsNaN(h) || MathF.Abs(h - level.At(q)) > MaxEarth) return false;
                     }
                 foreach (var s in ns)
                 {
@@ -631,7 +750,7 @@ public static class CarParks
                         var q = Vector2.Lerp(s.A, s.B, t);
                         float gap = MathF.Max(b.Distance(q) - s.Half - Yards.FlatMargin, 0);
                         if (gap > 20) continue;
-                        if (MathF.Abs(level - (s.YA + (s.YB - s.YA) * t)) > gap * Yards.MaxBank + Yards.BankTol) return false;
+                        if (MathF.Abs(level.At(b.C) - (s.YA + (s.YB - s.YA) * t)) > gap * Yards.MaxBank + Yards.BankTol) return false;
                     }
                 }
                 return true;
@@ -657,18 +776,18 @@ public static class CarParks
                                 var bc = mid + u * a + v * c;
                                 if (!InRing(ring, bc)) continue;
                                 var box = new Yards.Box(bc, u, BlockL / 2, BlockW / 2);
-                                if (Free(box) && Ground(box)) got.Add(box);
+                                if (level.Grad == Vector2.Zero && Free(box) && Ground(box)) got.Add(box);   // starres Modell: nur auf ebenen Plätzen
                             }
                         if (got.Count > best.Count) best = got;
                     }
             }
             foreach (var box in best)
             {
-                Placed.Add(new Block(box, level, park));
-                Yards.Flats.Add((box, level));
+                Placed.Add(new Block(box, level.Level, park));
+                Yards.Flats.Add((box, level.Level));
                 var poly = box.Corners().ToList();
                 Junctions.DepotZones.Add(poly);
-                var item = Model.Add(map, new Vector3(box.C.X, level - TerrainFill.FillDrop, box.C.Y), Token, Variant, Look);
+                var item = Model.Add(map, new Vector3(box.C.X, level.Level - TerrainFill.FillDrop, box.C.Y), Token, Variant, Look);
                 item.Node.Rotation = OsmBuildings.Facing(box.U);
                 Kdop.ModelBoxes[item] = (ModelMin, ModelMax);
                 item.ViewDistance = 400;
@@ -679,7 +798,7 @@ public static class CarParks
                         {
                             float along = -BlockStalls * StallW / 2 + StallW * (k + 0.5f);
                             var front = box.C + box.U * along + box.V * (side * (0.18f + FrontGap));
-                            AddCar(map, front, -box.V * side, level);
+                            AddCar(map, front, -box.V * side, level.Level);
                             cars++;
                         }
             }
@@ -708,7 +827,11 @@ public static class CarParks
                         if (!commit) return true;
                         taken.Add(box);
                         rows++;
-                        Yards.Flats.Add((box, level));
+                        // ohne Depot folgt der Platz dem Gelände: ebene Fläche auch ein Stück hinter der Reihe, sonst fällt sie
+                        // schon unter den Autos zur Straße daneben ab
+                        float behind = depot is null ? RowBehind : 0;
+                        var flat = new Yards.Box(c - n * (behind / 2), u, rl / 2, (depth + behind) / 2);
+                        Yards.Flats.Add(new(flat, level.At(flat.C), level.Grad));
                         // Untergrund unter der ganzen Reihe; liegt hinten ein Fußweg an, bis an ihn heran (sonst bleibt
                         // zwischen Weg und Fläche ein Grasstreifen unter den Autos)
                         {
@@ -725,8 +848,10 @@ public static class CarParks
                         var f = new Vector2(-n.Y, n.X);
                         var baseMid = c - n * (depth / 2);
                         var p0 = baseMid - f * (rl / 2); var p1 = baseMid + f * (rl / 2);
-                        float gy = level - TerrainFill.FillDrop;
-                        var cv = Curve.Add(map, new Vector3(p0.X, gy, p0.Y), new Vector3(p1.X, gy, p1.Y), LineCurve);
+                        float Gy(Vector2 q) => level.At(q) - TerrainFill.FillDrop;
+                        if (Marked(kind))      // Schotter, Erde, Gras: Autos ohne Linien
+                        {
+                        var cv = Curve.Add(map, new Vector3(p0.X, Gy(p0), p0.Y), new Vector3(p1.X, Gy(p1), p1.Y), LineCurve);
                         rowItems.Add(cv);
                         var sc = cv.Subcurves[0];
                         sc.FirstPart = LineStart; sc.CenterPartVariation = LineCenter; sc.LastPart = LineEnd;
@@ -736,12 +861,13 @@ public static class CarParks
                         cv.UseLinearPath = true;
                         cv.Collision = true; cv.Shadows = true;
                         cv.ViewDistance = 200;
+                        }
                         // Autos vorwärts eingeparkt: Front kurz vor der Grundlinie, Blick zum Rand
                         if (HookupsEnabled)
                             for (int k = 0; k < stalls; k++)
                             {
                                 var front = p0 + f * (LineStartL + LineStallW * (k + 0.5f)) + n * LineFront;
-                                rowItems.Add(AddCar(map, front, -n, level));
+                                rowItems.Add(AddCar(map, front, -n, level.At(front)));
                                 cars++;
                             }
                         return true;
@@ -913,18 +1039,18 @@ public static class CarParks
                 if (InRing(ring, (la + lb) / 2))
                 {
                     float ll = Vector2.Distance(la, lb); var lu = (lb - la) / ll;
-                    Yards.Flats.Add((new Yards.Box((la + lb) / 2, lu, ll / 2, LaneFlatHalf), level));
+                    Yards.Flats.Add(new(new Yards.Box((la + lb) / 2, lu, ll / 2, LaneFlatHalf), level.At((la + lb) / 2), level.Grad));
                 }
             var shape = ParkEdges.Grow(ring, rowGround,
                 ns.Where(s => s.Minor && !s.Elevated && s.Half > 1).Select(s => (s.A, s.B, MathF.Min(s.Half, ParkRoadHalf))));
             ground.Outer = [.. shape.Append(shape[0]).Select(p => new double[] { p.X, p.Y })];
             ParkEdges.Shapes.Add(shape);
             TerrainFill.FineAreas.Add(shape);
-            notes.Add(string.Create(inv, $"w{park.OsmWay} ({kind[8..]}{(park.Surface is null ? ", ohne surface" : "")}): {best.Count} Blöcke à 32 Plätze, {rows} Randreihen à {RowStalls} Plätze, eben auf {level:0.0} m"));
+            notes.Add(string.Create(inv, $"w{park.OsmWay} ({kind[8..]}{(park.Surface is null ? ", ohne surface" : "")}): {best.Count} Blöcke à 32 Plätze, {rows} Randreihen à {RowStalls} Plätze, {(level.Grad == Vector2.Zero ? "eben" : "mit Gefälle")} auf {level.Level:0.0} m"));
             totalRows += rows;
         }
         if (parks > 0)
-            warnings.Add($"Info: Parkplätze auf Firmenflächen: {parks} mit Untergrund, {total} Stellplatz-Blöcke (parked cars 02 empty), {totalRows} Randreihen (at parking lines), {cars} Stellplätze mit geparkten Autos je nach Tageszeit ({CarPool}, Kontext {ContextRule}) – " + string.Join("; ", notes));
+            warnings.Add($"Info: Parkplätze auf Firmenflächen oder mit eigener Einfahrt: {parks} mit Untergrund, {total} Stellplatz-Blöcke (parked cars 02 empty), {totalRows} Randreihen (at parking lines), {cars} Stellplätze mit geparkten Autos je nach Tageszeit ({CarPool}, Kontext {ContextRule}) – " + string.Join("; ", notes));
         return total;
     }
 }

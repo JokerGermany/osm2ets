@@ -137,7 +137,14 @@ public static class Yards
     public static readonly List<Yard> Placed = [];
     /// <summary>Weitere eingeebnete Flächen ohne Zufahrt (Stellplatz-Blöcke der Parkplätze, <see cref="CarParks"/>):
     /// im Gelände wie ein Hof behandelt (eben, Übergang, Straßengelände endet davor).</summary>
-    public static readonly List<(Box Area, float Level)> Flats = [];
+    public static readonly List<Flat> Flats = [];
+    /// <summary>Ebene Fläche: Höhe <paramref name="Level"/> in ihrer Mitte, optional mit Gefälle (m je m) – Parkplatz am
+    /// Hang.</summary>
+    public readonly record struct Flat(Box Area, float Level, Vector2 Grad = default)
+    {
+        public float At(Vector2 p) => Level + Vector2.Dot(Grad, p - Area.C);
+        public static implicit operator Flat((Box Area, float Level) t) => new(t.Area, t.Level);
+    }
     /// <summary>Gibt es eingeebnete Flächen (Höfe oder <see cref="Flats"/>)?</summary>
     public static bool Any => Placed.Count > 0 || Flats.Count > 0;
     /// <summary>Spalten von Straßengelände, die vor einem Hof enden (<see cref="RayFree"/>).</summary>
@@ -448,11 +455,11 @@ public static class Yards
             if (inner is not null) h = inner(x, z, h);
             var p = new Vector2(x, z);
             float bestW = 0, bestH = h;
-            foreach (var (fa, fl) in flats)
+            foreach (var f in flats)
             {
-                float df = fa.Distance(p) - 1f;
+                float df = f.Area.Distance(p) - 1f;
                 float wf = df <= 0 ? 1 : Math.Clamp(1 - df / Blend, 0, 1);
-                if (wf > bestW) { bestW = wf; bestH = fl; }
+                if (wf > bestW) { bestW = wf; bestH = f.At(p); }
             }
             foreach (var y in yards)
             {
@@ -492,7 +499,7 @@ public static class Yards
             best = MathF.Min(best, MathF.Max(y.Area.Distance(p) - FlatMargin, 0));
             best = MathF.Min(best, MathF.Max(y.Access.Distance(p) - FlatMargin, 0));
         }
-        foreach (var (fa, _) in Flats)
+        foreach (var (fa, _, _) in Flats)
         {
             if (Vector2.Distance(p, fa.C) > fa.HL + fa.HW + TerrainFill.FlatReach + FlatMargin) continue;
             best = MathF.Min(best, MathF.Max(fa.Distance(p) - FlatMargin, 0));
@@ -507,7 +514,7 @@ public static class Yards
         var p = new Vector2(x, z);
         float best = float.MaxValue;
         foreach (var y in Placed) best = MathF.Min(best, MathF.Max(y.Area.Distance(p) - FlatMargin, 0));
-        foreach (var (fa, _) in Flats) best = MathF.Min(best, MathF.Max(fa.Distance(p) - FlatMargin, 0));
+        foreach (var (fa, _, _) in Flats) best = MathF.Min(best, MathF.Max(fa.Distance(p) - FlatMargin, 0));
         return best;
     }
 
@@ -523,7 +530,7 @@ public static class Yards
             best = MathF.Min(best, Entry(y.Area, o, dir, maxD));
             if (!ReferenceEquals(owner, y.RoadEntry)) best = MathF.Min(best, Entry(y.Access, o, dir, maxD));
         }
-        foreach (var (fa, _) in Flats)
+        foreach (var (fa, _, _) in Flats)
         {
             if (Vector2.Distance(o, fa.C) > maxD + fa.HL + fa.HW + FlatMargin) continue;
             best = MathF.Min(best, Entry(fa, o, dir, maxD));

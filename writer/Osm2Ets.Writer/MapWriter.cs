@@ -80,6 +80,7 @@ public static class MapWriter
             valid.Add(entry);
         }
         foreach (var e in valid) foreach (var x in e.Runs) x.OsmLanes = x.Lanes;
+        CarParks.SplitEntries(valid);
         int parkRoads = CarParks.MarkParkRoads(valid, input.CarParks, input.Buildings);
         if (parkRoads > 0) warnings.Add($"Info: {parkRoads} Service-Wege auf Parkplätzen schmal gebaut (Platz für Stellplätze)");
         int turnLanes = TurnLaneRuns(valid);
@@ -99,7 +100,7 @@ public static class MapWriter
         Junctions.GarageCities = mapping.Cities;
         var plain21 = new HashSet<long>();
         Junctions.Plain21.Clear();
-        if (prefabs is not null) { Junctions.PrepareSlips(valid, warnings); Junctions.PrepareFuel(valid, warnings); Junctions.PrepareDepots(valid, prefabs.Get, input.TerrainGrid, warnings); Junctions.PrepareFieldTees(valid, warnings); Junctions.DetachMinorWays(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.PrepareFork21(valid, warnings); int lc = Junctions.SplitLaneChanges21(valid); if (lc > 0) warnings.Add($"Info: {lc} Wechsel 2+1 ↔ Landstraße innerhalb einer OSM-Linie geteilt (Übergangs-Prefab)"); Junctions.PrepareUnT(valid, warnings); plain21 = Junctions.PlainLaneChanges(valid, warnings); }
+        if (prefabs is not null) { Junctions.PrepareSlips(valid, warnings); Junctions.PrepareFuel(valid, warnings); Junctions.PrepareDepots(valid, prefabs.Get, input.TerrainGrid, warnings); Junctions.PrepareFieldTees(valid, warnings); Junctions.DetachMinorWays(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.PrepareFork21(valid, warnings); int lc = Junctions.SplitLaneChanges21(valid); if (lc > 0) warnings.Add($"Info: {lc} Wechsel 2+1 ↔ Landstraße innerhalb einer OSM-Linie geteilt (Übergangs-Prefab)"); Junctions.PrepareUnT(valid, warnings); Junctions.PrepareT12(valid); plain21 = Junctions.PlainLaneChanges(valid, warnings); }
         if (Environment.GetEnvironmentVariable("OSM2ETS_NOCENTER") is null) LaneCentering.Apply(valid, mapping.Resolve, plain21);
         if (LaneCentering.Shifted > 0) warnings.Add($"Info: {LaneCentering.Shifted} Straßen seitlich versetzt (Modell mittig auf OSM-Linie)");
         if (plain21.Count > 0) warnings.Add($"Info: {plain21.Count} Wechsel 2+1 ↔ Landstraße ohne Übergangs-Prefab (kein Platz, Knick oder Brückenende); an {LaneCentering.Kept} davon mit kurzer Landstraße läuft die Linie gerade durch, die zusätzliche Spur kommt außen hinzu");

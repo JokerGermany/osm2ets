@@ -63,6 +63,8 @@ var tests = new List<(string Name, Action Body)>
     ("Navi-Wege zwischen Firmen: gerichtet, Einbahn sperrt die Gegenrichtung", RoutesBetweenCompanies),
     ("Begrenzungskörper: Box, Diagonalen, gedrehtes Modell, Speichern/Laden", KdopBounds),
     ("Wechsel 1+1 → 2+1 ohne Platz für den Übergang: Linie läuft gerade durch, kein S-Bogen", PlainLaneChangeKeepsLine),
+    ("Parkplatz ohne Firma: Streifen mit mittiger Gasse, Reihen an beiden Seiten, Hanglage, Schotter ohne Linien", StripCarPark),
+    ("Einmündung, an der die 2+1-Straße beginnt: Universal-Einmündung", Tee12),
     ("Einmündung in eine durchgehende 2+1-Straße: passendes Prefab, Knoten einheitlich versetzt", Through21Tee),
     ("Kreuzung mit Fußweg und Feldweg daneben: Wege gelöst, kurzer Arm verbunden, Prefab geplant", MinorWaysDoNotBlockJunction),
     ("Kreuzung 13 m neben einem Feldweg-Stummel: Stummel entfällt, Arm verbunden, Prefab geplant", ShortMinorStubDoesNotBlockJunction),
@@ -2787,6 +2789,44 @@ static void CarParkBlocks()
     finally { Junctions.DepotPlans.Clear(); Junctions.DepotZones.Clear(); Yards.Flats.Clear(); CarParks.Placed.Clear(); }
 }
 
+static void StripCarPark()
+{
+    // Parkplatz ohne Firma, 90 × 16 m, 2 % Gefälle, Schotter; die Fahrgasse liegt in OSM neben der Mitte und hängt am Feldweg
+    var ring = new Vector2[] { new(0, 0), new(90, 0), new(90, 16), new(0, 16) };
+    var mid = CarParks.StripLane(ring);
+    Check(mid is { Count: > 10 } && mid.All(q => MathF.Abs(q.Y - 8) < 0.05f), "Mittellinie des Streifens");
+    Check(CarParks.StripLane([new(0, 0), new(90, 0), new(90, 40), new(0, 40)]) is null, "breiter Platz als Streifen gewertet");
+    var entry = new RunEntry { From = 2, To = 4, Highway = "service", Service = "parking_entry", Role = "connector" };
+    var r = MakeRoad("t", [[140, 100, 10], [110, 100, 10], [88, 100, 10], [20, 100, 10], [20, 100, -12]], new RunEntry { From = 0, To = 2, Highway = "track", Role = "visible" });
+    r.Runs.Add(entry); r.Start = TNode(1); r.End = TNode(2);
+    var roads = new List<RoadEntry> { r };
+    Check(CarParks.SplitEntries(roads) == 1 && roads.Count == 2 && roads[1].Points.Count == 3 && roads[1].End?.OsmNode == 2
+          && roads[0].Role == "visible" && roads[0].End?.OsmNode != roads[1].Start?.OsmNode, "Einfahrt nicht vom Feldweg getrennt");
+    int nx = 61, nz = 61;
+    var grid = new TerrainGridEntry { Origin = [-100, -140], Cell = 5, Nx = nx, Nz = nz,
+        Heights = Enumerable.Range(0, nx * nz).Select(i => 100f + 0.02f * (-100 + 5 * (i % nx))).ToArray() };
+    var input = new IntermediateFile
+    {
+        TerrainGrid = grid,
+        CarParks = [new CarParkEntry { OsmWay = 7, Surface = "gravel", Points = [.. ring.Append(ring[0]).Select(p => new double[] { p.X, p.Y })],
+                                       Aisles = [[[88, 10], [20, 10], [20, -12]]] }],
+    };
+    try
+    {
+        Junctions.DepotPlans.Clear(); Junctions.DepotZones.Clear(); Yards.Flats.Clear(); CarParks.Placed.Clear();
+        var access = roads[1];
+        var styles = new Dictionary<RoadEntry, ResolvedStyle[]> { [access] = Enumerable.Repeat(MappingConfig.Load(ShippedMapping()).Resolve(entry), 2).ToArray() };
+        Check(CarParks.ShortenEntries(input, [access], styles) == 1 && access.LengthM < 25, $"Einfahrt nicht gekürzt ({access.LengthM:0} m)");
+        var map = new Map(); var w = new List<string>();
+        CarParks.Plan(map, input, [access], styles, w);
+        var cars = map.MapItems.Values.OfType<Hookup>().Select(h => h.Node.Position).ToList();
+        Check(cars.Count(p => p.Z < 8) >= 15 && cars.Count(p => p.Z > 8) >= 20, $"Reihen nicht an beiden Seiten ({string.Join(" | ", w)})");
+        Check(cars.All(p => MathF.Abs(p.Y - (100 + 0.02f * p.X - TerrainFill.FillDrop)) < 0.1f), "Autos folgen dem Hang nicht");
+        Check(!map.MapItems.Values.OfType<Curve>().Any(), "Stellplatzlinien auf Schotter");
+    }
+    finally { Yards.Flats.Clear(); CarParks.Placed.Clear(); Junctions.DepotZones.Clear(); CarParks.ShortenEntries(new IntermediateFile(), [], []); }
+}
+
 static void YardStoreProps()
 {
     // Katalog: Container 20 Fuß (bis zwei übereinander), Paletten (bis vier nebeneinander), ein Objekt, das zu tief für den
@@ -3098,6 +3138,28 @@ static void Through21Tee()
     var p = plans.SingleOrDefault(q => q.OsmNode == 1);
     Check(p?.Def == Junctions.T21L, $"falsches Prefab an der 2+1-Einmündung ({p?.Def.Prefab.Unit})");
     Check(p!.Arms[0].Road == w && p.Arms[1].Road == e && p.Arms[2].Road == n, "Arme falsch zugeordnet");
+}
+
+static void Tee12()
+{
+    // An der Einmündung wird aus der Landstraße (Westen) eine 2+1-Straße (Osten, zwei Spuren vom Knoten weg)
+    RoadEntry R(string id, double[][] pts, RunEntry run, long a, long b) { var r = MakeRoad(id, pts, run); r.Start = TNode(a); r.End = TNode(b); return r; }
+    var x3 = TRun(0, 1, 1, 2); x3.Lanes = 3;       // gegen die Fahrtrichtung gezeichnet
+    var w = R("w", [[-300, 0, 0], [0, 0, 0]], TRun(0, 1), 5, 1);
+    var e = R("e", [[300, 0, 0], [0, 0, 0]], x3, 6, 1);
+    var s = R("s", [[0, 0, 0], [0, 0, 100]], new RunEntry { From = 0, To = 1, Highway = "service", Role = "connector" }, 1, 7);
+    var roads = new List<RoadEntry> { w, e, s };
+    var cfg = MappingConfig.Load(ShippedMapping());
+    Junctions.Reset(); Junctions.Plain21.Clear(); Junctions.UnTNodes.Clear(); Junctions.UnTRoads.Clear();
+    try
+    {
+        Check(Junctions.PrepareT12(roads) == 1, "Beginn der 2+1-Straße an der Einmündung nicht erkannt");
+        LaneCentering.Apply(roads, cfg.Resolve);
+        Check(new[] { w.Points[^1], e.Points[^1], s.Points[0] }.All(p => Math.Abs(p[2] + 2.375) < 0.02), "Knoten nicht gemeinsam versetzt");
+        var p = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []).SingleOrDefault(q => q.OsmNode == 1);
+        Check(p?.Def == Junctions.UNTR && p.Arms[0].Road == w && p.Arms[1].Road == e, $"falsches Prefab ({p?.Def.Prefab.Unit})");
+    }
+    finally { Junctions.UnTNodes.Clear(); Junctions.T12Nodes.Clear(); }
 }
 
 static void MinorWaysDoNotBlockJunction()

@@ -108,7 +108,7 @@ public static class LaneCentering
                     continue;
                 }
                 // nur wo die 2+1-Straße durchläuft; an Einmündungen mit Abbiegespur (ein Arm 2+1) gilt der Wert wie bisher
-                if (main.Count(e => Junctions.Class21(Run(e)) == 2) < 2) continue;
+                if (main.Count(e => Junctions.Class21(Run(e)) == 2) < 2 && !Junctions.T12Nodes.Contains(id)) continue;
                 var v = Vector2.Zero;
                 foreach (var e in main) v += Right(e.R, e.AtStart) * Seg(e.R, e.AtStart ? 0 : e.R.Points.Count - 2);
                 shift[id] = v / main.Count;

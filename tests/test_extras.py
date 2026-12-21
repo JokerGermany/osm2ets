@@ -320,6 +320,34 @@ def test_car_parks_on_company_area_exported(tmp_path, profile):
     assert 55 < max(xs) - min(xs) < 65 and 55 < max(zs) - min(zs) < 65
 
 
+def test_car_park_with_own_entry_from_the_far_end(tmp_path, profile):
+    """Parkplatz ohne Firma an einer Straße der Karte: die Fahrgasse beginnt in OSM auf dem Parkplatz am Feldweg und
+    endet an der Straße – trotzdem wird die Einfahrt gebaut und der Parkplatz mit Fahrgasse und deren surface
+    exportiert. Mit maxweight 3,5 t kein Lkw-Parkplatz."""
+    nodes = {1: _pt(-3000, 0), 2: _pt(-200, 0), 3: _pt(3000, 0), 21: _pt(0, -150), 31: _pt(200, -150), 32: _pt(400, -150),
+             40: _pt(150, -130), 41: _pt(250, -130), 42: _pt(250, -114), 43: _pt(150, -114),
+             50: _pt(200, -122), 51: _pt(245, -122), 60: _pt(330, -60)}
+    ways = [(1, [1, 2, 3], {"highway": "motorway", "oneway": "no", "ref": "A 9"}),
+            (2, [2, 21], {"highway": "motorway_link", "oneway": "no"}),
+            (3, [21, 31, 32], {"highway": "unclassified"}),
+            (4, [51, 50, 31], {"highway": "service", "service": "parking_aisle", "surface": "gravel"}),
+            (5, [51, 60], {"highway": "track"}),
+            (10, [40, 41, 42, 43, 40], {"amenity": "parking", "maxweight": "3.5"})]
+    from osm2ets.geometry import Projector
+    from osm2ets.osmread import _car_only, read_ways
+    from osm2ets.pipeline import _car_parks, _parking_entries
+    path = str(write_osm(tmp_path / "pe.osm", nodes, ways))
+    assert _car_only("3.5") and _car_only("3500 kg") and _car_only("3,5 t") and not _car_only("12") and not _car_only(None)
+    roads = list(read_ways(path, frozenset({"unclassified", "track"}), frozenset(), frozenset()))
+    assert [(w.id, w.nodes[0]) for w in _parking_entries(path, roads, frozenset())] == [(4, 31)]
+    model = build(path, profile, "L1")
+    assert not any(a["kind"].startswith("parking") for a in model["areas"])
+    projector = Projector(profile.crs, (11.5, LAT))
+    assert _car_parks(path, projector, 1.0, []) == []
+    (p,) = _car_parks(path, projector, 1.0, [], {4})
+    assert p["osm_way"] == 10 and "company" not in p and p["surface"] == "gravel" and len(p["aisles"]) == 1
+
+
 def test_transport_company_tag_and_own_area(tmp_path, profile):
     """company=transport: als Punkt in einer Gewerbefläche färbt er deren Tags; als eigene geschlossene Fläche
     (ohne landuse, ohne Gebäude) wird er selbst Firmenfläche (landuse "transport")."""

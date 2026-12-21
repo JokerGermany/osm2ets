@@ -10,6 +10,7 @@ So bleibt der Speicherbedarf klein, auch wenn die Eingabedatei groß ist.
 from __future__ import annotations
 
 import logging
+import re
 from array import array
 from dataclasses import dataclass
 from typing import Iterable
@@ -174,6 +175,15 @@ def read_areas(path: str, kinds: frozenset = AREA_KINDS) -> list[tuple[int, str,
 STATION_KINDS = ("fuel", "services", "rest_area")
 
 
+def _car_only(maxweight: str | None) -> bool:
+    """maxweight unter 7,5 t (Angabe in Tonnen, auch „3.5 t“ oder „3500 kg“): kein Platz für Lkw."""
+    m = re.match(r"\s*([0-9]+(?:[.,][0-9]+)?)\s*(kg|t)?\s*$", maxweight or "", re.I)
+    if not m:
+        return False
+    tons = float(m[1].replace(",", ".")) / (1000 if (m[2] or "").lower() == "kg" else 1)
+    return tons < 7.5
+
+
 def read_stations(path: str) -> list[tuple[str, str, list[int]]]:
     """Tankstellen (amenity=fuel), Rastanlagen (highway=services|rest_area), Parkplätze (amenity=parking,
     öffentlich, ebenerdig, Lkw nicht verboten; parking_hgv bei hgv=yes|designated) und Ampeln
@@ -186,7 +196,8 @@ def read_stations(path: str) -> list[tuple[str, str, list[int]]]:
         kind = "fuel" if t.get("amenity") == "fuel" else t.get("highway") if t.get("highway") in ("services", "rest_area") else None
         if kind is None and o.is_way() and t.get("amenity") == "parking" \
                 and t.get("access") not in ("private", "no", "permit", "customers") \
-                and t.get("parking") not in ("underground", "multi-storey", "rooftop") and t.get("hgv") != "no":
+                and t.get("parking") not in ("underground", "multi-storey", "rooftop") and t.get("hgv") != "no" \
+                and not _car_only(t.get("maxweight")):
             # Parkplatz (Fläche): der Writer setzt bei ausreichender Größe einen Lkw-Parkplatz-Auslöser
             kind = "parking_hgv" if t.get("hgv") in ("yes", "designated") else "parking"
         if kind is None and o.is_node() and t.get("highway") == "traffic_signals":

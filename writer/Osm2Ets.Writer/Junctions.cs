@@ -197,6 +197,37 @@ public static partial class Junctions
         return n;
     }
 
+    /// <summary>Einmündungen, an denen laut OSM die 2+1-Straße beginnt (<see cref="PrepareT12"/>).</summary>
+    public static readonly HashSet<long> T12Nodes = [];
+    /// <summary>
+    /// Einmündung (drei Wege), an der eine Landstraße in eine 2+1-Straße mit zwei Spuren vom Knoten weg übergeht: dort sitzt
+    /// ebenfalls die Universal-Einmündung <see cref="UNTL"/>/<see cref="UNTR"/>, in der die zusätzliche Spur beginnt.
+    /// Nach <see cref="PrepareUnT"/> aufrufen.
+    /// </summary>
+    public static int PrepareT12(List<RoadEntry> roads)
+    {
+        T12Nodes.Clear();
+        if (!UseT21) return 0;
+        var ends = new Dictionary<long, List<(RoadEntry R, bool AtStart)>>();
+        foreach (var r in roads)
+            foreach (var st in new[] { true, false })
+                if ((st ? r.Start : r.End) is { Kind: "node", OsmNode: long id })
+                    (ends.TryGetValue(id, out var l) ? l : ends[id] = []).Add((r, st));
+        foreach (var (node, list) in ends)
+        {
+            if (list.Count != 3 || UnTNodes.Contains(node) || list.Any(e => e.R.Closed)) continue;
+            RunEntry Run((RoadEntry R, bool AtStart) e) => e.AtStart ? e.R.Runs[0] : e.R.Runs[^1];
+            if (list.Any(e => Run(e).Oneway)) continue;
+            var wide = list.Where(e => Class21(Run(e)) == 2).ToList();
+            var plain = list.Where(e => Class21(Run(e)) == 1 && RunRank(Run(e)) >= (wide.Count == 1 ? RunRank(Run(wide[0])) : 0)).ToList();
+            if (wide.Count != 1 || plain.Count != 1 || TurnArm(Run(wide[0]), wide[0].AtStart)) continue;
+            var a0 = Away(wide[0].R, wide[0].AtStart); var a1 = Away(plain[0].R, plain[0].AtStart);
+            if (a0.LengthSquared() < 0.5f || a1.LengthSquared() < 0.5f || Vector2.Dot(a0, a1) > -0.85f) continue;
+            T12Nodes.Add(node); UnTNodes.Add(node);
+        }
+        return T12Nodes.Count;
+    }
+
     public static bool UseUnSlip = Environment.GetEnvironmentVariable("OSM2ETS_UN_SLIP") == "1";
     private const float UnForkLen = 40, UnForkShort = 10;
     private static bool PlainArm(RunEntry x) => !x.Oneway && (x.Lanes is null or <= 2)
@@ -824,6 +855,14 @@ public static partial class Junctions
     public static int AlignShort21(List<RoadEntry> roads)
     {
         int n = 0;
+        bool EndsAtPlain(RoadEntry r, bool atStart)
+        {
+            if ((atStart ? r.Start : r.End) is not { Kind: "node", OsmNode: long id }) return false;
+            var own = AwayWithin(r, atStart, 30);
+            return roads.Any(o => o != r && new[] { true, false }.Any(st => (st ? o.Start : o.End) is { Kind: "node" } e && e.OsmNode == id
+                && Class21(st ? o.Runs[0] : o.Runs[^1]) == 1 && RunRank(st ? o.Runs[0] : o.Runs[^1]) >= RunRank(atStart ? r.Runs[0] : r.Runs[^1])
+                && Vector2.Dot(AwayWithin(o, st, 30), own) < -0.85f));
+        }
         foreach (var r in roads)
         {
             if (r.Closed) continue;
@@ -833,9 +872,11 @@ public static partial class Junctions
                 if (Class21(x) != 2) continue;
                 foreach (int d in new[] { 1, -1 })
                 {
-                    if (i + d < 0 || i + d >= r.Runs.Count || i - d < 0 || i - d >= r.Runs.Count) continue;
+                    if (i + d < 0 || i + d >= r.Runs.Count) continue;
                     var next = r.Runs[i + d];
-                    if (Class21(next) != 2 || Class21(r.Runs[i - d]) != 1) continue;
+                    // auf der anderen Seite die Landstraße: im selben Weg oder hinter dem Knoten am Ende
+                    bool plainBehind = i - d >= 0 && i - d < r.Runs.Count ? Class21(r.Runs[i - d]) == 1 : EndsAtPlain(r, d > 0);
+                    if (Class21(next) != 2 || !plainBehind) continue;
                     if ((next.LanesForward > next.LanesBackward) == (x.LanesForward > x.LanesBackward)) continue;
                     double len = 0;
                     for (int k = x.From; k < x.To; k++) len += Vector2.Distance(P(r.Points[k]), P(r.Points[k + 1]));
@@ -1808,6 +1849,8 @@ public static partial class Junctions
                 if (wide >= 0 && plain >= 0)
                 {
                     int side = 3 - wide - plain;
+                    if (T12Nodes.Contains(node) && runs[side].Highway == "service")
+                        foreach (var x in list[side].R.Runs) if ((x.Width ?? 0) < T21SideWidth) x.Width = T21SideWidth;
                     var h = -arms[plain].Away;                        // Fahrt vom Landstraßenarm durch die Einmündung
                     bool left = Vector2.Dot(arms[side].Away, new Vector2(h.Y, -h.X)) > 0;
                     var anc = MapWriter.ToVector(list[0].AtStart ? list[0].R.Points[0] : list[0].R.Points[^1]);
