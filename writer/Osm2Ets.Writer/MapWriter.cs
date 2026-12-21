@@ -582,6 +582,8 @@ public static class MapWriter
                     Console.Error.WriteLine($"{e.Id}[{i}] mid {m} y {e.Points[i][1]:0.0} w {styles[e][i].Width} L {styles[e][i].TerrainLeft} R {styles[e][i].TerrainRight}");
             }
         }
+        int entriesCut = CarParks.ShortenEntries(input, valid, styles);
+        if (entriesCut > 0) warnings.Add($"Info: {entriesCut} Parkplatzeinfahrten kurz hinter dem Rand der Fläche beendet (Rampe auf die Höhe des Platzes)");
         RProbe("final", valid);
         var overlaps = Overlaps.Report(valid, styles, pairs, obstacles);
 

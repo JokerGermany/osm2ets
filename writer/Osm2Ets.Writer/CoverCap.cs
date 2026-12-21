@@ -164,14 +164,16 @@ public sealed class CoverCap
                 // offenes Ende: Straßenende, Prefab oder Brücke/Tunnel dahinter
                 bool openStart = k == 0 || chain[k - 1].Skip || rd.Node.BackwardItem is not Road;
                 bool openEnd = k == chain.Count - 1 || chain[k + 1].Skip || rd.ForwardNode.ForwardItem is not Road;
-                c.AddRoad(rd, eL, eR, openStart, openEnd);
+                c.AddRoad(rd, eL, eR, openStart, openEnd, CarParks.ShortEntries.Contains(entry));
             }
         }
         return c;
     }
 
-    private void AddRoad(Road rd, float eL, float eR, bool openStart, bool openEnd)
+    private void AddRoad(Road rd, float eL, float eR, bool openStart, bool openEnd, bool level = false)
     {
+        // Einfahrt, die auf Höhe eines Parkplatzes ausläuft: mit dem üblichen Abstand entstünde am Ende eine Mulde
+        float asphalt = level ? CarParks.EntryMargin : AsphaltMargin, terrain = level ? CarParks.EntryTerrainMargin : TerrainMargin;
         var pa = rd.Node.Position; var pb = rd.ForwardNode.Position;
         float len3 = Vector3.Distance(pa, pb);
         if (len3 < 1e-3f) return;
@@ -204,19 +206,19 @@ public sealed class CoverCap
         for (int k = 0; k < steps; k++)
         {
             float t0 = (float)k / steps, t1 = (float)(k + 1) / steps;
-            AddQuad(Edge(t0, -eL, AsphaltMargin), Edge(t0, eR, AsphaltMargin), Edge(t1, eR, AsphaltMargin), Edge(t1, -eL, AsphaltMargin));
+            AddQuad(Edge(t0, -eL, asphalt), Edge(t0, eR, asphalt), Edge(t1, eR, asphalt), Edge(t1, -eL, asphalt));
         }
         int srcSteps = Math.Max(2, (int)MathF.Ceiling(len3 / 1f));
         for (int k = 0; k <= srcSteps; k++)
         {
             float t = (float)k / srcSteps;
-            AddSource(Edge(t, -eL, AsphaltMargin), AsphaltMargin); AddSource(Edge(t, eR, AsphaltMargin), AsphaltMargin);
+            AddSource(Edge(t, -eL, asphalt), asphalt); AddSource(Edge(t, eR, asphalt), asphalt);
         }
         foreach (var (open, t) in new[] { (openStart, 0f), (openEnd, 1f) })
         {
             if (!open) continue;
             int m = Math.Max(1, (int)MathF.Ceiling((eL + eR) / 1f));
-            for (int k = 1; k < m; k++) AddSource(Edge(t, -eL + (eL + eR) * k / m, AsphaltMargin), AsphaltMargin);
+            for (int k = 1; k < m; k++) AddSource(Edge(t, -eL + (eL + eR) * k / m, asphalt), asphalt);
         }
         // Straßengelände beider Seiten (Reihe 0 setzt das Spiel an den Modellrand)
         foreach (var (side, sign, edge) in new[] { (rd.Left.Terrain, -1f, eL), (rd.Right.Terrain, 1f, eR) })
@@ -224,8 +226,8 @@ public sealed class CoverCap
             var q = side.QuadData;
             if (side.Size <= 0 || q.Cols < 1 || q.Rows < 1 || q.Offsets.Count == 0) continue;
             var v = new Dictionary<(int, int), Vector3>();
-            foreach (var o in q.Offsets) v[(o.X, o.Y)] = pa + o.Data - new Vector3(0, TerrainMargin, 0);
-            for (int i = 0; i <= q.Cols; i++) v[(i, 0)] = Edge((float)i / q.Cols, sign * edge, TerrainMargin);
+            foreach (var o in q.Offsets) v[(o.X, o.Y)] = pa + o.Data - new Vector3(0, terrain, 0);
+            for (int i = 0; i <= q.Cols; i++) v[(i, 0)] = Edge((float)i / q.Cols, sign * edge, terrain);
             int rows = v.Keys.Max(k => k.Item2);
             for (int i = 0; i < q.Cols; i++)
                 for (int j = 0; j < rows; j++)
@@ -237,14 +239,14 @@ public sealed class CoverCap
             {
                 int jm = rows; while (jm > 0 && !v.ContainsKey((i, jm))) jm--;
                 if (!v.TryGetValue((i, jm), out var p)) continue;
-                AddSource(p, TerrainMargin);
+                AddSource(p, terrain);
                 if (i < q.Cols)
                 {
                     int jn = rows; while (jn > 0 && !v.ContainsKey((i + 1, jn))) jn--;
                     if (v.TryGetValue((i + 1, jn), out var p2))
                     {
                         int m = (int)MathF.Ceiling(Vector3.Distance(p, p2) / 1f);
-                        for (int k = 1; k < m; k++) AddSource(Vector3.Lerp(p, p2, (float)k / m), TerrainMargin);
+                        for (int k = 1; k < m; k++) AddSource(Vector3.Lerp(p, p2, (float)k / m), terrain);
                     }
                 }
             }
@@ -255,7 +257,7 @@ public sealed class CoverCap
                     if (v.TryGetValue((i, j), out var p) && v.TryGetValue((i, j - 1), out var p0))
                     {
                         int m = (int)MathF.Ceiling(Vector3.Distance(p, p0) / 1f);
-                        for (int k = 1; k <= m; k++) AddSource(Vector3.Lerp(p0, p, (float)k / m), TerrainMargin);
+                        for (int k = 1; k <= m; k++) AddSource(Vector3.Lerp(p0, p, (float)k / m), terrain);
                     }
             }
         }
