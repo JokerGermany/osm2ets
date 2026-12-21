@@ -88,6 +88,8 @@ public static class CarParks
     public const float ParkRoadShift = 6f;
     /// <summary>Halbe Fahrbahn (m) einer Parkplatz-Zufahrt (ger4).</summary>
     public const float ParkRoadHalf = 2.25f;
+    /// <summary>So weit (m) reicht der Parkplatz-Untergrund hinter einer Reihe bis an einen Fußweg.</summary>
+    public const float PathStrip = 1.5f;
     /// <summary>Mindestabstand (m) einer Reihe an der Zufahrt zu schmalen Straßen. Kleiner als der Sollabstand 0,55,
     /// damit leichte Knicke der Zufahrt die Reihe nicht verdrängen.</summary>
     public const float AisleRowClear = 0.3f;
@@ -563,6 +565,15 @@ public static class CarParks
                         taken.Add(box);
                         rows++;
                         Yards.Flats.Add((box, level));
+                        // Untergrund unter der ganzen Reihe; liegt hinten ein Fußweg an, bis an ihn heran (sonst bleibt
+                        // zwischen Weg und Fläche ein Grasstreifen unter den Autos)
+                        {
+                            var back = new Yards.Box(c - n * (depth / 2 + PathStrip / 2), u, rl / 2, PathStrip / 2);
+                            bool path = segs.Any(g => g.Minor && g.Half <= FootwayRowHalf && back.Hits(g.A, g.B, 1.5f));
+                            float grow = path ? PathStrip : 0.2f;
+                            var under = new Yards.Box(c - n * (grow / 2), u, rl / 2 + 0.3f, (depth + grow) / 2).Corners().ToArray();
+                            input.Landcover.Add(new LandcoverEntry { Osm = $"carparkrow{park.OsmWay}", Kind = kind, Outer = [.. under.Append(under[0]).Select(p => new double[] { p.X, p.Y })] });
+                        }
                         List<Vector2> zone = [.. box.Corners()];
                         Junctions.DepotZones.Add(zone); Junctions.ParkRowZones.Add(zone);
                         var rowItems = new List<MapItem>(); Junctions.ParkRowItems[zone] = rowItems;
