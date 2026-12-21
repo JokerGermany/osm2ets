@@ -775,7 +775,8 @@ public static class CarParks
                 }
                 RoadAndAisleRows(MinStalls);
             }
-            var shape = ParkEdges.Grow(ring, rowGround);
+            var shape = ParkEdges.Grow(ring, rowGround,
+                ns.Where(s => s.Minor && !s.Elevated && s.Half > 1).Select(s => (s.A, s.B, MathF.Min(s.Half, ParkRoadHalf))));
             ground.Outer = [.. shape.Append(shape[0]).Select(p => new double[] { p.X, p.Y })];
             ParkEdges.Shapes.Add(shape);
             TerrainFill.FineAreas.Add(shape);

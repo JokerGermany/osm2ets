@@ -18,6 +18,8 @@ public static class ParkEdges
     public static int Moved;
     /// <summary>So weit (m) darf eine Kante nach außen rücken, damit die Stellplätze an ihr auf der Fläche stehen.</summary>
     public const float MaxGrow = 2.2f;
+    /// <summary>So weit (m) reicht der Asphalt unter den Rand einer Zufahrt vor der Kante.</summary>
+    public const float RoadLap = 0.3f;
     const float Eps = 0.01f;
 
     static float Cross(Vector2 a, Vector2 b) => a.X * b.Y - a.Y * b.X;
@@ -32,7 +34,9 @@ public static class ParkEdges
 
     /// <summary>Umriss, dessen Kanten als Ganzes so weit nach außen gerückt sind, dass die Reihen an ihnen darauf
     /// stehen: die Form bleibt die aus OSM (gleiche Kantenrichtungen), ohne einzelne Ausbuchtungen je Reihe.</summary>
-    public static Vector2[] Grow(IReadOnlyList<Vector2> ring, IEnumerable<Vector2[]> rows)
+    /// <param name="roads">Schmale Zufahrten (Mittellinie, halbe Breite): läuft eine dicht vor einer Kante entlang, reicht die
+    /// Fläche bis an die Fahrbahn (sonst bliebe dazwischen ein Grasstreifen).</param>
+    public static Vector2[] Grow(IReadOnlyList<Vector2> ring, IEnumerable<Vector2[]> rows, IEnumerable<(Vector2 A, Vector2 B, float Half)>? roads = null)
     {
         int n = ring.Count;
         float area = 0;
@@ -54,6 +58,23 @@ public static class ParkEdges
                 float g = row.Where(q => Vector2.Dot(q - a, u) is var t && t > -0.3f && t < l + 0.3f).Select(q => Vector2.Dot(q - a, o)).DefaultIfEmpty(0).Max();
                 if (Vector2.Dot(c, u) >= 0 && Vector2.Dot(c, u) <= l) g = MathF.Max(g, row.Max(q => Vector2.Dot(q - a, o)));
                 if (g > Eps && g <= MaxGrow) d[i] = MathF.Max(d[i], g);
+            }
+        }
+        var near = roads?.ToList() ?? [];
+        for (int i = 0; i < n; i++)
+        {
+            var a = ring[i]; var e = ring[(i + 1) % n] - a; float l = e.Length();
+            if (l < 0.5f) continue;
+            var u = e / l; var o = new Vector2(u.Y, -u.X) * sg;
+            foreach (var (ra, rb, half) in near)
+            {
+                float ta = Vector2.Dot(ra - a, u), tb = Vector2.Dot(rb - a, u), len = Vector2.Distance(ra, rb);
+                if (len < Eps || MathF.Abs(tb - ta) < 0.9f * len) continue;                      // nicht längs (über 25°)
+                float t0 = MathF.Max(0, MathF.Min(ta, tb)), t1 = MathF.Min(l, MathF.Max(ta, tb));
+                if (t1 - t0 < 1) continue;
+                float Out(float t) { float f = (t - ta) / (tb - ta); return Vector2.Dot(ra + (rb - ra) * f - a, o); }
+                float lo = MathF.Min(Out(t0), Out(t1)) - half, g = MathF.Max(Out(t0), Out(t1)) - half + RoadLap;
+                if (lo > -half && g > d[i] && g <= MaxGrow) d[i] = g;                            // Mittellinie draußen
             }
         }
         var res = new List<Vector2>();

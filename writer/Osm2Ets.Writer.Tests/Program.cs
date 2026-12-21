@@ -843,6 +843,9 @@ void ParkEdgeSnap()
     var grown = ParkEdges.Grow(box, [[new(5, -5), new(10.5f, -5), new(10.5f, 5), new(5, 5)]]);
     if (grown.Length != 4 || MathF.Abs(grown.Max(q => q.X) - 10.5f) > 0.01f || grown.Count(q => q.X > 10.4f) != 2 || MathF.Abs(grown.Min(q => q.X) + 10) > 0.01f)
         throw new Exception("Kante nicht als Ganzes verschoben");
+    // Zufahrt 1 m vor der oberen Kante: Fläche bis unter ihren Rand; eine 5 m entfernte zählt nicht
+    var toRoad = ParkEdges.Grow(box, [], [(new(-8, 18.25f), new(8, 18.25f), 2.25f), (new(-17, -9), new(-17, 9), 2f)]);
+    if (MathF.Abs(toRoad.Max(q => q.Y) - 16.3f) > 0.01f || MathF.Abs(toRoad.Min(q => q.X) + 10) > 0.01f) throw new Exception("Fläche nicht bis an die Zufahrt");
 }
 
 static void JunctionArmFromNode()
