@@ -43,6 +43,9 @@ internal static class PrefabParts
         // im Editor gewählt: _snga Mittellinie der durchgehenden Straße, _crs Randlinie über die Einmündung des
         // Seitenarms (keine Vorfahrt-achten-Linie, _sngb wäre die Linie im Seitenarm)
         ["un_cross_1-1_2-1_t_1-1"] = (["_snga", "_crs"], ["_snga", "_stla", "_stlb"]),
+        // im Editor gewählt: _brk Spurlinien der 2+1-Straße, _crs gestrichelte Linien über die Einmündung
+        ["un_cross_1-2_t_1-1"] = (["_brk", "_crs"], ["_brk", "_stla", "_stlb"]),
+        ["un_cross_1-2_t_1-1_mirrored"] = (["_brk", "_crs"], ["_brk", "_stla", "_stlb"]),
     };
     /// <summary>Wie <see cref="ArmParts"/>, wenn der Seitenarm die wichtigere Straße ist (Junctions.SidePriority).</summary>
     private static readonly Dictionary<string, (string[] Plain, string[] Signals)> ArmPartsSide = new()

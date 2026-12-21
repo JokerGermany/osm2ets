@@ -120,9 +120,9 @@ public static partial class Junctions
     // Einmündung in eine durchgehende 2+1-Straße (un_14079 „un cross 1-2 t 1-1“, un_1407n gespiegelt; 37,5 m, alle drei
     // Spuren laufen durch, Raster 4,5 m wie ger24/ger25): Knoten 0 = Arm, aus dem zwei Spuren ins Prefab laufen. Nebenstraße
     // links der Fahrt von dort (Seite mit einer Spur) bzw. gespiegelt rechts (Seite mit zwei Spuren).
-    // Aus: OSM2ETS_NO_T21=1.
-    public static readonly Def T21L = new(new("un_14079", "/prefab2/cross_temp/un/un_cross_1-2_t_1-1.ppd", "no_lines", "asp_rough_05"), [0, 2], [1]);
-    public static readonly Def T21R = new(new("un_1407n", "/prefab2/cross_temp/un/un_cross_1-2_t_1-1_mirrored.ppd", "no_lines", "asp_rough_05"), [0, 1], [2]);
+    // Look und Variante im Editor gewählt, Markierungsteile in PrefabParts. Aus: OSM2ETS_NO_T21=1.
+    public static readonly Def T21L = new(new("un_14079", "/prefab2/cross_temp/un/un_cross_1-2_t_1-1.ppd", "default", "asph_new_05"), [0, 2], [1]);
+    public static readonly Def T21R = new(new("un_1407n", "/prefab2/cross_temp/un/un_cross_1-2_t_1-1_mirrored.ppd", "default", "asph_new_05"), [0, 1], [2]);
     public static bool UseT21 = Environment.GetEnvironmentVariable("OSM2ETS_NO_T21") != "1";
     /// <summary>Breite (m) einer schmalen Zufahrt an diesen Einmündungen (deren Seitenarm ist 9 m breit).</summary>
     public const double T21SideWidth = 6;
