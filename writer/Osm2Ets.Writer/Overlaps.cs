@@ -22,6 +22,11 @@ public static class Overlaps
 {
     public const float Tolerance = 0.3f;      // m, Berührung an Fahrbahnrändern ist erlaubt
     public const float MinClearance = 4.5f;   // m, Höhenabstand bei Brücke/Tunnel
+    /// <summary>So weit (m) ragt ein Fußweg am Ende über den Fahrbahnrand.</summary>
+    public const float FootReach = 0.2f;
+    public static int FootEnds;
+    public static bool FootToEdge = Environment.GetEnvironmentVariable("OSM2ETS_FOOT_EDGE") != "0";
+    private static bool IsFoot(RunEntry x) => x.Highway is "footway" or "path" or "cycleway" or "bridleway" or "pedestrian";
     public const float MaxTrim = 60f;          // m, weiter wird ein Abzweig nicht gekürzt
 
     public sealed record Violation(string A, string B, Vector3 At, float Overlap, float HeightDiff, string Kind);
@@ -92,6 +97,26 @@ public static class Overlaps
                 // Knoten erreichbar – nicht frei kürzen (sonst Lücke, nicht befahrbar), sondern bis knapp in
                 // den Modellrand der anderen Fahrbahn führen und auf deren Höhe bringen
                 bool noPrefab = NoPrefabNodes.Contains(node);
+                // Fuß-/Radweg an einer Straße: bis an den Fahrbahnrand führen (knapp darüber) statt um die eigene
+                // halbe Breite davor zu enden – sonst bleibt ein Streifen Gelände zwischen Weg und Straße
+                if (!noPrefab && FootToEdge && IsFoot(run) && others.Where(o => !IsFoot(o.Runs[0])).ToList() is { Count: > 0 } streets)
+                {
+                    foreach (var o in streets)
+                        need = MathF.Max(need, NeededTrim(br.R, br.AtStart, o, Tolerance - FootReach, halfWidth, step: 0.1f));
+                    if (need > Tolerance && need <= MaxTrim && ArcLength(br.R) >= need + 3)
+                    {
+                        CutEnd(br.R, br.AtStart, need);
+                        var main = streets.MinBy(o => DistToRoad(o, P(br.AtStart ? br.R.Points[0] : br.R.Points[^1])))!;
+                        SquareEndReach(br.R, br.AtStart, main, halfWidth);
+                        LiftEnd(br.R, br.AtStart, streets, perpendicular: false);
+                        var cutF = new EndInfo { Kind = "trimmed", OsmNode = node };
+                        if (br.AtStart) br.R.Start = cutF; else br.R.End = cutF;
+                        FootEnds++;
+                        trimmed++;
+                        continue;
+                    }
+                    need = 0;
+                }
                 foreach (var o in others)
                     need = MathF.Max(need, NeededTrim(br.R, br.AtStart, o, noPrefab ? -SteepOverlapLink : hw, halfWidth, step: noPrefab ? 0.1f : 1f));
                 if (noPrefab)

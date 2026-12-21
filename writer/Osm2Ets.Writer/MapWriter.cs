@@ -365,7 +365,9 @@ public static class MapWriter
 
         // Abzweige ohne Prefab bis an den Fahrbahnrand der anderen Straße zurücknehmen
         Overlaps.CenterOf = run => mapping.Resolve(run).ModelCenter;
+        Overlaps.FootEnds = 0;
         int branchesTrimmed = Overlaps.TrimBranches(valid, pairs, run => mapping.Resolve(run).Width / 2, warnings);
+        if (Overlaps.FootEnds > 0) warnings.Add($"Info: {Overlaps.FootEnds} Fußwegenden bis an den Fahrbahnrand geführt");
 
         // lange Abschnitte teilen, damit die Geländebreite nicht über hunderte Meter
         // an der engsten Stelle hängt
