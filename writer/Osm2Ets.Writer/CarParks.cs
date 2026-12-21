@@ -91,8 +91,10 @@ public static class CarParks
     /// <summary>Mindestabstand (m) einer Reihe an der Zufahrt zu schmalen Straßen. Kleiner als der Sollabstand 0,55,
     /// damit leichte Knicke der Zufahrt die Reihe nicht verdrängen.</summary>
     public const float AisleRowClear = 0.3f;
-    /// <summary>Freie Tiefe (m) vor einer Randreihe, wenn eine schmale Zufahrt davor liegt (4,5 m Fahrbahn + Rand).</summary>
-    public const float RoadAisle = 5f;
+    /// <summary>Freie Tiefe (m) vor einer Randreihe, wenn eine schmale Zufahrt davor liegt: bis in die Fahrbahn.</summary>
+    public const float RoadAisle = 2f;
+    /// <summary>Abstand (m) dicht gesetzter Reihen zur Spurmitte von Kreuzungs-Prefabs (halbe Spur + Rand).</summary>
+    public const float AisleLaneClear = 2f;
     /// <summary>Abstand (m) einer Reihe zur Achse eines Fußwegs, der sie quer trifft (halbe Wegbreite 1,5 + Rand).</summary>
     public const float FootwayCross = 1.6f;
     /// <summary>Abstand (m) zwischen dicht gepackten Reihen an einer Zufahrt/Gasse.</summary>
@@ -444,7 +446,7 @@ public static class CarParks
                         if (!InRing(ring, b.C + b.U * a + b.V * c)) return false;
                 foreach (var c in b.Corners(edge)) if (!InRing(ring, c)) return false;
                 foreach (var o in nb) if (b.Overlaps(o, BuildingClear)) return false;
-                foreach (var q in nl) if (b.Contains(q, LaneClear)) return false;
+                foreach (var q in nl) if (b.Contains(q, edge < 0 ? AisleLaneClear : LaneClear)) return false;
                 foreach (var zn in nz)
                 {
                     foreach (var q in zn) if (b.Contains(q, ZoneClear)) return false;
@@ -542,17 +544,18 @@ public static class CarParks
             if (RowsEnabled)
             {
                 var taken = best.Select(b => b).ToList();
-                bool PlaceRow(Vector2 c, Vector2 u, Vector2 n, bool roadAisle, string label, int stalls = RowStalls, bool commit = true)
+                bool PlaceRow(Vector2 c, Vector2 u, Vector2 n, bool roadAisle, string label, int stalls = RowStalls, bool commit = true, bool tight = false)
                 {
                         float depth = RowDepth, rl = RowLen(stalls);
                         var box = new Yards.Box(c, u, rl / 2, depth / 2);
                         var aisle = new Yards.Box(c + n * (depth / 2 + Aisle / 2), u, rl / 2, Aisle / 2);
-                        // liegt eine schmale Zufahrt in der Gasse, ist sie die Gasse: Reihen dahinter stören erst ab 5 m
-                        var need = !roadAisle && segs.Any(g => g.Minor && g.Half > 1 && aisle.Hits(g.A, g.B, 0))
-                            ? new Yards.Box(c + n * (depth / 2 + RoadAisle / 2), u, rl / 2, RoadAisle / 2) : aisle;
+                        // liegt eine schmale Zufahrt in der Gasse, ist sie die Gasse: Reihen dahinter stören nicht
+                        bool viaRoad = !roadAisle && segs.Any(g => g.Minor && g.Half > 1 && !g.Elevated && aisle.Hits(g.A, g.B, 0));
+                        if (tight && !viaRoad) return false;
+                        var need = viaRoad ? new Yards.Box(c + n * (depth / 2 + RoadAisle / 2), u, rl / 2, RoadAisle / 2) : aisle;
                         string? why = taken.Any(o => box.Overlaps(o, RowGap / 2) || !roadAisle && need.Overlaps(o, 0)) ? "belegt"
-                            : !Free(box, roadAisle ? RoadRowEdge : EdgeClear) ? "nicht frei" : !Ground(box) ? "Gelände"
-                            : roadAisle ? null
+                            : !Free(box, roadAisle || tight ? RoadRowEdge : EdgeClear) ? "nicht frei" : !Ground(box) ? "Gelände"
+                            : roadAisle || tight ? null
                             : nb.Any(o => aisle.Overlaps(o, 0)) || nz.Any(zn => aisle.Corners().Any(q => InRing(zn, q)) || zn.Any(q => aisle.Contains(q))) ? "Gasse blockiert"
                             : aisle.Corners().Count(q => InRing(ring, q)) < 2 ? "Gasse außerhalb" : null;
                         if (why is not null) { if (RowDebug && commit) Console.Error.WriteLine($"ROWDBG w{park.OsmWay} {label}: {why}"); return false; }
@@ -703,12 +706,14 @@ public static class CarParks
                     for (int st = RowStalls; st >= MinStalls; st--)
                     {
                         float rl = RowLen(st);
-                        for (float t = EdgeClear + rl / 2; t + rl / 2 + EdgeClear <= len; t += 1)
+                        for (float t = EdgeClear + rl / 2; t + rl / 2 + EdgeClear <= len; t += 0.25f)
                         {
                             float depth = RowDepth;
                             var c = a + u * t + n * (EdgeClear + 0.1f + depth / 2);
-                            if (!PlaceRow(c, u, n, false, $"e{i} n{st} t={t:0}", st)) continue;
-                            t += rl + RowGap - 1;
+                            // sonst dicht an der Kante, wenn eine schmale Zufahrt davor liegt
+                            if (!PlaceRow(c, u, n, false, $"e{i} n{st} t={t:0}", st)
+                                && !PlaceRow(c - n * EdgeClear, u, n, false, $"e{i} n{st} t={t:0} dicht", st, tight: true)) continue;
+                            t += rl + RowGap - 0.25f;
                         }
                     }
                 }
