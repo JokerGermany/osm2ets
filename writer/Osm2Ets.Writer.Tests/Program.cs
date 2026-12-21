@@ -63,6 +63,7 @@ var tests = new List<(string Name, Action Body)>
     ("Navi-Wege zwischen Firmen: gerichtet, Einbahn sperrt die Gegenrichtung", RoutesBetweenCompanies),
     ("Begrenzungskörper: Box, Diagonalen, gedrehtes Modell, Speichern/Laden", KdopBounds),
     ("Wechsel 1+1 → 2+1 ohne Platz für den Übergang: Linie läuft gerade durch, kein S-Bogen", PlainLaneChangeKeepsLine),
+    ("Einmündung in eine durchgehende 2+1-Straße: passendes Prefab, Knoten einheitlich versetzt", Through21Tee),
     ("Kreuzung mit Fußweg und Feldweg daneben: Wege gelöst, kurzer Arm verbunden, Prefab geplant", MinorWaysDoNotBlockJunction),
     ("Kreuzung 13 m neben einem Feldweg-Stummel: Stummel entfällt, Arm verbunden, Prefab geplant", ShortMinorStubDoesNotBlockJunction),
     ("Feldweg an einem Knick der Straße: Einmündung an ein gerades Stück gerückt, als Feldweg-T angeschlossen", FieldTrackAtBendMoved),
@@ -3066,12 +3067,37 @@ static void PlainLaneChangeKeepsLine()
     Junctions.Reset();
     var plans = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []);
     Check(!plans.Any(p => p.OsmNode == 10), "Übergang am Wechsel ohne Platz geplant");
-    // Gegenprobe: bisher sprang die Linie am Wechsel um 2,375 m (S-Bogen auf dem kurzen Stück)
+    // Mit Übergangs-Prefab (Regel aus): die Landstraße bleibt auf ihrer Linie, den Versatz bringt das Prefab mit
     var old = Roads();
     Junctions.Plain21.Clear();
     LaneCentering.Apply(old, cfg.Resolve);
-    var a0 = old.Single(r => r.Id == "a");
-    Check(Math.Abs(a0.Points[^1][2] + 2.375) < 0.05, $"Prüfaufbau: ohne die Regel sollte der Wechselknoten versetzt sein (z {a0.Points[^1][2]:0.00})");
+    var a0 = old.Single(r => r.Id == "a"); var b0 = old.Single(r => r.Id == "b");
+    Check(a0.Points.All(p => Math.Abs(p[2]) < 1e-3), $"Landstraße am Übergang versetzt (z {a0.Points[^1][2]:0.00})");
+    Check(Math.Abs(b0.Points[2][2] + 2.375) < 0.05, $"2+1-Straße hinter dem Übergang nicht in ihrer Lage (z {b0.Points[2][2]:0.00})");
+}
+
+static void Through21Tee()
+{
+    // 2+1-Straße nach Osten, Service-Weg nach Norden (Seite mit einer Spur); die zweite Hälfte ist gegen die Fahrtrichtung
+    // gezeichnet, ihre Spuren entsprechend vertauscht. Davor 35 m mit umgekehrter mittlerer Spur und die Landstraße.
+    RoadEntry R(string id, double[][] pts, List<RunEntry> runs, long a, long b) { var r = MakeRoad(id, pts, runs[0]); r.Runs = runs; r.Start = TNode(a); r.End = TNode(b); return r; }
+    RunEntry Run3(int from, int to, int f, int b) { var x = TRun(from, to, f, b); x.Lanes = 3; return x; }
+    var w = R("w", [[-400, 0, 0], [-155, 0, 0], [-120, 0, 0], [0, 0, 0]], [TRun(0, 1), Run3(1, 2, 1, 2), Run3(2, 3, 2, 1)], 5, 1);
+    var e = R("e", [[300, 0, 0], [0, 0, 0]], [Run3(0, 1, 1, 2)], 6, 1);
+    var n = R("n", [[0, 0, 0], [0, 0, -200]], [new RunEntry { From = 0, To = 1, Highway = "service", Role = "visible" }], 1, 7);
+    var roads = new List<RoadEntry> { w, e, n };
+    var cfg = MappingConfig.Load(ShippedMapping());
+    Junctions.Reset(); Junctions.Plain21.Clear();
+    Check(Junctions.AlignShort21(roads) == 1 && w.Runs[1].LanesForward == 2, "kurzes Stück mit umgekehrter mittlerer Spur nicht angeglichen");
+    // Teilungsknoten: beide Stücke mit demselben Punktobjekt, darf nicht doppelt verschoben werden
+    e.Points[1] = w.Points[^1];
+    LaneCentering.Apply(roads, cfg.Resolve);
+    Check(Math.Abs(w.Points[^1][2] + 2.375) < 0.02 && Math.Abs(e.Points[^1][2] + 2.375) < 0.02 && Math.Abs(n.Points[0][2] + 2.375) < 0.02,
+          $"Knoten nicht gemeinsam um 2,375 m versetzt (z {w.Points[^1][2]:0.00}, {e.Points[^1][2]:0.00}, {n.Points[0][2]:0.00})");
+    var plans = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []);
+    var p = plans.SingleOrDefault(q => q.OsmNode == 1);
+    Check(p?.Def == Junctions.T21L, $"falsches Prefab an der 2+1-Einmündung ({p?.Def.Prefab.Unit})");
+    Check(p!.Arms[0].Road == w && p.Arms[1].Road == e && p.Arms[2].Road == n, "Arme falsch zugeordnet");
 }
 
 static void MinorWaysDoNotBlockJunction()

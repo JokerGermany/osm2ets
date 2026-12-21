@@ -14,6 +14,8 @@ public static class LaneCentering
 {
     public const float Ramp = 50f;
     public static int Shifted;
+    /// <summary>Halbe Länge (m) der Übergangs-Prefabs Landstraße ↔ 2+1.</summary>
+    public const float TransitionHalf = 30f;
 
     /// <summary>OSM-Lage und OSM-Läufe vor jeder Verschiebung (für die Prefab-Achse).</summary>
     public static readonly Dictionary<RoadEntry, (List<double[]> Points, List<RunEntry> Runs)> Original = [];
@@ -45,6 +47,8 @@ public static class LaneCentering
         Shifted = 0; Kept = 0;
         Original.Clear();
         OsmLine.Clear();
+        // geteilte Straßen teilen sich den Punkt am Teilungsknoten: je Straße eigene Punkte, sonst wird er zweimal verschoben
+        foreach (var r in roads) r.Points = r.Points.Select(p => (double[])p.Clone()).ToList();
         foreach (var r in roads) OsmLine[r] = r.Points.Select(p => new System.Numerics.Vector2((float)p[0], (float)p[2])).ToList();
         foreach (var r in roads)
             Original[r] = (r.Points.Select(p => (double[])p.Clone()).ToList(),
@@ -80,6 +84,44 @@ public static class LaneCentering
 
         foreach (var id in node.Keys.ToList())
             node[id] = (mainCount.TryGetValue(id, out var mc) && mc > 0 ? node[id].Sum / mc : 0f, node[id].N);
+        // Knoten durchgehender 2+1-Straßen ohne Einbahnstraßen: Versatz als Vektor. Der Wert in node gilt je Straße in ihrer
+        // Zeichenrichtung; laufen zwei Straßen beide auf den Knoten zu (oder beide weg), höben sich gleiche Versätze sonst auf.
+        var shift = new Dictionary<long, Vector2>();
+        var change = new HashSet<long>();
+        {
+            var at = new Dictionary<long, List<(RoadEntry R, bool AtStart)>>();
+            foreach (var r in roads)
+                if (r.Points.Count >= 2)
+                    foreach (var st in new[] { true, false })
+                        if ((st ? r.Start : r.End) is { Kind: "node", OsmNode: long id }) (at.TryGetValue(id, out var l) ? l : at[id] = []).Add((r, st));
+            foreach (var (id, l) in at)
+            {
+                RunEntry Run((RoadEntry R, bool AtStart) e) => e.AtStart ? e.R.Runs[0] : e.R.Runs[^1];
+                if (l.Count < 2 || l.Any(e => Run(e).Oneway || Junctions.UnTRoads.Contains(e.R)) || plainChanges?.Contains(id) == true) continue;
+                var main = l.Where(e => St(e.R, e.AtStart ? 0 : e.R.Points.Count - 2).Width >= widest[id] - 0.01f).ToList();
+                if (!main.Any(e => Seg(e.R, e.AtStart ? 0 : e.R.Points.Count - 2) != 0)) continue;
+                // Wechsel Landstraße ↔ 2+1 mit Übergangs-Prefab: es bringt den Versatz selbst mit, die Landstraße bleibt auf
+                // ihrer Linie; die 2+1-Straße ist gleich hinter dem Prefab (30 m) in ihrer versetzten Lage
+                if (l.Count == 2 && Junctions.UseLaneChange21 && Junctions.Class21(Run(l[0])) + Junctions.Class21(Run(l[1])) == 3)
+                {
+                    shift[id] = Vector2.Zero; change.Add(id);
+                    continue;
+                }
+                // nur wo die 2+1-Straße durchläuft; an Einmündungen mit Abbiegespur (ein Arm 2+1) gilt der Wert wie bisher
+                if (main.Count(e => Junctions.Class21(Run(e)) == 2) < 2) continue;
+                var v = Vector2.Zero;
+                foreach (var e in main) v += Right(e.R, e.AtStart) * Seg(e.R, e.AtStart ? 0 : e.R.Points.Count - 2);
+                shift[id] = v / main.Count;
+            }
+        }
+        // Zielversatz am Ende einer Straße
+        bool Target(RoadEntry r, bool atStart, out float t)
+        {
+            var e = atStart ? r.Start : r.End;
+            if (!EndTarget(e, node, out t)) return false;
+            if (shift.TryGetValue(e!.OsmNode!.Value, out var v)) t = Vector2.Dot(v, Right(r, atStart));
+            return true;
+        }
         // Wechsel 1+1 ↔ 2+1 ohne Übergang mit kurzer Landstraße: Linie der Landstraße beibehalten
         var noCenter = new HashSet<RoadEntry>();
         foreach (var id in plainChanges ?? new HashSet<long>())
@@ -130,7 +172,7 @@ public static class LaneCentering
             if (noCenter.Contains(r))
             {
                 // kurzes 2+1-Stück an einem Wechsel ohne Übergang: gleichmäßig zwischen den Lagen an den Enden
-                float t0 = EndTarget(r.Start, node, out var q0) ? q0 : 0f, t1 = EndTarget(r.End, node, out var q1) ? q1 : 0f;
+                float t0 = Target(r, true, out var q0) ? q0 : 0f, t1 = Target(r, false, out var q1) ? q1 : 0f;
                 for (int i = 0; i < n; i++) off[i] = t0 + (t1 - t0) * (float)(len > 0 ? s[i] / len : 0);
             }
             else
@@ -144,11 +186,11 @@ public static class LaneCentering
             // Enden auf den Knotenwert ziehen
             foreach (var atStart in new[] { true, false })
             {
-                if (!EndTarget(atStart ? r.Start : r.End, node, out float t)) continue;
+                if (!Target(r, atStart, out float t)) continue;
                 int k = atStart ? 0 : n - 1;
                 float d = t - off[k];
                 if (MathF.Abs(d) < 1e-4f) continue;
-                double reach = Math.Min(Ramp, len / 2);
+                double reach = Math.Min((atStart ? r.Start : r.End)!.OsmNode is long cid && change.Contains(cid) ? TransitionHalf : Ramp, len / 2);
                 for (int i = 0; i < n; i++)
                 {
                     double dist = atStart ? s[i] : len - s[i];
@@ -157,7 +199,10 @@ public static class LaneCentering
                     off[i] += d * f * f * (3 - 2 * f);
                 }
             }
-            if (off.All(v => MathF.Abs(v) < 1e-4f)) continue;
+            // alle Straßen eines solchen Knotens enden genau an der verschobenen Stelle (auch die Nebenstraße)
+            Vector2? ends = r.Start is { Kind: "node", OsmNode: long i0 } && shift.TryGetValue(i0, out var v0) ? P(r.Points[0]) + v0 : null;
+            Vector2? ende = r.End is { Kind: "node", OsmNode: long i1 } && shift.TryGetValue(i1, out var v1) ? P(r.Points[^1]) + v1 : null;
+            if (off.All(v => MathF.Abs(v) < 1e-4f) && ends is null && ende is null) continue;
 
             var orig = r.Points.Select(P).ToArray();
             for (int i = 0; i < n; i++)
@@ -169,8 +214,19 @@ public static class LaneCentering
                 r.Points[i][0] += right.X * off[i];
                 r.Points[i][2] += right.Y * off[i];
             }
+            if (ends is { } es) { r.Points[0][0] = es.X; r.Points[0][2] = es.Y; }
+            if (ende is { } ee) { r.Points[^1][0] = ee.X; r.Points[^1][2] = ee.Y; }
             Shifted++;
         }
+    }
+
+    /// <summary>Einheitsvektor nach rechts (in Zeichenrichtung) am Anfang oder Ende einer Straße.</summary>
+    private static Vector2 Right(RoadEntry r, bool atStart)
+    {
+        var d = atStart ? P(r.Points[1]) - P(r.Points[0]) : P(r.Points[^1]) - P(r.Points[^2]);
+        if (d.LengthSquared() < 1e-8f) return Vector2.Zero;
+        d = Vector2.Normalize(d);
+        return new Vector2(-d.Y, d.X);
     }
 
     private static bool EndTarget(EndInfo? info, Dictionary<long, (float Sum, int N)> node, out float t)

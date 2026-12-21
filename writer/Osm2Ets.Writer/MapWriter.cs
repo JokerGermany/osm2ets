@@ -83,6 +83,8 @@ public static class MapWriter
         int parkRoads = CarParks.MarkParkRoads(valid, input.CarParks, input.Buildings);
         if (parkRoads > 0) warnings.Add($"Info: {parkRoads} Service-Wege auf Parkplätzen schmal gebaut (Platz für Stellplätze)");
         int turnLanes = TurnLaneRuns(valid);
+        int flipped21 = Junctions.UseLaneChange21 ? Junctions.AlignShort21(valid) : 0;
+        if (flipped21 > 0) warnings.Add($"Info: {flipped21} kurze 2+1-Abschnitte neben der Landstraße mit umgekehrter mittlerer Spur an den folgenden Abschnitt angeglichen");
         if (turnLanes > 0) warnings.Add($"Info: {turnLanes} kurze dreispurige Abschnitte vor Kreuzungen als Abbiegespur gewertet (zweispurig gebaut)");
         Triangles.Collapse(valid, warnings);
         Interchanges.LeadSmoothed = 0;

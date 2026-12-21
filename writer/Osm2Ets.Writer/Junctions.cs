@@ -117,6 +117,15 @@ public static partial class Junctions
     // no_lines (ohne Markierung, die universelle passt nicht zu deutschen Straßen). Test: OSM2ETS_UN_T=1.
     public static readonly Def UNTL = new(new("un_14023", "/prefab2/cross_temp/un/un_cross_1-1_2-1_t_1-1_mirrored.ppd", "no_lines", "asp_rough_05"), [0, 2], [1]);
     public static readonly Def UNTR = new(new("un_14022", "/prefab2/cross_temp/un/un_cross_1-1_2-1_t_1-1.ppd", "no_lines", "asp_rough_05"), [0, 1], [2]);
+    // Einmündung in eine durchgehende 2+1-Straße (un_14079 „un cross 1-2 t 1-1“, un_1407n gespiegelt; 37,5 m, alle drei
+    // Spuren laufen durch, Raster 4,5 m wie ger24/ger25): Knoten 0 = Arm, aus dem zwei Spuren ins Prefab laufen. Nebenstraße
+    // links der Fahrt von dort (Seite mit einer Spur) bzw. gespiegelt rechts (Seite mit zwei Spuren).
+    // Aus: OSM2ETS_NO_T21=1.
+    public static readonly Def T21L = new(new("un_14079", "/prefab2/cross_temp/un/un_cross_1-2_t_1-1.ppd", "no_lines", "asp_rough_05"), [0, 2], [1]);
+    public static readonly Def T21R = new(new("un_1407n", "/prefab2/cross_temp/un/un_cross_1-2_t_1-1_mirrored.ppd", "no_lines", "asp_rough_05"), [0, 1], [2]);
+    public static bool UseT21 = Environment.GetEnvironmentVariable("OSM2ETS_NO_T21") != "1";
+    /// <summary>Breite (m) einer schmalen Zufahrt an diesen Einmündungen (deren Seitenarm ist 9 m breit).</summary>
+    public const double T21SideWidth = 6;
     public static bool UseUnT = Environment.GetEnvironmentVariable("OSM2ETS_UN_T") == "1";
     /// <summary>Abstand des Seitenknotens von der durchgehenden Achse: Universal-Einmündung bzw. T-Prefab (m).</summary>
     private const float UnSideArm = 22.46f, TrSideArm = 18f;
@@ -217,7 +226,7 @@ public static partial class Junctions
     private static readonly List<(long Node, RoadEntry Wide, RoadEntry Narrow)> PendingFork21 = [];
 
     /// <summary>Zweirichtungsabschnitt: 1 = Landstraße 1+1, 2 = 2+1/3+1, 0 = anderes.</summary>
-    private static int Class21(RunEntry x)
+    internal static int Class21(RunEntry x)
     {
         if (x.Oneway || IsMinorWay(x)) return 0;
         int f = x.LanesForward ?? 0, b = x.LanesBackward ?? 0;
@@ -802,6 +811,42 @@ public static partial class Junctions
         r1.End = r2.End;
         r1.LengthM = Interchanges.ArcLengthOf(r1);
         roads.Remove(r2);
+    }
+
+    /// <summary>Kürzer als das (m) gilt ein 2+1-Abschnitt mit umgekehrter mittlerer Spur nicht als eigener Abschnitt.</summary>
+    public const double Flip21Max = 60;
+    /// <summary>
+    /// Die mittlere Spur einer dreispurigen Straße wechselt auf einem kurzen Stück neben der Landstraße die Richtung
+    /// (Abbiege- bzw. Einfädelspuren Rücken an Rücken): Das Stück bekommt die Aufteilung des folgenden Abschnitts. Sonst
+    /// richtete sich der Übergang (<see cref="FORK21"/>/<see cref="DROP21"/>, 60 m) nach dem kurzen Stück, passte nicht zu
+    /// den Spuren dahinter, und die Fahrbahn sprang im S-Bogen zur Seite. Vor LaneCentering aufrufen.
+    /// </summary>
+    public static int AlignShort21(List<RoadEntry> roads)
+    {
+        int n = 0;
+        foreach (var r in roads)
+        {
+            if (r.Closed) continue;
+            for (int i = 0; i < r.Runs.Count; i++)
+            {
+                var x = r.Runs[i];
+                if (Class21(x) != 2) continue;
+                foreach (int d in new[] { 1, -1 })
+                {
+                    if (i + d < 0 || i + d >= r.Runs.Count || i - d < 0 || i - d >= r.Runs.Count) continue;
+                    var next = r.Runs[i + d];
+                    if (Class21(next) != 2 || Class21(r.Runs[i - d]) != 1) continue;
+                    if ((next.LanesForward > next.LanesBackward) == (x.LanesForward > x.LanesBackward)) continue;
+                    double len = 0;
+                    for (int k = x.From; k < x.To; k++) len += Vector2.Distance(P(r.Points[k]), P(r.Points[k + 1]));
+                    if (len > Flip21Max) continue;
+                    (x.Lanes, x.LanesForward, x.LanesBackward) = (next.Lanes, next.LanesForward, next.LanesBackward);
+                    n++;
+                    break;
+                }
+            }
+        }
+        return n;
     }
 
     /// <summary>Teilt Zweirichtungsstraßen dort, wo sie innerhalb einer OSM-Linie zwischen 2+1 und
@@ -1790,6 +1835,24 @@ public static partial class Junctions
                                              Arms = [arms[turn], arms[plain], arms[side]], ForceNodes = [0, 2, 1] });
                         continue;
                     }
+                }
+            }
+            // Einmündung in eine durchgehende 2+1-Straße
+            if (UseT21 && list.Count == 3 && Class21(runs[best.A]) == 2 && Class21(runs[best.B]) == 2)
+            {
+                int side = 3 - best.A - best.B;
+                int into = TurnArm(runs[best.A], list[best.A].AtStart) ? best.A : TurnArm(runs[best.B], list[best.B].AtStart) ? best.B : -1;
+                int other = into < 0 ? -1 : best.A + best.B - into;
+                if (into >= 0 && !TurnArm(runs[other], list[other].AtStart) && !runs[side].Oneway)
+                {
+                    var h = -arms[into].Away;
+                    bool left = Vector2.Dot(arms[side].Away, new Vector2(h.Y, -h.X)) > 0;
+                    var anc = MapWriter.ToVector(list[0].AtStart ? list[0].R.Points[0] : list[0].R.Points[^1]);
+                    if (runs[side].Highway == "service")
+                        foreach (var x in list[side].R.Runs) if ((x.Width ?? 0) < T21SideWidth) x.Width = T21SideWidth;
+                    plans.Add(new Plan { OsmNode = node, Anchor = anc, Def = left ? T21L : T21R,
+                                         Arms = [arms[into], arms[other], arms[side]], ForceNodes = left ? [0, 2, 1] : [0, 1, 2] });
+                    continue;
                 }
             }
             // 2+1-Arme passen nicht an die schmalen Landstraßen-Prefabs (1+1): dort kein Prefab – die
@@ -2906,7 +2969,7 @@ public static partial class Junctions
                 // Kreuzung/Einmündung mit durchgehender Straße: Prefab nur nach den beiden
                 // durchgehenden Armen drehen – sonst zöge ein schräger Seitenarm die gerade
                 // Hauptstraße in ein S (St 2183 an der Zufahrt zur A 70)
-                if (p.Def.Through.Length == 2 && p.Def.Side.Length >= 1 && (p.ForceNodes is null || p.Def == TTURN || p.Def == ATDIV || p.Def == ATMRG || p.Def == UNTL || p.Def == UNTR)
+                if (p.Def.Through.Length == 2 && p.Def.Side.Length >= 1 && (p.ForceNodes is null || p.Def == TTURN || p.Def == ATDIV || p.Def == ATMRG || p.Def == UNTL || p.Def == UNTR || p.Def == T21L || p.Def == T21R)
                     && Vector2.Dot(p.Arms[0].Away, p.Arms[1].Away) < -MathF.Cos(StraightThroughDeg * MathF.PI / 180))
                 {
                     float tx = 0, ty = 0;
@@ -3406,10 +3469,10 @@ public static partial class Junctions
         pf.ViewDistance = 1400;
         // Universal-Einmündung: Ränder "curb wide" an allen Armen (im Editor als bester Kompromiss gewählt);
         // die Bordstein-Modelle heißen je nach Armbreite …1m bzw. …3m (corner0..2 in der Prefab-Definition)
-        if ((p.Def == UNTL || p.Def == UNTR) && pf.PrefabNodes is { } pn)
+        if ((p.Def == UNTL || p.Def == UNTR || p.Def == T21L || p.Def == T21R) && pf.PrefabNodes is { } pn)
             for (int k = 0; k < Math.Min(pn.Length, 3); k++)
             {
-                bool wide = p.Def == UNTR ? k == 1 : k == 0;
+                bool wide = p.Def == UNTR || p.Def == T21R ? k == 1 : k == 0;
                 // Arm mit Gehweg (OSM sidewalk=*): Rand als Gehweg weiterführen, sonst "curb wide"
                 int arm = Array.IndexOf(p.NodeOf, (ushort)k);
                 bool walk = arm >= 0 && p.Arms[arm].Road is var ar && ar.Runs.Count > 0
