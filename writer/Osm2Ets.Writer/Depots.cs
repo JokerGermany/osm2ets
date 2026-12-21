@@ -183,7 +183,7 @@ public static partial class Junctions
         }
         return n;
     }
-    public const float ParkRowGap = 0.5f;
+    public const float ParkRowGap = 0.3f;
     /// <summary>company_def-Einträge für def/company/&lt;firma&gt;/editor/&lt;stadt&gt;.sii.</summary>
     public static readonly List<(string Company, string City, string Prefab)> CompanyDefs = [];
 

@@ -462,7 +462,7 @@ internal static class OsmBuildings
             }
             placed++;
             // Stellplatz-Reihen weichen dem Gebäude (sie sind vorher gesetzt, das Gebäude hat Vorrang)
-            Junctions.RemoveParkRows(map, center, u, nrm, bl / 2 + 0.5f, bw / 2 + 0.5f);
+            Junctions.RemoveParkRows(map, center, u, nrm, bl / 2, bw / 2);
             if (ch.Tiles * ch.Rows > 1) tiled++;
             byKind[m.Kind] = byKind.GetValueOrDefault(m.Kind) + 1;
             byCountry[m.Country] = byCountry.GetValueOrDefault(m.Country) + 1;

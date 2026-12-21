@@ -82,6 +82,20 @@ public static class Yards
             }
             return true;
         }
+        /// <summary>Kommt die Strecke a–b dem Rechteck näher als m (echter Abstand, auch schräg an den Ecken)?</summary>
+        public bool Near(Vector2 a, Vector2 b, float m)
+        {
+            if (!Hits(a, b, m)) return false;
+            if (Hits(a, b, 0)) return true;
+            var me = this;
+            float Out(Vector2 w) { var l = me.Local(w); return new Vector2(MathF.Max(0, MathF.Abs(l.X) - me.HL), MathF.Max(0, MathF.Abs(l.Y) - me.HW)).Length(); }
+            if (Out(a) < m || Out(b) < m) return true;
+            var d = b - a; float l2 = d.LengthSquared();
+            if (l2 < 1e-9f) return false;
+            foreach (var c in Corners())
+                if (Vector2.Distance(c, a + d * Math.Clamp(Vector2.Dot(c - a, d) / l2, 0, 1)) < m) return true;
+            return false;
+        }
         /// <summary>Schneidet die Strecke a–b das um m vergrößerte Rechteck?</summary>
         public bool Hits(Vector2 a, Vector2 b, float m)
         {

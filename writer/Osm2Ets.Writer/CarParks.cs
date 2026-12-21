@@ -88,6 +88,8 @@ public static class CarParks
     public const float ParkRoadShift = 6f;
     /// <summary>Halbe Fahrbahn (m) einer Parkplatz-Zufahrt (ger4).</summary>
     public const float ParkRoadHalf = 2.25f;
+    /// <summary>Halbe sichtbare Fahrbahn (m) einer einspurigen Einbahn-Zufahrt (ger5), aus Editor-Bildern gemessen.</summary>
+    public const float OneWayHalf = 2.4f;
     /// <summary>Lagen (m, nach innen) der Reihenrückseite zur Flächenkante beim durchgehenden Packen.</summary>
     public static readonly float[] EdgeOffsets = [0.1f, -0.1f, -0.3f];
     /// <summary>So weit (m) reicht der Parkplatz-Untergrund hinter einer Reihe bis an einen Fußweg.</summary>
@@ -378,6 +380,10 @@ public static class CarParks
                 string hw = run?.Highway ?? "";
                 float half = styles is not null && styles.TryGetValue(r, out var st) && k < st.Length
                     ? st[k].Width / 2 + MathF.Abs(st[k].Offset) : 4f;
+                // „ger road 1 one way“ (Drive-in, Einbahn-Zufahrt): in der Zuordnung 6,5 m samt Seitenrand, die sichtbare
+                // Fahrbahn misst im Editor nur rund 4,8 m
+                if (styles is not null && styles.TryGetValue(r, out var st5) && k < st5.Length && st5[k].RoadType == "ger5" && hw == "service")
+                    half = MathF.Min(half, OneWayHalf);
                 // Fußweg: Markierung darf bis an seinen Rand (eigentlich ~2 m breit, Modell 3 m) – mit dem Zuschlag 0,5 unten 1 m
                 if (hw is "footway" or "path" or "cycleway" or "bridleway" or "pedestrian") half = MathF.Min(half, FootwayRowHalf);
                 segs.Add((new Vector2((float)r.Points[k][0], (float)r.Points[k][2]), new Vector2((float)r.Points[k + 1][0], (float)r.Points[k + 1][2]),
@@ -464,7 +470,7 @@ public static class CarParks
                     bool foot = s.Half <= FootwayRowHalf && s.Minor, across = foot && Vector2.Distance(s.A, s.B) > 0.1f
                         && MathF.Abs(Vector2.Dot(Vector2.Normalize(s.B - s.A), b.U)) < 0.7f;
                     float clear = across ? FootwayCross : foot ? 0.5f : s.Minor ? edge < 0 ? AisleRowClear : 0.5f : RoadClear;
-                    if (b.Hits(s.A, s.B, s.Half + clear)) return false;
+                    if (b.Near(s.A, s.B, s.Half + clear)) return false;
                 }
                 return true;
             }
@@ -653,7 +659,7 @@ public static class CarParks
                                 lastEnd = s0 + RowLen(k);
                                 s0 = lastEnd + PackGap;
                             }
-                            else s0 += 0.25f;
+                            else s0 += 0.05f;
                         }
                     }
                 }
@@ -734,7 +740,7 @@ public static class CarParks
                             int k = 0;
                             for (int st = RowStalls; st >= 1; st--) if (Put(s0, st, false)) { k = st; break; }
                             if (k >= 3 || k >= 1 && s0 - lastEnd < 1f) { Put(s0, k, true); lastEnd = s0 + RowLen(k); s0 = lastEnd + PackGap; }
-                            else s0 += 0.25f;
+                            else s0 += 0.05f;
                         }
                     }
                 }
