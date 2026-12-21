@@ -88,6 +88,8 @@ public static class CarParks
     public const float ParkRoadShift = 6f;
     /// <summary>Halbe Fahrbahn (m) einer Parkplatz-Zufahrt (ger4).</summary>
     public const float ParkRoadHalf = 2.25f;
+    /// <summary>Lagen (m, nach innen) der Reihenrückseite zur Flächenkante beim durchgehenden Packen.</summary>
+    public static readonly float[] EdgeOffsets = [0.1f, -0.1f, -0.3f];
     /// <summary>So weit (m) reicht der Parkplatz-Untergrund hinter einer Reihe bis an einen Fußweg.</summary>
     public const float PathStrip = 1.5f;
     /// <summary>Mindestabstand (m) einer Reihe an der Zufahrt zu schmalen Straßen. Kleiner als der Sollabstand 0,55,
@@ -701,6 +703,40 @@ public static class CarParks
                         aislesUsed++;
                     }
                 }
+                }
+                // Gerade Außenkante mit schmaler Zufahrt davor: durchgehend an der Kante packen. Reihen, die der Straße
+                // folgen, klaffen an der Außenseite ihrer Knicke auseinander.
+                {
+                    float ar = 0;
+                    for (int i = 0, j = ring.Length - 1; i < ring.Length; j = i++) ar += ring[j].X * ring[i].Y - ring[i].X * ring[j].Y;
+                    for (int i = 0; i < ring.Length; i++)
+                    {
+                        var a = ring[i]; var b = ring[(i + 1) % ring.Length];
+                        float len = Vector2.Distance(a, b);
+                        if (len < RowL) continue;
+                        // Fußweg an der Kante: dort bestimmt er die Lage, die Reihen folgen besser der Zufahrt
+                        var strip = new Yards.Box((a + b) / 2, (b - a) / len, len / 2, 2f);
+                        if (segs.Any(g => g.Minor && g.Half <= FootwayRowHalf && strip.Hits(g.A, g.B, 0))) continue;
+                        var u = (b - a) / len;
+                        var n = ar > 0 ? new Vector2(-u.Y, u.X) : new Vector2(u.Y, -u.X);
+                        if (!InRing(ring, (a + b) / 2 + n * 3)) n = -n;
+                        bool Put(float s0, int st, bool commit)
+                        {
+                            float rl = RowLen(st);
+                            if (s0 + rl > len + 0.2f) return false;
+                            foreach (float off in EdgeOffsets)
+                                if (PlaceRow(a + u * (s0 + rl / 2) + n * (off + RowDepth / 2), u, n, false, $"Kante {i} n{st} s={s0:0.0}", st, commit, tight: true)) return true;
+                            return false;
+                        }
+                        float lastEnd = float.NegativeInfinity;
+                        for (float s0 = 0; s0 + RowLen(1) <= len + 0.2f; )
+                        {
+                            int k = 0;
+                            for (int st = RowStalls; st >= 1; st--) if (Put(s0, st, false)) { k = st; break; }
+                            if (k >= 3 || k >= 1 && s0 - lastEnd < 1f) { Put(s0, k, true); lastEnd = s0 + RowLen(k); s0 = lastEnd + PackGap; }
+                            else s0 += 0.25f;
+                        }
+                    }
                 }
                 RoadAndAisleRows(3);   // kurze 2er-Reihen erst nach den Randreihen, sonst verdrängen sie längere
                 float area2 = 0;
