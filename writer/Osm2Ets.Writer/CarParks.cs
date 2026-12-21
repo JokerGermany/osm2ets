@@ -90,8 +90,12 @@ public static class CarParks
     public const float ParkRoadHalf = 2.25f;
     /// <summary>Halbe sichtbare Fahrbahn (m) einer einspurigen Einbahn-Zufahrt (ger5), aus Editor-Bildern gemessen.</summary>
     public const float OneWayHalf = 2.4f;
+    /// <summary>So nah (m) an einer schmalen Straße und längs zu ihr gilt eine OSM-Fahrgasse als durch sie gebaut.</summary>
+    public const float AisleBuilt = 6f;
+    /// <summary>Überstand (m, negativ) der Reihen beim durchgehenden Packen an einer Kante; die Fläche wächst mit.</summary>
+    public const float PackEdge = -0.75f;
     /// <summary>Lagen (m, nach innen) der Reihenrückseite zur Flächenkante beim durchgehenden Packen.</summary>
-    public static readonly float[] EdgeOffsets = [0.1f, -0.1f, -0.3f];
+    public static readonly float[] EdgeOffsets = [0.1f, -0.1f, -0.3f, -0.45f, -0.6f];
     /// <summary>So weit (m) reicht der Parkplatz-Untergrund hinter einer Reihe bis an einen Fußweg.</summary>
     public const float PathStrip = 1.5f;
     /// <summary>Mindestabstand (m) einer Reihe an der Zufahrt zu schmalen Straßen. Kleiner als der Sollabstand 0,55,
@@ -447,9 +451,33 @@ public static class CarParks
             if (MathF.Abs(level - depot.Y) <= DepotSnap) level = depot.Y;
 
             var aisleSegs = new List<(Vector2 A, Vector2 B)>();
+            // Fahrgasse, die als Straße gebaut ist (parking_entry): dort gilt die Straße in ihrer tatsächlichen Lage und Breite,
+            // sonst hielten die Reihen zusätzlich Abstand zur unsichtbaren OSM-Linie daneben
+            bool Built(Vector2 a, Vector2 b)
+            {
+                var m = (a + b) / 2; var d = Vector2.Normalize(b - a);
+                foreach (var g in ns)
+                {
+                    if (!g.Minor || g.Elevated || g.Half <= 1) continue;
+                    var e = g.B - g.A; float l2 = e.LengthSquared();
+                    if (l2 < 1e-4f) continue;
+                    // längs daneben: als diese Straße gebaut; quer: das Ende einer einmündenden Gasse auf der Fahrbahn
+                    bool along = MathF.Abs(Vector2.Dot(e / MathF.Sqrt(l2), d)) >= 0.82f;
+                    if (Vector2.Distance(m, g.A + e * Math.Clamp(Vector2.Dot(m - g.A, e) / l2, 0, 1)) < (along ? AisleBuilt : g.Half + 0.3f)) return true;
+                }
+                return false;
+            }
             foreach (var al in park.Aisles)
                 for (int k = 0; k + 1 < al.Count; k++)
-                    aisleSegs.Add((new Vector2((float)al[k][0], (float)al[k][1]), new Vector2((float)al[k + 1][0], (float)al[k + 1][1])));
+                {
+                    var a = new Vector2((float)al[k][0], (float)al[k][1]); var b = new Vector2((float)al[k + 1][0], (float)al[k + 1][1]);
+                    int parts = Math.Max(1, (int)MathF.Ceiling(Vector2.Distance(a, b) / 2));
+                    for (int j = 0; j < parts; j++)
+                    {
+                        var q0 = Vector2.Lerp(a, b, j / (float)parts); var q1 = Vector2.Lerp(a, b, (j + 1) / (float)parts);
+                        if (Vector2.Distance(q0, q1) > 1e-3f && !Built(q0, q1)) aisleSegs.Add((q0, q1));
+                    }
+                }
             bool Free(Yards.Box b, float edge = EdgeClear)
             {
                 if (AislesEnabled) foreach (var sg in aisleSegs) if (b.Hits(sg.A, sg.B, AisleHalf)) return false;
@@ -557,7 +585,7 @@ public static class CarParks
             if (RowsEnabled)
             {
                 var taken = best.Select(b => b).ToList();
-                bool PlaceRow(Vector2 c, Vector2 u, Vector2 n, bool roadAisle, string label, int stalls = RowStalls, bool commit = true, bool tight = false)
+                bool PlaceRow(Vector2 c, Vector2 u, Vector2 n, bool roadAisle, string label, int stalls = RowStalls, bool commit = true, bool tight = false, float tightEdge = RoadRowEdge)
                 {
                         float depth = RowDepth, rl = RowLen(stalls);
                         var box = new Yards.Box(c, u, rl / 2, depth / 2);
@@ -567,7 +595,7 @@ public static class CarParks
                         if (tight && !viaRoad) return false;
                         var need = viaRoad ? new Yards.Box(c + n * (depth / 2 + RoadAisle / 2), u, rl / 2, RoadAisle / 2) : aisle;
                         string? why = taken.Any(o => box.Overlaps(o, RowGap / 2) || !roadAisle && need.Overlaps(o, 0)) ? "belegt"
-                            : !Free(box, roadAisle || tight ? RoadRowEdge : EdgeClear) ? "nicht frei" : !Ground(box) ? "Gelände"
+                            : !Free(box, tight ? tightEdge : roadAisle ? RoadRowEdge : EdgeClear) ? "nicht frei" : !Ground(box) ? "Gelände"
                             : roadAisle || tight ? null
                             : nb.Any(o => aisle.Overlaps(o, 0)) || nz.Any(zn => aisle.Corners().Any(q => InRing(zn, q)) || zn.Any(q => aisle.Contains(q))) ? "Gasse blockiert"
                             : aisle.Corners().Count(q => InRing(ring, q)) < 2 ? "Gasse außerhalb" : null;
@@ -729,12 +757,13 @@ public static class CarParks
                         var u = (b - a) / len;
                         var n = ar > 0 ? new Vector2(-u.Y, u.X) : new Vector2(u.Y, -u.X);
                         if (!InRing(ring, (a + b) / 2 + n * 3)) n = -n;
+                        float lastOff = EdgeOffsets[0];     // Lage der vorigen Reihe zuerst: eine gerade Linie
                         bool Put(float s0, int st, bool commit)
                         {
                             float rl = RowLen(st);
                             if (s0 + rl > len + 0.2f) return false;
-                            foreach (float off in EdgeOffsets)
-                                if (PlaceRow(a + u * (s0 + rl / 2) + n * (off + RowDepth / 2), u, n, false, $"Kante {i} n{st} s={s0:0.0}", st, commit, tight: true)) return true;
+                            foreach (float off in EdgeOffsets.OrderBy(o => MathF.Abs(o - lastOff)))
+                                if (PlaceRow(a + u * (s0 + rl / 2) + n * (off + RowDepth / 2), u, n, false, $"Kante {i} n{st} s={s0:0.0}", st, commit, tight: true, tightEdge: PackEdge)) { if (commit) lastOff = off; return true; }
                             return false;
                         }
                         float lastEnd = float.NegativeInfinity;
