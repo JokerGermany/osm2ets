@@ -39,11 +39,18 @@ public static partial class Junctions
     /// (<see cref="WidenSide"/>).</summary>
     public const float NarrowSideMin = 70f;
 
+    /// <summary>Kreuzungen dreier Schotterwege mit einem schmalen befestigten Weg (<see cref="OnePaved"/>).</summary>
+    public static readonly HashSet<long> OnePavedNodes = [];
+    /// <summary>So viel Weg (m) bleibt an ihnen mindestens zwischen Prefab und Brücke (Landstraßen: <see cref="BridgeLead"/>).</summary>
+    public const float SmallBridgeLead = 2.5f;
+    /// <summary>Kennung (service) für asphaltierte Feldwege, die an so einer Kreuzung schmal gebaut werden (mapping.jsonc).</summary>
+    public const string NarrowTrack = "narrow_track";
+
     static RunEntry RunAt(RoadEntry r, bool atStart) => atStart ? r.Runs[0] : r.Runs[^1];
 
     /// <summary>Schotterweg an einer Gabelung oder an einer schmalen Straße: enger Anschlussbogen (<see cref="Driveways.Lead"/>),
     /// damit er auf seiner Linie bleibt.</summary>
-    public static bool TightGravel(Plan p, RoadEntry r) => p.Def == GravelT || DirtSides.Contains(p.OsmNode) && IsDirtTrack(RunAt(r, StartsAt(r, p.Anchor)));
+    public static bool TightGravel(Plan p, RoadEntry r) => p.Def == GravelT || (DirtSides.Contains(p.OsmNode) || DirtCrossings.Contains(p.OsmNode)) && IsDirtTrack(RunAt(r, StartsAt(r, p.Anchor)));
 
     /// <summary>Seitenarm eines Prefabs, dessen Schotterweg so kurz ist, dass die Gabelung an seinem anderen Ende direkt angehängt
     /// wird (sonst −1): beide stehen dann in einer Linie, die Drehung des ersten bestimmt die des zweiten.</summary>
@@ -146,6 +153,31 @@ public static partial class Junctions
     /// <summary>Durchgehende Straße der Feldweg-Einmündungen von <see cref="PrepareFieldTees"/>.</summary>
     static bool PlainRoad(RunEntry x) => !x.Oneway && !x.Bridge && !x.Tunnel && x.Highway is "unclassified" or "tertiary" or "secondary"
         or "residential" or "primary" && (x.Lanes is null or <= 2);
+
+    /// <summary>
+    /// Vier Arme, davon drei Schotterwege und ein schmaler befestigter Weg (Service-Weg, asphaltierter Feldweg), der
+    /// gegenüber (≥ 150°) als Schotterweg weiterläuft, die beiden anderen auf je einer Seite (steiler als 35°): kleine Kreuzung
+    /// <see cref="XMM"/> mit drei Übergängen. Der asphaltierte Feldweg wird bis zum nächsten Lauf (z. B. Brücke) schmal.
+    /// </summary>
+    static bool OnePaved(List<(RoadEntry R, bool AtStart)> l)
+    {
+        if (!UseGravelT || !UseMinim || l.Select(e => e.R).Distinct().Count() != 4
+            || l.Any(e => e.R.Closed || RunAt(e.R, e.AtStart) is { Oneway: true } or { Bridge: true } or { Tunnel: true })) return false;
+        var dirt = l.Where(e => IsDirtTrack(RunAt(e.R, e.AtStart))).ToList();
+        var paved = l.Where(e => Paved(RunAt(e.R, e.AtStart)) && RunAt(e.R, e.AtStart).Highway is "track" or "service").Except(dirt).ToList();
+        if (dirt.Count != 3 || paved.Count != 1) return false;
+        Vector2 D((RoadEntry R, bool AtStart) e) => AwayWithin(e.R, e.AtStart, SmallAway);
+        var u = D(paved[0]); var opp = dirt.MinBy(e => Vector2.Dot(D(e), u));
+        if (Vector2.Dot(D(opp), u) > -0.866f) return false;
+        float lim = MathF.Cos(35 * MathF.PI / 180);
+        var s = dirt.Where(e => e.R != opp.R).Select(D).Select(d => MathF.Abs(Vector2.Dot(d, u)) > lim ? 0 : u.X * d.Y - u.Y * d.X).ToList();
+        if (s[0] * s[1] >= 0) return false;
+        if (dirt.Any(e => Interchanges.ArcLengthOf(e.R) < 25 + FieldTransLength) || Interchanges.ArcLengthOf(paved[0].R) < 20) return false;
+        foreach (var e in dirt) { var run = RunAt(e.R, e.AtStart); run.FieldArm = true; FieldRuns.Add(run); FieldArms.Add(e.R); }
+        var pr = RunAt(paved[0].R, paved[0].AtStart);
+        if (pr.Highway == "track") pr.Service = NarrowTrack;
+        return true;
+    }
 
     /// <summary>
     /// Schotterweg <paramref name="dirt"/> seitlich an einer durchgehenden schmalen befestigten Straße (Service-Weg, asphaltierter

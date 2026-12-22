@@ -2075,7 +2075,7 @@ public static partial class Junctions
             if (oneway > list.Count - 2) continue;  // Rampengabelung o. Ä.
 
             // kleine Prefabs an Schotterwegen (Arme unter 10 m): Richtung der ersten Meter, sonst machen kurvige Wege daneben ein S
-            bool near = gravelFork || DirtSides.Contains(node);
+            bool near = gravelFork || DirtSides.Contains(node) || DirtCrossings.Contains(node);
             var arms = list.Select(e => new Arm(e.R, near ? AwayWithin(e.R, e.AtStart, SmallAway) : Away(e.R, e.AtStart))).ToArray();
             if (arms.Any(a => a.Away.LengthSquared() < 0.5f)) continue;
             // durchgehendes Paar: zweispurig in beide Richtungen, möglichst gegenüberliegend
@@ -2116,6 +2116,7 @@ public static partial class Junctions
                 def = Minim(best.A) && Minim(best.B) ? XMM : XMINIM;
             else if (UseMinim && def == XR1 && Enumerable.Range(0, 4).All(Minim)) def = XMM;
             else if (UseMinim && def == XR1 && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B).All(Minim)) def = XMINIM;
+            if (OnePavedNodes.Contains(node)) def = XMM;
             if (def == TR1 && UseEnterT)
             {
                 int side = 3 - best.A - best.B;
@@ -2466,7 +2467,7 @@ public static partial class Junctions
         static RunEntry RunAt((RoadEntry R, bool AtStart) e) => e.AtStart ? e.R.Runs[0] : e.R.Runs[^1];
         if (l.Select(e => e.R).Distinct().Count() != 4 || l.Any(e => e.R.Closed || RunAt(e) is { Oneway: true } or { Bridge: true } or { Tunnel: true })) return false;
         var dirt = l.Where(e => IsDirtTrack(RunAt(e))).ToList(); var paved = l.Where(e => Paved(RunAt(e)) && (RunAt(e).Lanes is null or <= 2)).ToList();
-        if (dirt.Count is not (1 or 2) || dirt.Count + paved.Count != 4 || dirt.Any(e => RunAt(e).FieldArm)) return false;
+        if (dirt.Count is not (1 or 2) || dirt.Count + paved.Count != 4) return false;
         Vector2 D((RoadEntry R, bool AtStart) e) => AwayWithin(e.R, e.AtStart, 12);
         var pair = (from i in Enumerable.Range(0, paved.Count) from j in Enumerable.Range(i + 1, paved.Count - i - 1)
                     select (A: paved[i], B: paved[j], Dot: Vector2.Dot(D(paved[i]), D(paved[j])))).MinBy(x => x.Dot);
@@ -2488,7 +2489,7 @@ public static partial class Junctions
     /// </summary>
     public static int DirtThroughTees(List<RoadEntry> roads)
     {
-        DirtThrough.Clear(); DirtCrossings.Clear(); DirtSides.Clear();
+        DirtThrough.Clear(); DirtCrossings.Clear(); DirtSides.Clear(); OnePavedNodes.Clear();
         var ends = new Dictionary<long, List<(RoadEntry R, bool AtStart)>>();
         foreach (var r in roads)
             foreach (var st in new[] { true, false })
@@ -2498,6 +2499,7 @@ public static partial class Junctions
         foreach (var (node, l) in ends)
         {
             if (l.Count == 4 && DirtCrossing(l)) { DirtCrossings.Add(node); continue; }
+            if (l.Count == 4 && OnePaved(l)) { DirtCrossings.Add(node); OnePavedNodes.Add(node); continue; }
             if (l.Count != 3 || l.Select(e => e.R).Distinct().Count() != 3 || l.Any(e => e.R.Closed || RunAt(e) is { Oneway: true } or { Bridge: true } or { Tunnel: true })) continue;
             var dirt = l.Where(e => IsDirtTrack(RunAt(e))).ToList(); var m = l.Where(e => Paved(RunAt(e)) && (RunAt(e).Lanes is null or <= 2)).ToList();
             if (dirt.Count != 1 || m.Count != 2 || RunAt(dirt[0]).FieldArm) continue;
@@ -3687,12 +3689,18 @@ public static partial class Junctions
                 float db = DistToBridge(p.Arms[i].Road, StartsAt(p.Arms[i].Road, p.Anchor));
                 if (db < 0) continue;
                 var nl = placed[p.NodeOf[i]] - center; nl.Y = 0;
-                float deficit = nl.Length() + BridgeLead - db;
+                float deficit = nl.Length() + (OnePavedNodes.Contains(p.OsmNode) ? SmallBridgeLead : BridgeLead) - db;
                 if (deficit <= 0) continue;
                 deficit = MathF.Min(deficit, MaxBridgeShift);
                 shift -= new Vector3(p.Arms[i].Away.X, 0, p.Arms[i].Away.Y) * deficit;
                 BridgeShifted++;
             }
+        // befestigter Arm der kleinen Kreuzung: Höhe der Straße am Prefab-Rand, sonst stiege das kurze Stück zur Brücke steil an
+        if (OnePavedNodes.Contains(p.OsmNode) && Array.FindIndex(p.Arms, a => !IsDirtTrack(RunAt(a.Road, StartsAt(a.Road, p.Anchor)))) is >= 0 and int pi)
+        {
+            var pr = p.Arms[pi].Road;
+            shift.Y += HeightAt(pr, StartsAt(pr, p.Anchor), Vector2.Distance(P(V(placed[p.NodeOf[pi]] + shift)), P(V(p.Anchor)))) - p.Anchor.Y;
+        }
         if (p.SnapArm >= 0 && Vector2.Distance(P(V(p.Anchor)), P(V(center + shift))) > (p.Def == GravelT ? GravelShift : 30))
         { reason = "direkte Prefab-Verbindung läge zu weit vom OSM-Knoten"; return false; }
         p.NodePos = placed.Select(v => v + shift).ToArray();
@@ -3777,10 +3785,30 @@ public static partial class Junctions
                 if (atStart) a.Road.Start = new EndInfo { Kind = "prefab" }; else a.Road.End = new EndInfo { Kind = "prefab" };
                 continue;
             }
+            if (OnePavedNodes.Contains(p.OsmNode))
+            {
+                // befestigter Arm: gerade bis an den Prefab-Rand, ohne Anschlussbogen (er reichte bis auf die Brücke)
+                Overlaps.CutEnd(a.Road, atStart, rad);
+                a.Road.Points[atStart ? 0 : ^1] = [n.X, n.Y, n.Z];
+                if (atStart) a.Road.Start = new EndInfo { Kind = "prefab" }; else a.Road.End = new EndInfo { Kind = "prefab" };
+                continue;
+            }
             DragArm(p, a.Road, atStart, a.Away, rad);
             Overlaps.CutEnd(a.Road, atStart, rad);
             float lead = MathF.Min(Lead, MathF.Max(2f, (float)Interchanges.ArcLengthOf(a.Road) - rad - 4f));
             if (isTrans && Environment.GetEnvironmentVariable("OSM2ETS_DBG21") == "1") Console.Error.WriteLine($"DBG21 attach {p.OsmNode} arm {i} {a.Road.Id} lead {lead:0.0} bend {p.Bend[i]:0} pts {a.Road.Points.Count} arc {Interchanges.ArcLengthOf(a.Road):0}");
+            // kleine Kreuzung dicht vor einer Brücke, Weg fast in Richtung des Arms: Punkte bleiben, nur das Ende rückt an den
+            // Prefab-Rand. Der Anschlussbogen reichte auf die Brücke und teilte sie in viele Stücke mit je einem Widerlager.
+            if (DirtCrossings.Contains(p.OsmNode) && DistToBridge(a.Road, atStart) is >= 0 and < Lead + 12)
+            {
+                var next = MapWriter.ToVector(a.Road.Points[atStart ? 1 : ^2]);
+                if (Vector3.Dot(Level(next - n), Level(-inward)) > MathF.Cos(15 * MathF.PI / 180))
+                {
+                    a.Road.Points[atStart ? 0 : ^1] = [n.X, n.Y, n.Z];
+                    if (atStart) a.Road.Start = new EndInfo { Kind = "prefab" }; else a.Road.End = new EndInfo { Kind = "prefab" };
+                    continue;
+                }
+            }
             if (atStart) Interchanges.SetHead(a.Road, n, -inward, lead, p.Bend[i], fromNode: SmoothFromNode);
             else Interchanges.SetTail(a.Road, n, inward, lead, p.Bend[i], fromNode: SmoothFromNode);
             if (atStart) a.Road.Start = new EndInfo { Kind = "prefab" };

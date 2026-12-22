@@ -276,9 +276,11 @@ public static class MapWriter
                 if (narrowing && Driveways.Is(ar) || dirtArm && Junctions.TightGravel(jp, ar))
                 {
                     if (!Driveways.Lead(ar, st, head, dOut, narrowing ? 0 : Junctions.GravelRadius)) continue;
-                    if (st) Connector.Reverse(ar);
+                    // wie unten: Richtung schon vom Prefab am anderen Ende festgelegt → Ursprung des Übergangs an die Kreuzung
+                    bool turn = st && Junctions.Fixed.Contains(ar) && jp.Origin != jp.NodeOf[i];
+                    if (st && !turn) Connector.Reverse(ar);
                     Junctions.Fixed.Add(ar);
-                    fieldCuts[(jp, i)] = (pk, dOut, transDef, false);
+                    fieldCuts[(jp, i)] = (pk, dOut, transDef, turn);
                     continue;
                 }
                 for (float bend = TransBendMax; bend >= (narrowing ? L + 10 : TransBendMin) && np is null; bend -= 5)

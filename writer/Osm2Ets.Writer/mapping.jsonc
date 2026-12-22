@@ -57,6 +57,10 @@
     { "name": "Feldweg asphaltiert, Einbahn (oneway=yes)", "match": { "highway": ["track"], "surface": ["asphalt", "concrete", "paved"], "oneway": true },
       "road_type": "ger5", "width": 6.5, "terrain_left": 6, "terrain_right": 6,
       "secret": true, "gps_avoid": true, "ai_vehicles": true },
+    // an kleinen Kreuzungen mit drei Schotterwegen (Writer: service "narrow_track"): schmal wie die Arme von ger_14006
+    { "name": "Feldweg asphaltiert, schmal", "match": { "highway": ["track"], "service": ["narrow_track"] },
+      "road_type": "ger4", "width": 4.5, "terrain_left": 6, "terrain_right": 6,
+      "secret": true, "gps_avoid": true, "ai_vehicles": false },
     { "name": "Feldweg asphaltiert", "match": { "highway": ["track"], "surface": ["asphalt", "concrete", "paved"] },
       "road_type": "ger3", "width": 6, "terrain_left": 6, "terrain_right": 6,
       "right": { "look": "ger_1", "variant": "no_lanes" },
