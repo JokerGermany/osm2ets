@@ -4027,6 +4027,15 @@ static void RestLanes()
         Check(RestAreas.Prepare(roads) == 3 && RestAreas.Tees.SetEquals([5]), "Zufahrt nicht erkannt");
         var tee = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []).Single(p => p.OsmNode == 5);
         Check(tee.Def == (side > 0 ? RestAreas.TeeL : RestAreas.TeeR), tee.Def.Prefab.Unit);
+        // 60 m befestigt: ganz in der Breite des Arms, ohne Verengung
+        Check(roads.Single(r => r.Id == "access").Runs[0].Width == Junctions.T21SideWidth, "kurze Zufahrt bleibt schmal");
+    }
+    // Breite nur bis zum Schotter; eine lange befestigte Zufahrt bleibt schmal
+    foreach (double z in new[] { 50.0, 150 })
+    {
+        var way = MakeRoad("w", [[0, 0, 0], [0, 0, z], [0, 0, z + 100]], new RunEntry { From = 0, To = 1, Highway = "service", Role = "visible" }, new RunEntry { From = 1, To = 2, Highway = "track", Surface = "gravel", Role = "visible" });
+        Junctions.WidenPaved(way, true);
+        Check(way.Runs[0].Width is not null == z < 100 && way.Runs[1].Width is null, $"Breite bei {z} m Asphalt: {way.Runs[0].Width}/{way.Runs[1].Width}");
     }
     // ohne Auffahrt kein Rastplatz
     var none = Net(1, on: false);

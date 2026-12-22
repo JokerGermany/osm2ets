@@ -207,6 +207,23 @@ public static partial class Junctions
     }
 
     /// <summary>
+    /// Kurze befestigte Zufahrt an einem breiten Seitenarm (Rastplatz), hinter der gleich Schotter beginnt oder die Straße endet: bis dorthin in
+    /// der Breite des Arms. Der gerade, 20 m lange Übergang breit → schmal drängte Kurve und Steigung sonst auf die paar Meter dahinter.
+    /// </summary>
+    internal static void WidenPaved(RoadEntry r, bool atStart)
+    {
+        var paved = (atStart ? r.Runs : Enumerable.Reverse(r.Runs)).TakeWhile(x => !IsDirtTrack(x)).ToList();
+        if (paved.Count == 0 || paved.Any(x => x.Bridge || x.Tunnel)) return;
+        double len = 0;
+        foreach (var x in paved)
+            for (int k = x.From; k < x.To; k++) len += Math.Sqrt(Math.Pow(r.Points[k + 1][0] - r.Points[k][0], 2) + Math.Pow(r.Points[k + 1][2] - r.Points[k][2], 2));
+        if (len > PavedMax) return;
+        foreach (var x in paved) if ((x.Width ?? 0) < T21SideWidth) x.Width = T21SideWidth;
+    }
+    /// <summary>So lang (m) ist eine Zufahrt in <see cref="WidenPaved"/> höchstens.</summary>
+    public const double PavedMax = 70;
+
+    /// <summary>
     /// Straße, die an ihrem Anfangsknoten wieder endet (Runde um einen Teich, Ringstraße; keine Kreisverkehre): in der Mitte
     /// des längsten geraden Stücks teilen. Ein Kreuzungs-Prefab braucht je Arm eine eigene Straße; am neuen Knoten hängen
     /// beide Hälften wieder aneinander.

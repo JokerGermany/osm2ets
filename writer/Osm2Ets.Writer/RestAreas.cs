@@ -161,6 +161,7 @@ public static class RestAreas
             int i0 = Enumerable.Range(0, 3).First(i => runs[i].Oneway && !list[i].AtStart), i1 = Enumerable.Range(0, 3).First(i => runs[i].Oneway && list[i].AtStart), s = 3 - i0 - i1;
             var a = new[] { A(i0), A(i1), A(s) };
             if (a.Any(x => x.Away.LengthSquared() < 0.5f) || Vector2.Dot(a[0].Away, a[1].Away) > -MathF.Cos(45 * MathF.PI / 180)) return null;
+            Junctions.WidenPaved(list[s].R, list[s].AtStart);
             var h = Vector2.Normalize(a[1].Away - a[0].Away);
             var def = Vector2.Dot(a[2].Away, new Vector2(-h.Y, h.X)) > 0 ? TeeR : TeeL;
             return new() { OsmNode = node, Anchor = End(i0), Def = def, Arms = a, ForceNodes = [def.Through[0], def.Through[1], def.Side[0]] };

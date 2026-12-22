@@ -682,7 +682,7 @@ files and the original map):
   become "ger gas road 1" (`ger10`, rule "Rastplatz-Fahrgasse" in `mapping.jsonc`). Forks are `mod_ger_14` (branch to the left) and
   `mod_ger_13` (right), merges `mod_ger_11` (from the right) and `ch_42039` (from the left), transitions to the ramps `mod_ger_10` and
   `mod_ger_9` (8 m each). Each fork is fitted to all three ways; where no road fits between two forks they connect directly. A two-way
-  access joining a lane gets the universal T `un_1407z` or `un_14080` – there is no German one, its carriageway is narrower. Corners of the
+  access joining a lane gets the universal T `un_1407z` or `un_14080` – there is no German one, its carriageway is narrower. If at most 70 m of the access are paved, that part gets the full width of the arm. Corners of the
   lanes are rounded on the inside (25 m).
 - **Heights:** the lanes follow a bare-earth model (DTM) with a short smoothing window. The prefabs lie in the plane through the lanes at
   their nodes, tilted up to 8 % along and 3.5 % across (SCS tilts prefabs up to 8 % across); the ground meets them and the lanes flush
