@@ -2087,6 +2087,8 @@ public static partial class Junctions
                     if (runs[i].Oneway || runs[j].Oneway) continue;
                     float d = Vector2.Dot(arms[i].Away, arms[j].Away);
                     int rk = d <= lim ? Math.Min(RunRank(runs[i]), RunRank(runs[j])) : -1;
+                    // kleine Kreuzung mit Schotterweg: durchgehend ist das befestigte Paar, auch wenn das andere gerader liegt
+                    if (rk > 0 && DirtCrossings.Contains(node) && (IsDirtTrack(runs[i]) || IsDirtTrack(runs[j]))) rk = 0;
                     if (rk > bestRank || rk == bestRank && d < bestDot) { bestDot = d; best = (i, j); bestRank = rk; }
                 }
             if (best.A < 0 || bestDot > -MathF.Cos(60 * MathF.PI / 180))
@@ -2438,6 +2440,34 @@ public static partial class Junctions
         return n;
     }
 
+    /// <summary>Knoten mit vier Armen, an denen Schotterwege Seitenarme einer kleinen Kreuzung sind (<see cref="DirtCrossing"/>).</summary>
+    public static readonly HashSet<long> DirtCrossings = [];
+
+    /// <summary>
+    /// Kreuzung ohne gewöhnliche Landstraße als Seitenarm: zwei befestigte Straßen gegenüber (≥ 150°), auf beiden Seiten je ein
+    /// Feld- oder Service-Weg (steiler als 35°), mindestens einer davon Schotter. Die Schotterwege zählen dann als Arme
+    /// (kleine Kreuzung <see cref="XMINIM"/> bzw. <see cref="XDIRT"/> mit Übergang), sonst bekäme der Knoten kein Prefab.
+    /// </summary>
+    private static bool DirtCrossing(List<(RoadEntry R, bool AtStart)> l)
+    {
+        static RunEntry RunAt((RoadEntry R, bool AtStart) e) => e.AtStart ? e.R.Runs[0] : e.R.Runs[^1];
+        if (l.Select(e => e.R).Distinct().Count() != 4 || l.Any(e => e.R.Closed || RunAt(e) is { Oneway: true } or { Bridge: true } or { Tunnel: true })) return false;
+        var dirt = l.Where(e => IsDirtTrack(RunAt(e))).ToList(); var paved = l.Where(e => Paved(RunAt(e)) && (RunAt(e).Lanes is null or <= 2)).ToList();
+        if (dirt.Count is not (1 or 2) || dirt.Count + paved.Count != 4 || dirt.Any(e => RunAt(e).FieldArm)) return false;
+        Vector2 D((RoadEntry R, bool AtStart) e) => AwayWithin(e.R, e.AtStart, 12);
+        var pair = (from i in Enumerable.Range(0, paved.Count) from j in Enumerable.Range(i + 1, paved.Count - i - 1)
+                    select (A: paved[i], B: paved[j], Dot: Vector2.Dot(D(paved[i]), D(paved[j])))).MinBy(x => x.Dot);
+        if (pair.Dot > -0.866f) return false;
+        var sides = l.Where(e => e.R != pair.A.R && e.R != pair.B.R).ToList();
+        if (sides.Any(e => RunAt(e).Highway is not ("track" or "service"))) return false;
+        var u = D(pair.A); float lim = MathF.Cos(35 * MathF.PI / 180);
+        float Side((RoadEntry R, bool AtStart) e) { var d = D(e); return MathF.Abs(Vector2.Dot(d, u)) > lim ? 0 : u.X * d.Y - u.Y * d.X; }
+        if (Side(sides[0]) * Side(sides[1]) >= 0) return false;                              // zu flach oder beide auf einer Seite
+        if (dirt.Any(e => Interchanges.ArcLengthOf(e.R) < 25 + FieldTransLength) || l.Any(e => Interchanges.ArcLengthOf(e.R) < 20)) return false;
+        foreach (var e in dirt) { var run = RunAt(e); run.FieldArm = true; FieldRuns.Add(run); FieldArms.Add(e.R); }
+        return true;
+    }
+
     /// <summary>
     /// Einmündung, an der ein Schotterweg eine befestigte Straße geradeaus fortsetzt (≥ 150°) und eine zweite befestigte Straße
     /// seitlich abgeht: T-Prefab mit dem Schotterweg als durchgehendem Arm, dazwischen der Übergang Schotter → Asphalt. Nur
@@ -2445,7 +2475,7 @@ public static partial class Junctions
     /// </summary>
     public static int DirtThroughTees(List<RoadEntry> roads)
     {
-        DirtThrough.Clear();
+        DirtThrough.Clear(); DirtCrossings.Clear();
         var ends = new Dictionary<long, List<(RoadEntry R, bool AtStart)>>();
         foreach (var r in roads)
             foreach (var st in new[] { true, false })
@@ -2454,6 +2484,7 @@ public static partial class Junctions
         static RunEntry RunAt((RoadEntry R, bool AtStart) e) => e.AtStart ? e.R.Runs[0] : e.R.Runs[^1];
         foreach (var (node, l) in ends)
         {
+            if (l.Count == 4 && DirtCrossing(l)) { DirtCrossings.Add(node); continue; }
             if (l.Count != 3 || l.Select(e => e.R).Distinct().Count() != 3 || l.Any(e => e.R.Closed || RunAt(e) is { Oneway: true } or { Bridge: true } or { Tunnel: true })) continue;
             var dirt = l.Where(e => IsDirtTrack(RunAt(e))).ToList(); var m = l.Where(e => Paved(RunAt(e)) && (RunAt(e).Lanes is null or <= 2)).ToList();
             if (dirt.Count != 1 || m.Count != 2 || RunAt(dirt[0]).FieldArm) continue;

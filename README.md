@@ -613,6 +613,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - Where a gravel track continues a junction straight on and a paved road branches off to the side, `mod_ger_47` (side arm
   `ger4`: `mod_ger_45`) is placed with the transition `2y01o` to the track. Track pieces without `surface` up to 60 m that
   turn into a road and meet a paved one at the other end count as part of that road.
+  Where two paved ways go straight on and two tracks or service ways branch off to the sides, at least one of them gravel,
+  the small crossing `mod_ger_46` is placed with the transition `ch_4202a` to the gravel; the paved pair is the through road.
 - Tracks (`highway=track`, two-way, from 35 m) at a through country road (two opposite ordinary arms, each from
   15 m, branch steeper than 40 degrees): as in the SCS map (Germany) the T prefab `at_2i02y` "at r1 x r1 t minim
   field tmpl" (variant blke_2, look ger_1; node 0 = track). Alternatives: `OSM2ETS_FIELD_T=fr` -

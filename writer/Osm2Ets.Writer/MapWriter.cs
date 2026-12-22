@@ -106,6 +106,7 @@ public static class MapWriter
             Junctions.PrepareFieldTees(valid, warnings);
             int dt = Junctions.DirtThroughTees(valid);
             if (dt > 0) warnings.Add($"Info: {dt} Einmündungen mit einem Schotterweg geradeaus: {string.Join(", ", Junctions.DirtThrough)}");
+            if (Junctions.DirtCrossings.Count > 0) warnings.Add($"Info: {Junctions.DirtCrossings.Count} kleine Kreuzungen mit Schotterwegen als Seitenarm: {string.Join(", ", Junctions.DirtCrossings)}");
             // Grundstückszufahrten mit Kreuzung (Depots stehen fest, Kreuzungen noch nicht)
             Driveways.InNetwork.Clear();
             if (input.TerrainGrid is { Nx: > 1, Nz: > 1 } tge && Driveways.Join(input, valid, mapping.Resolve, (x, z) => tge.HeightAt(x, z)) > 0)

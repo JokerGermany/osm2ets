@@ -622,6 +622,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
 - Führt ein Schotterweg an einer Einmündung geradeaus weiter und geht seitlich eine befestigte Straße ab, kommt
   `mod_ger_47` (Seitenarm `ger4`: `mod_ger_45`) mit dem Übergang `2y01o` zum Schotterweg. Feldwegstücke ohne `surface` bis
   60 m, die in eine Straße übergehen und am anderen Ende auf eine befestigte treffen, zählen als Teil der Straße.
+  Kreuzen sich zwei befestigte Wege geradeaus und zwei Feld- oder Service-Wege seitlich, davon mindestens einer Schotter,
+  kommt die kleine Kreuzung `mod_ger_46` mit dem Übergang `ch_4202a` zum Schotter; durchgehend ist das befestigte Paar.
 - Feldwege (`highway=track`, zweirichtungs, ab 35 m) an einer durchgehenden Landstraße (zwei gegenüberliegende
   gewöhnliche Arme, je ab 15 m, Abzweig steiler als 40°): wie in der SCS-Karte (Deutschland) das T-Prefab
   `at_2i02y` „at r1 x r1 t minim field tmpl“ (Variante blke_2, Look ger_1; Knoten 0 = Feldweg). Alternativen:

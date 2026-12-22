@@ -97,6 +97,7 @@ var tests = new List<(string Name, Action Body)>
     ("Zufahrten: Kreuzung mit eigener Teilung der Straße, sonst Arm der nahen Einmündung", DrivewayJunctions),
     ("Zufahrten: kleine Kreuzung mit schmalen Seitenarmen, Übergang nur an breiten Armen", NarrowArms),
     ("Einmündung mit Schotterweg geradeaus, kurzes Feldwegstück zwischen Asphalt", DirtThroughTee),
+    ("Kleine Kreuzung mit Schotterweg als Seitenarm, befestigtes Paar durchgehend", DirtCrossingSmall),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
     ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe und Straße ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
     ("Wasserläufe: Bach unter einer Straße – zwei Abschnitte bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
@@ -3707,4 +3708,27 @@ static void DirtThroughTee()
     var p = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []).Single(q => q.OsmNode == 1);
     Check(p.Def == Junctions.TENTER && p.Arms.Take(2).Select(a => a.Road.Id).Order().SequenceEqual(["e", "w"]) && p.Arms[2].Road.Id == "n",
           $"Prefab {p.Def.Prefab.Unit}, Arme {string.Join(",", p.Arms.Select(a => a.Road.Id))}");
+}
+
+
+static void DirtCrossingSmall()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    EndInfo N(long id) => new() { Kind = "node", OsmNode = id };
+    RoadEntry R(string id, long far, double x, double z, string hw, string? surface = null) => new()
+    {
+        Id = id, Role = "visible", Start = N(1), End = N(far), Points = [[0, 0, 0], [x, 0, z]],
+        Runs = [new RunEntry { From = 0, To = 1, Highway = hw, Surface = surface, Role = "visible" }],
+    };
+    // asphaltierter Feldweg leicht geknickt durchgehend, Schotterweg und Service-Weg genau gegenüber (gerader als das Asphaltpaar)
+    List<RoadEntry> Build(double gravelZ) =>
+        [R("a", 2, 100, 5, "track", "asphalt"), R("b", 3, -100, 5, "track", "asphalt"), R("g", 4, 0, gravelZ, "track", "gravel"), R("s", 5, 0, -100, "service")];
+    var roads = Build(100);
+    Junctions.PrepareFieldTees(roads, []); Junctions.DirtThroughTees(roads);
+    Check(Junctions.DirtCrossings.Contains(1) && Junctions.FieldArms.Contains(roads[2]), "Kreuzung mit Schotterweg nicht erkannt");
+    var p = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []).Single(q => q.OsmNode == 1);
+    Check(p.Def == Junctions.XMINIM && p.Arms.Take(2).Select(a => a.Road.Id).Order().SequenceEqual(["a", "b"]), $"{p.Def.Prefab.Unit}, durchgehend {p.Arms[0].Road.Id}/{p.Arms[1].Road.Id}");
+    var shorty = Build(20);
+    Junctions.PrepareFieldTees(shorty, []); Junctions.DirtThroughTees(shorty);
+    Check(Junctions.DirtCrossings.Count == 0, "zu kurzer Schotterweg darf nicht zählen");
 }
