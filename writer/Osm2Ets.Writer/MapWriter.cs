@@ -99,8 +99,8 @@ public static class MapWriter
         Junctions.GaragePlaces = input.Places; Junctions.GarageFields = input.Landcover; Junctions.GarageBuildings = input.Buildings;
         Junctions.GarageCities = mapping.Cities;
         var plain21 = new HashSet<long>();
-        Junctions.Plain21.Clear();
-        if (prefabs is not null) { Junctions.PrepareSlips(valid, warnings); Junctions.PrepareFuel(valid, warnings); Junctions.PrepareDepots(valid, prefabs.Get, input.TerrainGrid, warnings); Junctions.PrepareFieldTees(valid, warnings); Junctions.DetachMinorWays(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.PrepareFork21(valid, warnings); int lc = Junctions.SplitLaneChanges21(valid); if (lc > 0) warnings.Add($"Info: {lc} Wechsel 2+1 ↔ Landstraße innerhalb einer OSM-Linie geteilt (Übergangs-Prefab)"); Junctions.PrepareUnT(valid, warnings); Junctions.PrepareT12(valid); plain21 = Junctions.PlainLaneChanges(valid, warnings); }
+        Junctions.Plain21.Clear(); Junctions.Side50Nodes.Clear();
+        if (prefabs is not null) { Junctions.PrepareSlips(valid, warnings); Junctions.PrepareFuel(valid, warnings); Junctions.PrepareDepots(valid, prefabs.Get, input.TerrainGrid, warnings); Junctions.PrepareFieldTees(valid, warnings); Junctions.DetachMinorWays(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.PrepareFork21(valid, warnings); int lc = Junctions.SplitLaneChanges21(valid); if (lc > 0) warnings.Add($"Info: {lc} Wechsel 2+1 ↔ Landstraße innerhalb einer OSM-Linie geteilt (Übergangs-Prefab)"); Junctions.PrepareUnT(valid, warnings); Junctions.PrepareT12(valid); plain21 = Junctions.PlainLaneChanges(valid, warnings); int s50 = Junctions.PrepareSide50(valid); if (s50 > 0) warnings.Add($"Info: {s50} kurze 2+1-Abschnitte vor einer Kreuzung: Übergang (50 m) liegt ganz auf der Landstraße davor"); }
         if (Environment.GetEnvironmentVariable("OSM2ETS_NOCENTER") is null) LaneCentering.Apply(valid, mapping.Resolve, plain21);
         if (LaneCentering.Shifted > 0) warnings.Add($"Info: {LaneCentering.Shifted} Straßen seitlich versetzt (Modell mittig auf OSM-Linie)");
         if (plain21.Count > 0) warnings.Add($"Info: {plain21.Count} Wechsel 2+1 ↔ Landstraße ohne Übergangs-Prefab (kein Platz, Knick oder Brückenende); an {LaneCentering.Kept} davon mit kurzer Landstraße läuft die Linie gerade durch, die zusätzliche Spur kommt außen hinzu");
@@ -205,8 +205,9 @@ public static class MapWriter
             if (dropped > 0) warnings.Add($"Info: {dropped} kurze Verbindungsstraßen durch direkt verbundene Kreuzungs-Prefabs ersetzt");
             int reached = Junctions.ReachPrefabs(junctionPlans, run => mapping.Resolve(run).Width / 2);
             if (reached > 0) warnings.Add($"Info: {reached} gelöste Feld-/Fußwege bis an den Rand des Kreuzungs-Prefabs verlängert");
+            Junctions.TuckAtSide50(junctionPlans, run => mapping.Resolve(run).Width / 2);
             int smooth = Junctions.SmoothPlainChains(valid);
-            Junctions.SmoothBack2BackEnds(junctionPlans);
+            Junctions.SmoothShortEnds(junctionPlans);
             if (smooth > 0) warnings.Add($"Info: {smooth} kurze Verbindungen zwischen zwei Prefabs über einen Wechsel 2+1 ↔ Landstraße als ein glatter Bogen gelegt");
         }
 

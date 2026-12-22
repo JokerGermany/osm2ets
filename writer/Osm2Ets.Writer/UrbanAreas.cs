@@ -81,13 +81,22 @@ public static class UrbanAreas
             {
                 var after = b0.Where(a => a > seed.At + Tol).ToList();
                 if (after.Count > 0) { urban[r0] = (seed.At, after.Min(), rule); owner[r0] = si; }
-                else { urban[r0] = (seed.At, len0, rule); owner[r0] = si; queue.Enqueue((r0.ForwardNode, r0, len0 - seed.At)); }
+                else
+                {
+                    // Tafel am Ende der Straße vor einem Übergangs-Prefab: das Gebiet beginnt erst mit dem Prefab
+                    if (len0 - seed.At > Tol) { urban[r0] = (seed.At, len0, rule); owner[r0] = si; }
+                    queue.Enqueue((r0.ForwardNode, r0, len0 - seed.At));
+                }
             }
             else
             {
                 var before = b0.Where(a => a < seed.At - Tol).ToList();
                 if (before.Count > 0) { urban[r0] = (before.Max(), seed.At, rule); owner[r0] = si; }
-                else { urban[r0] = (0, seed.At, rule); owner[r0] = si; queue.Enqueue((r0.Node, r0, seed.At)); }
+                else
+                {
+                    if (seed.At > Tol) { urban[r0] = (0, seed.At, rule); owner[r0] = si; }
+                    queue.Enqueue((r0.Node, r0, seed.At));
+                }
             }
 
             void Enter(Road q, INode n, float dist)

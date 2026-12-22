@@ -102,13 +102,13 @@ public static class LaneCentering
                 if (!main.Any(e => Seg(e.R, e.AtStart ? 0 : e.R.Points.Count - 2) != 0)) continue;
                 // Wechsel Landstraße ↔ 2+1 mit Übergangs-Prefab: es bringt den Versatz selbst mit, die Landstraße bleibt auf
                 // ihrer Linie; die 2+1-Straße ist gleich hinter dem Prefab (30 m) in ihrer versetzten Lage
-                if (l.Count == 2 && Junctions.UseLaneChange21 && Junctions.Class21(Run(l[0])) + Junctions.Class21(Run(l[1])) == 3)
+                if (l.Count == 2 && !Junctions.Side50Nodes.Contains(id) && Junctions.UseLaneChange21 && Junctions.Class21(Run(l[0])) + Junctions.Class21(Run(l[1])) == 3)
                 {
                     shift[id] = Vector2.Zero; change.Add(id);
                     continue;
                 }
                 // nur wo die 2+1-Straße durchläuft; an Einmündungen mit Abbiegespur (ein Arm 2+1) gilt der Wert wie bisher
-                if (main.Count(e => Junctions.Class21(Run(e)) == 2) < 2 && !Junctions.T12Nodes.Contains(id)) continue;
+                if (main.Count(e => Junctions.Class21(Run(e)) == 2) < 2 && !Junctions.T12Nodes.Contains(id) && !Junctions.Side50Nodes.Contains(id)) continue;
                 var v = Vector2.Zero;
                 foreach (var e in main) v += Right(e.R, e.AtStart) * Seg(e.R, e.AtStart ? 0 : e.R.Points.Count - 2);
                 shift[id] = v / main.Count;

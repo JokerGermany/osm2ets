@@ -450,9 +450,9 @@ This is an approximation from OSM tags, not a survey.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 138 tests, synthetic networks
+python3 -m pytest                                   # 142 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 88 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 96 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # only tests with this text in their (German) name
 ```
 
@@ -576,6 +576,16 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   Test `OSM2ETS_UN_T=1`: if the change lies just behind a T junction, the 2+1 road starts there; the T
   is then the universal "un cross 1-1 / 2-1 t 1-1" without markings, look asp_rough_05 (no template
   change on the road).
+- Short turn lane before a junction (2+1 piece under 90 m, at least 50 m of nearly straight two-lane road before it): the lane
+  opens in a 50 m universal prefab ("un fork 1-1 trans 1-2 / alt" `un_14032`, other direction `un_14033`) that lies entirely on
+  the two-lane road – the centred 60 m transition would take half of the turn lane. A track or footpath at the same node is
+  detached for it and ends at the road edge. The 2+1 piece up to the junction runs as one curve.
+  `OSM2ETS_NO_SIDE50=1` disables this.
+- Side road on a through 2+1 road: universal T "un cross 1-2 t 1-1" (`un_14079`, mirrored `un_1407n`; off:
+  `OSM2ETS_NO_T21=1`). Two T junctions close together between which the centre lane changes direction (back-to-back left turn
+  lanes): a chain of a T with left turn lane (`un_14024`), the lane change (`un_1402w`, 50 m, tilted to the grade) and
+  `un_14079`. If there is not enough room, the second T moves along the road, at most 15 m (`OSM2ETS_BACK2BACK=short`: it stays in
+  place as a 15 m piece without rounded corners; `OSM2ETS_BACK2BACK=0`: no chain).
 - Sidewalks from OSM `sidewalk=left/right/both` (also `sidewalk:left/right/both=yes`): German 3 m
   sidewalk `ger_sw_3m_a` as road edge on that side (not on motorways/trunks; `separate`/`no`: none).
   Takes precedence over `shoulder`.
@@ -972,7 +982,9 @@ at every change and again after each prefab/road start (assumption: unverified w
 junctions); end sign only after a numeric limit. Right side, 0.8 m outside the model edge, rotation = travel
 direction (as in the SCS map); dual carriageways with 2+ lanes also on the left. Town signs: OSM nodes `traffic_sign=city_limit` (or `DE:310`) are snapped to the nearest map road (25 m; only to the OSM ways the node belongs to, if any); the
 town start is the single trip leaving the point with a limit up to 50 (else derived from rural values, from
-`landuse=residential` ahead, or the direction to the `place` node of the same name). A limit sign is dropped only if its stretch starts at the town
+`landuse=residential` ahead, or the direction to the `place` node of the same name). A transition prefab with two nodes
+(lane change) counts as through road: the sign stands before it, the urban area starts with the prefab, and a different limit
+behind it applies right from its end (sign at least 4 m away from the town sign). A limit sign is dropped only if its stretch starts at the town
 sign (within 10 m) with 50 (start) or 100/none (end). The town sign alone does not switch the game to "urban"
 (tested), so – as in the SCS map – traffic areas with a `[context][urban]` rule (`village_area`, `city_area`,
 `city_xl_area`) cover the roads between the town signs (flood over the road network up to the next town

@@ -328,6 +328,7 @@ public static class PrefabFootprint
         {
             if (!map.MapItems.ContainsKey(pf.Uid)) continue;
             float side = Interchanges.ShoulderOf(pf.Model);
+            if (side <= 0 && Junctions.LongMain(pf.Model)) side = ShoulderOffset;
             if (side <= 0) continue;
             var pts = LanesOf(pf, ppd, side);
             if (pts is null) continue;

@@ -77,6 +77,13 @@ internal static class PrefabParts
                         foreach (var x in new[] { "_prk", "_sng" }) if (!p.AdditionalParts.Any(t => t.ToString() == x)) p.AdditionalParts.Add(x);
                         set++; continue;
                     }
+                    // Übergang 1+1 ↔ 2+1 (50 m): Randlinien, Mittellinie, Spurlinie der zusätzlichen Spur. Die ist die linke (Abbiege-
+                    // bzw. Überholspur): ihre Linie zweigt von der Mittellinie ab (_brk/_mrga), nicht vom rechten Rand (_brka/_mrg)
+                    if (Path.GetFileNameWithoutExtension(pp) is "un_fork_1-1_trans_1-2_50m_alt" or "un_fork_1-1_trans_2-1_50m_alt")
+                    {
+                        foreach (var x in new[] { "_prka", "_sng", pp.Contains("1-2_50m") ? "_brk" : "_mrga" }) if (!p.AdditionalParts.Any(t => t.ToString() == x)) p.AdditionalParts.Add(x);
+                        set++; continue;
+                    }
                     // Abzweige/Ausfahrten: nur die Variante „wall“ (ohne eingebaute Linien) braucht die Markierungsteile;
                     // bei den anderen Varianten sind sie ohne Wirkung (im Editor geprüft)
                     var v = p.Variant.ToString();

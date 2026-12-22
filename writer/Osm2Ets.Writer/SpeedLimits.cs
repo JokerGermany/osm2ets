@@ -38,6 +38,8 @@ public static class SpeedLimits
     /// <summary>Ortstafel und Beginn eines Tempolimit-Abschnitts gelten als dieselbe Stelle (m): OSM teilt den Weg
     /// oft am Kreuzungsknoten wenige Meter neben dem Tafel-Knoten; die Kartenlinie ist zudem vereinfacht.</summary>
     public const float SameSpot = 10f;
+    /// <summary>So weit (m) bleibt ein Tempolimit-Schild von einer Ortstafel weg (sonst stehen sie ineinander).</summary>
+    public const float CityGap = 4f;
 
     internal static bool Excluded(Info i) => i.Run.Highway == "railway" || i.Style.Secret == true
                                     || i.Style.AiVehicles == false || i.Style.ShowInUiMap == false;
@@ -63,6 +65,21 @@ public static class SpeedLimits
             return (q, qFwd, null);
         }
         return (null, false, null);
+    }
+
+    /// <summary>Straße samt Fahrtrichtung hinter bzw. (pred) vor einem Übergangs-Prefab: Prefabs mit genau zwei Knoten
+    /// (Spurwechsel, Verbreiterung) sind durchlaufende Straße. null an Kreuzungen und offenen Enden.</summary>
+    static (Road R, bool Fwd)? Through(Road r, bool fwd, bool pred)
+    {
+        var node = (fwd == pred) ? r.Node : r.ForwardNode;
+        var o = Other(node, r);
+        for (int k = 0; k < 4 && o is Prefab { Nodes.Count: 2 } p; k++)
+        {
+            node = ReferenceEquals(p.Nodes[0], node) ? p.Nodes[1] : p.Nodes[0];
+            o = Other(node, p);
+            if (o is Road q) return (q, pred ? ReferenceEquals(q.ForwardNode, node) : ReferenceEquals(q.Node, node));
+        }
+        return null;
     }
 
     /// <summary>Punkte entlang einer Fahrtrichtung (Position, Richtung, Item), Abstand ab Beginn.</summary>
@@ -132,6 +149,7 @@ public static class SpeedLimits
         // sonst bleibt es. Die Punkte begrenzen das Gebiet „innerorts“ (UrbanAreas).
         // gesetzte Ortstafeln: Punkt auf der Straßenlinie, Fahrtrichtung, Ortsanfang?
         var citySigns = new List<(Vector2 C, Vector2 D, bool Start)>();
+        var citySpots = new List<Vector2>();   // Standorte der Tafeln
         var seeds = new List<UrbanAreas.Seed>();
         var bounds = new Dictionary<Road, List<float>>();
         if (cityLimits is { Count: > 0 } && (spec.CityStart is not null || spec.CityEnd is not null || spec.UrbanVillage is not null))
@@ -147,8 +165,10 @@ public static class SpeedLimits
                 var on = cl.Ways.Count == 0 ? all : all.Where(a => info[a.R].Run.OsmWays.Any(cl.Ways.Contains)).ToList();
                 float bd = on.Count == 0 ? float.MaxValue : on.Min(a => a.S.Min(Dist));
                 if (bd > spec.CitySnap) { res.CityFar++; continue; }
-                // Fahrten, die am Punkt beginnen: (Item, Richtung, beginnt am Item-Anfang, Lage, Richtung, Bogenlänge)
-                var leave = new List<(Road R, bool Fwd, bool AtStart, Vector3 P, Vector2 D, float At)>();
+                // Fahrten, die am Punkt beginnen: (Item, Richtung, beginnt am Item-Anfang, Lage, Richtung, Bogenlänge; On: Straße,
+                // an der die Tafel steht und „innerorts“ beginnt). Liegt der Punkt an oder in einem Übergangs-Prefab mit zwei
+                // Knoten, beginnt die Fahrt dahinter: es zählt das Tempolimit der Straße dahinter, die Tafel steht davor.
+                var leave = new List<(Road R, bool Fwd, bool AtStart, Vector3 P, Vector2 D, float At, (Road R, bool Fwd, float At) On)>();
                 foreach (var (r, sm) in on)
                 {
                     int k = Enumerable.Range(0, sm.Count).MinBy(q => Dist(sm[q]));
@@ -160,8 +180,14 @@ public static class SpeedLimits
                     {
                         if (!HasTraffic(info, r, f)) continue;
                         float t = f ? at : len - at;
-                        if (t > len - 1.5f) continue;   // Fahrt endet hier
-                        leave.Add((r, f, t < 1.5f, sm[k].P, f ? sm[k].D : -sm[k].D, at));
+                        if (t > len - 1.5f)
+                        {
+                            // Fahrt endet hier oder läuft durch ein Übergangs-Prefab weiter
+                            if (Through(r, f, pred: false) is { } nx && HasTraffic(info, nx.R, nx.Fwd))
+                                leave.Add((nx.R, nx.Fwd, true, sm[k].P, f ? sm[k].D : -sm[k].D, nx.Fwd ? 0 : Samples(nx.R, true, 0)[^1].S, (r, f, at)));
+                            continue;
+                        }
+                        leave.Add((r, f, t < 1.5f, sm[k].P, f ? sm[k].D : -sm[k].D, at, (r, f, at)));
                     }
                 }
                 static int Kind(int? v) => v is > 0 and <= 50 ? 1 : v is 0 or >= 70 ? -1 : 0;
@@ -182,7 +208,7 @@ public static class SpeedLimits
                                 var sm = Samples(a, f, 0);
                                 if (sm.Count == 0) continue;
                                 var full = Samples(a, true, 0);
-                                leave.Add((a, f, true, sm[0].P, sm[0].D, f ? 0 : full[^1].S));
+                                leave.Add((a, f, true, sm[0].P, sm[0].D, f ? 0 : full[^1].S, (a, f, f ? 0 : full[^1].S)));
                                 if (!bounds.TryGetValue(a, out var bl2)) bounds[a] = bl2 = [];
                                 bl2.Add(f ? 0 : full[^1].S);
                             }
@@ -190,7 +216,7 @@ public static class SpeedLimits
                 }
                 var inner = leave.Where(x => Kind(Speed(info, x.R, x.Fwd)) == 1).ToList();
                 var outer = leave.Where(x => Kind(Speed(info, x.R, x.Fwd)) == -1).ToList();
-                (Road R, bool Fwd, bool AtStart, Vector3 P, Vector2 D, float At)? st = null;
+                (Road R, bool Fwd, bool AtStart, Vector3 P, Vector2 D, float At, (Road R, bool Fwd, float At) On)? st = null;
                 if (inner.Count == 1) st = inner[0];
                 else if (outer.Count == 1 && leave.Where(x => Vector2.Dot(x.D, outer[0].D) < -0.5f).ToList() is { Count: 1 } opp) st = opp[0];
                 else if (Residential(cl, leave.Select(x => (x.P, x.D)).ToList()) is int ri and >= 0) { st = leave[ri]; res.CityByResidential++; }
@@ -221,7 +247,7 @@ public static class SpeedLimits
                 bool limit50 = Speed(info, st0.R, st0.Fwd) == 50;
                 string rule = (pop >= spec.UrbanXlPopulation ? spec.UrbanXl : null)
                               ?? (kind is "city" or "town" ? spec.UrbanCity : null) ?? spec.UrbanVillage ?? "";
-                if (rule.Length > 0) seeds.Add(new(st0.R, st0.Fwd, st0.At, rule, name, kind, pop));
+                if (rule.Length > 0) seeds.Add(new(st0.On.R, st0.On.Fwd, st0.On.At, rule, name, kind, pop));
                 // Ortsende: Gegenrichtung derselben Straße, sonst die nächste Fahrt in Gegenrichtung (eine Tafel)
                 var back = leave.Where(x => x.R == st0.R && x.Fwd != st0.Fwd).ToList();
                 if (back.Count == 0)
@@ -232,14 +258,19 @@ public static class SpeedLimits
                 {
                     var model = start ? spec.CityStart : spec.CityEnd;
                     if (model is null) continue;
-                    var sm = Samples(x.R, x.Fwd, 0);
+                    var stand = x.On.R;
+                    var sm = Samples(stand, x.On.Fwd, 0);
                     int k0 = Enumerable.Range(0, sm.Count).MinBy(q => Dist(sm[q]));
-                    var (el, er) = TerrainClearance.Edges(info[x.R].Style);
-                    for (int k = k0; k < sm.Count && sm[k].S <= sm[k0].S + 20; k++)
+                    var (el, er) = TerrainClearance.Edges(info[stand].Style);
+                    var spots = Enumerable.Range(k0, sm.Count - k0).Where(k => sm[k].S <= sm[k0].S + 20);
+                    // vor einem Übergangs-Prefab: notfalls weiter zurück
+                    if (stand != x.R) spots = spots.Concat(Enumerable.Range(0, k0).Reverse().Where(k => sm[k].S >= sm[k0].S - 20));
+                    foreach (int k in spots)
                     {
                         var (_, pos, dir, _) = sm[k];
-                        var pr = new Vector2(pos.X, pos.Z) + new Vector2(-dir.Y, dir.X) * ((ItemForward(x.R, pos, dir) ? er : el) + spec.Clearance);
+                        var pr = new Vector2(pos.X, pos.Z) + new Vector2(-dir.Y, dir.X) * ((ItemForward(stand, pos, dir) ? er : el) + spec.Clearance);
                         if (!Free(pr)) continue;
+                        citySpots.Add(pr);
                         AddCity(map, spec, model, start, name, start && limit50, new Vector3(pr.X, pos.Y, pr.Y), dir);
                         citySigns.Add((new Vector2(sm[k0].P.X, sm[k0].P.Z), dir, start));
                         if (start) res.CityStart++; else res.CityEnd++;
@@ -291,7 +322,10 @@ public static class SpeedLimits
                                                                        : HasTraffic(info, a, false) && Speed(info, a, false) > 0)))
                             continue;
                     }
-                    at = spec.AfterJunction; res.Repeats++;
+                    // Wechsel an einem Übergangs-Prefab: Schild gleich dahinter, sonst (Kreuzung) mit Abstand
+                    bool change = Through(r, fwd, pred: true) is { } pv && Speed(info, pv.R, pv.Fwd) is int pvv && pvv != v;
+                    at = change ? 0.5f : spec.AfterJunction;
+                    if (change) res.Changes++; else res.Repeats++;
                 }
                 {
                     var first = Samples(r, fwd, 0);
@@ -326,7 +360,7 @@ public static class SpeedLimits
                     float edgeR = itemFwd ? er : el, edgeL = itemFwd ? el : er;
                     var c = new Vector2(pos.X, pos.Z);
                     var pr = c + right * (edgeR + spec.Clearance);
-                    if (!Free(pr)) continue;
+                    if (!Free(pr) || citySpots.Any(q => Vector2.Distance(q, pr) < CityGap)) continue;
                     Add(map, spec, model, new Vector3(pr.X, pos.Y, pr.Y), dir);
                     placed = true; res.Signs++;
                     if (v == 0) res.End++;

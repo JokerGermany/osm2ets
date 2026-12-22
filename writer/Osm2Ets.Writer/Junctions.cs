@@ -123,13 +123,65 @@ public static partial class Junctions
     // Look und Variante im Editor gewählt, Markierungsteile in PrefabParts. Aus: OSM2ETS_NO_T21=1.
     public static readonly Def T21L = new(new("un_14079", "/prefab2/cross_temp/un/un_cross_1-2_t_1-1.ppd", "default", "asph_new_05"), [0, 2], [1]);
     public static readonly Def T21R = new(new("un_1407n", "/prefab2/cross_temp/un/un_cross_1-2_t_1-1_mirrored.ppd", "default", "asph_new_05"), [0, 1], [2]);
+    // Übergang 1+1 → 2+1 in 50 m, symmetrisch zur Achse (un_14032 „1-1 trans 1-2 alt“: zweite Spur beginnt in Fahrtrichtung
+    // zur 2+1-Straße; un_14033 „1-1 trans 2-1 alt“: zwei Spuren kommen von dort und werden eine). Knoten 0 = Landstraße,
+    // Knoten 1 = 2+1. Liegt ganz auf der Landstraße, mit dem breiten Ende am OSM-Knoten – für kurze
+    // 2+1-Abschnitte (Abbiegespur vor einer Kreuzung), von denen FORK21/DROP21 (60 m, mittig) die Hälfte wegnähmen. Aus: OSM2ETS_NO_SIDE50=1.
+    public static readonly Def WID50 = new(new("un_14032", "/prefab2/fork_temp/un/un_fork_1-1_trans_1-2_50m_alt.ppd", "default", "asph_new_05"), [1, 0], []);
+    public static readonly Def NAR50 = new(new("un_14033", "/prefab2/fork_temp/un/un_fork_1-1_trans_2-1_50m_alt.ppd", "default", "asph_new_05"), [1, 0], []);
+    public static bool UseSide50 = Environment.GetEnvironmentVariable("OSM2ETS_NO_SIDE50") != "1";
+    /// <summary>Länge des Teils (m); so lang darf der 2+1-Abschnitt dafür höchstens sein.</summary>
+    public const float Side50 = 50f, Side50Wide = 90f;
+    /// <summary>Bis zu dieser Länge (m) gleicht das Reststück der Landstraße bis zur nächsten Kreuzung nur noch die Neigung
+    /// des Übergangs aus; auf der anderen Seite läuft sie über <see cref="Side50Ease"/> m in die 2+1-Straße aus.</summary>
+    public const float Side50Rest = 15f, Side50Ease = 16f;
+    /// <summary>Knoten, an denen <see cref="WID50"/>/<see cref="NAR50"/> statt des 60-m-Übergangs sitzt.</summary>
+    public static readonly HashSet<long> Side50Nodes = [];
+    /// <summary>Wechsel 1+1 ↔ 2+1 mit kurzem 2+1-Abschnitt und genug Platz auf der Landstraße suchen. Vor LaneCentering
+    /// aufrufen: die 2+1-Straße liegt dort schon am Knoten in ihrer versetzten Lage.</summary>
+    public static int PrepareSide50(List<RoadEntry> roads)
+    {
+        Side50Nodes.Clear();
+        if (!UseSide50 || !UseLaneChange21) return 0;
+        var ends = new Dictionary<long, List<(RoadEntry R, bool AtStart)>>();
+        foreach (var r in roads)
+            foreach (var st in new[] { true, false })
+                if ((st ? r.Start : r.End) is { Kind: "node", OsmNode: long id })
+                    (ends.TryGetValue(id, out var l) ? l : ends[id] = []).Add((r, st));
+        static RunEntry Run((RoadEntry R, bool AtStart) e) => e.AtStart ? e.R.Runs[0] : e.R.Runs[^1];
+        foreach (var (node, list) in ends)
+        {
+            if (list.Count != 2 || list.Any(e => e.R.Closed) || list[0].R == list[1].R || Plain21.Contains(node) || PendingFork21.Any(f => f.Node == node)) continue;
+            int c0 = Class21(Run(list[0])), c1 = Class21(Run(list[1]));
+            if (c0 == 0 || c1 == 0 || c0 == c1) continue;
+            var (w, n) = c0 == 2 ? (list[0], list[1]) : (list[1], list[0]);
+            if (list.Any(e => DistToBridge(e.R, e.AtStart) is >= 0 and <= 60)) continue;
+            // die 2+1-Straße muss an einer Kreuzung enden (Abbiegespur), nicht an einem weiteren Wechsel
+            var wf = w.AtStart ? w.R.End : w.R.Start;
+            if (Interchanges.ArcLengthOf(w.R) >= Side50Wide || w.R.Runs.Any(x => Class21(x) != 2)
+                || wf is not { Kind: "node", OsmNode: long wn } || !ends.TryGetValue(wn, out var we) || we.Count < 3) continue;
+            float free = (float)Interchanges.ArcLengthOf(n.R);
+            var nf = n.AtStart ? n.R.End : n.R.Start;
+            if (nf is { Kind: "node", OsmNode: long nn } && ends.TryGetValue(nn, out var ne) && ne.Count(e => !IsMinorWay(Run(e))) >= 3) free -= PlainJunctionReach;
+            if (free < Side50 + MinShortTail) continue;
+            var a = AwayWithin(n.R, n.AtStart, Side50); var b = Away(w.R, w.AtStart);
+            if (a.LengthSquared() < 0.5f || b.LengthSquared() < 0.5f || Vector2.Dot(Vector2.Normalize(a), Vector2.Normalize(b)) > -0.97f) continue;
+            Side50Nodes.Add(node);
+        }
+        return Side50Nodes.Count;
+    }
+    private static bool IsSide50(Def d) => d == WID50 || d == NAR50;
+    /// <summary>50 m lange Prefabs im Zug der Bundesstraße: das Füllgelände daneben braucht feine Reihen wie an den
+    /// Anschluss-Prefabs (<see cref="PrefabFootprint.KitLanes"/>), sonst bis 0,8 m Absatz am Rand.</summary>
+    public static bool LongMain(Token model) => UseLongFine && new[] { WID50, NAR50, B2BX }.Any(d => (Token)d.Prefab.Unit == model);
+    public static bool UseLongFine = Environment.GetEnvironmentVariable("OSM2ETS_NO_LONGFINE") != "1";
     /// <summary>
     /// Zwei Einmündungen dicht hintereinander, zwischen denen die mittlere Spur die Richtung wechselt (Linksabbiegespuren Rücken
     /// an Rücken): eine gerade Kette aus Einmündung mit Linksabbiegespur (<see cref="B2BT"/>), Richtungswechsel
     /// (<see cref="B2BX"/>, 50 m) und Einmündung in die 2+1-Straße (<see cref="T21L"/>). Fehlt dafür Platz, rückt die zweite
-    /// Einmündung auf der Straße weiter (höchstens <see cref="B2BTol"/>). Nur zum Test: OSM2ETS_BACK2BACK=1.
+    /// Einmündung auf der Straße weiter (höchstens <see cref="B2BTol"/>). Aus: OSM2ETS_BACK2BACK=0.
     /// </summary>
-    public static bool UseBack2Back = Environment.GetEnvironmentVariable("OSM2ETS_BACK2BACK") is "1" or "short";
+    public static bool UseBack2Back = Environment.GetEnvironmentVariable("OSM2ETS_BACK2BACK") != "0";
     /// <summary>Zweite Einmündung als kurzes Teil ohne ausgerundete Ecken (<see cref="B2BS"/>) statt <see cref="T21L"/>:
     /// kaum verschoben, aber eckig (OSM2ETS_BACK2BACK=short).</summary>
     public static bool B2BShort = Environment.GetEnvironmentVariable("OSM2ETS_BACK2BACK") == "short";
@@ -168,38 +220,71 @@ public static partial class Junctions
             a.Arms = [new Arm(a.Arms[0].Road, -u), new Arm(road, u), a.Arms[2]];
             if (B2BShort) { b.Def = B2BS; b.ForceNodes = [1, 0, 2]; }
             B2BNext[a] = b;
-            warnings.Add($"Info: Knoten {a.OsmNode} und {b.OsmNode}: Linksabbiegespuren Rücken an Rücken – Kette aus drei Prefabs, Einmündung {b.OsmNode} um {move:0.0} m verschoben (Test)");
+            warnings.Add($"Info: Knoten {a.OsmNode} und {b.OsmNode}: Linksabbiegespuren Rücken an Rücken – Kette aus drei Prefabs, Einmündung {b.OsmNode} um {move:0.0} m verschoben");
         }
     }
     public static readonly Dictionary<Plan, Plan> B2BNext = [];
 
-    /// <summary>Kurzes Straßenstück zwischen dem Ende der Kette und dem nächsten Prefab: ein glatter Bogen zwischen beiden
-    /// Prefab-Knoten in deren Richtungen (sonst holt es den Winkel auf wenigen Metern auf). Nach dem Setzen aller Kreuzungen.</summary>
-    public static int SmoothBack2BackEnds(List<Plan> plans)
+    /// <summary>Kurzes Straßenstück zwischen zwei Prefabs der Bundesstraße – hinter der Kette Rücken an Rücken und zwischen einem
+    /// 50-m-Übergang (<see cref="WID50"/>/<see cref="NAR50"/>) und der Kreuzung dahinter: ein glatter Bogen zwischen beiden
+    /// Prefab-Knoten in deren Richtungen, statt den Winkel hinter dem Prefab auf wenigen Metern aufzuholen. Höhen und Abschnitte
+    /// (Tempolimit, OSM-Weg) wie bisher längs der Straße. Nur bis <see cref="PlainSmoothMax"/> m Länge und wenn der Bogen
+    /// höchstens <see cref="ShortEndShift"/> m neben der bisherigen Linie liegt. Nach dem Setzen aller Kreuzungen.</summary>
+    public const float ShortEndShift = 3f;
+    public static int SmoothShortEnds(List<Plan> plans)
     {
         int n = 0;
-        foreach (var p in plans.Where(p => p.SnapArm == 0 && p.SnapTo.Plan?.Def == B2BX))
+        foreach (var p in plans)
         {
-            var r = p.Arms[1].Road;
-            if (r.Start?.Kind != "prefab" || r.End?.Kind != "prefab" || r.Points.Count < 3 || Interchanges.ArcLengthOf(r) > 60) continue;
+            int arm = p.SnapArm == 0 && p.SnapTo.Plan?.Def == B2BX ? 1 : IsSide50(p.Def) && p.SnapArm != 0 ? 0 : -1;
+            if (arm < 0) continue;
+            var r = p.Arms[arm].Road; int node = p.NodeOf[arm];
+            float old = (float)Interchanges.ArcLengthOf(r);
+            if (r.Start?.Kind != "prefab" || r.End?.Kind != "prefab" || r.Points.Count < 3 || old > PlainSmoothMax) continue;
             var x0 = r.Runs[0];
             if (r.Runs.Any(x => x.Bridge || x.Tunnel || (x.Lanes, x.LanesForward, x.LanesBackward) != (x0.Lanes, x0.LanesForward, x0.LanesBackward))) continue;
-            bool st = StartsAt(r, p.NodePos[p.NodeOf[1]]);
-            var inn = p.Inward[p.NodeOf[1]]; var o = Vector2.Normalize(-new Vector2(inn.X, inn.Z));
+            bool st = StartsAt(r, p.NodePos[node]);
+            var o = Vector2.Normalize(-new Vector2(p.Inward[node].X, p.Inward[node].Z));
             var a = P(r.Points[0]); var b = P(r.Points[^1]); float len = Vector2.Distance(a, b);
             var ta = st ? o : Vector2.Normalize(P(r.Points[1]) - a);
             var tb = st ? Vector2.Normalize(b - P(r.Points[^2])) : -o;
-            double ya = r.Points[0][1], yb = r.Points[^1][1];
             int m = Math.Max(3, (int)MathF.Round(len / 5));
-            var pts = new List<double[]> { r.Points[0] };
-            for (int k = 1; k < m; k++)
+            RunEntry RunAt(float s)
             {
-                float t = k / (float)m, t2 = t * t, t3 = t2 * t;
-                var q = (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * len * ta + (3 * t2 - 2 * t3) * b + (t3 - t2) * len * tb;
-                pts.Add([q.X, ya + (yb - ya) * (3 * t2 - 2 * t3), q.Y]);
+                for (int i = 0; i + 1 < r.Points.Count; i++)
+                {
+                    float d = (float)Dist(r.Points[i], r.Points[i + 1]);
+                    if (s <= d) return r.Runs.First(x => x.From <= i && i < x.To);
+                    s -= d;
+                }
+                return r.Runs[^1];
             }
-            pts.Add(r.Points[^1]);
-            r.Points = pts; r.Runs = [x0.Span(0, m)]; r.LengthM = Interchanges.ArcLengthOf(r);
+            // Neigung des Übergangs weich auslaufen lassen (p.Grade: vom breiten zum schmalen Ende)
+            float Ease(float s)
+            {
+                if (!IsSide50(p.Def)) return 0;
+                float e = st ? s : old - s, reach = MathF.Min(Side50Ease, old / 2);
+                return e < reach ? -p.Grade * e * (1 - e / reach) * (1 - e / reach) : 0;
+            }
+            var pts = new List<double[]>(); var runs = new List<RunEntry>(); RunEntry? src = null;
+            for (int k = 0; k <= m; k++)
+            {
+                if (k is 0 || k == m) pts.Add(r.Points[k == 0 ? 0 : ^1]);
+                else
+                {
+                    float t = k / (float)m, t2 = t * t, t3 = t2 * t;
+                    var q = (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * len * ta + (3 * t2 - 2 * t3) * b + (t3 - t2) * len * tb;
+                    pts.Add([q.X, HeightAt(r, true, old * t) + Ease(old * t), q.Y]);
+                }
+                if (k == m) break;
+                var x = RunAt(old * (k + 0.5f) / m);
+                if (ReferenceEquals(x, src)) runs[^1] = runs[^1].Span(runs[^1].From, k + 1);
+                else runs.Add(x.Span(k, k + 1));
+                src = x;
+            }
+            var line = Line(r, true);
+            if (pts.Any(q => DistLine(line, P(q)) > ShortEndShift)) continue;   // Kurve in OSM: Verlauf behalten
+            r.Points = pts; r.Runs = runs; r.LengthM = Interchanges.ArcLengthOf(r);
             n++;
         }
         return n;
@@ -855,6 +940,55 @@ public static partial class Junctions
         return n0;
     }
 
+    /// <summary>Gelöste Feld-/Fußwege am breiten Ende eines 50-m-Übergangs: bis unter den Fahrbahnrand führen, sodass die
+    /// ganze Wegbreite den Rand erreicht; der Teil unter dem Asphalt liegt etwas tiefer (kein Flackern, keine Lücke).</summary>
+    public static int TuckAtSide50(List<Plan> plans, Func<RunEntry, float> halfWidth)
+    {
+        int n = 0;
+        foreach (var p in plans.Where(q => IsSide50(q.Def) && q.NodePos.Length == 2))
+        {
+            var n1 = p.NodePos[1]; var n0 = p.NodePos[0];
+            var u = Vector2.Normalize(-new Vector2(p.Inward[1].X, p.Inward[1].Z));      // vom Prefab weg, entlang der 2+1-Straße
+            var right = new Vector2(-u.Y, u.X);                                         // rechts in dieser Richtung (x Ost, z Süd)
+            float wide = p.Def == WID50 ? 9.25f : 4.75f, narrow = p.Def == WID50 ? 4.75f : 9.25f;
+            float slope = (n1.Y - n0.Y) / MathF.Max(1, Vector2.Distance(new(n0.X, n0.Z), new(n1.X, n1.Z)));
+            foreach (var (r, atStart) in Detached)
+            {
+                if ((atStart ? r.Start : r.End)?.OsmNode != p.OsmNode || r.Points.Count < 2) continue;
+                var pts = atStart ? r.Points : Enumerable.Reverse(r.Points).ToList();
+                var o = new Vector2(n1.X, n1.Z);
+                float side = Vector2.Dot(P(pts[1]) - o, right) >= 0 ? 1 : -1, edge = side > 0 ? wide : narrow;
+                float Lat(Vector2 q) => Vector2.Dot(q - o, right) * side - edge;         // Abstand vom Rand nach außen
+                var a = P(pts[1]); var d = P(pts[0]) - a;
+                if (d.LengthSquared() < 1) continue;
+                d = Vector2.Normalize(d);
+                float fall = -Vector2.Dot(d, right) * side;                              // Annäherung je Meter
+                if (fall < 0.4f || Lat(a) < 1) continue;                                 // läuft am Rand entlang oder schon darüber
+                float half = halfWidth(atStart ? r.Runs[0] : r.Runs[^1]);
+                float tEdge = Lat(a) / fall, tEnd = tEdge + half * MathF.Sqrt(MathF.Max(0, 1 - fall * fall)) / fall + 0.3f;
+                double[] At(float t, float below)
+                {
+                    var q = a + d * t; float s = Vector2.Dot(q - o, u);
+                    return [q.X, n1.Y + (s < 0 ? s * slope : 0) - below, q.Y];
+                }
+                var end = At(tEnd, 0.12f); var rim = At(MathF.Max(tEdge - half * 0.5f, 0.5f), 0.03f);
+                if (atStart)
+                {
+                    r.Points[0] = end; r.Points.Insert(1, rim);
+                    r.Runs = r.Runs.Select((x, k) => x.Span(k == 0 ? 0 : x.From + 1, x.To + 1)).ToList();
+                }
+                else
+                {
+                    r.Points[^1] = end; r.Points.Insert(r.Points.Count - 1, rim);
+                    r.Runs[^1] = r.Runs[^1].Span(r.Runs[^1].From, r.Runs[^1].To + 1);
+                }
+                r.LengthM = Interchanges.ArcLengthOf(r);
+                n++;
+            }
+        }
+        return n;
+    }
+
     public static int DetachMinorWays(List<RoadEntry> roads, Func<RunEntry, float> halfWidth, List<string> warnings)
     {
         if (!UseMinorDetach) return 0;
@@ -934,6 +1068,19 @@ public static partial class Junctions
             var majorRoads = major.Select(e => e.R).Distinct().ToList();
             foreach (var m in minor) Detach(m, majorRoads, node);
         }
+        // 3. Wechsel Landstraße ↔ 2+1 an einem Knoten mit Feld-/Fußweg: Weg lösen, sonst zählt der Knoten als Kreuzung und
+        // bekommt keinen Übergang
+        if (UseSide50)
+            foreach (var (node, list) in Ends())
+            {
+                var major = list.Where(e => !Minor(e)).ToList(); var minor = list.Where(Minor).ToList();
+                if (minor.Count == 0 || major.Count != 2 || major[0].R == major[1].R || major.Any(e => e.R.Closed || Fast(e))) continue;
+                int k0 = Class21(RunAt(major[0])), k1 = Class21(RunAt(major[1]));
+                if (k0 == 0 || k1 == 0 || k0 == k1) continue;
+                var majorRoads = major.Select(e => e.R).ToList();
+                if (minor.Select(m => Detach(m, majorRoads, node)).ToList().All(x => x))
+                    warnings.Add($"Info: Knoten {node}: Feld-/Fußweg am Wechsel 2+1 ↔ Landstraße gelöst (Platz für den Übergang)");
+            }
         if (detached + joined + removed > 0)
             warnings.Add($"Info: {detached} Feld-/Fußwege an Kreuzungen vom Knoten gelöst (am Fahrbahnrand gekürzt), {removed} kurze ganz entfernt, " +
                          $"{joined} kurze Kreuzungsarme über solche Knoten verbunden");
@@ -2124,7 +2271,8 @@ public static partial class Junctions
                         {
                             var nr = list[1 - w];
                             var anc = MapWriter.ToVector(nr.AtStart ? nr.R.Points[0] : nr.R.Points[^1]);   // Landstraße liegt auf der OSM-Linie
-                            plans.Add(new Plan { OsmNode = node, Anchor = anc, Def = away >= 2 ? FORK21 : DROP21, Arms = [aw, an], ForceNodes = [0, 1] });
+                            plans.Add(Side50Nodes.Contains(node) ? new Plan { OsmNode = node, Anchor = anc, Def = away >= 2 ? WID50 : NAR50, Arms = [aw, an], ForceNodes = [1, 0] }
+                                           : new Plan { OsmNode = node, Anchor = anc, Def = away >= 2 ? FORK21 : DROP21, Arms = [aw, an], ForceNodes = [0, 1] });
                         }
                     }
                 }
@@ -3006,6 +3154,10 @@ public static partial class Junctions
             var near = pos[p.Def == UNDIV || p.Def == ATDIV ? 1 : 2]; var far = pos[0];
             return near + Vector3.Normalize(far - near) * 8f;
         }
+        if (IsSide50(p.Def))
+        {
+            return pos[1];   // breites Ende am Knoten, den LaneCentering schon um eine halbe Spur versetzt hat
+        }
         if (p.Def == B2BT)
         {
             // Knoten 1 liegt um eine Spur (4,5 m) seitlich: auf der Achse des Landstraßen-Knotens bleiben
@@ -3096,6 +3248,16 @@ public static partial class Junctions
         var local = Interchanges.CalibrateNodes(ppd, unit, Quaternion.Identity);
         var localIn = Interchanges.WorldDirectionsOf(ppd, local);
         Vector2 Out(int k) => -new Vector2(localIn[k].X, localIn[k].Z);
+        if (IsSide50(p.Def))
+        {
+            // nach der Landstraße ausrichten, auf der das Teil liegt (die Kreuzung am anderen Ende steht schon)
+            var nr = p.Arms[1].Road;
+            var u = PointAlong(nr, StartsAt(nr, p.Anchor), MathF.Min(Side50, (float)Interchanges.ArcLengthOf(nr))) - new Vector2(p.Anchor.X, p.Anchor.Z);
+            // Knoten 0 liegt eine halbe Spur (2,25 m auf 50 m) neben der Achse durch Knoten 1
+            float d = MathF.Atan(2.25f / Side50) * (p.Def == WID50 ? 1 : -1);
+            u = new Vector2(u.X * MathF.Cos(d) - u.Y * MathF.Sin(d), u.X * MathF.Sin(d) + u.Y * MathF.Cos(d));
+            if (u.LengthSquared() > 1) { u = Vector2.Normalize(u); p.Arms = [new Arm(p.Arms[0].Road, -u), new Arm(nr, u)]; }
+        }
         if (UseForkShift && p.Arms.Length == 3 && p.Def.Side.Length == 1 && p.Def.Through.Length == 2)
             ShiftFork(p, local);
 
@@ -3297,7 +3459,7 @@ public static partial class Junctions
             if (IsDepot(p.Def) && p.Arms.Length > 1) break;   // Depot mit zwei Toren: Lage fest nach dem Eingang, Zufahrten liegen schon
             if (!PlacedEnds.TryGetValue(road, out var q) || q.Plan == p || q.Plan.SnapArm >= 0 && q.Plan.SnapTo.Plan == p) continue;
             var lr = localPos[p.NodeOf[i]] - localCenter; lr.Y = 0;
-            if (Interchanges.ArcLengthOf(road) >= lr.Length() + MinTail) continue;
+            if (Interchanges.ArcLengthOf(road) >= lr.Length() + (IsSide50(p.Def) ? MinShortTail : MinTail)) continue;
             p.SnapArm = i; p.SnapTo = q;
             var qk = q.Plan.NodeOf[q.Arm];
             var qIn = q.Plan.Inward[qk];
@@ -3346,13 +3508,23 @@ public static partial class Junctions
         // gesetzt lag bei 6 % ein Ende 1,8 m unter, das andere 1,8 m über der Straße – steile Stücke davor
         // und dahinter. Nicht, wenn er direkt an einem anderen Prefab hängt (gemeinsamer Knoten).
         p.Grade = 0;
-        if (isTrans && p.SnapArm < 0 && UseTransPitch)
+        if ((isTrans || IsSide50(p.Def)) && p.SnapArm < 0 && UseTransPitch)
         {
             int k0 = p.NodeOf[0], k1 = p.NodeOf[1];
             var run = placed[k1] - placed[k0]; run.Y = 0;
             float len = run.Length(), r0 = len / 2;
-            float h0 = HeightAt(p.Arms[0].Road, StartsAt(p.Arms[0].Road, p.Anchor), r0);
-            float h1 = HeightAt(p.Arms[1].Road, StartsAt(p.Arms[1].Road, p.Anchor), r0);
+            bool one = IsSide50(p.Def);
+            float h0 = HeightAt(p.Arms[0].Road, StartsAt(p.Arms[0].Road, p.Anchor), one ? 0 : r0);
+            float h1 = HeightAt(p.Arms[1].Road, StartsAt(p.Arms[1].Road, p.Anchor), one ? len : r0);
+            if (one)
+            {
+                // kurzes Reststück bis zu einem (ebenen) Kreuzungs-Prefab: so neigen, dass die Straße darin gleichmäßig ausläuft –
+                // sie hat im Mittel die halbe Neigung des Übergangs, sonst fiele sie auf wenigen Metern steiler als er
+                var nr = p.Arms[1].Road; bool ns = StartsAt(nr, p.Anchor);
+                float total = (float)Interchanges.ArcLengthOf(nr), rest = total - len;
+                if ((ns ? nr.End : nr.Start)?.Kind == "prefab" && rest is > 0 and < Side50Rest)
+                    h1 = h0 + (HeightAt(nr, ns, total) - h0) * len / (len + rest / 2);
+            }
             float grade = len > 1 ? Math.Clamp((h1 - h0) / len, -MaxTransGrade, MaxTransGrade) : 0;
             if (Environment.GetEnvironmentVariable("OSM2ETS_DBG21") == "1") Console.Error.WriteLine($"DBG21 grade {p.OsmNode} {p.Def.Prefab.Unit} h0 {h0:0.00} h1 {h1:0.00} anchor {p.Anchor.Y:0.00} grade {grade * 100:0.0} %");
             if (MathF.Abs(grade) > 0.005f)
@@ -3424,7 +3596,7 @@ public static partial class Junctions
             if (arc < r + MinTail && OtherEndPending(p.Arms[i].Road, p.Anchor) && arc > r + 1.5f)
             { p.Bend[i] = 0; continue; }   // Nachbar-Prefab schließt dann direkt an
             // kurzer Arm, am anderen Ende kein Prefab: ein kurzes Reststück genügt (ohne Bogen)
-            if (arc < r + MinTail && arc >= r + MinShortTail && !EndsAtPrefab(p.Arms[i].Road, p.Anchor))
+            if (arc < r + MinTail && arc >= r + MinShortTail && (IsSide50(p.Def) || !EndsAtPrefab(p.Arms[i].Road, p.Anchor)))
             { p.Bend[i] = 0; continue; }
             if (arc < r + MinTail)
             { reason = $"{p.Arms[i].Road.Id} zu kurz ({arc:0} m, nötig {r + MinTail:0} m)"; return false; }
@@ -3656,8 +3828,9 @@ public static partial class Junctions
             (ps[0].Model, ps[0].Look, ps[0].Variant) = ("un_ciesh", "asph_new_05", "default");
             (ps[1].Model, ps[1].Look, ps[1].Variant) = ("ungcw3m", "01a", "default");
         }
-        if (p.Def == B2BX && pf.PrefabNodes is { Length: >= 2 } px)
-            for (int k = 0; k < 2; k++) (px[k].Model, px[k].Look, px[k].Variant) = ("ungcw3m", "01a", "default");
+        // Länge der Randstücke wie in der Prefab-Definition vorgesehen (1,5 m an den geschwungenen Rändern der Verbreiterung)
+        if ((p.Def == B2BX || IsSide50(p.Def)) && pf.PrefabNodes is { Length: >= 2 } px)
+            for (int k = 0; k < 2; k++) (px[k].Model, px[k].Look, px[k].Variant) = (p.Def == B2BX ? "ungcw3m" : "ungcw1_5m", "01a", "default");
         if ((p.Def == UNTL || p.Def == UNTR || p.Def == T21L || p.Def == T21R || p.Def == B2BT) && pf.PrefabNodes is { } pn)
             for (int k = 0; k < Math.Min(pn.Length, 3); k++)
             {

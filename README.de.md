@@ -454,9 +454,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 138 Tests, synthetische Netze
+python3 -m pytest                                   # 142 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 88 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 96 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # nur Tests mit diesem Text im Namen
 ```
 
@@ -584,6 +584,17 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Test `OSM2ETS_UN_T=1`: Liegt der Wechsel kurz hinter einer Einmündung, beginnt die 2+1-Straße schon
   dort; die Einmündung ist dann die Universal-Einmündung „un cross 1-1 / 2-1 t 1-1“ in der Variante
   ohne Markierung (kein Vorlagenwechsel auf der Straße).
+- Kurze Abbiegespur vor einer Kreuzung (2+1-Stück unter 90 m, davor mindestens 50 m fast gerade Landstraße): Die Spur öffnet
+  sich in einem 50-m-Universal-Prefab („un fork 1-1 trans 1-2 / alt“ `un_14032`, in Gegenrichtung `un_14033`), das ganz auf
+  der Landstraße liegt – der mittige 60-m-Übergang nähme der Abbiegespur die Hälfte. Ein Feld- oder Fußweg am selben
+  Knoten wird dafür gelöst und endet am Fahrbahnrand. Das 2+1-Stück bis zur Kreuzung läuft als ein Bogen.
+  `OSM2ETS_NO_SIDE50=1` schaltet das ab.
+- Einmündung in eine durchgehende 2+1-Straße: Universal-Einmündung „un cross 1-2 t 1-1“ (`un_14079`, gespiegelt
+  `un_1407n`; aus: `OSM2ETS_NO_T21=1`). Zwei Einmündungen dicht hintereinander, zwischen denen die mittlere Spur die Richtung
+  wechselt (Linksabbiegespuren Rücken an Rücken): eine Kette aus Einmündung mit Linksabbiegespur (`un_14024`),
+  Richtungswechsel (`un_1402w`, 50 m, nach dem Gefälle geneigt) und `un_14079`. Fehlt dafür Platz, rückt die zweite Einmündung auf
+  der Straße weiter, höchstens 15 m (`OSM2ETS_BACK2BACK=short`: sie bleibt am Ort, als 15-m-Teil ohne ausgerundete
+  Ecken; `OSM2ETS_BACK2BACK=0`: keine Kette).
 - Gehwege nach OSM `sidewalk=left/right/both` (auch `sidewalk:left/right/both=yes`): deutscher
   3-m-Gehweg `ger_sw_3m_a` als Straßenrand auf der angegebenen Seite (nicht an Autobahn/Kraftfahrstraße;
   `separate`/`no`: kein Gehweg). Hat Vorrang vor `shoulder`.
@@ -1005,6 +1016,8 @@ führende (`landuse=residential`, auch aus unvollständigen Multipolygonen am Au
 mittlerer Abstand der Punkte 30–120 m voraus zum Wohngebiet, höchstens 20 m, Gegenrichtung mindestens 10 m mehr), sonst – steht die Tafel in einer bebauten Fläche (`landuse=residential/commercial/retail/industrial`) –
 die Fahrt mit dem längeren Weg bis zu deren Rand (kürzerer Weg = Ortsausgang, mindestens 30 m Unterschied).
 Steht die Tafel in einem Kreuzungs-Prefab, zählen die Fahrten, die das Prefab verlassen, sonst die zum Ort (`place`-Knoten gleichen Namens) weisende; Ortsende die Gegenrichtung; sonst „unklar“, dann keine Tafel.
+Ein Übergangs-Prefab mit zwei Knoten (Spurwechsel) zählt als durchlaufende Straße: Die Tafel steht davor, „innerorts“ beginnt mit dem
+Prefab, ein anderes Tempolimit dahinter gilt gleich ab seinem Ende (Schild mindestens 4 m neben der Ortstafel).
 Modelle „city 90x60 de enter/exit“ mit `traffic_rule.city_start`/`city_end`. Ein Tempolimit-Schild entfällt
 nur, wenn sein Abschnitt an der Tafel beginnt (bis 10 m: OSM teilt den Weg oft am Kreuzungsknoten neben dem
 Tafel-Knoten) und dort 50 (Ortsanfang) bzw. 100/keine Begrenzung (Ortsende) gemappt ist – sonst bleibt es.

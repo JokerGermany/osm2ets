@@ -65,7 +65,9 @@ var tests = new List<(string Name, Action Body)>
     ("Wechsel 1+1 → 2+1 ohne Platz für den Übergang: Linie läuft gerade durch, kein S-Bogen", PlainLaneChangeKeepsLine),
     ("Parkplatz ohne Firma: Streifen mit mittiger Gasse, Reihen an beiden Seiten, Hanglage, Schotter ohne Linien", StripCarPark),
     ("Einmündung, an der die 2+1-Straße beginnt: Universal-Einmündung", Tee12),
-    ("Linksabbiegespuren Rücken an Rücken: Kette aus drei Prefabs geplant, nur mit Schalter", Back2Back),
+    ("Linksabbiegespuren Rücken an Rücken: Kette aus drei Prefabs geplant, abschaltbar", Back2Back),
+    ("Verbreiterung zur Abbiegespur am Knoten eines Feldwegs: Weg gelöst, 50-m-Übergang auf der Landstraße", Widening50),
+    ("50-m-Übergang: glatter Bogen bis zur Kreuzung, Feldweg endet unter dem Fahrbahnrand", Widening50Ends),
     ("Einmündung in eine durchgehende 2+1-Straße: passendes Prefab, Knoten einheitlich versetzt", Through21Tee),
     ("Kreuzung mit Fußweg und Feldweg daneben: Wege gelöst, kurzer Arm verbunden, Prefab geplant", MinorWaysDoNotBlockJunction),
     ("Kreuzung 13 m neben einem Feldweg-Stummel: Stummel entfällt, Arm verbunden, Prefab geplant", ShortMinorStubDoesNotBlockJunction),
@@ -87,6 +89,7 @@ var tests = new List<(string Name, Action Body)>
     ("Wasser: Abstandsraster, Nachbarbecken schmal, gemeinsame Kante kein Ufer, Becken-Profil, Projektion", WaterIndexRules),
     ("Tempolimits: Schild am Wechsel und am Straßenanfang, rechts in Fahrtrichtung, je Richtung", SpeedLimitSigns),
     ("Ortstafeln: Anfang/Ende nach den Tempolimits, ersetzen 50er und 100er dahinter, Verkehrsfläche innerorts", CityLimitSigns),
+    ("Ortstafel an einem Übergangs-Prefab: steht davor, Ort beginnt mit dem Prefab, Schilder nicht ineinander", CityLimitAtTransition),
     ("Ortstafeln: Richtung nach landuse=residential, wenn die Tempolimits nichts sagen", CityLimitResidential),
     ("Ortstafeln: in bebauter Fläche – kürzerer Weg hinaus ist der Ortsausgang", CityLimitShorterExit),
     ("Städte: Stadtfläche nahe einer Straße, Token ohne Umlaute, Stadt-Definition wie in den SCS-Daten", CityAreasAndDefs),
@@ -3163,6 +3166,96 @@ static void Tee12()
     finally { Junctions.UnTNodes.Clear(); Junctions.T12Nodes.Clear(); }
 }
 
+static void Widening50()
+{
+    // Landstraße (Westen, bis zur Einmündung 5), am Knoten 1 ein Feldweg, dahinter 2+1 bis zur Kreuzung 2
+    RoadEntry R(string id, double[][] pts, RunEntry run, long a, long b) { var r = MakeRoad(id, pts, run); r.Start = TNode(a); r.End = TNode(b); return r; }
+    RunEntry Way(string hw) => new() { From = 0, To = 1, Highway = hw, Role = "connector" };
+    // Länge 2+1, Länge Landstraße, zwei Spuren vom Knoten weg?, erwartetes Prefab (null: keins)
+    foreach (var (len, before, away, want) in new (double, double, bool, Junctions.Def?)[]
+             { (70, 90, true, Junctions.WID50), (70, 90, false, Junctions.NAR50),      // kurze Abbiegespur: 50 m ganz auf der Landstraße
+               (300, 90, true, Junctions.FORK21), (300, 90, false, Junctions.DROP21),  // lange 2+1-Straße: 60 m wie bisher
+               (70, 60, true, Junctions.FORK21),                                       // keine 50 m Landstraße vor der Einmündung 5: 60 m mittig
+               (45, 35, true, null) })                                                 // auch dafür kein Platz: nur die Vorlage wechselt
+    {
+        var x3 = away ? TRun(0, 1, 2, 1) : TRun(0, 1, 1, 2); x3.Lanes = 3;
+        var x4 = TRun(0, 1, 2, 1); x4.Lanes = 3;
+        var w = R("w", [[-before, 0, 0], [0, 0, 0]], TRun(0, 1), 5, 1);
+        var m = R("m", [[0, 0, 0], [len, 0, 0]], x3, 1, 2);
+        var t = R("t", [[0, 0, 0], [0, 0, -80]], Way("track"), 1, 7);
+        var roads = new List<RoadEntry>
+        {
+            w, m, t, R("a", [[len, 0, 0], [len, 0, -90]], Way("service"), 2, 8), R("e", [[len, 0, 0], [len + 300, 0, 0]], x4, 2, 6),
+            R("w0", [[-before - 200, 0, 0], [-before, 0, 0]], TRun(0, 1), 9, 5), R("u", [[-before, 0, 0], [-before, 0, 90]], Way("residential"), 5, 10),
+        };
+        string at = $"2+1 {len} m, Landstraße {before} m, zwei Spuren {(away ? "weg" : "hin")}";
+        var cfg = MappingConfig.Load(ShippedMapping());
+        Junctions.Reset(); Junctions.Plain21.Clear(); Junctions.UnTNodes.Clear(); Junctions.UnTRoads.Clear(); Junctions.T12Nodes.Clear();
+        try
+        {
+            Junctions.DetachMinorWays(roads, run => cfg.Resolve(run).Width / 2, []);
+            Check(t.Start?.Kind == "trimmed", $"{at}: Feldweg am Spurwechsel nicht gelöst");
+            var plain = Junctions.PlainLaneChanges(roads);
+            Check(Junctions.PrepareSide50(roads) == (want == Junctions.WID50 || want == Junctions.NAR50 ? 1 : 0), $"{at}: falscher Übergang vorgemerkt");
+            LaneCentering.Apply(roads, cfg.Resolve, plain);
+            var p = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []).SingleOrDefault(q => q.OsmNode == 1);
+            Check(p?.Def == want, $"{at}: Prefab {p?.Def.Prefab.Unit ?? "keins"}, erwartet {want?.Prefab.Unit ?? "keins"}");
+        }
+        finally { Junctions.Side50Nodes.Clear(); Junctions.Plain21.Clear(); }
+    }
+}
+
+static void Widening50Ends()
+{
+    // 50-m-Übergang bei x 60 (breites Ende, Knoten 1) … 110; die 2+1-Straße kommt von einer Kreuzung bei x 0, deren Arm 12° verdreht ist
+    var a = TRun(0, 2, 2, 1); a.Lanes = 3; a.SpeedForward = 70; a.OsmWays = [1];
+    var b = TRun(2, 5, 2, 1); b.Lanes = 3; b.SpeedForward = 50; b.OsmWays = [2];
+    var m = MakeRoad("m", [[0, 10, 0], [3, 9.9, -0.64], [6, 9.8, -0.9], [20, 9, 0], [57, 8, 0], [60, 8, 0]], a);
+    m.Runs = [a, b]; m.Start = new EndInfo { Kind = "prefab" }; m.End = new EndInfo { Kind = "prefab" };
+    var n = MakeRoad("n", [[110, 7, 0], [120, 7, 0]], TRun(0, 1));
+    // Feldweg von Süden (rechts in Fahrtrichtung zur Kreuzung liegt Norden, dort ist die breite Seite), endet 3 m vor dem Rand
+    var t = MakeRoad("t", [[62, 8, -40], [62, 8, -12.25]], new RunEntry { From = 0, To = 1, Highway = "track", Role = "visible" });
+    t.End = new EndInfo { Kind = "trimmed", OsmNode = 1 };
+    var p = new Junctions.Plan
+    {
+        OsmNode = 1, Anchor = new Vector3(60, 8, 0), Def = Junctions.WID50, NodeOf = [1, 0], Bend = [0, 0],
+        Arms = [new Junctions.Arm(m, new Vector2(-1, 0)), new Junctions.Arm(n, new Vector2(1, 0))],
+        NodePos = [new Vector3(110, 7, 0), new Vector3(60, 8, 0)], Inward = [new Vector3(-1, 0, 0), new Vector3(1, 0, 0)], Grade = -0.02f,
+    };
+    static float Turn(RoadEntry r)
+    {
+        float worst = 0;
+        for (int i = 1; i + 1 < r.Points.Count; i++)
+        {
+            var u = new Vector2((float)(r.Points[i][0] - r.Points[i - 1][0]), (float)(r.Points[i][2] - r.Points[i - 1][2]));
+            var v = new Vector2((float)(r.Points[i + 1][0] - r.Points[i][0]), (float)(r.Points[i + 1][2] - r.Points[i][2]));
+            float g = MathF.Acos(Math.Clamp(Vector2.Dot(Vector2.Normalize(u), Vector2.Normalize(v)), -1, 1)) * 180 / MathF.PI;
+            worst = MathF.Max(worst, g / ((u.Length() + v.Length()) / 2));
+        }
+        return worst;
+    }
+    float before = Turn(m);
+    Check(Junctions.SmoothShortEnds([p]) == 1, "Stück zwischen Kreuzung und Übergang nicht geglättet");
+    Check(Turn(m) < before / 2, $"kaum glatter: {before:0.00} → {Turn(m):0.00} °/m");
+    Check(m.Points[0][0] == 0 && m.Points[^1][0] == 60 && m.Points.Zip(m.Points.Skip(1)).All(q => q.Second[1] <= q.First[1] + 1e-6), "Enden verschoben oder Höhe nicht wie bisher");
+    // der Übergang fällt mit 2 %: die 2+1-Straße beginnt ebenso und läuft dann in ihr altes Profil (dort eben auf 8 m) aus
+    double g0 = (m.Points[^2][1] - m.Points[^1][1]) / Math.Sqrt(Math.Pow(m.Points[^1][0] - m.Points[^2][0], 2) + Math.Pow(m.Points[^1][2] - m.Points[^2][2], 2));
+    Check(g0 is > 0.005 and < 0.03, $"Anfang der 2+1-Straße nicht mit der Neigung des Übergangs ({g0 * 100:0.0} %)");
+    Check(m.Runs.Count == 2 && m.Runs[0].From == 0 && m.Runs[0].To == m.Runs[1].From && m.Runs[1].To == m.Points.Count - 1
+          && m.Runs[0].SpeedForward == 70 && m.Runs[1].SpeedForward == 50 && m.Runs[1].OsmWays[0] == 2, "Abschnitte (Tempolimit, OSM-Weg) verloren");
+    Junctions.Detached.Clear();
+    try
+    {
+        Junctions.Detached.Add((t, false));
+        Check(Junctions.TuckAtSide50([p], _ => 2.25f) == 1, "Feldweg nicht an den Rand geführt");
+        // Rand der breiten Seite 9,25 m neben Knoten 1: Ende darunter, etwas tiefer als die Fahrbahn; davor fast auf ihrer Höhe
+        var e = t.Points[^1]; var q = t.Points[^2];
+        Check(e[2] > -9.25 && e[2] < -8.5 && e[1] < 7.95 && e[1] > 7.7, $"Wegende ({e[0]:0.00}, {e[1]:0.00}, {e[2]:0.00})");
+        Check(q[2] < -9.25 && Math.Abs(q[1] - 7.93) < 0.05 && t.Runs[^1].To == t.Points.Count - 1, $"Weg vor dem Rand ({q[0]:0.00}, {q[1]:0.00}, {q[2]:0.00})");
+    }
+    finally { Junctions.Detached.Clear(); }
+}
+
 static void Back2Back()
 {
     // Landstraße von Westen, Einmündung 1 nach Süden, 73 m mit wechselnder mittlerer Spur, Einmündung 2 nach Norden, weiter 2+1
@@ -3360,6 +3453,57 @@ static void CityLimitSigns()
           "Verkehrsfläche deckt nicht genau b (+2 m) ab");
 }
 
+
+static void CityLimitAtTransition()
+{
+    // Straße a (70, x 0…100) – Übergangs-Prefab mit zwei Knoten (x 100…150) – Straße b (50, x 150…250); in OSM liegt die
+    // Ortstafel ein Stück hinter dem Anfang des Prefabs. Einmal in Zeichenrichtung, einmal beide Straßen umgekehrt gezeichnet.
+    foreach (bool reversed in new[] { false, true })
+    {
+        var cfg = MappingConfig.Load(ShippedMapping());
+        var sp = cfg.SpeedLimits!;
+        var map = new Map();
+        RunEntry Run(int v) => new() { Highway = "primary", SpeedForward = v, SpeedBackward = v };
+        var style = cfg.Resolve(Run(70));
+        var ppd = new TruckLib.Models.Ppd.PrefabDescriptor();
+        ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = new Vector3(0, 0, 0), Direction = -Vector3.UnitX });
+        ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = new Vector3(50, 0, 0), Direction = Vector3.UnitX });
+        // Ursprung nimmt nur Straßenenden: er liegt je nach Zeichenrichtung an a bzw. b
+        Vector3 pa = new(100, 0, 0), pb = new(150, 0, 0);
+        if (reversed) (ppd.Nodes[0].Position, ppd.Nodes[1].Position) = (Vector3.Zero, new Vector3(-50, 0, 0));
+        var loc = Interchanges.CalibrateNodes(ppd, "un_14032", Quaternion.Identity);
+        var rot = Interchanges.YawTo(ppd, "un_14032", loc[1] - loc[0], reversed ? -Vector3.UnitX : Vector3.UnitX);
+        var pf = Prefab.Add(map, reversed ? pb : pa, "un_14032", ppd, rot);
+        Vector3 At(int k) => pf.Nodes[k].Position;
+        Check(Vector3.Distance(At(0), reversed ? pb : pa) < 0.01f && Vector3.Distance(At(1), reversed ? pa : pb) < 0.01f, $"Prefab-Knoten {At(0)} {At(1)}");
+        var a = reversed ? Road.Add(map, pa, Vector3.Zero, style.RoadType, 5, 5) : Road.Add(map, Vector3.Zero, pa, style.RoadType, 5, 5);
+        var b = reversed ? Road.Add(map, new Vector3(250, 0, 0), pb, style.RoadType, 5, 5) : Road.Add(map, pb, new Vector3(250, 0, 0), style.RoadType, 5, 5);
+        if (reversed) { pf.Attach(0, b.ForwardNode); pf.Attach(1, a.Node); } else { pf.Attach(0, a.ForwardNode); pf.Attach(1, b.Node); }
+        foreach (var n in pf.Nodes) n.Rotation = TruckLib.MathEx.GetNodeRotation(reversed ? -Vector3.UnitX : Vector3.UnitX);   // wie FixNodeRotations
+        var info = new Dictionary<Road, SpeedLimits.Info> { [a] = new(Run(70), style), [b] = new(Run(50), style) };
+        var r = SpeedLimits.Apply(map, info, sp, [], [], [new CityLimitEntry { Position = [104, 1], Name = "Testdorf" }]);
+        string w = reversed ? "umgekehrt gezeichnet: " : "";
+        var signs = map.MapItems.Values.OfType<Sign>().ToList();
+        Check(r.CityStart == 1 && r.CityEnd == 1 && r.CityUnclear == 0, $"{w}Ortstafeln {r.CityStart} Anfang, {r.CityEnd} Ende, {r.CityUnclear} unklar");
+        float Head(Sign s) => Vector3.Transform(new Vector3(0, 0, -1), s.Node.Rotation).X;
+        var start = signs.Single(x => x.Model.ToString() == sp.CityStart); var end = signs.Single(x => x.Model.ToString() == sp.CityEnd);
+        Check(start.Node.Position is { X: > 80 and < 101, Z: > 4 } && Head(start) > 0.99f, $"{w}Ortsanfang bei {start.Node.Position}");
+        Check(end.Node.Position is { X: > 80 and < 101, Z: < -4 } && Head(end) < -0.99f, $"{w}Ortsende bei {end.Node.Position}");
+        // 70 hinter dem Ort: gleich hinter dem Prefab, aber nicht in der Ortstafel
+        var s70 = signs.Where(x => x.Model.ToString() == sp.Signs["70"] && Head(x) < 0 && x.Node.Position.X > 50).ToList();
+        Check(s70.Count == 1 && s70[0].Node.Position.X is > 85 and < 97, $"{w}70 hinter dem Ort: {string.Join(" ", s70.Select(x => x.Node.Position))}");
+        // innerorts: Prefab und b, nicht a
+        bool Inside(float x) => map.MapItems.Values.OfType<TrafficArea>().Any(ta =>
+        {
+            var p = ta.Nodes.Select(n => n.Position).ToList(); bool c = false;
+            for (int i = 0, j = p.Count - 1; i < p.Count; j = i++)
+                if ((p[i].Z > 0.5f) != (p[j].Z > 0.5f) && x < (p[j].X - p[i].X) * (0.5f - p[i].Z) / (p[j].Z - p[i].Z) + p[i].X) c = !c;
+            return c;
+        });
+        Check(Inside(105) && Inside(125) && Inside(200) && !Inside(90) && !Inside(50), $"{w}innerorts: x 90 {Inside(90)}, 105 {Inside(105)}, 125 {Inside(125)}, 200 {Inside(200)}");
+        Check(map.MapItems.Values.OfType<TrafficArea>().Count() == 2, $"{w}Verkehrsflächen {map.MapItems.Values.OfType<TrafficArea>().Count()} (erwartet Prefab + b)");
+    }
+}
 
 static void CityLimitResidential()
 {
