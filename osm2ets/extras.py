@@ -617,7 +617,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                   min_m: float = 30.0, keep_off_m: float = 15.0, height=None, slope: float = 0.67,
                   tol_h: float = 1.0, id_start: int = -2_000_000_000, role: str | None = None,
                   cut_nodes=frozenset(), cut_m: float = 0.0, label: str = "Sichtstücke",
-                  bend_gap: float = BEND_GAP, in_sight=None, sight_m: float = 0.0) -> dict:
+                  bend_gap: float = BEND_GAP, in_sight=None, sight_m: float = 0.0, through_m: float = 0.0) -> dict:
     """5. Straßen, die man von der Strecke aus sieht oder die unmittelbar daneben liegen.
 
     Straßen, die nicht zur Auswahl gehören (Klasse in ``classes``), werden mit aufgenommen:
@@ -640,6 +640,9 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
       (nicht auf einem Fuß-/Radweg) enden würde, geht es weiter, solange man es von der Strecke aus
       sieht – das Vierfache von ``sight_m`` am Stück höchstens, verdeckte Lücken bis ``gap_m`` eingeschlossen, an Knoten
       geradeaus, sonst in alle Abzweige. Steile Abschnitte bleiben offen.
+
+    - Mit ``through_m``: Bleiben an einem Knoten nur eine befestigte Straße und ein Schotterweg
+      und führt einer von beiden dort geradeaus weiter, kommen die ersten ``through_m`` davon dazu.
 
     An Knoten einer Autobahn-/Kraftfahrstraßenfahrbahn (z. B. Betriebszufahrten) enden die
     Stücke ``keep_off_m`` davor – ebenerdige Einmündungen in die Fahrbahn gibt es im Spiel nicht.
@@ -998,6 +1001,50 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                 stats["sight_m"] += abs(last - s)
                 stats["sight_ends"] += 1
         stats["sight_m"] = round(stats["sight_m"])
+
+    # --- Einmündungen: Bleiben an einem Knoten nur eine Straße und ein abzweigender Schotterweg übrig, fehlt die Einmündung
+    # (Landstraße knickt in einen Schotterweg). Dann ein kurzes Stück der geradeaus weiterführenden Straße dazunehmen.
+    stats["through"] = 0
+    if through_m > 0:
+        def kind(e):                        # Schotterweg?
+            t = e.way.tags
+            return e.highway == "track" and t.get("surface") not in ("asphalt", "concrete", "paved")
+
+        shown: dict[int, list] = {}         # Knoten → gezeigte Kanten, die dort enden: (Kante, Richtung weg vom Knoten)
+        for ei, ivs in cover.items():
+            ids, pts, cum = geo(ei)
+            m = _merge(ivs, gap_m)
+            if min(a for a, _ in m) <= tol_m:
+                shown.setdefault(ids[0], []).append((ei, heading(pts[0], pts[1])))
+            if max(b for _, b in m) >= cum[-1] - tol_m:
+                shown.setdefault(ids[-1], []).append((ei, heading(pts[-1], pts[-2])))
+
+        def bend(h0, h1):                   # 0 = geradeaus
+            return abs(math.pi - abs((h1 - h0 + math.pi) % (2 * math.pi) - math.pi))
+
+        for node, sh in shown.items():
+            if node in sel_nodes or len(sh) != 2 or any(net.edges[ei].highway in FOOT_ONLY for ei, _ in sh):
+                continue
+            (e1, h1), (e2, h2) = sh
+            if e1 == e2 or kind(net.edges[e1]) == kind(net.edges[e2]):
+                continue
+            best = None
+            for ej, end in net.adjacency.get(node, ()):
+                if ej in cover or geo(ej) is None or not usable(net.edges[ej]) or is_tunnel(net.edges[ej].way.tags):
+                    continue
+                _, p, cum = geo(ej)
+                if cum[-1] < min_m:             # zu kurz für einen Kreuzungsarm
+                    continue
+                hj = heading(p[0], p[1]) if end == 0 else heading(p[-1], p[-2])
+                for ei, h in sh:
+                    d = bend(h, hj)
+                    if kind(net.edges[ej]) == kind(net.edges[ei]) and d <= math.radians(45) and d < bend(h1, h2) and (best is None or d < best[0]):
+                        best = (d, ej, end == 0, cum[-1])
+            if best is not None:
+                _, ej, fwd, length = best
+                part = min(through_m, length)
+                add(ej, 0.0 if fwd else length - part, part if fwd else length, False)
+                stats["through"] += 1
 
     # --- Stücke: zusammenfassen, an Fahrbahnknoten zurücknehmen, freistehende Reste weglassen
     pieces: list[list] = []

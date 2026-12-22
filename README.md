@@ -340,6 +340,8 @@ In addition, in every level (`extras` and `industry` in the profile):
      by terrain, OSM buildings and forest. Hidden gaps up to 40 m are bridged; at nodes it goes straight on, otherwise
      into all branches, at most four times the sight distance. Where the terrain is too steep the end stays open. Needs
      a terrain model.
+   - If only a paved road and a gravel track branching off remain at a node, 60 m of the road going straight on are added
+     (`extras.visible_through_m`, 0 = off), so that the writer can build a junction instead of the road bending into the track.
    - Classes: everything L5 shows (`extras.visible_highway`). At motorway carriageways the pieces
      end 15 m before (no at-grade junction). In the game: road type as usual, but not on the
      map/GPS, GPS avoids; AI traffic as usual (`visible` in `mapping.jsonc`).

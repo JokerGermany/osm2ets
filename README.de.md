@@ -342,6 +342,9 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      verdeckt durch Gelände, OSM-Gebäude und Wald. Verdeckte Lücken bis 40 m zählen mit, an Knoten geht es geradeaus,
      sonst in alle Abzweige, höchstens viermal die Sichtweite. An zu steilen Stellen bleibt das Ende offen. Nur mit
      Geländemodell.
+   - Bleiben an einem Knoten nur eine befestigte Straße und ein seitlich abzweigender Schotterweg übrig, kommen 60 m der
+     geradeaus weiterführenden Straße dazu (`extras.visible_through_m`, 0 = aus). So kann der Writer eine Einmündung bauen,
+     sonst knickte die Straße dort in den Schotterweg ab.
    - Klassen: alles, was L5 zeigt (`extras.visible_highway`). An Autobahnfahrbahnen enden die
      Stücke 15 m davor (keine ebenerdige Einmündung). Im Spiel: Straßentyp wie sonst, aber nicht
      auf Karte/Navi, Navi meidet; KI-Verkehr wie sonst (`visible` in `mapping.jsonc`).

@@ -240,3 +240,30 @@ def test_visible_piece_goes_on_while_in_sight(profile):
     assert 55 < plain["track"] < 70 and 55 < plain["footway"] < 70
     seen = run(in_sight=lambda lon, lat: (lat - LAT) / DY < 250, sight_m=300.0)
     assert 250 < seen["track"] < 270 and 55 < seen["footway"] < 70
+
+
+def test_hidden_through_road_gives_a_junction(profile):
+    """Straße und abzweigender Schotterweg: Die geradeaus weiterführende, sonst verborgene Straße kommt 60 m weit dazu."""
+    from array import array
+
+    from osm2ets.extras import local_xy, visible_roads
+    from osm2ets.network import Network
+    from osm2ets.osmread import Way
+
+    loc = {1: _pt(-300, 0), 2: _pt(0, 0), 3: _pt(300, 0), 4: _pt(0, 50), 5: _pt(0, 400), 6: _pt(200, 50)}
+
+    def run(side_tags, **kw):
+        tags = [(1, [1, 2, 3], {"highway": "secondary"}), (2, [2, 4, 5], {"highway": "unclassified"}), (3, [4, 6], side_tags)]
+        net = Network([Way(id=i, nodes=array("q", n), tags=t) for i, n, t in tags], profile)
+        for e in net.edges:
+            if e.way.id == 1:
+                e.role = "core"
+        st = visible_roads(net, local_xy(loc), loc, frozenset({"track", "unclassified"}), 0.0, 50.5, **kw)
+        ll = {**loc, **st["locations"]}
+        shown = [e for e in net.edges if e.role == "visible"] + st["partial"]
+        return max((ll[n][1] - LAT) / DY for e in shown if e.way.id == 2 for n in e.node_ids()), st["through"]
+
+    gravel, paved = {"highway": "track"}, {"highway": "track", "surface": "asphalt"}
+    assert run(gravel)[0] < 55 and run(paved, through_m=60.0)[0] < 55
+    top, n = run(gravel, through_m=60.0)
+    assert 108 < top < 112 and n == 1
