@@ -3188,7 +3188,8 @@ static void Back2Back()
             var plans = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []);
             var a = plans.Single(p => p.OsmNode == 1); var b = plans.Single(p => p.OsmNode == 2);
             Check(a.Def == (on ? Junctions.B2BT : Junctions.UNTR), $"erste Einmündung: {a.Def.Prefab.Unit}");
-            Check(b.Def == (on ? Junctions.B2BS : Junctions.T21L), $"zweite Einmündung: {b.Def.Prefab.Unit}");
+            Check(b.Def == Junctions.T21L, $"zweite Einmündung: {b.Def.Prefab.Unit}");
+            Check(!on || Vector2.Distance(b.Arms[0].Away, new Vector2(-1, 0)) < 0.01f, "Kette nicht entlang der Straße ausgerichtet");
             Check(Junctions.B2BNext.Count == (on ? 1 : 0), "Kette nicht (bzw. ohne Schalter) vorgemerkt");
         }
         finally { Junctions.UseBack2Back = before; Junctions.B2BNext.Clear(); Junctions.UnTNodes.Clear(); Junctions.T12Nodes.Clear(); }

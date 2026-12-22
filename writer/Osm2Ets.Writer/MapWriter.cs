@@ -206,6 +206,7 @@ public static class MapWriter
             int reached = Junctions.ReachPrefabs(junctionPlans, run => mapping.Resolve(run).Width / 2);
             if (reached > 0) warnings.Add($"Info: {reached} gelöste Feld-/Fußwege bis an den Rand des Kreuzungs-Prefabs verlängert");
             int smooth = Junctions.SmoothPlainChains(valid);
+            Junctions.SmoothBack2BackEnds(junctionPlans);
             if (smooth > 0) warnings.Add($"Info: {smooth} kurze Verbindungen zwischen zwei Prefabs über einen Wechsel 2+1 ↔ Landstraße als ein glatter Bogen gelegt");
         }
 
@@ -728,7 +729,7 @@ public static class MapWriter
                                 ushort qi = Junctions.NodeIndex(q.Plan, q.Plan.NodeOf[q.Arm], other.Nodes.Count);
                                 pf.Attach(ni, other, qi);
                                 // Kette Rücken an Rücken: gemeinsamer Knoten schaut in das zuletzt gesetzte Prefab
-                                if (jp.Def == Junctions.B2BX || jp.Def == Junctions.B2BS) pf.Nodes[ni].Rotation = MathEx.GetNodeRotation(jp.Inward[jp.NodeOf[i]]);
+                                if (jp.Def == Junctions.B2BX || jp.SnapTo.Plan.Def == Junctions.B2BX) pf.Nodes[ni].Rotation = MathEx.GetNodeRotation(jp.Inward[jp.NodeOf[i]]);
                             }
                             continue;
                         }
