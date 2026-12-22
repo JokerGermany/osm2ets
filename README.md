@@ -336,11 +336,15 @@ In addition, in every level (`extras` and `industry` in the profile):
      map/GPS, GPS avoids; AI traffic as usual (`visible` in `mapping.jsonc`).
    - Driveways (`service=driveway`) at most 150 m next to a drivable road of the level
      (`extras.visible_driveway_m`, 0 = off) are a separate list `driveways[]` in the intermediate format, not part
-     of the road network: they split no road and get no junction. The writer builds only the parts that can be seen
+     of the road network. The writer builds only the parts that can be seen
      from a drivable road (eye 2.5 m above the road; terrain, houses and forest hide), as a narrow way without
      traffic, not on the map or GPS; with an unpaved `surface` as a gravel way. They reach under the road edge and
      end before houses, car parks and company depots. If their road is missing in the level, the end stays open.
      Needs a terrain model; `OSM2ETS_NO_DRIVEWAYS=1` disables this.
+     Where there is room they get a junction: the writer splits the road (or the other driveway) at the branch and
+     places the matching T prefab, with at least 13 m per arm, 31 m next to a junction of a main road. If that does
+     not fit but a side road joins on the opposite side at most 25 m away, the driveway becomes the fourth arm of that
+     junction. Otherwise it ends at the road edge as above. `OSM2ETS_NO_DRIVEWAY_JUNCTIONS=1` disables only the junctions.
 
 6. **Railways** (role `rail`, in every level): like the visible pieces, only sections that can be
    seen from the route – at most 300 m next to a road of the level (core and ramps, not access

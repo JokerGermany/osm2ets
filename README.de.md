@@ -338,11 +338,15 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      auf Karte/Navi, Navi meidet; KI-Verkehr wie sonst (`visible` in `mapping.jsonc`).
    - Grundstückszufahrten (`service=driveway`) höchstens 150 m neben einer befahrbaren Straße der Stufe
      (`extras.visible_driveway_m`, 0 = aus) stehen als eigene Liste `driveways[]` im Zwischenformat, nicht im
-     Straßennetz: Sie teilen keine Straße und bekommen keine Kreuzung. Der Writer baut nur die Teile, die man von
+     Straßennetz. Der Writer baut nur die Teile, die man von
      einer befahrbaren Straße aus sieht (Auge 2,5 m über der Fahrbahn; Gelände, Häuser und Wald verdecken), als
      schmalen Weg ohne Verkehr, nicht auf Karte und Navi; bei unbefestigter `surface` als Schotterweg. Sie reichen
      bis unter den Fahrbahnrand und enden vor Häusern, Parkplätzen und Firmen-Depots. Fehlt die zugehörige Straße
      in der Stufe, bleibt das Ende offen. Braucht ein Geländemodell; `OSM2ETS_NO_DRIVEWAYS=1` schaltet das ab.
+     Wo Platz ist, bekommen sie eine Kreuzung: Der Writer teilt die Straße (oder die andere Zufahrt) am Abzweig und
+     setzt das passende T-Prefab, je Arm mit mindestens 13 m, an Kreuzungen der Landstraße 31 m. Reicht das nicht,
+     liegt aber höchstens 25 m daneben auf der Gegenseite eine Einmündung, wird die Zufahrt deren vierter Arm. Sonst
+     endet sie wie oben am Fahrbahnrand. `OSM2ETS_NO_DRIVEWAY_JUNCTIONS=1` schaltet nur die Kreuzungen ab.
 
 6. **Eisenbahn** (Rolle `rail`, in allen Stufen): Wie die Sichtstücke nur Abschnitte, die man von
    der Strecke aus sieht – höchstens 300 m neben einer Straße der Stufe (Kern und Rampen, nicht

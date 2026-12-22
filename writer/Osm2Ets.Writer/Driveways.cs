@@ -21,8 +21,22 @@ internal static class Driveways
     const int Flat = 5;                      // Abtastschritte ohne Gefälle: unter dem Rand und auf dem ebenen Streifen daneben (3 m)
     public const float SnapGap = 8f;         // Lücke zwischen OSM-Ende und (verschobener) Straße, die geschlossen wird
     public const float MinLength = 6f, RestMax = 15f, PointGap = 4f, MaxGrade = 0.15f;
-    public const float SightRange = 150f, EyeHeight = 2.5f, EyeStep = 10f, CheckEvery = 5f, TargetAbove = 0.3f;
+    public const float SightRange = 150f, EyeHeight = 2.5f, EyeStep = 4f, EyeSide = 2.25f, YardStep = 8f, StationReach = 30f, CheckEvery = 5f, TargetAbove = 0.3f;
     public const float WallGap = 0.3f, LaneHalf = 2.5f, MaxStep = 3f;
+
+    /// <summary>OSM-Wege, die mit Kreuzungen im Straßennetz stehen (<see cref="Join"/>).</summary>
+    public static readonly HashSet<long> InNetwork = [];
+    /// <summary>Mitten der Kreuzungs-Prefabs, an denen nur Zufahrten hängen (setzt der MapWriter nach der Planung).</summary>
+    public static readonly List<Vector2> Forks = [];
+    const int NetFlat = 8;                   // mit Kreuzung: so weit (m) eben ab der Achse (Arm des Prefabs)
+    public const float ArmRoom = 13f;        // Platz (m) je Arm auf der Straße für ein schmales T-Prefab
+    /// <summary>Anschlussbogen am Prefab: kleinster gewünschter Radius, kürzester und längster ersetzter Teil der Zufahrt (m).</summary>
+    public const float LeadRadius = 12f, LeadMin = 10f, LeadMax = 45f;
+    static List<BuildingEntry> _buildings = [];
+    public const float JunctionArm = 18f;    // Arm eines Landstraßen-Prefabs an der nächsten Kreuzung
+    public const float MergeMax = 25f;       // höchstens so weit neben einer Einmündung der Gegenseite: Arm von deren Kreuzung
+    public const float CrossArm = 19f;       // Arm der Kreuzung (18 m) und 1 m gerade
+    public static int Joined, Merged, NetBuilt;
 
     public static int Built, Open, Unseen, NoRoom;
     public static bool Is(RoadEntry r) => r.Id.StartsWith(Prefix, StringComparison.Ordinal);
@@ -105,7 +119,7 @@ internal static class Driveways
     /// <summary>Baut die sichtbaren Zufahrten und gibt sie zurück (noch nicht in <paramref name="roads"/>).
     /// <paramref name="prefabLines"/>: Spurmitten der Prefabs, <paramref name="height"/>: Geländehöhe.</summary>
     public static List<RoadEntry> Plan(IntermediateFile input, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles,
-                                       List<RoadEntry> prefabLines, Func<float, float, float> height)
+                                       List<RoadEntry> prefabLines, Func<float, float, float> height, bool network = false)
     {
         Built = Open = Unseen = NoRoom = 0;
         var result = new List<RoadEntry>();
@@ -121,7 +135,14 @@ internal static class Driveways
                 if (!drive(k)) continue;
                 float d = Vector3.Distance(a, b);
                 for (float t = 0; t < d; t += 1)
-                    if ((acc += 1) >= EyeStep) { acc = 0; eyes.Add(Vector3.Lerp(a, b, t / d) + new Vector3(0, EyeHeight, 0)); }
+                    if ((acc += 1) >= EyeStep)
+                    {
+                        // Fahrer auf beiden Spuren, nicht auf der Mittellinie
+                        acc = 0;
+                        var side = Vector3.Normalize(new Vector3(a.Z - b.Z, 0, b.X - a.X)) * EyeSide;
+                        var e = Vector3.Lerp(a, b, t / d) + new Vector3(0, EyeHeight, 0);
+                        eyes.Add(e + side); eyes.Add(e - side);
+                    }
             }
         }
         foreach (var r in roads)
@@ -133,6 +154,34 @@ internal static class Driveways
             bool rail = MapWriter.IsRail(r);
             Add(r, k => st[Math.Min(k, st.Length - 1)].Width / 2,
                 k => !rail && Run(k).Role != MappingConfig.VisibleRole && st[Math.Min(k, st.Length - 1)].Secret != true && !Run(k).Tunnel);
+        }
+        if (network)
+        {
+            // Firmenhöfe und Tankstellen (deren Prefabs stehen erst später): Raster auf dem Umriss,
+            // bei Tankstellen samt StationReach m darum (das Prefab ist größer als die OSM-Fläche und liegt an der Straße)
+            var yards = Junctions.DepotPlans.Select(d => (Ring: d.Zone.ToList(), d.Y, Reach: 0f))
+                .Concat(input.Areas.Where(a => a.Kind == "fuel").Select(a => (Ring: a.Points.Select(V2).ToList(), Y: 0f, Reach: StationReach)));
+            foreach (var (ring, y, reach) in yards.Where(q => q.Ring.Count >= 3))
+                for (float x = ring.Min(p => p.X) + EyeStep - reach; x < ring.Max(p => p.X) + reach; x += YardStep)
+                    for (float z = ring.Min(p => p.Y) + EyeStep - reach; z < ring.Max(p => p.Y) + reach; z += YardStep)
+                        if ((Inside(ring, new(x, z)) || ToRing(ring, new(x, z)) < reach) && (y != 0 ? y : height(x, z)) is var h && !float.IsNaN(h)) eyes.Add(new(x, h + EyeHeight, z));
+            // Arme der Kreuzungen, die später Prefabs sind: dort fährt man auch in Sichtstücke hinein
+            var nodes = roads.Where(r => r.Role != MappingConfig.VisibleRole && !MapWriter.IsRail(r)).SelectMany(r => new[] { r.Start, r.End })
+                .Where(e => e is { Kind: "node", OsmNode: not null }).Select(e => e!.OsmNode!.Value).ToHashSet();
+            foreach (var r in roads.Where(r => r.Role == MappingConfig.VisibleRole && !MapWriter.IsRail(r)))
+                foreach (var st in new[] { true, false })
+                {
+                    if ((st ? r.Start : r.End) is not { Kind: "node", OsmNode: long id } || !nodes.Contains(id)) continue;
+                    if ((st ? r.Runs[0] : r.Runs[^1]).Highway is "footway" or "path" or "cycleway" or "bridleway" or "pedestrian" or "steps" or "track") continue;
+                    var p = (st ? r.Points : Enumerable.Reverse(r.Points)).Select(MapWriter.ToVector).ToList();
+                    float acc = 0;
+                    for (int k = 0; k + 1 < p.Count && acc < JunctionArm; k++)
+                    {
+                        float d = Vector3.Distance(p[k], p[k + 1]);
+                        for (float t = 0; t < d && acc + t < JunctionArm; t += EyeStep) eyes.Add(Vector3.Lerp(p[k], p[k + 1], t / d) + new Vector3(0, EyeHeight, 0));
+                        acc += d;
+                    }
+                }
         }
         foreach (var r in prefabLines) Add(r, _ => r.Id == BridgeBodies.JunctionLineId ? LaneHalf : r.Runs[0].Lanes > 1 ? 8f : 4f, _ => true);
         int fixedSegs = segs.Count;
@@ -188,7 +237,7 @@ internal static class Driveways
         }
 
         // erst Zufahrten an Straßen, dann die an schon gebauten Zufahrten (Abzweige)
-        var pending = Merge(input.Driveways);
+        var pending = Merge(input.Driveways.Where(d => !InNetwork.Contains(d.OsmWay)).ToList());
         var unseen = new HashSet<Line>();
         // zuletzt die ohne Straße der Karte (die Straße gehört zu einer höheren Stufe), einzeln, die längste zuerst –
         // ihre Abzweige hängen danach an ihr
@@ -210,7 +259,7 @@ internal static class Driveways
                         if (Near(p[^1] + u * t, y).Edge <= -Tuck) return [.. p, p[^1] + u * (t + 0.5f)];
                     return p;
                 }
-                pts = Reach(pts); pts = Enumerable.Reverse(Reach(Enumerable.Reverse(pts).ToList())).ToList();
+                if (!network) pts = Reach(pts); if (!network) pts = Enumerable.Reverse(Reach(Enumerable.Reverse(pts).ToList())).ToList();
                 var s = Resample(pts, Step);
                 var y0 = s.Select(yOf).ToArray();
                 var nr = s.Select((q, i) => float.IsNaN(y0[i]) ? (Edge: float.PositiveInfinity, Y: 0f, I: -1) : Near(q, y0[i])).ToArray();
@@ -237,7 +286,10 @@ internal static class Driveways
                     if ((from - a) * Step <= RestMax) from = a;
                     if ((b - to) * Step <= RestMax) to = b;
                     if ((to - from) * Step < MinLength) continue;
-                    var entry = Build(line, s, y0, ra ? a - 1 : from, rb ? b + 1 : to, ra ? nr[a - 1].Y : null, rb ? nr[b + 1].Y : null, any ? Built : 0);
+                    // fürs Straßennetz bis auf die Achse (OSM-Knoten), sonst bis unter den Fahrbahnrand
+                    if (ra) from = network && road.Take(a).All(x => x) ? 0 : a - 1;
+                    if (rb) to = network && road.Skip(b + 1).All(x => x) ? s.Count - 1 : b + 1;
+                    var entry = Build(line, s, y0, from, to, ra ? nr[from].Y : null, rb ? nr[to].Y : null, any ? Built : 0, network);
                     result.Add(entry); any = true; Built++;
                     foreach (var k in Enumerable.Range(0, entry.Points.Count - 1))
                     {
@@ -253,14 +305,16 @@ internal static class Driveways
             if (open && !progress) break;
             open = !progress;
         }
+        if (Environment.GetEnvironmentVariable("OSM2ETS_DRIVEDBG") == "1")
+            Console.Error.WriteLine($"DRIVE Plan network={network} Augen {eyes.Count}, gebaut {string.Join(" ", result.Select(r => r.Id))}, verdeckt {string.Join(" ", unseen.Select(l => l.Ways[0]))}, offen {string.Join(" ", pending.Select(l => l.Ways[0]))}");
         Unseen = unseen.Count; NoRoom = pending.Count - unseen.Count;
         return result;
     }
 
-    static RoadEntry Build(Line line, List<Vector2> s, float[] ground, int from, int to, float? yFrom, float? yTo, int suffix)
+    static RoadEntry Build(Line line, List<Vector2> s, float[] ground, int from, int to, float? yFrom, float? yTo, int suffix, bool network)
     {
         int n = to - from + 1;
-        var p = s.GetRange(from, n); 
+        var p = s.GetRange(from, n);
         // Ecken runden (gleitendes Mittel, Enden fest)
         for (int pass = 0; pass < 2; pass++)
         {
@@ -271,12 +325,13 @@ internal static class Driveways
         // Höhe: Gelände geglättet; am Anschluss die Straße, von dort höchstens MaxGrade zum Gelände
         var y = new float[n];
         for (int i = 0; i < n; i++) { int w = Math.Min(4, Math.Min(i, n - 1 - i)); y[i] = Enumerable.Range(i - w, 2 * w + 1).Average(k => ground[from + k]); }
-        float grade = MaxGrade;
-        if (yFrom is float f0 && yTo is float t0) grade = MathF.Max(grade, MathF.Abs(f0 - t0) / MathF.Max(1, n - 1 - 2 * Flat));
+        float grade = MaxGrade, sink = network ? 0 : Sink, lift = network ? 0 : Lift;
+        int flat = network ? NetFlat : Flat;
+        if (yFrom is float f0 && yTo is float t0) grade = MathF.Max(grade, MathF.Abs(f0 - t0) / MathF.Max(1, n - 1 - 2 * flat));
         for (int i = 0; i < n; i++)
         {
-            float da = Math.Max(0, i - Flat) * Step * grade, db = Math.Max(0, n - 1 - i - Flat) * Step * grade;
-            float la = i < 1 ? -Sink : i >= 3 ? Lift : 0, lb = n - 1 - i < 1 ? -Sink : n - 1 - i >= 3 ? Lift : 0;
+            float da = Math.Max(0, i - flat) * Step * grade, db = Math.Max(0, n - 1 - i - flat) * Step * grade;
+            float la = i < 1 ? -sink : i >= 3 ? lift : 0, lb = n - 1 - i < 1 ? -sink : n - 1 - i >= 3 ? lift : 0;
             if (yFrom is float f) y[i] = Math.Clamp(y[i], f + la - da, f + la + da);
             if (yTo is float t) y[i] = Math.Clamp(y[i], t + lb - db, t + lb + db);
         }
@@ -292,5 +347,225 @@ internal static class Driveways
         };
         r.LengthM = Interchanges.ArcLengthOf(r);
         return r;
+    }
+
+    /// <summary>Zufahrt am Prefab-Knoten in dessen Richtung beginnen lassen und im Bogen auf ihre Linie zurückführen: der
+    /// kürzeste Bogen mit Radius ab <see cref="LeadRadius"/>, sonst der mit dem größten Radius; nicht durch Häuser. Der
+    /// Bogen der Landstraßen (<see cref="Interchanges.SetHead"/>) schnitte enge Schleifen ab.</summary>
+    public static bool Lead(RoadEntry r, bool atStart, Vector3 node, Vector3 dirOut)
+    {
+        var p = (atStart ? r.Points : Enumerable.Reverse(r.Points)).Select(MapWriter.ToVector).ToList();
+        var a = new Vector2(node.X, node.Z); var u = Vector2.Normalize(new Vector2(dirOut.X, dirOut.Z));
+        float acc = 0, bestR = 0; int bestK = -1; List<Vector2>? best = null;
+        for (int k = 1; k < p.Count; k++)
+        {
+            acc += Vector3.Distance(p[k - 1], p[k]);
+            if (acc < LeadMin) continue;
+            if (acc > LeadMax) break;
+            var f = new Vector2(p[k].X, p[k].Z); float d = Vector2.Distance(a, f);
+            if (d < 5) continue;
+            var q = k + 1 < p.Count ? p[k + 1] : p[k]; var o = k + 1 < p.Count ? p[k] : p[k - 1];
+            var t = Vector2.Normalize(new Vector2(q.X - o.X, q.Z - o.Z));
+            foreach (float h in new[] { 0.35f, 0.5f, 0.7f })
+            {
+                Vector2 c1 = a + u * d * h, c2 = f - t * d * h;
+                var c = Enumerable.Range(0, 41).Select(i => { float w = i / 40f, v = 1 - w; return v * v * v * a + 3 * v * v * w * c1 + 3 * v * w * w * c2 + w * w * w * f; }).ToList();
+                float rad = float.PositiveInfinity;
+                for (int i = 2; i + 2 < c.Count; i += 2)
+                {
+                    float la = Vector2.Distance(c[i - 2], c[i]), lb = Vector2.Distance(c[i], c[i + 2]), lc = Vector2.Distance(c[i - 2], c[i + 2]);
+                    float s2 = MathF.Abs((c[i].X - c[i - 2].X) * (c[i + 2].Y - c[i - 2].Y) - (c[i].Y - c[i - 2].Y) * (c[i + 2].X - c[i - 2].X)) * 2;
+                    if (s2 > 1e-6f) rad = MathF.Min(rad, la * lb * lc / s2);
+                }
+                if (rad <= bestR || c.Any(x => _buildings.Any(b => NearHouse(b, x)))) continue;
+                bestR = rad; bestK = k; best = c;
+            }
+            if (bestR >= LeadRadius) break;
+        }
+        if (best is null || r.Runs.Count != 1) return false;
+        var line = Resample(best, PointGap);
+        var np = line.Select((x, i) => new double[] { x.X, node.Y + (p[bestK].Y - node.Y) * i / (line.Count - 1), x.Y }).ToList();
+        np.AddRange(p.Skip(bestK + 1).Select(v => new double[] { v.X, v.Y, v.Z }));
+        if (!atStart) np.Reverse();
+        r.Points = np; r.Runs[0].From = 0; r.Runs[0].To = np.Count - 1;
+        r.LengthM = Len(r);
+        return true;
+    }
+
+    static bool NearHouse(BuildingEntry b, Vector2 q)
+    {
+        float a = (float)(b.Angle * Math.PI / 180); var d = q - V2(b.Center); var u = new Vector2(MathF.Cos(a), MathF.Sin(a));
+        return MathF.Abs(Vector2.Dot(d, u)) < b.Length / 2 + Half && MathF.Abs(Vector2.Dot(d, new(-u.Y, u.X))) < b.Width / 2 + Half;
+    }
+
+    static double Len(RoadEntry r) => Interchanges.ArcLengthOf(r);
+
+    static Vector2 Dir(RoadEntry r, bool atStart, float reach)
+    {
+        var p = atStart ? r.Points : Enumerable.Reverse(r.Points).ToList();
+        var a = V2(p[0]); var q = p.Skip(1).Select(V2).FirstOrDefault(x => Vector2.Distance(x, a) >= reach, V2(p[^1]));
+        return q == a ? Vector2.Zero : Vector2.Normalize(q - a);
+    }
+
+    /// <summary>
+    /// Zufahrten vor der Kreuzungsplanung ins Straßennetz hängen: die Straße (oder eine andere Zufahrt) wird am Abzweig
+    /// geteilt und bekommt einen Knoten; Prefab, Kürzen und Verbinden übernehmen die üblichen Schritte. Ohne Platz für die
+    /// Arme (<see cref="ArmRoom"/>) wird sie Arm einer nahen Einmündung der Gegenseite (<see cref="MergeMax"/>). Geht auch
+    /// das nicht, setzt sie später <see cref="Plan"/> ohne Kreuzung. Aus: OSM2ETS_NO_DRIVEWAY_JUNCTIONS=1.
+    /// </summary>
+    public static int Join(IntermediateFile input, List<RoadEntry> roads, Func<RunEntry, ResolvedStyle> resolve, Func<float, float, float> height)
+    {
+        _buildings = input.Buildings;
+        InNetwork.Clear(); Joined = Merged = NetBuilt = 0;
+        if (!Enabled || input.Driveways.Count == 0 || Environment.GetEnvironmentVariable("OSM2ETS_NO_DRIVEWAY_JUNCTIONS") == "1") return 0;
+        var styles = new Dictionary<RoadEntry, ResolvedStyle[]>();
+        foreach (var r in roads)
+            styles[r] = Enumerable.Range(0, r.Points.Count - 1).Select(k => resolve(r.Runs.FirstOrDefault(x => x.From <= k && k < x.To) ?? r.Runs[^1])).ToArray();
+        var own = Plan(input, roads, styles, [], height, true);
+        foreach (var e in own) foreach (var x in e.Runs) x.FieldArm = true;       // zählt an Knoten als Straße, nicht als Nebenweg
+        static bool Usable(RunEntry x) => !x.Oneway && !x.Bridge && !x.Tunnel && x.Highway is "primary" or "secondary" or "tertiary" or "unclassified"
+            or "residential" or "living_street" or "road" or "service" or "track" && !(x.Highway == "track" && Junctions.IsDirtTrack(x)) && (x.Lanes is null or <= 2);
+        long next = -8_000_000_000_000;
+        var failed = new List<RoadEntry>(); var joinedNow = new HashSet<RoadEntry>();
+
+        // Straße (nicht Zufahrt) bzw. Zufahrt, auf deren Achse der Punkt liegt: Bogenlänge dort
+        (RoadEntry R, double S)? Target(RoadEntry e, bool atStart, bool driveway)
+        {
+            var q = V2(atStart ? e.Points[0] : e.Points[^1]); double y = (atStart ? e.Points[0] : e.Points[^1])[1];
+            (RoadEntry, double)? best = null; float bd = 1.5f;
+            foreach (var r in driveway ? own : roads.Where(r => !Is(r) && !MapWriter.IsRail(r)).ToList())
+            {
+                double acc = 0, total = Len(r);
+                for (int k = 0; k + 1 < r.Points.Count; k++)
+                {
+                    var a = V2(r.Points[k]); var b = V2(r.Points[k + 1]); float l = Vector2.Distance(a, b);
+                    var (d, t) = Dist(q, a, b); double s = acc + l * t;
+                    acc += l;
+                    if (r == e && (atStart ? s : total - s) < ArmRoom) continue;       // eigener Anfang
+                    if (d < bd && Math.Abs(r.Points[k][1] - y) < MaxStep && (r.Runs.FirstOrDefault(x => x.From <= k && k < x.To) is { } run && Usable(run))) { bd = d; best = (r, s); }
+                }
+            }
+            return best;
+        }
+        void Say(string t) { if (Environment.GetEnvironmentVariable("OSM2ETS_DRIVEDBG") == "1") Console.Error.WriteLine("DRIVE " + t); }
+        void SetEnd(RoadEntry e, bool atStart, double[] p, long node)
+        {
+            e.Points[atStart ? 0 : e.Points.Count - 1] = [p[0], p[1], p[2]];
+            var end = new EndInfo { Kind = "node", OsmNode = node };
+            if (atStart) e.Start = end; else e.End = end;
+            e.LengthM = Len(e);
+        }
+        bool Attach(RoadEntry e, bool atStart, RoadEntry r, double s, List<RoadEntry> into)
+        {
+            double L = Len(r);
+            if (s < 1.5 || s > L - 1.5)
+            {
+                bool st = s < 1.5; var end = st ? r.Start : r.End;
+                if (end is not { Kind: "node", OsmNode: long n0 })
+                {
+                    if (!Is(r)) return false;
+                    n0 = next--;
+                    end = new EndInfo { Kind = "node", OsmNode = n0 };
+                    if (st) r.Start = end; else r.End = end;
+                }
+                else return false;
+                SetEnd(e, atStart, st ? r.Points[0] : r.Points[^1], n0);
+                return true;
+            }
+            // Landstraße: an einer Kreuzung am Ende braucht deren Arm (18 m) zusätzlich Platz
+            double Room(EndInfo? end) => ArmRoom + (resolve(r.Runs[0]).RoadType is not ("ger4" or "ger5") && end is { Kind: "node", OsmNode: long id }
+                && roads.Count(o => o.Start?.OsmNode == id || o.End?.OsmNode == id) >= 3 ? JunctionArm : 0);
+            if (s < Room(r.Start) || s > L - Room(r.End) || Len(e) < ArmRoom) return false;
+            double acc = 0; var u = Vector2.Zero;
+            for (int k = 0; k + 1 < r.Points.Count; k++) { var a = V2(r.Points[k]); var b = V2(r.Points[k + 1]); acc += Vector2.Distance(a, b); u = Vector2.Normalize(b - a); if (acc >= s) break; }
+            if (MathF.Abs(Vector2.Dot(u, Dir(e, atStart, 8))) > MathF.Cos(40 * MathF.PI / 180)) return false;       // zu spitz für ein T
+            bool self = r == e;
+            var far = Junctions.SplitAtArc(r, s, next);
+            if (far is null) return false;
+            foreach (var x in far.Runs) x.FieldArm = Is(r);
+            into.Add(far);
+            SetEnd(self && !atStart ? far : e, atStart, far.Points[0], next--);
+            return true;
+        }
+        // kein Platz, weil dicht daneben auf der Gegenseite eine Einmündung liegt: vierter Arm dieser Kreuzung
+        bool ToNeighbour(RoadEntry e, bool atStart, RoadEntry r, double s)
+        {
+            double L = Len(r); bool st = s <= L - s;
+            if ((st ? s : L - s) > MergeMax || (st ? r.Start : r.End) is not { Kind: "node", OsmNode: long n }) return false;
+            var arms = roads.SelectMany(o => new[] { (R: o, S: true), (R: o, S: false) }).Where(o => (o.S ? o.R.Start : o.R.End) is { Kind: "node" } i && i.OsmNode == n).ToList();
+            if (arms.Count != 3 || arms.Any(a => a.R.Closed || !Usable(a.S ? a.R.Runs[0] : a.R.Runs[^1]))) return false;
+            var u = Dir(r, st, 10);
+            var side = arms.Where(a => a.R != r).OrderBy(a => MathF.Abs(Vector2.Dot(Dir(a.R, a.S, 10), u))).First();
+            if (MathF.Abs(Vector2.Dot(Dir(side.R, side.S, 10), u)) > 0.7f) return false;
+            var c3 = st ? r.Points[0] : r.Points[^1]; var c = V2(c3);
+            var arm = new Vector2(-u.Y, u.X);
+            var tail = V2(atStart ? e.Points[^1] : e.Points[0]); var p0 = V2(atStart ? e.Points[0] : e.Points[^1]);
+            var off = (tail + p0) / 2 - c;
+            if (Vector2.Dot(off, arm) < 0) arm = -arm;
+            if (Vector2.Dot(Dir(side.R, side.S, 10), arm) > 0) return false;             // gleiche Seite wie die Einmündung
+            var a0 = c + arm * CrossArm;
+            var pts = (atStart ? e.Points : Enumerable.Reverse(e.Points)).ToList();
+            // Bogen vom Kreuzungsarm auf die Zufahrt: der erste Punkt mit genug Abstand und ohne Kehre
+            for (int k = 1; k < pts.Count; k++)
+            {
+                var f = V2(pts[k]); float span = Vector2.Distance(a0, f);
+                if (span < 12 || Vector2.Dot(Vector2.Normalize(f - a0), arm) < 0.2f) continue;
+                var t = k + 1 < pts.Count ? Vector2.Normalize(V2(pts[k + 1]) - f) : Vector2.Normalize(f - V2(pts[k - 1]));
+                if (Vector2.Dot(t, Vector2.Normalize(f - a0)) < 0.3f) continue;
+                Vector2 c1 = a0 + arm * span * 0.35f, c2 = f - t * span * 0.35f;
+                int m = Math.Max(3, (int)(span / PointGap));
+                var np = new List<double[]> { new[] { c3[0], c3[1], c3[2] }, new[] { (double)a0.X, c3[1], a0.Y } };
+                for (int i = 1; i <= m; i++)
+                {
+                    float w = (float)i / m, v = 1 - w; var q = v * v * v * a0 + 3 * v * v * w * c1 + 3 * v * w * w * c2 + w * w * w * f;
+                    np.Add([q.X, c3[1] + (pts[k][1] - c3[1]) * w, q.Y]);
+                }
+                if (np.Skip(2).Any(q => input.Buildings.Any(b => Near(b, V2(q))))) continue;
+                np.AddRange(pts.Skip(k + 1));
+                if (!atStart) np.Reverse();
+                e.Points = np; e.Runs = [e.Runs[0].Span(0, np.Count - 1)];
+                foreach (var x in e.Runs) x.FieldArm = true;
+                SetEnd(e, atStart, c3, n);
+                return true;
+            }
+            return false;
+        }
+        static bool Near(BuildingEntry b, Vector2 q) => NearHouse(b, q);
+
+        foreach (var e in own.ToList())
+            foreach (bool st in new[] { true, false })
+                if ((st ? e.Start : e.End)?.Kind == "trimmed" && Target(e, st, false) is { } t)
+                {
+                    Say($"{e.Id} an {t.R.Id} bei {t.S:0.0} von {Len(t.R):0.0} m");
+                    if (Attach(e, st, t.R, t.S, roads)) { Joined++; joinedNow.Add(e); }
+                    else if (ToNeighbour(e, st, t.R, t.S)) { Merged++; joinedNow.Add(e); }
+                    else if (!joinedNow.Contains(e)) failed.Add(e);
+                }
+        failed.RemoveAll(joinedNow.Contains);
+        // was an einer Zufahrt ohne Kreuzung hängt, kommt ebenfalls erst später
+        for (bool more = true; more;)
+        {
+            var add = own.Where(e => !failed.Contains(e) && !joinedNow.Contains(e) && new[] { true, false }.Any(st => (st ? e.Start : e.End)?.Kind == "trimmed" && Target(e, st, true) is { } t && failed.Contains(t.R))).ToList();
+            failed.AddRange(add); more = add.Count > 0;
+        }
+        var late = failed.SelectMany(e => e.Runs[0].OsmWays).ToHashSet();
+        own.RemoveAll(e => e.Runs[0].OsmWays.Any(late.Contains) && !joinedNow.Contains(e));
+        // Gabelungen der Zufahrten untereinander (auch eine Schleife, die auf sich selbst endet)
+        foreach (var e0 in own.ToList())
+            foreach (bool st in new[] { true, false })
+            {
+                var e = st ? e0 : own.Where(x => x == e0 || x.Id.StartsWith(e0.Id + "w")).MinBy(x => x == e0 ? 1 : 0) is { } l && l != e0 && e0.End?.Kind == "node" ? l : e0;
+                if ((st ? e.Start : e.End)?.Kind is not ("trimmed" or "cut") || Target(e, st, true) is not { } t)
+                { Say($"{e.Id} {(st ? "Anfang" : "Ende")} {(st ? e.Start : e.End)?.Kind} ({(st ? e.Points[0] : e.Points[^1])[0]:0.0},{(st ? e.Points[0] : e.Points[^1])[2]:0.0}): nichts"); continue; }
+                if (Attach(e, st, t.R, t.S, own)) { Joined++; continue; }
+                Say($"{e.Id} an {t.R.Id} bei {t.S:0.0} von {Len(t.R):0.0} m, eigene Länge {Len(e):0.0}: kein Knoten");
+                // kein Platz für ein Prefab: bis unter den Rand der anderen Zufahrt
+                if (Len(e) > 8) { Overlaps.CutEnd(e, st, Half - Tuck); (st ? e.Points[0] : e.Points[^1])[1] -= Sink; if (st) e.Start = new EndInfo { Kind = "trimmed" }; else e.End = new EndInfo { Kind = "trimmed" }; }
+            }
+        foreach (var e in own) Say($"{e.Id} {Len(e):0.0} m {e.Start?.Kind}/{e.Start?.OsmNode} – {e.End?.Kind}/{e.End?.OsmNode} " + string.Join(" ", e.Points.Select(p => $"({p[0]:0},{p[2]:0})")));
+        roads.AddRange(own);
+        foreach (var e in own) foreach (var w in e.Runs.SelectMany(x => x.OsmWays)) InNetwork.Add(w);
+        NetBuilt = InNetwork.Count;
+        return Joined + Merged;
     }
 }

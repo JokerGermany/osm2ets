@@ -1514,7 +1514,7 @@ public static partial class Junctions
 
     /// <summary>Teilt <paramref name="r"/> <paramref name="d"/> m nach ihrem Anfang; r behält den
     /// vorderen Teil, zurück kommt der hintere (null, wenn kein sinnvoller Teilungspunkt).</summary>
-    private static RoadEntry? SplitAtArc(RoadEntry r, double d, long node)
+    internal static RoadEntry? SplitAtArc(RoadEntry r, double d, long node)
     {
         var pts = r.Points;
         double acc = 0;
@@ -3580,6 +3580,8 @@ public static partial class Junctions
         // erst prüfen, dann kürzen
         for (int i = 0; i < p.Arms.Length; i++)
         {
+            // Grundstückszufahrten: eigener Anschlussbogen (Driveways.Lead)
+            if (Driveways.Is(p.Arms[i].Road)) p.Bend[i] = 0;
             float r = Vector2.Distance(P(V(p.NodePos[p.NodeOf[i]])), P(V(p.Anchor)));
             if (i == p.SnapArm) continue;
             float arc = (float)Interchanges.ArcLengthOf(p.Arms[i].Road);
@@ -3628,6 +3630,11 @@ public static partial class Junctions
                 var n2 = new Vector2(n.X, n.Z);
                 float d0 = Vector2.Distance(n2, P(V(MapWriter.ToVector(a.Road.Points[0])))), d1 = Vector2.Distance(n2, P(V(MapWriter.ToVector(a.Road.Points[^1]))));
                 atStart = d0 < d1; rad = MathF.Min(d0, d1);
+            }
+            if (Driveways.Is(a.Road) && Driveways.Lead(a.Road, atStart, n, -inward))
+            {
+                if (atStart) a.Road.Start = new EndInfo { Kind = "prefab" }; else a.Road.End = new EndInfo { Kind = "prefab" };
+                continue;
             }
             DragArm(p, a.Road, atStart, a.Away, rad);
             Overlaps.CutEnd(a.Road, atStart, rad);

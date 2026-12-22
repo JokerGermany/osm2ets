@@ -94,6 +94,7 @@ var tests = new List<(string Name, Action Body)>
     ("Ortstafeln: in bebauter Fläche – kürzerer Weg hinaus ist der Ortsausgang", CityLimitShorterExit),
     ("Städte: Stadtfläche nahe einer Straße, Token ohne Umlaute, Stadt-Definition wie in den SCS-Daten", CityAreasAndDefs),
     ("Zufahrten: nur sichtbare, bis unter den Fahrbahnrand, Schluss vor dem Haus", VisibleDriveways),
+    ("Zufahrten: Kreuzung mit eigener Teilung der Straße, sonst Arm der nahen Einmündung", DrivewayJunctions),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
     ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe und Straße ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
     ("Wasserläufe: Bach unter einer Straße – zwei Abschnitte bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
@@ -3609,4 +3610,43 @@ static void VisibleDriveways()
     Check(Of(3) is null, "Zufahrt hinter der Wand darf nicht gebaut werden");
     var y = MapWriter.PlaneHeight([new Vector3(0, 1, 0), new Vector3(0, 3, 50)], new Vector3(4, 0, 25));
     Check(MathF.Abs(y - 2) < 0.05f, $"Höhe zwischen zwei Prefab-Knoten {y} (erwartet 2)");
+}
+
+
+static void DrivewayJunctions()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    EndInfo N(long id) => new() { Kind = "node", OsmNode = id };
+    RoadEntry R(string id, string hw, EndInfo a, EndInfo b, params double[][] pts) => new()
+    {
+        Id = id, Role = "core", Start = a, End = b, Points = [.. pts],
+        Runs = [new RunEntry { From = 0, To = pts.Length - 1, Highway = hw, Role = "core" }],
+    };
+    // Landstraße längs x mit Einmündung nach Süden (+z) bei x = 0
+    var roads = new List<RoadEntry>
+    {
+        R("w", "secondary", N(1), N(2), [-300, 0, 0], [0, 0, 0]), R("e", "secondary", N(2), N(3), [0, 0, 0], [300, 0, 0]),
+        R("s", "residential", N(2), N(4), [0, 0, 0], [0, 0, 150]),
+    };
+    DrivewayEntry D(long id, params double[][] p) => new() { OsmWay = id, Points = [.. p] };
+    var input = new IntermediateFile { Driveways =
+    [
+        D(1, [-100, 0], [-100, 60]),            // genug Platz: eigene Einmündung
+        D(2, [20, 0], [20, -50]),               // 20 m neben der Einmündung, Gegenseite: vierter Arm
+        D(3, [100, 0], [100, 60]), D(4, [100, 30], [140, 30]),      // Gabelung zweier Zufahrten
+        D(5, [22, 0], [22, 50]),                // zu nah, gleiche Seite: ohne Kreuzung
+    ] };
+    Driveways.Join(input, roads, cfg.Resolve, (_, _) => 0f);
+    List<RoadEntry> At(long id) => roads.Where(r => r.Start?.OsmNode == id && r.Start.Kind == "node" || r.End?.OsmNode == id && r.End.Kind == "node").ToList();
+    RoadEntry? Of(long w) => roads.FirstOrDefault(r => Driveways.Is(r) && r.Runs[0].OsmWays.Contains(w));
+    Check(Of(1)?.Start is { Kind: "node", OsmNode: long n1 } && At(n1).Count == 3 && n1 < 0, "eigene Einmündung: Straße geteilt, drei Arme am neuen Knoten");
+    Check(Of(2)?.Start?.OsmNode == 2 && At(2).Count == 4 && Driveways.Merged == 1, "Zufahrt gegenüber der Einmündung: vierter Arm am Knoten 2");
+    Check(Of(4)?.Start is { Kind: "node", OsmNode: long n4 } && At(n4).Count == 3 && At(n4).All(Driveways.Is), "Gabelung der Zufahrten mit eigenem Knoten");
+    Check(Of(5) is null && !Driveways.InNetwork.Contains(5), "zu nah auf der gleichen Seite: bleibt für den Bau ohne Kreuzung übrig");
+    Check(roads.Where(Driveways.Is).All(r => !r.Runs.Any(Junctions.IsMinorWay)), "Zufahrten zählen an Knoten als Arm");
+    // Anschlussbogen: beginnt am Prefab-Knoten in dessen Richtung und endet auf der alten Linie
+    var d = Of(1)!; var end = d.Points[^1];
+    Check(Driveways.Lead(d, true, new Vector3(-96, 0, 9), Vector3.Normalize(new Vector3(0.5f, 0, 1))), "kein Anschlussbogen");
+    Check(Math.Abs(d.Points[0][0] + 96) < 0.01 && d.Points[^1] == end || Math.Abs(d.Points[^1][2] - end[2]) < 0.01, "Bogen muss am Knoten beginnen und die Zufahrt behalten");
+    Check(d.Points[1][0] > -96 && d.Runs[^1].To == d.Points.Count - 1, $"Bogen läuft zuerst in Knotenrichtung ({d.Points[1][0]:0.0})");
 }

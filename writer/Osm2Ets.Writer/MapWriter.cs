@@ -100,7 +100,12 @@ public static class MapWriter
         Junctions.GarageCities = mapping.Cities;
         var plain21 = new HashSet<long>();
         Junctions.Plain21.Clear(); Junctions.Side50Nodes.Clear();
-        if (prefabs is not null) { Junctions.PrepareSlips(valid, warnings); Junctions.PrepareFuel(valid, warnings); Junctions.PrepareDepots(valid, prefabs.Get, input.TerrainGrid, warnings); Junctions.PrepareFieldTees(valid, warnings); Junctions.DetachMinorWays(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.PrepareFork21(valid, warnings); int lc = Junctions.SplitLaneChanges21(valid); if (lc > 0) warnings.Add($"Info: {lc} Wechsel 2+1 ↔ Landstraße innerhalb einer OSM-Linie geteilt (Übergangs-Prefab)"); Junctions.PrepareUnT(valid, warnings); Junctions.PrepareT12(valid); plain21 = Junctions.PlainLaneChanges(valid, warnings); int s50 = Junctions.PrepareSide50(valid); if (s50 > 0) warnings.Add($"Info: {s50} kurze 2+1-Abschnitte vor einer Kreuzung: Übergang (50 m) liegt ganz auf der Landstraße davor"); }
+        if (prefabs is not null) { Junctions.PrepareSlips(valid, warnings); Junctions.PrepareFuel(valid, warnings); Junctions.PrepareDepots(valid, prefabs.Get, input.TerrainGrid, warnings); Junctions.PrepareFieldTees(valid, warnings);
+            // Grundstückszufahrten mit Kreuzung (Depots stehen fest, Kreuzungen noch nicht)
+            Driveways.InNetwork.Clear();
+            if (input.TerrainGrid is { Nx: > 1, Nz: > 1 } tge && Driveways.Join(input, valid, mapping.Resolve, (x, z) => tge.HeightAt(x, z)) > 0)
+                warnings.Add($"Info: Grundstückszufahrten im Straßennetz: {Driveways.NetBuilt} Wege, {Driveways.Joined} Einmündungen/Gabelungen, {Driveways.Merged} als vierter Arm einer nahen Kreuzung");
+            Junctions.DetachMinorWays(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.PrepareFork21(valid, warnings); int lc = Junctions.SplitLaneChanges21(valid); if (lc > 0) warnings.Add($"Info: {lc} Wechsel 2+1 ↔ Landstraße innerhalb einer OSM-Linie geteilt (Übergangs-Prefab)"); Junctions.PrepareUnT(valid, warnings); Junctions.PrepareT12(valid); plain21 = Junctions.PlainLaneChanges(valid, warnings); int s50 = Junctions.PrepareSide50(valid); if (s50 > 0) warnings.Add($"Info: {s50} kurze 2+1-Abschnitte vor einer Kreuzung: Übergang (50 m) liegt ganz auf der Landstraße davor"); }
         if (Environment.GetEnvironmentVariable("OSM2ETS_NOCENTER") is null) LaneCentering.Apply(valid, mapping.Resolve, plain21);
         if (LaneCentering.Shifted > 0) warnings.Add($"Info: {LaneCentering.Shifted} Straßen seitlich versetzt (Modell mittig auf OSM-Linie)");
         if (plain21.Count > 0) warnings.Add($"Info: {plain21.Count} Wechsel 2+1 ↔ Landstraße ohne Übergangs-Prefab (kein Platz, Knick oder Brückenende); an {LaneCentering.Kept} davon mit kurzer Landstraße läuft die Linie gerade durch, die zusätzliche Spur kommt außen hinzu");
@@ -475,6 +480,9 @@ public static class MapWriter
             foreach (var pf in new[] { pl.First, pl.Last }.Distinct())
                 obstacles.Add((pf.Nodes.Select(n => n.Position).ToArray(), 8f));
         foreach (var jp in junctionPlans) obstacles.Add((jp.NodePos, 6f));
+        Driveways.Forks.Clear();
+        Driveways.Forks.AddRange(junctionPlans.Where(p => p.NodePos.Length >= 3 && p.Arms.All(a => Driveways.Is(a.Road)))
+            .Select(p => p.NodePos.Aggregate(Vector2.Zero, (a, v) => a + new Vector2(v.X, v.Z)) / p.NodePos.Length));
         // Grundstückszufahrten, die man von der Strecke aus sieht (Straßen und Prefabs liegen jetzt fest)
         if (input.TerrainGrid is { Nx: > 1, Nz: > 1 } tgd && Driveways.Enabled && input.Driveways.Count > 0)
         {
@@ -484,7 +492,7 @@ public static class MapWriter
                 valid.Add(e);
                 styles[e] = Enumerable.Range(0, e.Points.Count - 1).Select(_ => mapping.Resolve(e.Runs[0])).ToArray();
             }
-            warnings.Add($"Info: Grundstückszufahrten: {Driveways.Built} Stücke gebaut ({Driveways.Open} Wege ohne Straße der Karte, offenes Ende), {Driveways.Unseen} Wege von der Strecke aus nicht zu sehen, {Driveways.NoRoom} ohne Platz");
+            warnings.Add($"Info: Grundstückszufahrten ohne Kreuzung: {Driveways.Built} Stücke gebaut ({Driveways.Open} Wege ohne Straße der Karte, offenes Ende), {Driveways.Unseen} Wege von der Strecke aus nicht zu sehen, {Driveways.NoRoom} ohne Platz");
         }
         TerrainClearance.Share = false; TerrainClearance.SearchRadius = 80f;
         if (input.TerrainGrid is { Nx: > 1, Nz: > 1 } && TerrainFill.WideRoadTerrain) TerrainClearance.Widen(styles);

@@ -580,6 +580,7 @@ internal static class DeadEnds
                 if (swallowed.Contains(pi)) { map.Delete(it); placed.RemoveAll(x => x.Uid == it.Uid); }
             foreach (var (pf, nd, e0, s0, near, _) in dead)
             {
+                if (e0 is not null && Driveways.Is(e0)) continue;      // endet am Haus oder Hof, nicht im Nichts
                 if (swallowed.Contains(pf)) continue;
                 if (!done.Add(nd)) continue;   // Sperre für ein offenes Ende steht dort schon
                 var p = nd.Position;

@@ -124,6 +124,7 @@ internal static class OsmBuildings
     public const float BankDist = 20f;       // näher am Fahrbahnrand nur, wenn die Straße etwa auf
     public const float BankHeight = 2f;      //   Geländehöhe liegt (sonst steht das Haus in der Böschung)
     public const float PrefabGap = 8f;       // Abstand zu Prefab-Spurpunkten
+    public const float DrivewayForkReach = 12f;
     public const float DepotGap = 3f;        // Abstand zum Umriss eines Firmen-Depots (eigene Gebäude)
     public const float MaxBuried = 3f;       // so tief darf die Bergseite im Gelände stecken
     public const int MaxTiles = 8;
@@ -299,6 +300,8 @@ internal static class OsmBuildings
         var lanes = new Dictionary<(int, int), List<Vector2>>();
         foreach (var p in prefabLanes)
         {
+            // Gabelung zweier Zufahrten: liegt in OSM zwischen den Häusern, die bleiben stehen
+            if (Driveways.Forks.Any(f => Vector2.DistanceSquared(f, p) < DrivewayForkReach * DrivewayForkReach)) continue;
             var key = ((int)MathF.Floor(p.X / cell), (int)MathF.Floor(p.Y / cell));
             if (!lanes.TryGetValue(key, out var l)) lanes[key] = l = [];
             l.Add(p);
