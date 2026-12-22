@@ -336,6 +336,13 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
    - Klassen: alles, was L5 zeigt (`extras.visible_highway`). An Autobahnfahrbahnen enden die
      Stücke 15 m davor (keine ebenerdige Einmündung). Im Spiel: Straßentyp wie sonst, aber nicht
      auf Karte/Navi, Navi meidet; KI-Verkehr wie sonst (`visible` in `mapping.jsonc`).
+   - Grundstückszufahrten (`service=driveway`) höchstens 150 m neben einer befahrbaren Straße der Stufe
+     (`extras.visible_driveway_m`, 0 = aus) stehen als eigene Liste `driveways[]` im Zwischenformat, nicht im
+     Straßennetz: Sie teilen keine Straße und bekommen keine Kreuzung. Der Writer baut nur die Teile, die man von
+     einer befahrbaren Straße aus sieht (Auge 2,5 m über der Fahrbahn; Gelände, Häuser und Wald verdecken), als
+     schmalen Weg ohne Verkehr, nicht auf Karte und Navi; bei unbefestigter `surface` als Schotterweg. Sie reichen
+     bis unter den Fahrbahnrand und enden vor Häusern, Parkplätzen und Firmen-Depots. Fehlt die zugehörige Straße
+     in der Stufe, bleibt das Ende offen. Braucht ein Geländemodell; `OSM2ETS_NO_DRIVEWAYS=1` schaltet das ab.
 
 6. **Eisenbahn** (Rolle `rail`, in allen Stufen): Wie die Sichtstücke nur Abschnitte, die man von
    der Strecke aus sieht – höchstens 300 m neben einer Straße der Stufe (Kern und Rampen, nicht
@@ -447,6 +454,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
   `reach_m` (Weglänge der Zufahrt) und `buildings[]` (`center`, `area`, `building`) – siehe Firmen.
 - `car_parks[]`: ebenerdige Parkplätze auf diesen Flächen mit `osm_way`, `company` (OSM-Weg der Firmenfläche),
   `points` [x, z], `surface`, `access` – siehe Parkplätze auf Firmenflächen.
+- `driveways[]`: Grundstückszufahrten nahe der Strecke mit `osm_way`, `points` [x, z], `surface` – siehe Sichtstücke.
 - `junctions[]`: Knoten mit allen angrenzenden Straßenenden und deren Richtung –
   Grundlage für die geplanten Kreuzungs-Prefabs.
 - `qa.low_clearance_crossings`: höhenfreie Kreuzungen mit < 4,5 m Abstand.

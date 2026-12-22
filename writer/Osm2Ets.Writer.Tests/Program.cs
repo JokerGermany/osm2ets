@@ -93,6 +93,7 @@ var tests = new List<(string Name, Action Body)>
     ("Ortstafeln: Richtung nach landuse=residential, wenn die Tempolimits nichts sagen", CityLimitResidential),
     ("Ortstafeln: in bebauter Fläche – kürzerer Weg hinaus ist der Ortsausgang", CityLimitShorterExit),
     ("Städte: Stadtfläche nahe einer Straße, Token ohne Umlaute, Stadt-Definition wie in den SCS-Daten", CityAreasAndDefs),
+    ("Zufahrten: nur sichtbare, bis unter den Fahrbahnrand, Schluss vor dem Haus", VisibleDriveways),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
     ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe und Straße ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
     ("Wasserläufe: Bach unter einer Straße – zwei Abschnitte bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
@@ -3568,4 +3569,44 @@ static void CityAreasAndDefs()
     Check(def.StartsWith("SiiNunit") && def.Contains("city_data : city.o2_grossenha") && def.Contains("city_name: \"Großenhain-Süd\"")
           && def.Contains("population: 12000") && def.Contains("population: 800") && def.Split("map_x_offsets[]").Length - 1 == 16,
           "Stadt-Definition unvollständig");
+}
+
+
+static void VisibleDriveways()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    RoadEntry R(string id, string role, params double[][] pts) => new()
+    {
+        Id = id, Role = role, Points = [.. pts],
+        Runs = [new RunEntry { From = 0, To = pts.Length - 1, Highway = "secondary", Role = role }],
+    };
+    var roads = new List<RoadEntry> { R("main", "core", [-200, 0, 0], [200, 0, 0]) };
+    var styles = roads.ToDictionary(r => r, r => Enumerable.Range(0, r.Points.Count - 1).Select(_ => cfg.Resolve(r.Runs[0])).ToArray());
+    float half = styles[roads[0]][0].Width / 2;
+    BuildingEntry B(double x, double z, double l, double w) => new() { Center = [x, z], Length = l, Width = w, Angle = 0, Height = 8 };
+    DrivewayEntry D(long id, params double[][] p) => new() { OsmWay = id, Points = [.. p] };
+    var input = new IntermediateFile
+    {
+        Buildings = [B(0, 50, 12, 12), B(115, 30, 190, 6)],                   // Haus am Ende von 1; lange Wand vor 3
+        Driveways =
+        [
+            D(1, [0, 0], [0, 50]),                                             // an der Straße, endet am Haus
+            D(2, [-150, 40], [-120, 40]),                                      // ohne Straße, von der Straße zu sehen
+            D(3, [100, 60], [130, 60]),                                        // hinter der Wand
+            D(4, [-50, 3], [-50, 20]), D(5, [-50, 20], [-50, 27]),             // Lücke zur Straße, zwei Wege hintereinander
+        ],
+    };
+    var res = Driveways.Plan(input, roads, styles, [], (_, _) => 0f);
+    RoadEntry? Of(long id) => res.FirstOrDefault(r => r.Runs[0].OsmWays.Contains(id));
+    Check(res.Count == 3 && Driveways.Unseen == 1 && Driveways.Open == 1, $"{res.Count} gebaut, {Driveways.Unseen} verdeckt, {Driveways.Open} ohne Straße (erwartet 3, 1, 1)");
+    var a = Of(1)!;
+    double z0 = a.Points.Min(p => p[2]), z1 = a.Points.Max(p => p[2]);
+    Check(z0 < half && z0 > half - 2.5 && z1 < 44 && z1 > 41, $"Zufahrt an der Straße von {z0:0.0} bis {z1:0.0} (Rand {half}, Haus ab 44)");
+    Check(a.Points.MinBy(p => p[2])![1] < 0, "Ende unter dem Fahrbahnrand muss tiefer liegen als die Fahrbahn");
+    var m = Of(4)!;
+    Check(ReferenceEquals(m, Of(5)) && m.Points.Min(p => p[2]) < half, "zwei Wege hintereinander: eine Linie bis unter den Rand");
+    Check(res.All(r => r.Role == "visible" && cfg.Resolve(r.Runs[0]) is { ShowInUiMap: false, GpsAvoid: true }), "nur Sichtstücke, nicht auf der Karte");
+    Check(Of(3) is null, "Zufahrt hinter der Wand darf nicht gebaut werden");
+    var y = MapWriter.PlaneHeight([new Vector3(0, 1, 0), new Vector3(0, 3, 50)], new Vector3(4, 0, 25));
+    Check(MathF.Abs(y - 2) < 0.05f, $"Höhe zwischen zwei Prefab-Knoten {y} (erwartet 2)");
 }

@@ -42,6 +42,8 @@ public sealed class IntermediateFile
     public List<CompanyEntry> Companies { get; set; } = [];
     /// <summary>Ebenerdige Parkplätze auf angebundenen Firmenflächen (Untergrund und Stellplätze: <see cref="CarParks"/>).</summary>
     public List<CarParkEntry> CarParks { get; set; } = [];
+    /// <summary>Grundstückszufahrten nahe der Strecke (gebaut wird, was man sieht: <see cref="Osm2Ets.Writer.Driveways"/>).</summary>
+    public List<DrivewayEntry> Driveways { get; set; } = [];
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -168,6 +170,14 @@ public sealed class BuildingEntry
 /// Namen/Marken (erst die Fläche, dann Gebäude und Punkte darin), Kategorie-Tags (Werte ";"-getrennt),
 /// Firmengebäude [x, z, Fläche m², building], Weglänge der Zufahrt von der Strecke.</summary>
 /// <summary>Parkplatz (amenity=parking, ebenerdig) auf einer Firmenfläche: Umriss [x, z], OSM-surface/access, Firmenfläche.</summary>
+public sealed class DrivewayEntry
+{
+    public long OsmWay { get; set; }
+    /// <summary>Linie [x, z].</summary>
+    public List<double[]> Points { get; set; } = [];
+    public string? Surface { get; set; }
+}
+
 public sealed class CarParkEntry
 {
     public long OsmWay { get; set; }

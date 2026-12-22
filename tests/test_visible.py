@@ -173,3 +173,17 @@ def test_parallel_way_slightly_higher_is_kept_for_bending(tmp_path, profile):
     model = build(str(write_osm(tmp_path / "b.osm", nodes, ways)), profile, "L1", dem_path=str(dem))
     kept = {w for r in _visible(model) for run in r["runs"] for w in run["osm_ways"]}
     assert kept == {31}, kept
+
+
+def test_driveways_near_the_road_are_a_separate_list(tmp_path, profile):
+    """Grundstückszufahrten: eigene Liste, kein Teil des Straßennetzes; nur nahe einer Straße der Stufe, Schalter 0 = aus."""
+    dw = {"highway": "service", "service": "driveway"}
+    nodes = {31: _pt(0, -40), 32: _pt(0, -80), 41: _pt(100, -400), 42: _pt(140, -400), 51: _pt(-100, -40), 52: _pt(-100, -60)}
+    ways = [(31, [31, 32], dict(dw, surface="gravel", access="private")), (41, [41, 42], dw), (51, [51, 52], dict(dw, bridge="yes"))]
+    _motorway(nodes, ways)
+    path = str(write_osm(tmp_path / "d.osm", nodes, ways))
+    model = build(path, profile, "L1")
+    assert [(d["osm_way"], d["surface"], len(d["points"])) for d in model["driveways"]] == [(31, "gravel", 2)]
+    assert not any(31 in run["osm_ways"] for r in model["roads"] for run in r["runs"])
+    profile.extras["visible_driveway_m"] = 0
+    assert build(path, profile, "L1")["driveways"] == []

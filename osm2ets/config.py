@@ -229,6 +229,7 @@ def parse_profile(data: dict, source: str = "<profil>") -> Profile:
         "via_highway": _str_set(ext.get("via_highway", drivable_default), "extras.via_highway"),
         "visible_crossing_m": _float(ext, "visible_crossing_m", "extras", default=200.0, positive=False),
         "visible_near_m": _float(ext, "visible_near_m", "extras", default=60.0, positive=False),
+        "visible_driveway_m": _float(ext, "visible_driveway_m", "extras", default=150.0, positive=False),
         "visible_highway": _str_set(ext.get("visible_highway", drivable_default + [
             "track", "path", "footway", "cycleway", "bridleway", "pedestrian"]), "extras.visible_highway"),
     }

@@ -272,6 +272,7 @@ internal static class OsmBuildings
         foreach (var r in roads)
         {
             if (!styles.TryGetValue(r, out var st) || r.Points.Count < 2) continue;
+            if (Driveways.Is(r)) continue;      // Zufahrten enden vor dem Haus, das Haus weicht ihnen nicht
             for (int i = 0; i + 1 < r.Points.Count; i++)
             {
                 var s = st[Math.Min(i, st.Length - 1)];

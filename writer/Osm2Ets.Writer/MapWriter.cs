@@ -475,6 +475,17 @@ public static class MapWriter
             foreach (var pf in new[] { pl.First, pl.Last }.Distinct())
                 obstacles.Add((pf.Nodes.Select(n => n.Position).ToArray(), 8f));
         foreach (var jp in junctionPlans) obstacles.Add((jp.NodePos, 6f));
+        // Grundstückszufahrten, die man von der Strecke aus sieht (Straßen und Prefabs liegen jetzt fest)
+        if (input.TerrainGrid is { Nx: > 1, Nz: > 1 } tgd && Driveways.Enabled && input.Driveways.Count > 0)
+        {
+            foreach (var e in Driveways.Plan(input, valid, styles, PrefabLowerRoads(placed).Concat(JunctionLowerRoads(junctionPlans, prefabs, true).Where((_, i) => i % 3 == 0)).ToList(),   // je Spur: Mitte, links, rechts
+                                             (x, z) => tgd.HeightAt(x, z)))
+            {
+                valid.Add(e);
+                styles[e] = Enumerable.Range(0, e.Points.Count - 1).Select(_ => mapping.Resolve(e.Runs[0])).ToArray();
+            }
+            warnings.Add($"Info: Grundstückszufahrten: {Driveways.Built} Stücke gebaut ({Driveways.Open} Wege ohne Straße der Karte, offenes Ende), {Driveways.Unseen} Wege von der Strecke aus nicht zu sehen, {Driveways.NoRoom} ohne Platz");
+        }
         TerrainClearance.Share = false; TerrainClearance.SearchRadius = 80f;
         if (input.TerrainGrid is { Nx: > 1, Nz: > 1 } && TerrainFill.WideRoadTerrain) TerrainClearance.Widen(styles);
         string Stat(string n) { var all = styles.Values.SelectMany(x => x).ToList(); return $"{n}: L {all.Average(x => x.TerrainLeft):0.0} R {all.Average(x => x.TerrainRight):0.0} L0 {all.Count(x => x.TerrainLeft <= 0)} R0 {all.Count(x => x.TerrainRight <= 0)}"; }
@@ -1167,7 +1178,7 @@ public static class MapWriter
     /// </summary>
     /// <summary>Kreuzungs-Prefabs als tiefere Straßen für die Brückenkörper: ihre Spurlinien (Mitte und
     /// Fahrbahnränder aus der .ppd), sonst stand das Widerlager in der Kreuzungsfläche.</summary>
-    private static List<RoadEntry> JunctionLowerRoads(List<Junctions.Plan> plans, Interchanges.PpdSource? src)
+    private static List<RoadEntry> JunctionLowerRoads(List<Junctions.Plan> plans, Interchanges.PpdSource? src, bool sloped = false)
     {
         var res = new List<RoadEntry>();
         if (src is null) return res;
@@ -1180,11 +1191,24 @@ public static class MapWriter
             foreach (var line in PrefabFootprint.LinesFromNodes(ppd, jp.NodePos, PrefabFootprint.JunctionSide))
                 res.Add(new RoadEntry
                 {
-                    Id = BridgeBodies.JunctionLineId, Points = line.Select(V).ToList(),
+                    Id = BridgeBodies.JunctionLineId,
+                    Points = line.Select(q => V(sloped ? q with { Y = PlaneHeight(jp.NodePos, q) } : q)).ToList(),
                     Runs = [new RunEntry { From = 0, To = line.Count - 1, Highway = "service", Oneway = false, Lanes = 1 }],
                 });
         }
         return res;
+    }
+
+    /// <summary>Höhe der Ausgleichsebene durch die Prefab-Knoten (zwei Knoten: linear dazwischen).</summary>
+    internal static float PlaneHeight(IReadOnlyList<Vector3> nodes, Vector3 q)
+    {
+        var c = nodes.Aggregate(Vector3.Zero, (a, b) => a + b) / nodes.Count;
+        float xx = 0, xz = 0, zz = 0, xy = 0, zy = 0;
+        foreach (var n in nodes) { var d = n - c; xx += d.X * d.X; xz += d.X * d.Z; zz += d.Z * d.Z; xy += d.X * d.Y; zy += d.Z * d.Y; }
+        float reg = 1e-3f * (xx + zz) + 1e-6f;      // Knoten auf einer Geraden: quer dazu eben
+        xx += reg; zz += reg;
+        float det = xx * zz - xz * xz;
+        return c.Y + (xy * zz - zy * xz) / det * (q.X - c.X) + (zy * xx - xy * xz) / det * (q.Z - c.Z);
     }
 
     private static List<RoadEntry> PrefabLowerRoads(List<Interchanges.Placed> placed)

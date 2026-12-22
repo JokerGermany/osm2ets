@@ -89,6 +89,8 @@ def report_text(model: dict) -> str:
                      f"weggelassen, {vis['kept_off']} Enden vor einer Fahrbahn zurückgenommen, "
                      f"{vis.get('steep_m', 0) + (vis.get('trim') or {}).get('removed_m', 0)} m wegen zu großer "
                      f"Höhenunterschiede ausgelassen)")
+    if s.get("driveways"):
+        lines.append(f"Zufahrten:     {s['driveways']} Grundstückszufahrten nahe der Strecke (gebaut wird, was man sieht)")
     bd = s.get("buildings")
     if bd:
         kinds = ", ".join(f"{k} {v}" for k, v in bd["by_kind"].items())

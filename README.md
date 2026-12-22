@@ -334,6 +334,13 @@ In addition, in every level (`extras` and `industry` in the profile):
    - Classes: everything L5 shows (`extras.visible_highway`). At motorway carriageways the pieces
      end 15 m before (no at-grade junction). In the game: road type as usual, but not on the
      map/GPS, GPS avoids; AI traffic as usual (`visible` in `mapping.jsonc`).
+   - Driveways (`service=driveway`) at most 150 m next to a drivable road of the level
+     (`extras.visible_driveway_m`, 0 = off) are a separate list `driveways[]` in the intermediate format, not part
+     of the road network: they split no road and get no junction. The writer builds only the parts that can be seen
+     from a drivable road (eye 2.5 m above the road; terrain, houses and forest hide), as a narrow way without
+     traffic, not on the map or GPS; with an unpaved `surface` as a gravel way. They reach under the road edge and
+     end before houses, car parks and company depots. If their road is missing in the level, the end stays open.
+     Needs a terrain model; `OSM2ETS_NO_DRIVEWAYS=1` disables this.
 
 6. **Railways** (role `rail`, in every level): like the visible pieces, only sections that can be
    seen from the route – at most 300 m next to a road of the level (core and ramps, not access
@@ -444,6 +451,7 @@ This is an approximation from OSM tags, not a survey.
   `;`-separated), `reach_m` (length of the access) and `buildings[]` (`center`, `area`, `building`) – see Companies.
 - `car_parks[]`: ground-level car parks on those areas with `osm_way`, `company` (OSM way of the company area),
   `points` [x, z], `surface`, `access` – see Car parks on company areas.
+- `driveways[]`: driveways near the route with `osm_way`, `points` [x, z], `surface` – see Visible pieces.
 - `junctions[]`: nodes with all adjoining road ends and their directions.
 - `qa.low_clearance_crossings`: grade-separated crossings with < 4.5 m clearance.
 

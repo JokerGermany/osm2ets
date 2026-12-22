@@ -543,6 +543,9 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         sxy = projector.forward(np.array([p[0] for p in ll]), np.array([p[1] for p in ll])) / profile.scale_h
         sidewalks.append({"osm_way": w.id, "points": [[round(float(x), 2), round(float(-y), 2)] for x, y in sxy]})
     stats["car_parks"] = len(car_parks)
+    driveways = _driveways(input_path, projector, profile.scale_h, roads,
+                           float((profile.extras or {}).get("visible_driveway_m", 0)))
+    stats["driveways"] = len(driveways)
     stats["elevation"] = elevation_stats
     stats["elevation"]["implicit_bridges"] = implicit
     stats["industry_access"] = industry_stats
@@ -602,6 +605,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         "places": places,
         "companies": companies,
         "car_parks": car_parks,
+        "driveways": driveways,
         "sidewalks": sidewalks,
         "stats": stats,
         "qa": {"min_clearance_m": MIN_CLEARANCE_M, "low_clearance_crossings": low[:200],
@@ -702,6 +706,44 @@ def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict]
             entry["aisles"] = [a for _, a in own]
         out.append(entry)
     log.info("%d Parkplätze auf Firmenflächen oder mit eigener Einfahrt", len(out))
+    return out
+
+
+FOOT_CLASSES = frozenset({"footway", "path", "cycleway", "bridleway", "pedestrian", "steps"})
+
+
+def _driveways(input_path: str, projector, scale_h: float, roads: list[dict], near_m: float) -> list[dict]:
+    """Grundstückszufahrten (highway=service, service=driveway) höchstens near_m Spielmeter neben einer befahrbaren
+    Straße der Karte, als Linie [x, z] mit surface. Wege, die schon Straße der Karte sind (L5), Flächen (area=yes),
+    Brücken und Tunnel bleiben weg. Ob man sie sieht, prüft der Writer (dort liegen die Straßen endgültig)."""
+    if near_m <= 0:
+        return []
+    from shapely import STRtree
+    from shapely.geometry import LineString
+    used = {i for r in roads for run in r["runs"] for i in run["osm_ways"]}
+    lines = [LineString([(p[0], p[2]) for p in r["points"]]) for r in roads
+             if len(r["points"]) >= 2 and r["runs"][0]["role"] != "visible"
+             and r["runs"][0]["highway"] != "railway" and r["runs"][0]["highway"] not in FOOT_CLASSES]
+    if not lines:
+        return []
+    tree = STRtree(lines)
+    ways = [w for w in read_ways(input_path, frozenset({"service"}), frozenset(), frozenset())
+            if w.tags.get("service") == "driveway" and w.id not in used
+            and w.tags.get("bridge", "no") == "no" and w.tags.get("tunnel", "no") == "no"]
+    loc = read_node_locations(input_path, {n for w in ways for n in w.nodes})
+    out = []
+    for w in ways:
+        ll = [loc[n] for n in w.nodes if n in loc]
+        if len(ll) < 2:
+            continue
+        xy = projector.forward(np.array([p[0] for p in ll]), np.array([p[1] for p in ll])) / scale_h
+        pts = [[round(float(x), 2), round(float(-y), 2)] for x, y in xy]
+        ls = LineString(pts)
+        if ls.length < 1 or not len(tree.query(ls, predicate="dwithin", distance=near_m)):
+            continue
+        out.append({"osm_way": w.id, "points": pts}
+                   | ({"surface": w.tags["surface"]} if w.tags.get("surface") else {}))
+    log.info("%d Grundstückszufahrten nahe der Strecke (von %d)", len(out), len(ways))
     return out
 
 
