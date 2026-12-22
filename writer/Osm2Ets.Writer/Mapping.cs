@@ -104,6 +104,8 @@ public sealed class MappingConfig
         if (!BridgeBodies.TryGetValue(style.RoadType, out var b) && !BridgeBodies.TryGetValue("*", out b)) return null;
         if (b.Railing.Length == 0) return null;
         if (b.MaxWidth is float w && style.Width > w) return null;
+        if (b.Sidewalk is { Railing.Length: > 0 } sw && b.SidewalkEdges is { } se &&
+            (style.Right?.LeftEdge is { } le && se.Contains(le) || style.Right?.RightEdge is { } re && se.Contains(re))) return sw;
         return b;
     }
 
@@ -236,6 +238,18 @@ public sealed class BridgeBodyType
     public string? Edge { get; set; }
     public List<string>? EdgeTypes { get; set; }
 
+    /// <summary>Körper für Straßen mit Gehweg: gilt statt dieses, wenn ein Rand der Straße in
+    /// <see cref="SidewalkEdges"/> steht.</summary>
+    public BridgeBodyType? Sidewalk { get; set; }
+    public List<string>? SidewalkEdges { get; set; }
+    /// <summary>Schmale Wege (Schlüssel: Straßentyp): Auf der Brücke füllt dieser breitere Straßentyp ohne Verkehr den
+    /// Körper. Liegt der Weg dicht neben einer anderen Brücke, bleibt er ohne Körper (er ragte in deren Fahrbahn).</summary>
+    public Dictionary<string, BridgeSurface>? Surface { get; set; }
+
+    /// <summary>Stil des Brückenstücks: Fahrbahn nach <see cref="Surface"/>, Rand nach <see cref="Edge"/>.</summary>
+    public ResolvedStyle OnBridge(ResolvedStyle s) => WithEdge(Surface?.TryGetValue(s.RoadType, out var f) == true
+        ? s with { RoadType = f.RoadType, Width = f.Width, EdgeLeftRaw = -1f, ModelCenter = 0f, Offset = 0f, AiVehicles = false } : s);
+
     /// <summary>Stil des Brückenstücks mit geschlossenem Rand (siehe <see cref="Edge"/>).</summary>
     public ResolvedStyle WithEdge(ResolvedStyle s) => Edge is null || EdgeTypes?.Contains(s.RoadType) != true ? s
         : s with { Right = (s.Right ?? new SideSpec()) with { LeftEdge = s.Right?.LeftEdge ?? Edge, RightEdge = s.Right?.RightEdge ?? Edge } };
@@ -243,11 +257,24 @@ public sealed class BridgeBodyType
     internal void Validate(string name, List<string> errors)
     {
         StyleSpec.CheckToken(Edge, $"{name}.edge", errors);
+        Sidewalk?.Validate($"{name}.sidewalk", errors);
+        foreach (var (t, f) in Surface ?? [])
+        {
+            StyleSpec.CheckToken(f.RoadType, $"{name}.surface.{t}.road_type", errors);
+            if (f.Width is <= 0 or > 40) errors.Add($"{name}.surface.{t}.width: 0–40 erwartet");
+        }
         if (Railing.Length > 0) StyleSpec.CheckToken(Railing, $"{name}.railing", errors);
         if (HalfWidth is < 0 or > 40) errors.Add($"{name}.half_width: 0–40 erwartet");
         if (Side is not ("left" or "right")) errors.Add($"{name}.side: left oder right erwartet");
         if (Offset is < -30 or > 30) errors.Add($"{name}.offset: −30–30 erwartet");
     }
+}
+
+public sealed class BridgeSurface
+{
+    public string RoadType { get; set; } = "";
+    /// <summary>Modellbreite (m).</summary>
+    public float Width { get; set; }
 }
 
 public sealed class BridgeBodySpec

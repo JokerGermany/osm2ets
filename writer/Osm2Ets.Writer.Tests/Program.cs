@@ -1605,6 +1605,12 @@ static void UnderpassLowersTerrainUnderBridge()
     Check(u.Cap(100, -40, 6) == 6 && u.Cap(160, 0, 6) == 6, "außerhalb der Unterführung verändert");
     // Damm der ebenerdigen Straße daneben bleibt (höchstens FloorDrop darunter)
     Check(u.Cap(114, -16, 6) >= 6 - Underpasses.FloorDrop - 1e-3f, $"Damm daneben angeschnitten: {u.Cap(114, -16, 6):0.00}");
+    // Kreuzungs-Prefab am Brückenende: Gelände unter seiner Ecke bleibt oben, die untere Straße frei
+    var corner = new Vector3(107, 6, 12);
+    float bare = Underpasses.Build([low, up], styles, []).Cap(107, 12, 6);
+    var up2 = Underpasses.Build([low, up], styles, [corner]);
+    Check(bare < 5.5f && up2.Cap(107, 12, 6) > 5.99f, $"Ecke hängt in der Luft: {bare:0.00} → {up2.Cap(107, 12, 6):0.00}");
+    Check(up2.Cap(107, 3, 6) <= floor + Underpasses.Slope * 1 + 0.01f && MathF.Abs(up2.Cap(104, 3, 6) - floor) < 0.01f, "Damm der Ecke ragt auf die untere Straße");
     // Brücke über nichts (Tal): keine Unterführung
     var u2 = Underpasses.Build([up], new Dictionary<RoadEntry, ResolvedStyle[]> { [up] = [st, st, st] }, []);
     Check(u2.Count == 0, "Brücke ohne Straße darunter als Unterführung erkannt");
@@ -1688,7 +1694,16 @@ static void BridgeBodySingle()
         return cfg.BodyFor(st)!.WithEdge(st);
     }
     Check(Edge("unclassified").Right is { LeftEdge: "ger_sh_as_15", RightEdge: "ger_sh_as_15" }, "Lücke zwischen Fahrbahn und Brüstung");
-    Check(Edge("unclassified", "left").Right is { LeftEdge: "ger_sw_3m_a", RightEdge: "ger_sh_as_15" }, "Gehweg muss bleiben");
+    Check(Edge("unclassified", "left").Right is { LeftEdge: "ger_sw_3m_a", RightEdge: "ger_sw_3m_a" }, "Gehweg auf der Brücke beidseitig");
+    var walkSt = cfg.Resolve(new RunEntry { From = 0, To = 1, Highway = "unclassified", Role = "core", Bridge = true, Sidewalk = "both" });
+    Check(cfg.BodyFor(walkSt)!.Railing == "143", "Gehweg: eigener Körper");
+    // Fußweg: breite Fläche ohne Verkehr; neben einer Straßenbrücke kein Körper
+    var foot = MakeRoad("foot", new[] { new[] { 0.0, 6, 0 }, new[] { 40.0, 6, 0 } }, MakeRun(0, 1, "footway", bridge: true));
+    var footSt = cfg.Resolve(foot.Runs[0]);
+    Check(cfg.BodyFor(footSt)!.OnBridge(footSt) is { RoadType: "ger3", AiVehicles: false, Right.LeftEdge: "ger_sh_as_15" }, "Fußwegbrücke: Fläche");
+    Check(BridgeBodies.PlanSingle([foot], cfg.Resolve, cfg.BodyFor, [], 200, []).Count == 1, "Fußwegbrücke allein: Körper");
+    var by = MakeRoad("by", new[] { new[] { 0.0, 6, 8 }, new[] { 40.0, 6, 8 } }, MakeRun(0, 1, "unclassified", bridge: true));
+    Check(BridgeBodies.PlanSingle([foot, by], cfg.Resolve, cfg.BodyFor, [], 200, []).Single().Road == by, "Fußweg neben Straßenbrücke: ohne Körper");
     Check(Edge("track").Right is not { LeftEdge: not null } && Edge("motorway").Right!.LeftEdge == "ger_sh_15", "Rand nur für edge_types");
     // breite Straße (über max_width) bekommt keinen Körper
     var wide = cfg.Resolve(new RunEntry { From = 0, To = 1, Highway = "primary", Role = "core", Lanes = 4 });

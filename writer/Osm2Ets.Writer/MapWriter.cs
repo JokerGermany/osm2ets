@@ -466,7 +466,7 @@ public static class MapWriter
             foreach (var s in singles)
                 for (int k = 0; k < styles[s.Road].Length; k++)
                     if (!ReferenceEquals(s.Road.Runs[segRun[s.Road][k]], s.Run)) continue;
-                    else styles[s.Road][k] = s.Type.WithEdge(styles[s.Road][k]) with
+                    else styles[s.Road][k] = s.Type.OnBridge(styles[s.Road][k]) with
                     {
                         Body = s.Type.Railing, BodyOffset = s.Type.Offset, BodyRight = s.Type.Side == "right", BodyParapet = s.Type.Parapet,
                     };

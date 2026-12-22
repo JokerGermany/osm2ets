@@ -83,7 +83,7 @@ How fill and road terrain fit together:
   prefab) at least 3 m higher, the terrain lies at the level of the lower road; from both
   bridge ends it falls as a slope (1 : 1.5, steeper if the span is short), beyond the deck edges
   as a cone. This is an upper limit applied to every grid query, so road terrain and fill follow
-  it; embankments of at-grade roads next to it stay. The slope quads of the road terrain get the
+  it; embankments of at-grade roads and prefabs next to it stay. The slope quads of the road terrain get the
   stone material of the SCS map (token `175`). Bridges without a bridge body (see below) carry the
   railing `railing_01_ger` (token `mod_ger_3`) at the model edges – motorway carriageways only on
   the outer (right) side, as in the SCS map; other roads on both sides.
@@ -106,7 +106,10 @@ Findings from editor tests that shaped this (useful if you work on it):
   (`shared_2lanes_x_1way`), `ger16`/`ger17` → `dlc_no_4` (`shared_3lanes_x_1way`), both on the
   left with offset 0; `ger2` → `dlc_no_14` (`shared_hw_exit`) on the right; all others up to 11 m
   wide → `dlc_no_6` (`shared_simple`, also used by the SCS editor tutorial for its bridge). There the asphalt edge
-  `ger_sh_as_15` (`edge`, 1 m) closes the gap between carriageway and parapet for `ger1` and `ger3`. Side and
+  `ger_sh_as_15` (`edge`, 1 m) closes the gap between carriageway and parapet for `ger1` and `ger3`. Roads with a sidewalk
+  get `143` (`shared_simple_sidewalk_3m`, `sidewalk`; dimensions only inferred from the name). Foot and cycle paths
+  cross the bridge on a 10 m wide asphalt surface without traffic (`surface`, `ger3`), so that no gap remains beside
+  the path; close beside another bridge they get no body. Side and
   offset are derived from the model dimensions (the parapets then lie 1.2–1.4 m outside the model
   edge), not checked in game. Whether the `dlc_no_` models belong to the base game is unverified;
   base-game models of the same size: `92`, `128`, `13`. Straight bridges become one road item;

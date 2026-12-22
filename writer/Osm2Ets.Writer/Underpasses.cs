@@ -42,6 +42,8 @@ public sealed class Underpasses
     public const float DeckDrop = 0.3f;
     /// <summary>Steinmaterial der Böschung (Token aus der SCS-Karte, Terrain unter Brückenenden).</summary>
     public static string StoneMaterial = Environment.GetEnvironmentVariable("OSM2ETS_ABUT_MATERIAL") ?? "175";
+    /// <summary>Flach um einen Prefab-Spurpunkt (m): Punkte alle 2 m bis 4,5 m neben der Spur, Modellrand rund 1 m weiter.</summary>
+    public const float PointFlat = 2f;
     /// <summary>Quads, deren höchste Ecke so weit über dem Boden der Unterführung liegt, gelten als Böschung.</summary>
     public const float PaveAbove = 0.4f;
 
@@ -62,6 +64,11 @@ public sealed class Underpasses
         /// <summary>Ebenerdige Abschnitte in der Nähe (auch die eigene Straße vor/hinter der Brücke):
         /// ihr Damm bleibt stehen – die Grenze steigt neben ihnen mit der Böschung an.</summary>
         public readonly List<(Vector2 A, Vector2 B, float YA, float YB, float Hw)> Support = [];
+        /// <summary>Prefab-Spurpunkte neben oder vor der Brücke (nicht unter ihr): Auch ihr Damm bleibt stehen. Sonst
+        /// schnitt der Kegel unter die Ecke einer Kreuzung am Brückenende, sie hing in der Luft.</summary>
+        public readonly List<Vector3> SupportPoints = [];
+        /// <summary>Untere Straßen: Diese Dämme dürfen nicht auf sie ragen.</summary>
+        public readonly List<(Vector2 A, Vector2 B, float YA, float YB, float Hw)> LowerSegs = [];
     }
 
     private readonly List<Span> spans = [];
@@ -215,6 +222,7 @@ public sealed class Underpasses
                 float half = o.Hw / SinOf(d1, d2);
                 if (Skew) half += MathF.Max(sp.Left, sp.Right) * MathF.Abs(CotOf(d1, d2));
                 sp.Lower.Add((C[k] + (C[k + 1] - C[k]) * t, yl, half));
+                sp.LowerSegs.Add((a, b, o.A.Y, o.B.Y, o.Hw));
             }
         }
         // Prefab-Spuren unter der Brücke (je Meter längs die tiefste)
@@ -246,6 +254,14 @@ public sealed class Underpasses
             if (MathF.Max(a.X, b.X) < sp.Min.X - rr || MathF.Min(a.X, b.X) > sp.Max.X + rr ||
                 MathF.Max(a.Y, b.Y) < sp.Min.Y - rr || MathF.Min(a.Y, b.Y) > sp.Max.Y + rr) continue;
             sp.Support.Add((a, b, o.A.Y, o.B.Y, o.Hw));
+        }
+        foreach (var l in prefabLanes)
+        {
+            float rr = PointFlat + (l.Y - floor) / Slope;
+            if (l.Y <= floor + MinClear || l.X < sp.Min.X - rr || l.X > sp.Max.X + rr || l.Z < sp.Min.Y - rr || l.Z > sp.Max.Y + rr) continue;
+            // Prefab-Spuren unter dieser Brücke gehören zur Unterführung
+            if (Project(sp, new Vector2(l.X, l.Z), out _, out float vl, out float yl2) && vl > -sp.Left && vl < sp.Right && yl2 - l.Y >= MinClear) continue;
+            sp.SupportPoints.Add(l);
         }
         spans.Add(sp);
         if (Environment.GetEnvironmentVariable("OSM2ETS_UPROBE") is not null) Console.Error.WriteLine($"UNDERPASS {id} ({line[0].X:0},{line[0].Z:0})-({line[^1].X:0},{line[^1].Z:0}) lower {string.Join(" ", sp.Lower.Select(l => $"{l.S:0}/{l.Y:0.0}/{l.W:0}"))} slopeA {sp.SlopeA:0.00} slopeB {sp.SlopeB:0.00} len {sp.Len:0} support {sp.Support.Count}");
@@ -291,6 +307,25 @@ public sealed class Underpasses
                 float d = Vector2.Distance(q, a + ab * t);
                 float sup = ya + (yb - ya) * t - FloorDrop - Slope * MathF.Max(0, d - hw - Shoulder);
                 if (sup > c) c = sup;
+            }
+            float ps = float.MinValue;
+            foreach (var l in sp.SupportPoints)
+            {
+                float top = MathF.Min(l.Y, h);
+                if (top <= c || top <= ps) continue;
+                float dx = q.X - l.X, dz = q.Y - l.Z, d2 = dx * dx + dz * dz, r = PointFlat + (l.Y - MathF.Max(c, ps)) / Slope;
+                if (d2 >= r * r) continue;
+                ps = MathF.Max(ps, l.Y - Slope * MathF.Max(0, MathF.Sqrt(d2) - PointFlat));
+            }
+            if (ps > c)
+            {
+                foreach (var (a, b, ya, yb, hw) in sp.LowerSegs)
+                {
+                    var ab = b - a; float l2 = ab.LengthSquared();
+                    float t = l2 > 1e-6f ? Math.Clamp(Vector2.Dot(q - a, ab) / l2, 0, 1) : 0;
+                    ps = MathF.Min(ps, ya + (yb - ya) * t - FloorDrop + MaxSlope * MathF.Max(0, Vector2.Distance(q, a + ab * t) - hw - Shoulder));
+                }
+                if (ps > c) c = ps;
             }
             if (c < h) h = c;
         }

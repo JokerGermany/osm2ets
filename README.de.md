@@ -84,7 +84,7 @@ Wie Füll- und Straßengelände zusammenpassen:
   Prefab) mindestens 3 m höher überquert, liegt das Gelände auf Höhe der unteren Straße; von beiden
   Brückenenden fällt es als Böschung ab (1 : 1,5, steiler bei kurzer Brücke), seitlich über die
   Brückenränder hinaus als Kegel. Das ist eine Obergrenze für jede Rasterabfrage, Straßen- und
-  Füllgelände folgen ihr; Dämme ebenerdiger Straßen daneben bleiben stehen. Die Böschungsquads des
+  Füllgelände folgen ihr; Dämme ebenerdiger Straßen und Prefabs daneben bleiben stehen. Die Böschungsquads des
   Straßengeländes bekommen das Steinmaterial der SCS-Karte (Token `175`). Brücken ohne Brückenkörper
   (siehe unten) tragen am Modellrand das Geländer `railing_01_ger` (Token `mod_ger_3`) –
   Richtungsfahrbahnen von Autobahnen nur außen (rechts) wie in der SCS-Karte, andere Straßen auf
@@ -109,7 +109,10 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
   (`shared_3lanes_x_1way`), jeweils links mit Versatz 0; `ger2` → `dlc_no_14` (`shared_hw_exit`)
   rechts; alle anderen bis 11 m Breite → `dlc_no_6` (`shared_simple`, damit baut auch das
   SCS-Editor-Tutorial seine Brücke). Dort schließt der Asphaltrand `ger_sh_as_15` (`edge`, 1 m) bei `ger1` und `ger3` die
-  Lücke zwischen Fahrbahn und Brüstung. Seite und Versatz sind aus den Modellmaßen abgeleitet (die
+  Lücke zwischen Fahrbahn und Brüstung. Straßen mit Gehweg bekommen `143` (`shared_simple_sidewalk_3m`,
+  `sidewalk`; Maße nur aus dem Namen geschlossen). Fuß- und Radwege führen auf der Brücke über eine 10 m breite
+  Asphaltfläche ohne Verkehr (`surface`, `ger3`), damit neben dem Weg keine Lücke bleibt; dicht neben einer
+  anderen Brücke bleiben sie ohne Körper. Seite und Versatz sind aus den Modellmaßen abgeleitet (die
   Brüstungen liegen dann 1,2–1,4 m außerhalb des Modellrands), im Spiel ungeprüft. Ob die
   `dlc_no_`-Modelle zum Grundspiel gehören, ist ungeprüft; gleich große Modelle des Grundspiels:
   `92`, `128`, `13`. Gerade Brücken werden ein Straßenstück; Brücken mit Kuppe oder Kurve bleiben

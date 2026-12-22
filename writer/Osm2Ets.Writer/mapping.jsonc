@@ -205,6 +205,12 @@
   //   dlc_no_6  shared_simple         x −6,58…6,58   (Straße mittig auf der Linie, bis 11 m breit)
   // edge: Asphaltrand (1,0 m) zwischen Fahrbahn und Brüstung für die Straßentypen in edge_types. Gemessen: ger1 bis
   // 5,25 m, ger3 bis 5,0 m ab der Linie, Brüstung von dlc_no_6 ab rund 6,1 m – ohne Rand sah man dazwischen hindurch.
+  // surface: Fuß- und Radwege (3 m) bekommen auf der Brücke eine Asphaltfläche ohne Markierung und Verkehr, damit man
+  // neben dem Weg nicht durch das Modell sieht; ein schmaleres Brückenmodell ist nicht bekannt. Dicht neben einer
+  // anderen Brücke bleibt der Weg ohne Körper.
+  // sidewalk: Körper, sobald ein Rand der Straße in sidewalk_edges steht. 143 = shared_simple_sidewalk_3m (Grundspiel),
+  // Maße nur aus dem Namen geschlossen, NICHT gemessen; der Gehweg reicht bis 8,25 m. Ein fehlender zweiter Gehweg
+  // wird auf der Brücke ergänzt (angenommen: Modell symmetrisch).
   // half_width: weiteste Ausdehnung ab der Linie; kreuzt eine Straße schräg darunter, wird die
   // Brücke so weit verlängert, dass sie an allen vier Ecken 3 m Platz bis zu den Widerlagern hat.
   // Ob diese Modelle zum Grundspiel gehören, ist ungeprüft (Token-Präfix dlc_no_); Ersatz aus dem
@@ -215,7 +221,11 @@
     "ger17": { "railing": "dlc_no_4", "side": "left", "offset": 0, "half_width": 10.3 },
     "ger2": { "railing": "dlc_no_14", "side": "right", "offset": 0, "half_width": 6.9 },
     "*": { "railing": "dlc_no_6", "side": "right", "offset": 0, "max_width": 11, "half_width": 6.6,
-           "edge": "ger_sh_as_15", "edge_types": ["ger1", "ger3"] }
+           "edge": "ger_sh_as_15", "edge_types": ["ger1", "ger3"],
+           "surface": { "un11_sw": { "road_type": "ger3", "width": 10 } },
+           "sidewalk_edges": ["ger_sw_3m_a"],
+           "sidewalk": { "railing": "143", "side": "right", "offset": 0, "half_width": 8.8,
+                         "edge": "ger_sw_3m_a", "edge_types": ["ger1", "ger3"] } }
   },
   // Wege ohne Kfz-Zugang (access=private|no): Straßentyp wie sonst, Geheimstraße (erst nach dem Befahren auf
   // der Karte), Navi meidet, kein KI-Verkehr (z. B. Firmengelände, Privatstraßen, Geheimwege).

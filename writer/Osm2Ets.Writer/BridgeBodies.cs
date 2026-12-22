@@ -106,6 +106,7 @@ public static class BridgeBodies
         var res = new List<Single>();
         int tooLong = 0, extended = 0, jointsMoved = 0, pushedRoads = 0;
         float pushedMax = 0;
+        int beside = 0;
         var stillBlocked = new List<string>();
         float extendedM = 0, extendedMax = 0;
         // alle Abschnitte mit Lauf (untere Straßen für die Verlängerung schräg unterquerter Brücken)
@@ -121,6 +122,7 @@ public static class BridgeBodies
                 var style = resolve(run);
                 var type = bodyFor(style);
                 if (type is null) continue;
+                if (type.Surface?.ContainsKey(style.RoadType) == true && BesideBridge(r, run, type, resolve, bodyFor, segs)) { beside++; continue; }
                 var sp = new Span(r, run, MapWriter.ToVector(r.Points[run.From]), MapWriter.ToVector(r.Points[run.To]));
                 if (sp.Len < 3f) continue;
                 if (sp.Len > maxLength) { tooLong++; continue; }
@@ -204,12 +206,46 @@ public static class BridgeBodies
             warnings.Add($"Warnung: Widerlager an {stillBlocked.Count} Brückenenden noch zu nah an einer tieferen Straße: {string.Join(", ", stillBlocked)}");
         if (jointsMoved > 0)
             warnings.Add($"Info: {jointsMoved} Stoßstellen gekrümmter Brücken über unteren Straßen entfernt (dort setzt ETS2 ein Widerlager)");
+        if (beside > 0)
+            warnings.Add($"Info: ohne Brückenkörper: {beside} Fußwegbrücken dicht neben einer anderen Brücke");
         if (tooLong > 0)
             warnings.Add($"Info: ohne Brückenkörper: {tooLong} Brücken länger als {maxLength:0} m");
         if (extended > 0)
             warnings.Add($"Info: {extended} Brücken über schräg oder dicht am Widerlager kreuzende Straßen verlängert, " +
                          $"zusammen {extendedM:0} m, je Ende höchstens {extendedMax:0.0} m");
         return res;
+    }
+
+    /// <summary>Läuft dicht daneben (Körper überdecken sich) eine andere Brücke etwa in gleicher Richtung und Höhe?</summary>
+    private static bool BesideBridge(RoadEntry r, RunEntry run, BridgeBodyType type, Func<RunEntry, ResolvedStyle> resolve,
+                                     Func<ResolvedStyle, BridgeBodyType?> bodyFor, List<(RoadEntry R, RunEntry Run, Vector3 A, Vector3 B)> segs)
+    {
+        for (int k = run.From; k < run.To; k++)
+        {
+            var p = MapWriter.ToVector(r.Points[k]); var q = MapWriter.ToVector(r.Points[k + 1]);
+            var d = new Vector2(q.X - p.X, q.Z - p.Z);
+            float len = d.Length();
+            if (len < 1e-3f) continue;
+            d /= len;
+            foreach (var (o, orun, a, b) in segs)
+            {
+                if (ReferenceEquals(o, r) || !orun.Bridge) continue;
+                var a2 = new Vector2(a.X, a.Z); var ab = new Vector2(b.X, b.Z) - a2;
+                float ol = ab.Length();
+                if (ol < 1e-3f || MathF.Abs(Vector2.Dot(d, ab)) < 0.9f * ol) continue;
+                var st = resolve(orun);
+                float reach = (type.HalfWidth ?? 6.6f) + (bodyFor(st)?.HalfWidth ?? st.Width / 2 + MathF.Abs(st.ModelCenter));
+                int n = Math.Max(1, (int)(len / 2f));
+                for (int i = 0; i <= n; i++)
+                {
+                    var m = Vector3.Lerp(p, q, i / (float)n); var m2 = new Vector2(m.X, m.Z);
+                    float t = Vector2.Dot(m2 - a2, ab) / (ol * ol);
+                    if (t < 0 || t > 1 || Vector2.Distance(m2, a2 + ab * t) >= reach) continue;
+                    if (MathF.Abs(a.Y + (b.Y - a.Y) * t - m.Y) < Underpasses.MinClear) return true;
+                }
+            }
+        }
+        return false;
     }
 
     /// <summary>Stärke der Widerlager an den Enden des Brückenstücks (gemessen an den shared_…-Modellen: rund 1,6 m).</summary>
