@@ -104,7 +104,10 @@ public static class MapWriter
             int pg = Junctions.PaveGaps(valid);
             if (pg > 0) warnings.Add($"Info: {pg} kurze Feldwegstücke ohne surface zwischen befestigten Straßen als Straße gebaut");
             Junctions.PrepareFieldTees(valid, warnings);
+            int gf = Junctions.PrepareGravelForks(valid);
+            if (gf > 0) warnings.Add($"Info: {gf} Gabelungen von Schotterwegen");
             int dt = Junctions.DirtThroughTees(valid);
+            if (Junctions.DirtSides.Count > 0) warnings.Add($"Info: {Junctions.DirtSides.Count} Einmündungen von Schotterwegen in Service-Wege und asphaltierte Feldwege: {string.Join(", ", Junctions.DirtSides)}");
             if (dt > 0) warnings.Add($"Info: {dt} Einmündungen mit einem Schotterweg geradeaus: {string.Join(", ", Junctions.DirtThrough)}");
             if (Junctions.DirtCrossings.Count > 0) warnings.Add($"Info: {Junctions.DirtCrossings.Count} kleine Kreuzungen mit Schotterwegen als Seitenarm: {string.Join(", ", Junctions.DirtCrossings)}");
             // Grundstückszufahrten mit Kreuzung (Depots stehen fest, Kreuzungen noch nicht)
@@ -195,11 +198,12 @@ public static class MapWriter
             valid.RemoveAll(Junctions.BypassDrops.Contains);
             var lastReason = new Dictionary<Junctions.Plan, string>();
             foreach (var jp in pending) Junctions.PendingNodes.Add(jp.OsmNode);
-            bool progress = true;
-            while (pending.Count > 0 && progress)
+            // Gabelungen von Schotterwegen zuletzt: sie richten sich nach den Kreuzungen der Straßen
+            foreach (bool gravel in new[] { false, true })
+            for (bool progress = true; progress;)
             {
                 progress = false;
-                foreach (var jp in pending.ToList())
+                foreach (var jp in pending.Where(q => q.Def == Junctions.GravelT == gravel).ToList())
                 {
                     if (Junctions.B2BNext.ContainsValue(jp)) continue;   // wartet auf die Kette davor
                     try
@@ -234,31 +238,30 @@ public static class MapWriter
         }
         FieldTransPlaced = 0;
         TransBends.Clear();
-        var fieldCuts = new Dictionary<(Junctions.Plan, int), (Vector3 P, Vector3 U, Interchanges.PrefabDef T)>();
+        // Flip: die Straße beginnt am Übergang (ihre Richtung liegt am anderen Ende fest) – sein Ursprung kommt an die Kreuzung
+        var fieldCuts = new Dictionary<(Junctions.Plan, int), (Vector3 P, Vector3 U, Interchanges.PrefabDef T, bool Flip)>();
         foreach (var jp in junctionPlans)
             for (int i = 0; i < jp.Arms.Length; i++)
             {
                 var ar = jp.Arms[i].Road;
                 if (!valid.Contains(ar)) continue;
-                // schmale Straße (ger4) an einem breiten Kreuzungsarm: Übergang breit → schmal
-                bool narrowing = Junctions.UseMinimTrans && !Junctions.FieldArms.Contains(ar) && i != jp.SnapArm && Junctions.WideArm(jp.Def, jp.NodeOf[i])
-                    && mapping.Resolve(Junctions.StartsAt(ar, jp.NodePos[jp.NodeOf[i]]) ? ar.Runs[0] : ar.Runs[^1]).RoadType == "ger4";
-                if (!Junctions.FieldArms.Contains(ar) && !narrowing) continue;
-                // eigene Feldweg-Einmündung bringt den Schotter mit; sonst (T + Übergang, Kreuzung mit Feldweg-Arm) Übergang setzen
-                if (!narrowing && Junctions.FieldT is not null && jp.Def == Junctions.FieldT) continue;
-                var transDef = Junctions.FieldT is not null ? Junctions.CrossTrans : Junctions.FieldTrans;
-                bool minimArm = jp.Def == Junctions.XMINIM || jp.Def == Junctions.XMM || jp.Def == Junctions.TMINIM || jp.Def == Junctions.TMM;
-                if (minimArm) transDef = Junctions.CrossTransMinim;
-                if (narrowing) transDef = Junctions.MinimTrans;
                 var pk = jp.NodePos[jp.NodeOf[i]];
                 bool st = Junctions.StartsAt(ar, pk);
+                // auch wo der Asphalt vor dem Schotter so kurz ist, dass ihn das Prefab schon verschluckt hat
+                bool dirtArm = Junctions.UseGravelT ? Junctions.IsDirtTrack(st ? ar.Runs[0] : ar.Runs[^1]) : Junctions.FieldArmAt(ar, st);
+                // schmale Straße (ger4) an einem breiten Kreuzungsarm: Übergang breit → schmal
+                bool narrowing = Junctions.UseMinimTrans && !dirtArm && i != jp.SnapArm && Junctions.WideArm(jp.Def, jp.NodeOf[i])
+                    && mapping.Resolve(st ? ar.Runs[0] : ar.Runs[^1]).RoadType == "ger4";
+                // eigene Feldweg-Einmündung und Schotter-Gabelung bringen den Schotter mit; sonst (T + Übergang, Kreuzung mit
+                // Feldweg-Arm) Übergang setzen
+                if (jp.Def == Junctions.GravelT || (narrowing ? (Junctions.MinimTrans, Junctions.MinimTransLength)
+                    : dirtArm ? Junctions.GravelTransition(jp.Def, jp.NodeOf[i]) : null) is not var (transDef, L)) continue;
                 var pts = st ? ar.Points : Enumerable.Reverse(ar.Points).ToList();
                 var p0 = ToVector(pts[0]);
                 var u = ToVector(pts[1]) - p0; u.Y = 0;
                 if (u.LengthSquared() < 1e-4f) continue;
                 u = Vector3.Normalize(u);
-                float L = narrowing ? Junctions.MinimTransLength : minimArm ? Junctions.CrossTransMinimLength : Junctions.FieldTransLength;
-                if (Interchanges.ArcLengthOf(ar) < L + 15) continue;
+                if (Interchanges.ArcLengthOf(ar) < L + (dirtArm && (st ? ar.End : ar.Start)?.Kind == "prefab" ? Junctions.TransRestPrefab : Junctions.TransRest)) continue;
                 // Übergang auf der Achse des Prefab-Arms (nicht der Feldwegrichtung), danach ein Bogen zurück auf den
                 // Feldweg – so lang, wie Feldweg und Umgebung zulassen (TransBendMax…TransBendMin m vom Knoten, keine
                 // andere Straße näher als TransClear m)
@@ -270,12 +273,12 @@ public static class MapWriter
                 for (int q = 1; q < pts.Count; q++) cum.Add(cum[^1] + Vector3.Distance(ToVector(pts[q - 1]) with { Y = 0 }, ToVector(pts[q]) with { Y = 0 }));
                 var others = valid.Where(r => r != ar).SelectMany(r => r.Points).Select(q => new Vector2((float)q[0], (float)q[2])).ToList();
                 List<double[]>? np = null; int jFar = -1;
-                if (narrowing && Driveways.Is(ar))
+                if (narrowing && Driveways.Is(ar) || dirtArm && Junctions.TightGravel(jp, ar))
                 {
-                    if (!Driveways.Lead(ar, st, head, dOut)) continue;
+                    if (!Driveways.Lead(ar, st, head, dOut, narrowing ? 0 : Junctions.GravelRadius)) continue;
                     if (st) Connector.Reverse(ar);
                     Junctions.Fixed.Add(ar);
-                    fieldCuts[(jp, i)] = (pk, dOut, transDef);
+                    fieldCuts[(jp, i)] = (pk, dOut, transDef, false);
                     continue;
                 }
                 for (float bend = TransBendMax; bend >= (narrowing ? L + 10 : TransBendMin) && np is null; bend -= 5)
@@ -318,10 +321,12 @@ public static class MapWriter
                 if (st) ar.Runs[0] = ar.Runs[0].Span(0, ar.Runs[0].To); else ar.Runs[^1] = ar.Runs[^1].Span(ar.Runs[^1].From, np.Count - 1);
                 ar.LengthM = Interchanges.ArcLengthOf(ar);
                 u = dOut;
-                // der Übergang hat seinen Ursprungsknoten (0) am Feldweg: die Straße muss dort enden
-                if (st) Connector.Reverse(ar);
+                // der Übergang hat seinen Ursprungsknoten (0) am Feldweg: die Straße muss dort enden. Liegt ihre Richtung schon am
+                // anderen Ende fest, wechselt der Ursprung an die Kreuzung (deren eigener Ursprung liegt dann an einem anderen Arm)
+                bool flip = st && Junctions.Fixed.Contains(ar) && jp.Origin != jp.NodeOf[i];
+                if (st && !flip) Connector.Reverse(ar);
                 Junctions.Fixed.Add(ar);
-                fieldCuts[(jp, i)] = (pk, u, transDef);
+                fieldCuts[(jp, i)] = (pk, u, transDef, flip);
             }
         var (pairs, reversed) = Connector.Plan(valid, Junctions.Fixed);
         if (Connector.Conflicts.Count > 0 && Junctions.ReOrigin(junctionPlans, Connector.Conflicts) is int ro and > 0)
@@ -498,7 +503,7 @@ public static class MapWriter
         foreach (var pl in placed)
             foreach (var pf in new[] { pl.First, pl.Last }.Distinct())
                 obstacles.Add((pf.Nodes.Select(n => n.Position).ToArray(), 8f));
-        foreach (var jp in junctionPlans) obstacles.Add((jp.NodePos, 6f));
+        foreach (var jp in junctionPlans) obstacles.Add((jp.NodePos, jp.Def == Junctions.GravelT ? 2.65f : 6f));
         Driveways.Forks.Clear();
         Driveways.Forks.AddRange(junctionPlans.Where(p => p.NodePos.Length >= 3 && (p.Arms.All(a => Driveways.Is(a.Road))
             || p.Arms.All(a => a.Road.Role == MappingConfig.VisibleRole) && (p.Def == Junctions.TMM || p.Def == Junctions.TMINIM || p.Def == Junctions.XMM || p.Def == Junctions.XMINIM)))
@@ -747,6 +752,33 @@ public static class MapWriter
                 if (Environment.GetEnvironmentVariable("OSM2ETS_IPROBE") is not null) Console.Error.WriteLine(ex);
             }
         }
+        // Übergangs-Prefab (Schotter → Asphalt, breit → schmal): Knoten 1 (Straßenseite) an Knoten ni von pf, Knoten 0 am
+        // Feldweg; zurück kommt es mit dem Index seines freien Knotens
+        (Prefab Part, ushort Outer) PutTransition(Prefab pf, ushort ni, Interchanges.PrefabDef t, Vector3 dir, bool flip)
+        {
+            var at = pf.Nodes[ni].Position;
+            var tppd = prefabs!.Get(t.PpdPath);
+            var loc = Interchanges.CalibrateNodes(tppd, t.Unit, Quaternion.Identity);
+            var v01 = loc[1] - loc[0];
+            // Achse des Kreuzungsarms statt der Feldwegrichtung: beide Prefabs teilen den Knoten, er hat nur eine Richtung.
+            // v380/v381 lag der Übergang entlang des Feldwegs, 4,7° gegen den Arm verdreht (Knick mitten in der
+            // Prefab-Verbindung). Der Feldweg biegt danach ab.
+            var uOut = ArmAxisOut(pf, ni, dir);
+            var rot = Interchanges.YawTo(tppd, t.Unit, v01, -uOut);
+            var pos0 = at + uOut * new Vector2(v01.X, v01.Z).Length();
+            var part = Prefab.Add(map, pos0, t.Unit, tppd, rot);
+            // Lage nachjustieren: Straßenknoten genau auf den Kreuzungsknoten
+            var delta = at - part.Nodes.MinBy(nn => Vector3.Distance(nn.Position, at))!.Position;
+            if (delta.Length() > 0.01f) { map.Delete(part); part = Prefab.Add(map, pos0 + delta, t.Unit, tppd, rot); }
+            part.Variant = t.Variant; part.Look = t.Look; part.ViewDistance = 1400;
+            PrefabTerrainPoints.Register(part, tppd);
+            PrefabFootprint.Register(part, tppd);            // Gelände darunter absenken wie unter Kreuzungen
+            if (flip) part.ChangeOrigin(1);
+            int t1 = Vector3.Distance(part.Nodes[0].Position, at) < Vector3.Distance(part.Nodes[1].Position, at) ? 0 : 1;
+            pf.Attach(ni, part, (ushort)t1);
+            FieldTransPlaced++;
+            return (part, (ushort)(1 - t1));
+        }
         int junctionsSet = 0;
         foreach (var jp in junctionPlans)
         {
@@ -767,6 +799,16 @@ public static class MapWriter
                             {
                                 var q = jp.SnapTo;
                                 ushort qi = Junctions.NodeIndex(q.Plan, q.Plan.NodeOf[q.Arm], other.Nodes.Count);
+                                if (jp.SnapTrans is { } mid)
+                                {
+                                    // Asphalt-Prefab – Übergang – Schotter-Gabelung: jeder gemeinsame Knoten schaut in das Teil, dem er gehört
+                                    var inQ = q.Plan.Inward[q.Plan.NodeOf[q.Arm]];
+                                    var (mp, outer) = PutTransition(other, qi, mid, -inQ, false);
+                                    pf.Attach(ni, mp, outer);
+                                    other.Nodes[qi].Rotation = MathEx.GetNodeRotation(inQ);
+                                    pf.Nodes[ni].Rotation = MathEx.GetNodeRotation(-jp.Inward[jp.NodeOf[i]]);
+                                    continue;
+                                }
                                 pf.Attach(ni, other, qi);
                                 // Kette Rücken an Rücken: gemeinsamer Knoten schaut in das zuletzt gesetzte Prefab
                                 if (jp.Def == Junctions.B2BX || jp.SnapTo.Plan.Def == Junctions.B2BX) pf.Nodes[ni].Rotation = MathEx.GetNodeRotation(jp.Inward[jp.NodeOf[i]]);
@@ -777,30 +819,10 @@ public static class MapWriter
                         if (!firstItem.ContainsKey(a.Road)) continue;   // Arm später ganz entfallen (zu kurz)
                         if (fieldCuts.TryGetValue((jp, i), out var fc))
                         {
-                            // Übergang: Knoten 1 (Landstraßenseite) am Kreuzungsknoten, Knoten 0 am Feldweg
-                            var tppd = prefabs!.Get(fc.T.PpdPath);
-                            var loc = Interchanges.CalibrateNodes(tppd, fc.T.Unit, Quaternion.Identity);
-                            var v01 = loc[1] - loc[0];
-                            // Achse des Kreuzungsarms statt der Feldwegrichtung: beide Prefabs teilen den Knoten, er hat
-                            // nur eine Richtung. v380/v381 lag der Übergang entlang des Feldwegs, 4,7° gegen den Arm
-                            // verdreht (Knick mitten in der Prefab-Verbindung). Der Feldweg biegt danach ab.
-                            var uOut = ArmAxisOut(pf, ni, fc.U);
-                            var rot = Interchanges.YawTo(tppd, fc.T.Unit, v01, -uOut);
-                            var pos0 = at + uOut * new Vector2(v01.X, v01.Z).Length();
-                            var ftp = Prefab.Add(map, pos0, fc.T.Unit, tppd, rot);
-                            // Lage nachjustieren: Landstraßenknoten genau auf den Kreuzungsknoten
-                            {
-                                var nearN = ftp.Nodes.MinBy(nn => Vector3.Distance(nn.Position, at))!;
-                                var delta = at - nearN.Position;
-                                if (delta.Length() > 0.01f) { map.Delete(ftp); ftp = Prefab.Add(map, pos0 + delta, fc.T.Unit, tppd, rot); }
-                            }
-                            ftp.Variant = fc.T.Variant; ftp.Look = fc.T.Look; ftp.ViewDistance = 1400;
-                            PrefabTerrainPoints.Register(ftp, tppd);
-                            int t1 = Vector3.Distance(ftp.Nodes[0].Position, at) < Vector3.Distance(ftp.Nodes[1].Position, at) ? 0 : 1;
-                            pf.Attach(ni, ftp, (ushort)t1);
-                            var ffr = Junctions.StartsAt(a.Road, ftp.Nodes[1 - t1].Position) ? firstItem[a.Road].Node : lastItem[a.Road].ForwardNode;
-                            ftp.Attach((ushort)(1 - t1), ffr);
-                            FieldTransPlaced++;
+                            var (ftp, outer) = PutTransition(pf, ni, fc.T, fc.U, fc.Flip);
+                            var ffr = Junctions.StartsAt(a.Road, ftp.Nodes[outer].Position) ? firstItem[a.Road].Node : lastItem[a.Road].ForwardNode;
+                            ftp.Attach(outer, ffr);
+                            if (fc.Flip) ftp.Nodes[outer].Rotation = MathEx.GetNodeRotation(fc.U);
                             continue;
                         }
                         if (Junctions.StartsAt(a.Road, at)) pf.Attach(ni, firstItem[a.Road].Node);
@@ -897,7 +919,7 @@ public static class MapWriter
             // Gebäude vor dem Gelände: am Hang wird das Raster unter ihnen eingeebnet
             if (OsmBuildings.Enabled && buildings is not null && input.Buildings.Count > 0)
             {
-                buildingResult = OsmBuildings.Apply(map, input, valid, styles, buildings, PrefabFootprint.All(map), (x, z) => tg2.HeightAt(x, z));
+                buildingResult = OsmBuildings.Apply(map, input, valid, styles, buildings, PrefabFootprint.All(map, pf => !Junctions.IsNarrowPart(pf)), (x, z) => tg2.HeightAt(x, z), PrefabFootprint.All(map, Junctions.IsNarrowPart));
                 if (buildingResult.Pads.Count > 0) tg2.Post = OsmBuildings.PadPost(buildingResult.Pads, post);
             }
             // Firmenhöfe: eben, Zufahrt als Rampe – als letzte Nachbearbeitung, damit keine Böschung o. Ä. die Ebene
@@ -1170,8 +1192,8 @@ public static class MapWriter
                                    $"; {lr.Rotated} Quads mit gedrehtem Material (Reihen an der Längsseite)");
         }
         if (buildingResult is null && OsmBuildings.Enabled && buildings is not null && input.Buildings.Count > 0)
-            buildingResult = OsmBuildings.Apply(map, input, valid, styles, buildings, PrefabFootprint.All(map),
-                input.TerrainGrid is { Nx: > 1, Nz: > 1 } tgb ? (x, z) => tgb.HeightAt(x, z) : null);
+            buildingResult = OsmBuildings.Apply(map, input, valid, styles, buildings, PrefabFootprint.All(map, pf => !Junctions.IsNarrowPart(pf)),
+                input.TerrainGrid is { Nx: > 1, Nz: > 1 } tgb ? (x, z) => tgb.HeightAt(x, z) : null, PrefabFootprint.All(map, Junctions.IsNarrowPart));
         if (buildingResult is { } br)
         {
             if (Junctions.ParkRowsRemoved > 0) warnings.Add($"Info: {Junctions.ParkRowsRemoved} Stellplatz-Reihen einem Gebäude gewichen");

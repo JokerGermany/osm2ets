@@ -98,6 +98,9 @@ var tests = new List<(string Name, Action Body)>
     ("Zufahrten: kleine Kreuzung mit schmalen Seitenarmen, Übergang nur an breiten Armen", NarrowArms),
     ("Einmündung mit Schotterweg geradeaus, kurzes Feldwegstück zwischen Asphalt", DirtThroughTee),
     ("Kleine Kreuzung mit Schotterweg als Seitenarm, befestigtes Paar durchgehend", DirtCrossingSmall),
+    ("Schotterweg an einer schmalen Straße und Gabelung 22 m dahinter: zwei Prefabs in einer Kette, Runde geteilt", GravelForkChain),
+    ("Schotterwege: Übergang je nach Arm, Straßenmodell „enter“ an schmaler Einmündung, Zufahrt an der 2+1-Straße schmal", GravelArms),
+    ("Schotterweg: enger Bogen auf seine Linie, am Prefab bleibt er liegen", GravelLeadHugsLine),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
     ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe und Straße ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
     ("Wasserläufe: Bach unter einer Straße – zwei Abschnitte bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
@@ -3731,4 +3734,138 @@ static void DirtCrossingSmall()
     var shorty = Build(20);
     Junctions.PrepareFieldTees(shorty, []); Junctions.DirtThroughTees(shorty);
     Check(Junctions.DirtCrossings.Count == 0, "zu kurzer Schotterweg darf nicht zählen");
+}
+
+
+// Ersatz für Prefab-Dateien: nur Knoten (Lage, Richtung ins Prefab), an den Modellen des Spiels gemessen
+static Interchanges.PpdSource FakePrefabs(params (Interchanges.PrefabDef Def, (Vector3 P, Vector3 D)[] Nodes)[] list)
+{
+    var dir = Path.Combine(Path.GetTempPath(), "osm2ets-test-" + Guid.NewGuid().ToString("N"));
+    foreach (var (def, nodes) in list)
+    {
+        var ppd = new TruckLib.Models.Ppd.PrefabDescriptor();
+        foreach (var (p, d) in nodes) ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = p, Direction = d });
+        var file = Path.Combine(dir, def.PpdPath.TrimStart('/'));
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        ppd.Save(file);
+    }
+    return new Interchanges.PpdSource(dir, null);
+}
+
+static (List<RoadEntry> Roads, List<Junctions.Plan> Plans) GravelPond(double link, MappingConfig cfg, bool steep = false)
+{
+    EndInfo N(long id) => new() { Kind = "node", OsmNode = id };
+    RoadEntry R(string id, string hw, EndInfo a, EndInfo b, params double[][] pts) => new()
+    {
+        Id = id, Role = "visible", Start = a, End = b, Points = [.. pts], Closed = a.OsmNode == b.OsmNode,
+        Runs = [new RunEntry { From = 0, To = pts.Length - 1, Highway = hw, Role = "visible" }],
+    };
+    // Service-Weg längs x durch Knoten 1, Schotterweg nach Süden zu Knoten 2, dort Runde um einen Teich
+    var roads = new List<RoadEntry>
+    {
+        R("w", "service", N(3), N(1), [-300, 0, 0], [0, 0, 0]), R("e", "service", N(1), N(4), [0, 0, 0], [200, 0, 0]),
+        R("g", "track", N(1), N(2), [0, 0, 0], [0, 0, link]),
+        R("loop", "track", N(2), N(2), [0, 0, link], [-15, 0, link + 25], [-25, 0, link + 70], [-90, 0, link + 70], [-90, 0, link], [-25, 0, link - 8], [0, 0, link]),
+    };
+    if (steep) { roads[3].Points[1] = [0, 0, link + 40]; roads[3].Points[^2] = [-40, 0, link - 40]; }     // zweiter Weg unter 45°
+    Junctions.Reset();
+    Junctions.PrepareFieldTees(roads, []); Junctions.PrepareGravelForks(roads); Junctions.DirtThroughTees(roads);
+    return (roads, Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []));
+}
+
+static void GravelForkChain()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    using var src = FakePrefabs(
+        (Junctions.TMM.Prefab, [(new(-8.94f, 0, 0), Vector3.UnitX), (new(0, 0, -8), Vector3.UnitZ), (new(0, 0, 8), -Vector3.UnitZ)]),
+        (Junctions.GravelT.Prefab, [(new(0, 0, -7.5f), Vector3.UnitZ), (new(0, 0, 7.5f), -Vector3.UnitZ), (new(-7.5f, 0, 0), Vector3.UnitX)]),
+        (Junctions.CrossTransMinim, [(Vector3.Zero, -Vector3.UnitZ), (new(0, 0, -5), Vector3.UnitZ)]));
+    foreach (var (link, chained) in new[] { (22.0, true), (60.0, false) })
+    {
+        Driveways.Join(new IntermediateFile(), [], cfg.Resolve, (_, _) => 0f);          // keine Häuser, kein Gewässer
+        var (roads, plans) = GravelPond(link, cfg);
+        Check(roads.Count == 5 && roads.All(r => !r.Closed) && Junctions.GravelForks.SetEquals([2]) && Junctions.DirtSides.SetEquals([1]), "Runde nicht geteilt oder Knoten nicht erkannt");
+        var a = plans.Single(p => p.OsmNode == 1); var b = plans.Single(p => p.OsmNode == 2);
+        Check(a.Def == Junctions.TMM && a.Arms[2].Road.Id == "g" && b.Def == Junctions.GravelT, $"{a.Def.Prefab.Unit}, {b.Def.Prefab.Unit}");
+        Check(Junctions.Prepare(a, src, out var why) && Junctions.Prepare(b, src, out why), why ?? "?");
+        Check(b.SnapArm >= 0 == chained && (b.SnapTrans is not null) == chained, $"{link} m: direkt verbunden {b.SnapArm >= 0}, Übergang {b.SnapTrans?.Unit}");
+        var mid = (b.NodePos[0] + b.NodePos[1]) / 2;
+        Check(Vector2.Distance(new(mid.X, mid.Z), new(0, (float)link)) < 2.5f, $"{link} m: Gabelung bei {mid}");
+        if (!chained) continue;
+        // zwischen den Knoten beider Prefabs genau die Länge des Übergangs, in einer Linie
+        Vector3 pa = a.NodePos[a.NodeOf[2]], pb = b.NodePos[b.NodeOf[b.SnapArm]], ia = a.Inward[a.NodeOf[2]], ib = b.Inward[b.NodeOf[b.SnapArm]];
+        Check(MathF.Abs(Vector3.Distance(pa, pb) - 5) < 0.02f && Vector3.Dot(Vector3.Normalize(pb - pa), -ia) > 0.999f && Vector3.Dot(ia, ib) < -0.999f, $"Übergang passt nicht zwischen {pa} und {pb}");
+        Check(b.Origin != b.NodeOf[b.SnapArm] && Junctions.Dropped.Contains(roads.Single(r => r.Id == "g")), "Weg dazwischen muss entfallen, Ursprung an einem anderen Arm");
+    }
+    // zweiter Weg unter 45° am Ufer entlang: der senkrechte Prefab-Arm läge im Teich – nur ohne Teich eine Gabelung
+    foreach (bool pond in new[] { false, true })
+    {
+        var water = new WaterEntry { Outer = [[-4, 21], [-12, 13], [-40, 13], [-40, 50], [-4, 50]] };
+        Driveways.Join(new IntermediateFile { Water = pond ? [water] : [] }, [], cfg.Resolve, (_, _) => 0f);
+        var (_, plans) = GravelPond(22, cfg, steep: true);
+        Check(Junctions.Prepare(plans.Single(p => p.OsmNode == 1), src, out _), "Einmündung am Service-Weg");
+        bool ok = Junctions.Prepare(plans.Single(p => p.OsmNode == 2), src, out var reason);
+        Check(ok != pond && (ok || reason!.Contains("Gewässer")), $"Teich {pond}: gesetzt {ok}, {reason}");
+    }
+    Driveways.Join(new IntermediateFile(), [], cfg.Resolve, (_, _) => 0f);
+    Junctions.Reset(); Junctions.GravelForks.Clear(); Junctions.DirtSides.Clear();
+    foreach (var d in Directory.GetDirectories(Path.GetTempPath(), "osm2ets-test-*")) Directory.Delete(d, true);
+}
+
+static void GravelArms()
+{
+    string? T(Junctions.Def d, ushort node) => Junctions.GravelTransition(d, node)?.T.Unit;
+    Check(T(Junctions.TMM, 0) == "ch_4202a" && T(Junctions.TMINIM, 0) == "ch_4202a" && T(Junctions.TMINIM, 1) == "2y01o" && T(Junctions.TR1, 0) == "2y01o"
+          && T(Junctions.FieldT!, 0) is null && T(Junctions.FieldT!, 1) == "2y01o" && T(Junctions.GravelT, 2) is null, "falscher Übergang Schotter → Asphalt");
+    var cfg = MappingConfig.Load(ShippedMapping());
+    EndInfo N(long id) => new() { Kind = "node", OsmNode = id };
+    RoadEntry R(string id, long a, long b, double[][] pts, params RunEntry[] runs) => new() { Id = id, Role = "visible", Start = N(a), End = N(b), Points = [.. pts], Runs = [.. runs] };
+    RunEntry U(int a, int b, string? surface) => new() { From = a, To = b, Highway = "track", Surface = surface, Role = "visible" };
+    // drei asphaltierte Feldwege; einer davon ist am anderen Ende Schotter und dort Arm einer Feldweg-Einmündung
+    var s = R("s", 1, 4, [[0, 0, 0], [0, 0, 60], [0, 0, 160]], U(0, 1, "asphalt"), U(1, 2, null));
+    var roads = new List<RoadEntry> { R("w", 2, 1, [[-100, 0, 0], [0, 0, 0]], U(0, 1, "asphalt")), R("e", 1, 3, [[0, 0, 0], [100, 0, 0]], U(0, 1, "asphalt")), s };
+    Junctions.Reset(); Junctions.GravelForks.Clear(); Junctions.DirtSides.Clear(); Junctions.DirtThrough.Clear(); Junctions.DirtCrossings.Clear();
+    Junctions.FieldArms.Clear(); Junctions.FieldArms.Add(s);
+    Check(!Junctions.FieldArmAt(s, true) && Junctions.FieldArmAt(s, false), "Feldweg-Arm gilt nur am Ende aus Schotter");
+    var p = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []).Single(q => q.OsmNode == 1);
+    Check(p.Def == Junctions.TENTER, $"drei asphaltierte Feldwege: {p.Def.Prefab.Unit}");
+    Junctions.FieldArms.Clear();
+    // Seitenarm der Einmündung in die 2+1-Straße ist breit: lange Zufahrt schmal mit Übergang, kurze und Parkplatz ganz breit
+    Check(Junctions.WideArm(Junctions.T21L, 1) && !Junctions.WideArm(Junctions.T21L, 0) && Junctions.WideArm(Junctions.UNTR, 2), "breiter Seitenarm nicht erkannt");
+    foreach (var (len, service, wide) in new (double, string?, bool)[] { (200, null, false), (50, null, true), (200, "parking_entry", true) })
+    {
+        RoadEntry M(string id, double[][] pts, RunEntry run, long a, long b) { var r = MakeRoad(id, pts, run); r.Start = TNode(a); r.End = TNode(b); return r; }
+        RunEntry Three(int f, int b) { var x = TRun(0, 1, f, b); x.Lanes = 3; return x; }
+        var side = M("n", [[0, 0, 0], [0, 0, -len]], new RunEntry { From = 0, To = 1, Highway = "service", Service = service, Role = "visible" }, 1, 7);
+        var net = new List<RoadEntry> { M("w", [[-300, 0, 0], [0, 0, 0]], Three(2, 1), 5, 1), M("e", [[0, 0, 0], [300, 0, 0]], Three(2, 1), 1, 6), side };
+        Junctions.Reset(); Junctions.Plain21.Clear();
+        var q = Junctions.Find(net, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []).Single(x => x.OsmNode == 1);
+        Check((q.Def == Junctions.T21L || q.Def == Junctions.T21R) && side.Runs[0].Width is not null == wide, $"Zufahrt {len} m {service}: {q.Def.Prefab.Unit}, Breite {side.Runs[0].Width}");
+    }
+}
+
+static void GravelLeadHugsLine()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    Driveways.Join(new IntermediateFile(), [], cfg.Resolve, (_, _) => 0f);
+    // Weg läuft unter 30° zur Achse weg, der Prefab-Arm steht senkrecht dazu
+    RoadEntry Track() => new()
+    {
+        Id = "t", Role = "visible", Start = new EndInfo { Kind = "node", OsmNode = 1 }, End = new EndInfo { Kind = "cut" }, Points = [[0, 0, 0], [87, 0, 50]],
+        Runs = [new RunEntry { From = 0, To = 1, Highway = "track", Role = "visible" }],
+    };
+    var t = Track(); var node = new Vector3(0, 0, 7.5f);
+    Check(Driveways.Lead(t, true, node, Vector3.UnitZ, Junctions.GravelRadius) && t.Runs[^1].To == t.Points.Count - 1, "kein Anschlussbogen");
+    float Off(double[] q) => MathF.Abs((float)(q[0] * 50 - q[2] * 87)) / MathF.Sqrt(50 * 50 + 87 * 87);
+    double far = t.Points.Where(q => Off(q) > 0.5f).Max(q => q[0]);
+    Check(t.Points[0][2] == 7.5 && t.Points[1][2] > 7.6 && far < 30, $"Weg erst bei x = {far:0} wieder auf seiner Linie");
+    // kein Knick: je 4 m höchstens so viel Drehung wie bei 5 m Radius
+    var dirs = t.Points.Zip(t.Points.Skip(1), (x, y) => Vector2.Normalize(new((float)(y[0] - x[0]), (float)(y[2] - x[2])))).ToList();
+    Check(dirs[0].Y > 0.85f && dirs.Zip(dirs.Skip(1), Vector2.Dot).Min() > MathF.Cos(50 * MathF.PI / 180), $"Knick im Bogen ({dirs.Zip(dirs.Skip(1), Vector2.Dot).Min():0.00})");
+    // daneben eine Straße: der Weg weicht aus, sein Ende am Prefab bleibt liegen
+    var way = new RoadEntry { Id = "g", Role = "visible", Start = new EndInfo { Kind = "prefab" }, End = new EndInfo { Kind = "cut" }, Points = [.. Enumerable.Range(0, 31).Select(i => new[] { i * 5.0, 0, 8 })],
+                              Runs = [new RunEntry { From = 0, To = 30, Highway = "track", Role = "visible" }] };
+    var road = MakeRoad("r", [[-50, 0, 0], [200, 0, 0]], MakeRun(0, 1, "motorway"));
+    MinorPush.Apply([road, way], run => (run.Highway == "motorway" ? 6 : 2.25f, 0), [], [], tracks: true);
+    Check(way.Points[0][2] == 8 && way.Points[15][2] > 10 && way.Points[1][2] - 8 < 1, $"Ende {way.Points[0][2]:0.0}, 5 m dahinter {way.Points[1][2]:0.0}, Mitte {way.Points[15][2]:0.0}");
 }

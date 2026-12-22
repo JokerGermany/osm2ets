@@ -161,7 +161,7 @@ public static class PrefabFootprint
             // dazu tiefer: die Modellfläche fällt zu den Rändern und Ecken hin ab (Quergefälle), mit
             // nur 0,18 m Abstand zur Knotenebene kam die Erde in Innenecken durch (mod_ger_67, x 1768, z −2540)
             float drop = 0f;
-            if (side <= 0) { side = JunctionSide; drop = JunctionDrop; }
+            if (side <= 0) { side = Junctions.IsNarrowPart(pf) ? MathF.Min(NarrowSide, JunctionSide) : JunctionSide; drop = JunctionDrop; }
             var pts = LanesOf(pf, ppd, sides ? side : 0f);
             if (pts is null) continue;
             var (h0, g, o) = Plane(pf);
@@ -248,6 +248,9 @@ public static class PrefabFootprint
     public static float JunctionDrop = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_JUNCTION_DROP"), System.Globalization.CultureInfo.InvariantCulture, out var jd) ? jd : 0.3f;
     /// <summary>Seitlicher Zusatz für Kreuzungs-Prefabs (m; OSM2ETS_JUNCTION_SIDE, 0 = aus).</summary>
     public static float JunctionSide = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_JUNCTION_SIDE"), System.Globalization.CultureInfo.InvariantCulture, out var js) ? js : 4.5f;
+
+    /// <summary>Wie <see cref="JunctionSide"/>, an Übergängen und Schotter-Gabelungen (Rand höchstens 3 m neben der Spur).</summary>
+    public const float NarrowSide = 3f;
 
     private static List<(Vector2 P, float LocalY)>? LanesOf(Prefab pf, PrefabDescriptor ppd, float side = 0f)
     {
@@ -337,13 +340,13 @@ public static class PrefabFootprint
         return res;
     }
 
-    public static List<Vector2> All(Map map)
+    public static List<Vector2> All(Map map, Func<Prefab, bool>? where = null)
     {
         var pts = new List<Vector2>();
         Unfitted = 0;
         foreach (var (pf, ppd) in Ppd)
         {
-            if (!map.MapItems.ContainsKey(pf.Uid)) continue;
+            if (!map.MapItems.ContainsKey(pf.Uid) || where is not null && !where(pf)) continue;
             if (!Fit(pf, ppd, out var rot, out var tr)) { Unfitted++; continue; }
             Vector2 W(Vector3 l) => Rot(rot, new Vector2(l.X, l.Z)) + tr;
             foreach (var c in ppd.NavCurves)

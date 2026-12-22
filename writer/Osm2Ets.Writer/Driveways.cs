@@ -31,8 +31,9 @@ internal static class Driveways
     const int NetFlat = 8;                   // mit Kreuzung: so weit (m) eben ab der Achse (Arm des Prefabs)
     public const float ArmRoom = 13f;        // Platz (m) je Arm auf der Straße für ein schmales T-Prefab
     /// <summary>Anschlussbogen am Prefab: kleinster gewünschter Radius, kürzester und längster ersetzter Teil der Zufahrt (m).</summary>
-    public const float LeadRadius = 12f, LeadMin = 10f, LeadMax = 45f;
+    public const float LeadRadius = 12f, LeadMin = 10f, LeadMax = 45f, HugMin = 5f, WetCost = 3f;
     static List<BuildingEntry> _buildings = [];
+    static List<Vector2[]> _water = [];
     public const float JunctionArm = 18f;    // Arm eines Landstraßen-Prefabs an der nächsten Kreuzung
     public const float MergeMax = 25f;       // höchstens so weit neben einer Einmündung der Gegenseite: Arm von deren Kreuzung
     public const float CrossArm = 10f;       // Arm der kleinen Kreuzung (rund 9 m) und 1 m gerade; den Bogen am fertigen Prefab legt Lead
@@ -354,45 +355,102 @@ internal static class Driveways
 
     /// <summary>Zufahrt am Prefab-Knoten in dessen Richtung beginnen lassen und im Bogen auf ihre Linie zurückführen: der
     /// kürzeste Bogen mit Radius ab <see cref="LeadRadius"/>, sonst der mit dem größten Radius; nicht durch Häuser. Der
-    /// Bogen der Landstraßen (<see cref="Interchanges.SetHead"/>) schnitte enge Schleifen ab.</summary>
-    public static bool Lead(RoadEntry r, bool atStart, Vector3 node, Vector3 dirOut)
+    /// Bogen der Landstraßen (<see cref="Interchanges.SetHead"/>) schnitte enge Schleifen ab. Mit <paramref name="hug"/>
+    /// (Schotterwege) zählt stattdessen, dass der Weg möglichst nah an seiner Linie bleibt: der Bogen mit der kleinsten Fläche
+    /// zwischen beiden, auch auf einen Punkt mitten in einem Abschnitt; Radien unter <paramref name="hug"/> m und Gewässer
+    /// kosten extra, unter <see cref="HugMin"/> m Radius geht keiner.</summary>
+    public static bool Lead(RoadEntry r, bool atStart, Vector3 node, Vector3 dirOut, float hug = 0)
+    {
+        if (hug > 0) Junctions.Densify(r, PointGap);
+        if (LeadCurve(r, atStart, node, dirOut, hug) is not var (best, bestK)) return false;
+        var p = (atStart ? r.Points : Enumerable.Reverse(r.Points)).Select(MapWriter.ToVector).ToList();
+        var line = Resample(best, PointGap);
+        var np = line.Select((x, i) => new double[] { x.X, node.Y + (p[bestK].Y - node.Y) * i / (line.Count - 1), x.Y }).ToList();
+        np.AddRange(p.Skip(bestK + 1).Select(v => new double[] { v.X, v.Y, v.Z }));
+        int shift = line.Count - 1 - bestK;                  // neuer Index = alter Index + shift
+        if (atStart) foreach (var x in r.Runs) { if (x.From > 0) x.From += shift; x.To += shift; }
+        else { np.Reverse(); r.Runs[^1].To = np.Count - 1; }
+        r.Points = np;
+        r.LengthM = Len(r);
+        return true;
+    }
+
+    /// <summary>Anschlussbogen für <see cref="Lead"/> und der Index des Punkts (vom Prefab aus gezählt), an dem er die Linie trifft.</summary>
+    static (List<Vector2> Curve, int K)? LeadCurve(RoadEntry r, bool atStart, Vector3 node, Vector3 dirOut, float hug)
     {
         var p = (atStart ? r.Points : Enumerable.Reverse(r.Points)).Select(MapWriter.ToVector).ToList();
         var a = new Vector2(node.X, node.Z); var u = Vector2.Normalize(new Vector2(dirOut.X, dirOut.Z));
-        float acc = 0, bestR = 0; int bestK = -1; List<Vector2>? best = null;
+        var line0 = p.Select(v => new Vector2(v.X, v.Z)).ToList();
+        float acc = 0, bestR = 0, bestOff = float.MaxValue; int bestK = -1; List<Vector2>? best = null;
+        // der Bogen ersetzt nur Punkte des ersten Abschnitts (gleiche Klasse, keine Brücke)
+        int first = r.Runs.Count == 0 ? 0 : atStart ? r.Runs[0].To : p.Count - 1 - r.Runs[^1].From;
+        var ponds = hug > 0 ? _water.Where(w => w.Any(q => Vector2.Distance(q, a) < LeadMax * 2)).ToList() : [];
+        float[] grips = hug > 0 ? [0.25f, 0.35f, 0.5f, 0.7f, 0.9f] : [0.35f, 0.5f, 0.7f];
         for (int k = 1; k < p.Count; k++)
         {
             acc += Vector3.Distance(p[k - 1], p[k]);
             if (acc < LeadMin) continue;
-            if (acc > LeadMax) break;
-            var f = new Vector2(p[k].X, p[k].Z); float d = Vector2.Distance(a, f);
+            if (acc > LeadMax || k > first) break;
+            var f = line0[k]; float d = Vector2.Distance(a, f);
             if (d < 5) continue;
             var q = k + 1 < p.Count ? p[k + 1] : p[k]; var o = k + 1 < p.Count ? p[k] : p[k - 1];
             var t = Vector2.Normalize(new Vector2(q.X - o.X, q.Z - o.Z));
-            foreach (float h in new[] { 0.35f, 0.5f, 0.7f })
-            {
-                Vector2 c1 = a + u * d * h, c2 = f - t * d * h;
-                var c = Enumerable.Range(0, 41).Select(i => { float w = i / 40f, v = 1 - w; return v * v * v * a + 3 * v * v * w * c1 + 3 * v * w * w * c2 + w * w * w * f; }).ToList();
-                float rad = float.PositiveInfinity;
-                for (int i = 2; i + 2 < c.Count; i += 2)
+            foreach (float h in grips)
+                foreach (float h2 in hug > 0 ? grips : [h])
                 {
-                    float la = Vector2.Distance(c[i - 2], c[i]), lb = Vector2.Distance(c[i], c[i + 2]), lc = Vector2.Distance(c[i - 2], c[i + 2]);
-                    float s2 = MathF.Abs((c[i].X - c[i - 2].X) * (c[i + 2].Y - c[i - 2].Y) - (c[i].Y - c[i - 2].Y) * (c[i + 2].X - c[i - 2].X)) * 2;
-                    if (s2 > 1e-6f) rad = MathF.Min(rad, la * lb * lc / s2);
+                    Vector2 c1 = a + u * d * h, c2 = f - t * d * h2;
+                    var c = Enumerable.Range(0, 41).Select(i => { float w = i / 40f, v = 1 - w; return v * v * v * a + 3 * v * v * w * c1 + 3 * v * w * w * c2 + w * w * w * f; }).ToList();
+                    float rad = float.PositiveInfinity;
+                    for (int i = 2; i + 2 < c.Count; i += 2)
+                    {
+                        float la = Vector2.Distance(c[i - 2], c[i]), lb = Vector2.Distance(c[i], c[i + 2]), lc = Vector2.Distance(c[i - 2], c[i + 2]);
+                        float s2 = MathF.Abs((c[i].X - c[i - 2].X) * (c[i + 2].Y - c[i - 2].Y) - (c[i].Y - c[i - 2].Y) * (c[i + 2].X - c[i - 2].X)) * 2;
+                        if (s2 > 1e-6f) rad = MathF.Min(rad, la * lb * lc / s2);
+                    }
+                    float off = 0;
+                    if (hug > 0 && rad >= HugMin)
+                    {
+                        // Fläche zwischen Bogen und Linie (m²), dazu die Fläche im Gewässer
+                        for (int i = 1; i < c.Count; i++)
+                            off += Vector2.Distance(c[i - 1], c[i]) * (Enumerable.Range(0, Math.Min(k + 1, line0.Count - 1)).Min(j => Dist(c[i], line0[j], line0[j + 1]).D) + WetCost * Wet(c[i], ponds));
+                        off *= MathF.Max(1, hug / rad * hug / rad);
+                        if (off >= bestOff) continue;
+                    }
+                    else if (rad <= bestR || bestOff < float.MaxValue) continue;
+                    if (c.Any(x => _buildings.Any(b => NearHouse(b, x)))) continue;
+                    bestR = rad; bestK = k; best = c; if (off > 0) bestOff = off;
                 }
-                if (rad <= bestR || c.Any(x => _buildings.Any(b => NearHouse(b, x)))) continue;
-                bestR = rad; bestK = k; best = c;
-            }
-            if (bestR >= LeadRadius) break;
+            if (hug == 0 && bestR >= LeadRadius) break;
         }
-        if (best is null || r.Runs.Count != 1) return false;
-        var line = Resample(best, PointGap);
-        var np = line.Select((x, i) => new double[] { x.X, node.Y + (p[bestK].Y - node.Y) * i / (line.Count - 1), x.Y }).ToList();
-        np.AddRange(p.Skip(bestK + 1).Select(v => new double[] { v.X, v.Y, v.Z }));
-        if (!atStart) np.Reverse();
-        r.Points = np; r.Runs[0].From = 0; r.Runs[0].To = np.Count - 1;
-        r.LengthM = Len(r);
-        return true;
+        return best is null ? null : (best, bestK);
+    }
+
+    /// <summary>So viel mehr Fläche (m²) läge ein Schotterweg im Gewässer, wenn er vom Knoten <paramref name="anchor"/> über den
+    /// Prefab-Arm <paramref name="center"/> – <paramref name="node"/> und den Anschlussbogen liefe statt auf seiner Linie.</summary>
+    public static float WetGain(RoadEntry r, bool atStart, Vector3 center, Vector3 node, Vector3 dirOut, float hug)
+    {
+        Vector2 c = new(center.X, center.Z), n = new(node.X, node.Z);
+        var ponds = _water.Where(w => w.Any(q => Vector2.Distance(q, n) < LeadMax * 2)).ToList();
+        if (ponds.Count == 0) return 0;
+        float Area(IReadOnlyList<Vector2> l) => Enumerable.Range(1, Math.Max(0, l.Count - 1)).Sum(i => Vector2.Distance(l[i - 1], l[i]) * Wet((l[i - 1] + l[i]) / 2, ponds));
+        var copy = new RoadEntry { Id = r.Id, Points = [.. r.Points], Runs = [.. r.Runs.Select(x => x.Span(x.From, x.To))] };
+        Junctions.Densify(copy, 2);
+        var old = (atStart ? copy.Points : Enumerable.Reverse(copy.Points)).Select(V2).ToList();
+        var arm = Enumerable.Range(0, 5).Select(i => Vector2.Lerp(c, n, i / 4f)).ToList();
+        if (LeadCurve(copy, atStart, node, dirOut, hug) is not var (curve, k)) return Area(arm);
+        return Area([.. arm, .. curve.Skip(1)]) - Area(old.Take(k + 1).ToList());
+    }
+
+    /// <summary>So weit (m) ragt ein Schotterweg mit der Achse durch <paramref name="q"/> über das Ufer (höchstens seine Breite).</summary>
+    static float Wet(Vector2 q, List<Vector2[]> ponds)
+    {
+        float worst = 0;
+        foreach (var w in ponds)
+        {
+            float d = Enumerable.Range(0, w.Length).Min(i => Dist(q, w[i], w[(i + 1) % w.Length]).D);
+            worst = MathF.Max(worst, MathF.Min(2 * Half, Half + (Inside(w, q) ? d : -d)));
+        }
+        return worst;
     }
 
     static bool NearHouse(BuildingEntry b, Vector2 q)
@@ -421,7 +479,7 @@ internal static class Driveways
     /// </summary>
     public static int Join(IntermediateFile input, List<RoadEntry> roads, Func<RunEntry, ResolvedStyle> resolve, Func<float, float, float> height)
     {
-        _buildings = input.Buildings;
+        _buildings = input.Buildings; _water = input.Water.Select(w => w.Outer.Select(V2).ToArray()).Where(w => w.Length > 2).ToList();
         InNetwork.Clear(); Joined = Merged = NetBuilt = 0;
         if (!Enabled || input.Driveways.Count == 0 || Environment.GetEnvironmentVariable("OSM2ETS_NO_DRIVEWAY_JUNCTIONS") == "1") return 0;
         var styles = new Dictionary<RoadEntry, ResolvedStyle[]>();

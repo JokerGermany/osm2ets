@@ -190,8 +190,9 @@ public static class MinorPush
                     var c = push[j] * f;
                     if (c.Length() > v.Length()) v = c;
                 }
-                float fixA = r.Start?.Kind == "node" || (links && r.Start?.Kind == "prefab") ? Math.Clamp(s[i] / Taper, 0, 1) : 1;
-                float fixB = r.End?.Kind == "node" || (links && r.End?.Kind == "prefab") ? Math.Clamp((s[^1] - s[i]) / Taper, 0, 1) : 1;
+                // Rampen und Feldwege auch an Prefabs: deren Knoten bleibt liegen, sonst knickt der Weg gleich dahinter
+                float fixA = r.Start?.Kind == "node" || (links || tracks) && r.Start?.Kind == "prefab" ? Math.Clamp(s[i] / Taper, 0, 1) : 1;
+                float fixB = r.End?.Kind == "node" || (links || tracks) && r.End?.Kind == "prefab" ? Math.Clamp((s[^1] - s[i]) / Taper, 0, 1) : 1;
                 sm[i] = v * MathF.Min(fixA, fixB);
             }
             for (int i = 0; i < n; i++)

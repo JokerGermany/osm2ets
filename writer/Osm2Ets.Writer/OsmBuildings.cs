@@ -259,7 +259,7 @@ internal static class OsmBuildings
 
     public static Result Apply(Map map, IntermediateFile input, List<RoadEntry> roads,
                                IReadOnlyDictionary<RoadEntry, ResolvedStyle[]> styles, BuildingCatalog cat,
-                               IReadOnlyList<Vector2> prefabLanes, Func<float, float, float>? terrain)
+                               IReadOnlyList<Vector2> prefabLanes, Func<float, float, float>? terrain, IReadOnlyList<Vector2>? narrowLanes = null)
     {
         var byKind = new Dictionary<string, int>();
         var byCountry = new Dictionary<string, int>();
@@ -300,6 +300,11 @@ internal static class OsmBuildings
         }
         var lanes = new Dictionary<(int, int), List<Vector2>>();
         var tight = new Dictionary<(int, int), List<Vector2>>();
+        foreach (var p in narrowLanes ?? [])            // Übergänge und Schotter-Gabelungen sind so schmal wie die Wege daran
+        {
+            var k = ((int)MathF.Floor(p.X / cell), (int)MathF.Floor(p.Y / cell));
+            (tight.TryGetValue(k, out var tl) ? tl : tight[k] = []).Add(p);
+        }
         foreach (var p in prefabLanes)
         {
             // schmale Kreuzung zweier Zufahrten oder Sichtstücke: liegt in OSM dicht zwischen den Häusern

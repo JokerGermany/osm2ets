@@ -353,7 +353,8 @@ In addition, in every level (`extras` and `industry` in the profile):
      If the road opposite is only a visible piece (residential or minor road without lane tags), it is built just as narrow (`narrow`
      in `mapping.jsonc`) so that the small junction `mod_ger_46` fits. Where a narrow road (`ger4`) otherwise meets a wide
      junction arm and is at least 35 m long, the 20 m transition `ch_4203b` goes in between
-     (`OSM2ETS_NO_MINIM_TRANS=1` disables it).
+     (`OSM2ETS_NO_MINIM_TRANS=1` disables it). This also applies to the side arm of T junctions into 2+1 roads if the
+     service road is at least 70 m long; shorter ones and car park entrances are built as wide as the arm.
 
 6. **Railways** (role `rail`, in every level): like the visible pieces, only sections that can be
    seen from the route – at most 300 m next to a road of the level (core and ramps, not access
@@ -615,6 +616,14 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   turn into a road and meet a paved one at the other end count as part of that road.
   Where two paved ways go straight on and two tracks or service ways branch off to the sides, at least one of them gravel,
   the small crossing `mod_ger_46` is placed with the transition `ch_4202a` to the gravel; the paved pair is the through road.
+- Where three gravel tracks meet, the fork `dlc_blke_173` ("blke road dirt t junction", look 2_balt) is placed. Where a gravel
+  track branches off a service road or a paved track (from 20 degrees to the road, from 35 m long), narrow roads (`ger4`) get
+  `mod_ger_42` with the transition `ch_4202a`, others `at_2i02y`. If both are so close that no road piece fits in between, the
+  prefabs are attached directly to each other; the fork moves at most 8 m for that. Behind it the tracks turn tightly (radius
+  from 8 m if possible) back onto their OSM line. A fork that would put more than 30 m² extra into water is left out. Roads
+  that end at their own start node are split in the middle for this. Every paved arm with gravel right behind it gets a
+  transition (`2y01o` or `ch_4202a`). A paved track joining from the side gets `mod_ger_47` instead of `mod_ger_67`.
+  `OSM2ETS_NO_GRAVEL_T=1` disables this.
 - Tracks (`highway=track`, two-way, from 35 m) at a through country road (two opposite ordinary arms, each from
   15 m, branch steeper than 40 degrees): as in the SCS map (Germany) the T prefab `at_2i02y` "at r1 x r1 t minim
   field tmpl" (variant blke_2, look ger_1; node 0 = track). Alternatives: `OSM2ETS_FIELD_T=fr` -

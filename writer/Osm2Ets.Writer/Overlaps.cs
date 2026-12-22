@@ -64,7 +64,9 @@ public static class Overlaps
         }
         var connected = new HashSet<(RoadEntry, bool)>();
         foreach (var (a, b) in pairs) { connected.Add((a, false)); connected.Add((b, true)); }
-        connected.UnionWith(Connector.Aligned);
+        // geradeaus aneinanderstoßende, aber nicht verbindbare Enden bleiben liegen – außer ein anderes Paar läuft schon durch
+        var through = pairs.Select(p => NodeOf(p.From)).OfType<long>().ToHashSet();
+        connected.UnionWith(Connector.Aligned.Where(e => (e.Item2 ? e.Item1.Start : e.Item1.End) is not { Kind: "node", OsmNode: long id } || !through.Contains(id)));
 
         var byNode = new Dictionary<long, List<(RoadEntry R, bool AtStart)>>();
         foreach (var r in roads)

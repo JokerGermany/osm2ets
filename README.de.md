@@ -355,7 +355,8 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      Ist die Straße gegenüber nur ein Sichtstück (Wohn- oder Nebenstraße ohne Spurangabe), wird sie ebenso schmal gebaut (`narrow` in
      `mapping.jsonc`), damit die kleine Kreuzung `mod_ger_46` passt. Hängt sonst eine schmale Straße (`ger4`) an einem
      breiten Kreuzungsarm und ist sie mindestens 35 m lang, kommt der 20-m-Übergang `ch_4203b` dazwischen
-     (`OSM2ETS_NO_MINIM_TRANS=1` schaltet ihn ab).
+     (`OSM2ETS_NO_MINIM_TRANS=1` schaltet ihn ab). Das gilt auch für den Seitenarm der Einmündungen in 2+1-Straßen, wenn der
+     Service-Weg mindestens 70 m lang ist; kürzere und Parkplatz-Zufahrten werden ganz in Armbreite gebaut.
 
 6. **Eisenbahn** (Rolle `rail`, in allen Stufen): Wie die Sichtstücke nur Abschnitte, die man von
    der Strecke aus sieht – höchstens 300 m neben einer Straße der Stufe (Kern und Rampen, nicht
@@ -624,6 +625,14 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   60 m, die in eine Straße übergehen und am anderen Ende auf eine befestigte treffen, zählen als Teil der Straße.
   Kreuzen sich zwei befestigte Wege geradeaus und zwei Feld- oder Service-Wege seitlich, davon mindestens einer Schotter,
   kommt die kleine Kreuzung `mod_ger_46` mit dem Übergang `ch_4202a` zum Schotter; durchgehend ist das befestigte Paar.
+- Treffen sich drei Schotterwege, sitzt dort die Gabelung `dlc_blke_173` („blke road dirt t junction“, Look 2_balt). Zweigt ein
+  Schotterweg seitlich von einem Service-Weg oder asphaltierten Feldweg ab (ab 20° zur Straße, ab 35 m lang), kommt an
+  schmalen Straßen (`ger4`) `mod_ger_42` mit dem Übergang `ch_4202a`, sonst `at_2i02y`. Liegen beide Stellen so dicht
+  beieinander, dass kein Straßenstück dazwischen passt, hängen die Prefabs direkt aneinander; die Gabelung rückt dafür höchstens
+  8 m. Die Wege biegen dahinter eng (Radius möglichst ab 8 m) auf ihre OSM-Linie ein. Läge eine Gabelung dabei mit mehr als
+  30 m² zusätzlich in einem Gewässer, entfällt sie. Straßen, die an ihrem Anfangsknoten wieder enden, werden dafür in der Mitte
+  geteilt. An jedem Asphalt-Arm, hinter dem gleich Schotter beginnt, sitzt ein Übergang (`2y01o` bzw. `ch_4202a`). Mündet ein
+  asphaltierter Feldweg seitlich ein, kommt `mod_ger_47` statt `mod_ger_67`. Aus: `OSM2ETS_NO_GRAVEL_T=1`.
 - Feldwege (`highway=track`, zweirichtungs, ab 35 m) an einer durchgehenden Landstraße (zwei gegenüberliegende
   gewöhnliche Arme, je ab 15 m, Abzweig steiler als 40°): wie in der SCS-Karte (Deutschland) das T-Prefab
   `at_2i02y` „at r1 x r1 t minim field tmpl“ (Variante blke_2, Look ger_1; Knoten 0 = Feldweg). Alternativen:
