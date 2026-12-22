@@ -3294,6 +3294,8 @@ public static partial class Junctions
             var xw = Vector3.Transform(Vector3.UnitX, rot); xw.Y = 0;
             return (pos[0] + pos[1]) / 2 - Vector3.Normalize(xw) * 2.25f;
         }
+        // Knick am Wechsel: Schotterseite an den Knick, der Übergang liegt noch auf der Geraden der Straße
+        if (IsSurfaceChange(p.Def) && Vector2.Dot(p.Arms[0].Away, p.Arms[1].Away) > -0.9f) return pos[0];
         return (pos[p.Def.Through[0]] + pos[p.Def.Through[1]]) / 2;
     }
 
@@ -3398,7 +3400,8 @@ public static partial class Junctions
         float bestErr = float.MaxValue;
         ushort[]? bestNodes = null; float bestRot = 0;
         // Tankstelle mit einer Zufahrt: Knoten 0 an die Zufahrt, Anlage geradeaus dahinter
-        if (p.Def == GASB) { bestNodes = [0]; bestRot = Wrap(Ang(p.Arms[0].Away) - Ang(Out(0))); }
+        if (IsSurfaceChange(p.Def)) { bestNodes = [1, 0]; bestRot = Wrap(Ang(p.Arms[0].Away) - Ang(Out(1))); }   // nach der Straße, der Schotterweg biegt ab
+        else if (p.Def == GASB) { bestNodes = [0]; bestRot = Wrap(Ang(p.Arms[0].Away) - Ang(Out(0))); }
         else if (DepotOf(p.Def) is { } dep)
         {
             // Depot: nach dem Eingang drehen; ein zweites Tor hängt am zweiten Arm (Zufahrt dorthin schon passend gelegt)
@@ -3552,6 +3555,11 @@ public static partial class Junctions
         // Einmündung mit Abbiegespur: Ursprung lieber an der Nebenstraße oder am Abbiegearm – der
         // gegenüberliegende Arm führt zum Übergang HATCH11, der ihn als Ursprung braucht, wenn seine
         // Landstraßen-Seite schon an einem anderen Übergang festliegt
+        // Wechsel Asphalt ↔ Schotter: Ursprung lieber an dem Teil, der am anderen Ende schon an einem Prefab hängt – der Teil mit
+        // einem Knoten am anderen Ende behält seine freie Richtung und bleibt dort verbunden
+        if (IsSurfaceChange(p.Def))
+            originArm = Enumerable.Range(0, 2).Where(i => !StartsAt(p.Arms[i].Road, p.Anchor) || !Fixed.Contains(p.Arms[i].Road))
+                .OrderBy(i => (StartsAt(p.Arms[i].Road, p.Anchor) ? p.Arms[i].Road.End : p.Arms[i].Road.Start)?.Kind == "node" ? 1 : 0).FirstOrDefault(-1);
         if (p.Def == B2BT)
         {
             originArm = new[] { 2, 0 }.Where(i => !StartsAt(p.Arms[i].Road, p.Anchor)).DefaultIfEmpty(-1).First();
@@ -3594,6 +3602,7 @@ public static partial class Junctions
         for (int i = 0; i < p.Arms.Length && p.SnapArm < 0; i++)
         {
             var road = p.Arms[i].Road;
+            if (IsSurfaceChange(p.Def)) break;   // bleibt an der Wechselstelle
             if (IsDepot(p.Def) && p.Arms.Length > 1) break;   // Depot mit zwei Toren: Lage fest nach dem Eingang, Zufahrten liegen schon
             if (!PlacedEnds.TryGetValue(road, out var q) || q.Plan == p || q.Plan.SnapArm >= 0 && q.Plan.SnapTo.Plan == p) continue;
             // Schotter-Gabelung neben einem Prefab mit Asphalt-Arm: dazwischen sitzt noch der Übergang Schotter → Asphalt.
@@ -3638,7 +3647,7 @@ public static partial class Junctions
         {
             if (i == p.SnapArm) continue;
             float e = ArmDev(p.Arms[i], Out(p.NodeOf[i]), bestRot, p.Anchor);
-            float maxDeg = TightGravel(p, p.Arms[i].Road) ? MaxGravelDeg : MaxArmDeg;
+            float maxDeg = IsSurfaceChange(p.Def) ? MaxSurfaceDeg : TightGravel(p, p.Arms[i].Road) ? MaxGravelDeg : MaxArmDeg;
             if (e > maxDeg)
             { reason = $"{p.Arms[i].Road.Id} weicht {e:0}° von der Prefab-Richtung ab (höchstens {maxDeg:0}°)"; return false; }
         }
@@ -3652,7 +3661,7 @@ public static partial class Junctions
         // gesetzt lag bei 6 % ein Ende 1,8 m unter, das andere 1,8 m über der Straße – steile Stücke davor
         // und dahinter. Nicht, wenn er direkt an einem anderen Prefab hängt (gemeinsamer Knoten).
         p.Grade = 0;
-        if ((isTrans || IsSide50(p.Def)) && p.SnapArm < 0 && UseTransPitch)
+        if ((isTrans || IsSide50(p.Def) || IsSurfaceChange(p.Def)) && p.SnapArm < 0 && UseTransPitch)
         {
             int k0 = p.NodeOf[0], k1 = p.NodeOf[1];
             var run = placed[k1] - placed[k0]; run.Y = 0;
@@ -3808,7 +3817,7 @@ public static partial class Junctions
             if (isTrans && Environment.GetEnvironmentVariable("OSM2ETS_DBG21") == "1") Console.Error.WriteLine($"DBG21 attach {p.OsmNode} arm {i} {a.Road.Id} lead {lead:0.0} bend {p.Bend[i]:0} pts {a.Road.Points.Count} arc {Interchanges.ArcLengthOf(a.Road):0}");
             // kleine Kreuzung dicht vor einer Brücke, Weg fast in Richtung des Arms: Punkte bleiben, nur das Ende rückt an den
             // Prefab-Rand. Der Anschlussbogen reichte auf die Brücke und teilte sie in viele Stücke mit je einem Widerlager.
-            if (DirtCrossings.Contains(p.OsmNode) && DistToBridge(a.Road, atStart) is >= 0 and < Lead + 12)
+            if (DirtCrossings.Contains(p.OsmNode) && DistToBridge(a.Road, atStart) is >= 0 and < Lead + 12 || IsSurfaceChange(p.Def))
             {
                 var next = MapWriter.ToVector(a.Road.Points[atStart ? 1 : ^2]);
                 if (Vector3.Dot(Level(next - n), Level(-inward)) > MathF.Cos(15 * MathF.PI / 180))

@@ -634,6 +634,10 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   kommt die kleine Kreuzung `mod_ger_46` mit dem Übergang `ch_4202a` zum Schotter; durchgehend ist das befestigte Paar.
   Treffen drei Schotterwege auf einen asphaltierten Feld- oder Service-Weg, kommt an schmalen Wegen (`ger4`) `ger_14006`, sonst
   `mod_ger_46`, dessen breiter Arm ohne Breitensprung an den Feldweg (`ger3`) passt; dazu drei Übergänge zum Schotter.
+- Wechselt eine Straße ohne Kreuzung zwischen Asphalt und Schotter, sitzt dort ein Übergang: `2y01o` (10 m) an `ger1`/`ger3`,
+  `ch_4202a` (5 m) an `ger4`. Er liegt in Richtung der Straße, hinter einem Knick gleicht der Schotterweg allein aus. Ohne
+  Übergang bleibt der Wechsel unter 20 m vor einer Brücke und wo der Schotterbogen in eine Nachbarstraße liefe
+  (`OSM2ETS_NO_SURFACE_TRANS=1` schaltet ab).
 - Zusatzteile (Additional Parts wie `_midlines`, `_giveroad`, `_parking`) entfallen an Kreuzungen, an denen nur Feld- und
   Service-Wege (mindestens ein Feldweg) zusammentreffen, außer OSM hat dort einen Übergang mit `crossing:markings`
   (nicht `no`).

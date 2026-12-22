@@ -214,6 +214,8 @@ public static class MapWriter
                     catch (Exception ex) { lastReason[jp] = $"{ex.GetType().Name}: {ex.Message}"; pending.Remove(jp); if (Junctions.DepotDebug) Console.Error.WriteLine(ex); }
                 }
             }
+            if (Junctions.SurfaceChanges(valid, junctionPlans, run => mapping.Resolve(run).RoadType, prefabs) is var (sc, noTrans) && sc + noTrans.Count > 0)
+                warnings.Add($"Info: {sc} Wechsel zwischen Asphalt und Schotter mit Übergang, {noTrans.Count} ohne: {string.Join(", ", noTrans)}");
             foreach (var (jp, reason) in lastReason.Where(kv => !junctionPlans.Contains(kv.Key)))
                 warnings.Add($"Knoten {jp.OsmNode} (Kreuzung): kein Prefab – {reason}");
             int dropped = valid.RemoveAll(Junctions.Dropped.Contains);
@@ -505,7 +507,7 @@ public static class MapWriter
         foreach (var pl in placed)
             foreach (var pf in new[] { pl.First, pl.Last }.Distinct())
                 obstacles.Add((pf.Nodes.Select(n => n.Position).ToArray(), 8f));
-        foreach (var jp in junctionPlans) obstacles.Add((jp.NodePos, jp.Def == Junctions.GravelT ? 2.65f : 6f));
+        foreach (var jp in junctionPlans) obstacles.Add((jp.NodePos, jp.Def == Junctions.GravelT || Junctions.IsSurfaceChange(jp.Def) ? 2.65f : 6f));
         Driveways.Forks.Clear();
         Driveways.Forks.AddRange(junctionPlans.Where(p => p.NodePos.Length >= 3 && (p.Arms.All(a => Driveways.Is(a.Road))
             || p.Arms.All(a => a.Road.Role == MappingConfig.VisibleRole) && (p.Def == Junctions.TMM || p.Def == Junctions.TMINIM || p.Def == Junctions.XMM || p.Def == Junctions.XMINIM)))
@@ -637,7 +639,9 @@ public static class MapWriter
         int entriesCut = CarParks.ShortenEntries(input, valid, styles);
         if (entriesCut > 0) warnings.Add($"Info: {entriesCut} Parkplatzeinfahrten kurz hinter dem Rand der Fläche beendet (Rampe auf die Höhe des Platzes)");
         RProbe("final", valid);
-        var overlaps = Overlaps.Report(valid, styles, pairs, obstacles);
+        // Übergänge Asphalt ↔ Schotter liegen auf ihrer eigenen Straße: nur deren Anschlüsse würden gemeldet
+        var surfaceNodes = junctionPlans.Where(p => Junctions.IsSurfaceChange(p.Def)).Select(p => p.NodePos).ToHashSet();
+        var overlaps = Overlaps.Report(valid, styles, pairs, obstacles.Where(o => !surfaceNodes.Contains(o.Nodes)).ToList());
 
         var speedInfo = new Dictionary<Road, SpeedLimits.Info>();
         foreach (var entry in valid)

@@ -48,7 +48,7 @@ public static partial class Junctions
 
     /// <summary>Schotterweg an einer Gabelung oder an einer schmalen Straße: enger Anschlussbogen (<see cref="Driveways.Lead"/>),
     /// damit er auf seiner Linie bleibt.</summary>
-    public static bool TightGravel(Plan p, RoadEntry r) => p.Def == GravelT || (DirtSides.Contains(p.OsmNode) || DirtCrossings.Contains(p.OsmNode)) && IsDirtTrack(RunAt(r, StartsAt(r, p.Anchor)));
+    public static bool TightGravel(Plan p, RoadEntry r) => p.Def == GravelT || IsSurfaceChange(p.Def) && r == p.Arms[1].Road || (DirtSides.Contains(p.OsmNode) || DirtCrossings.Contains(p.OsmNode)) && IsDirtTrack(RunAt(r, StartsAt(r, p.Anchor)));
 
     /// <summary>Seitenarm eines Prefabs, dessen Schotterweg so kurz ist, dass die Gabelung an seinem anderen Ende direkt angehängt
     /// wird (sonst −1): beide stehen dann in einer Linie, die Drehung des ersten bestimmt die des zweiten.</summary>
@@ -71,7 +71,7 @@ public static partial class Junctions
     /// der Arm selbst schon aus Schotter ist (und an Depots und Tankstellen).</summary>
     public static (Interchanges.PrefabDef T, float L)? GravelTransition(Def d, ushort node)
     {
-        if (d == GravelT || FieldT is not null && d == FieldT && d.Side.Contains(node) || IsDepot(d) || d == GASB || d == GASR) return null;
+        if (d == GravelT || IsSurfaceChange(d) || FieldT is not null && d == FieldT && d.Side.Contains(node) || IsDepot(d) || d == GASB || d == GASR) return null;
         bool minim = (d == XMINIM || d == XMM || d == TMINIM || d == TMM) && !WideArm(d, node);
         return minim ? (CrossTransMinim, CrossTransMinimLength) : (FieldT is not null ? CrossTrans : FieldTrans, FieldTransLength);
     }
@@ -85,6 +85,111 @@ public static partial class Junctions
     {
         var l = Interchanges.CalibrateNodes(src.Get(t.PpdPath), new TruckLib.Token(t.Unit), Quaternion.Identity);
         return Vector2.Distance(new(l[0].X, l[0].Z), new(l[1].X, l[1].Z));
+    }
+
+    // Wechsel Asphalt ↔ Schotter mitten auf einer Straße: die Übergänge der Kreuzungsarme als eigenes Prefab
+    // (Knoten 1 = Asphalt, 0 = Schotter); breit für ger1/ger3 (10 m lang), schmal für ger4 (5 m)
+    // erst beim ersten Aufruf: CrossTrans steht in einer anderen Datei der Klasse, die Reihenfolge der Felder ist dort nicht sicher
+    static Def? surfaceWide, surfaceNarrow;
+    static Def SurfaceWide => surfaceWide ??= new(CrossTrans, [1, 0], []);
+    static Def SurfaceNarrow => surfaceNarrow ??= new(CrossTransMinim, [1, 0], []);
+    public static bool IsSurfaceChange(Def d) => d.Prefab == CrossTrans || d.Prefab == CrossTransMinim;
+    public static bool UseSurfaceChange = Environment.GetEnvironmentVariable("OSM2ETS_NO_SURFACE_TRANS") != "1";
+    private const long SurfaceNode = -7_100_000_000_000;
+    /// <summary>So weit (m) liegt der Wechsel mindestens von einer Brücke entfernt.</summary>
+    public const float SurfaceBridge = 20f;
+    /// <summary>So stark (Grad) darf der Schotterweg direkt hinter dem Übergang abbiegen.</summary>
+    public const float MaxSurfaceDeg = 125f;
+    /// <summary>So nah (m, Linie zu Linie) darf sein Bogen einer anderen Straße nicht kommen.</summary>
+    public const float SurfaceClear = 8f;
+
+    /// <summary>
+    /// Wechselt eine Straße ohne Kreuzung zwischen Asphalt (ger1, ger3, ger4) und Schotter (blke27), kommt dort ein Übergang hin.
+    /// Nach den Kreuzungen aufrufen: Sie brauchen ihre Arme in voller Länge. Die Straße wird am Wechsel geteilt; passt der
+    /// Übergang nicht (zu kurz, Brücke, Knick), bleibt sie, wie sie war. Gibt die Zahl und die Stellen ohne Übergang zurück.
+    /// </summary>
+    public static (int Set, List<string> Skipped) SurfaceChanges(List<RoadEntry> roads, List<Plan> plans, Func<RunEntry, string> typeOf, Interchanges.PpdSource src)
+    {
+        int set = 0; var skipped = new List<string>();
+        if (!UseGravelT || !UseSurfaceChange) return (0, skipped);
+        for (int k = 0; k < roads.Count; k++)
+        {
+            var r = roads[k];
+            if (r.Closed) continue;
+            for (int i = 1; i < r.Runs.Count; i++)
+            {
+                RunEntry a = r.Runs[i - 1], b = r.Runs[i];
+                string ta = typeOf(a), tb = typeOf(b);
+                if ((ta == "blke27") == (tb == "blke27")) continue;
+                string paved = ta == "blke27" ? tb : ta;
+                if (paved is not ("ger1" or "ger3" or "ger4")) continue;
+                int cut = b.From;
+                if (cut <= 0 || cut >= r.Points.Count - 1) continue;
+                var at = r.Points[cut];
+                string where = $"({at[0]:0}, {at[2]:0})";
+                if (a.Oneway || b.Oneway || a.Bridge || b.Bridge || a.Tunnel || b.Tunnel) { skipped.Add($"{where} Brücke, Tunnel oder Einbahn"); continue; }
+                double d = 0;
+                for (int j = 0; j < cut; j++) d += Math.Sqrt(Math.Pow(r.Points[j + 1][0] - r.Points[j][0], 2) + Math.Pow(r.Points[j + 1][2] - r.Points[j][2], 2));
+                var (oldPts, oldRuns, oldStart, oldEnd, oldLen) = (r.Points.Select(q => (double[])q.Clone()).ToList(), r.Runs.Select(x => x.Span(x.From, x.To)).ToList(), r.Start, r.End, r.LengthM);
+                bool wasFixed = Fixed.Contains(r); var wasPlaced = PlacedEnds.TryGetValue(r, out var pe) ? pe : default;
+                long node = SurfaceNode - set;
+                if (SplitAtArc(r, d, node) is not { } far) { skipped.Add($"{where} nicht teilbar"); continue; }
+                far.Id = r.Id + "s";
+                bool near = ta != "blke27";                          // vorderer Teil ist Asphalt
+                Arm an = new(r, AwayWithin(r, false, SmallAway)), af = new(far, AwayWithin(far, true, SmallAway));
+                var p = new Plan { OsmNode = node, Anchor = MapWriter.ToVector(far.Points[0]), Def = paved == "ger4" ? SurfaceNarrow : SurfaceWide,
+                                   Arms = near ? [an, af] : [af, an], ForceNodes = [1, 0] };
+                string? reason = null; bool ok = false;
+                // kleinster Abstand (m) der Linie zu anderen Straßen im Umkreis von 40 m um den Wechsel, etwa gleich hoch
+                float Clear(List<double[]> pts)
+                {
+                    float best = float.MaxValue;
+                    foreach (var e in pts)
+                    {
+                        var v = MapWriter.ToVector(e); var v2 = P(e);
+                        if (Vector2.Distance(v2, P(at)) > 40) continue;
+                        foreach (var o in roads)
+                            if (o != r && o != far)
+                                for (int j = 1; j < o.Points.Count; j++)
+                                {
+                                    Vector2 s0 = P(o.Points[j - 1]), sd = P(o.Points[j]) - s0; float l2 = sd.LengthSquared();
+                                    float t = l2 > 0 ? Math.Clamp(Vector2.Dot(v2 - s0, sd) / l2, 0, 1) : 0;
+                                    if (MathF.Abs((float)(o.Points[j - 1][1] + (o.Points[j][1] - o.Points[j - 1][1]) * t) - v.Y) < 3) best = MathF.Min(best, Vector2.Distance(v2, s0 + sd * t));
+                                }
+                    }
+                    return best;
+                }
+                float br = MathF.Min(DistToBridge(r, false) is >= 0 and var b0 ? b0 : float.MaxValue, DistToBridge(far, true) is >= 0 and var b1 ? b1 : float.MaxValue);
+                if (br < SurfaceBridge) reason = "Brücke zu nah";
+                else if (an.Away.LengthSquared() < 0.5f || af.Away.LengthSquared() < 0.5f) reason = "zu kurz";
+                else
+                {
+                    if (Fixed.Contains(r)) Fixed.Add(far);
+                    ok = Prepare(p, src, out reason);
+                    // Schotterbogen in eine Nachbarstraße hinein (enger Knick dicht neben ihr): dann lieber wie bisher
+                    if (ok && Clear(p.Arms[1].Road.Points) is var now && now < SurfaceClear && now < Clear(oldPts) - 0.5f) { ok = false; reason = "Bogen läuft in eine andere Straße"; }
+                }
+                if (!ok)
+                {
+                    Fixed.Remove(far); PlacedEnds.Remove(far); PlacedEnds.Remove(r);
+                    if (!wasFixed) Fixed.Remove(r);
+                    if (wasPlaced.Plan is not null) PlacedEnds[r] = wasPlaced;
+                    (r.Points, r.Runs, r.Start, r.End, r.LengthM) = (oldPts, oldRuns, oldStart, oldEnd, oldLen);
+                    skipped.Add($"{where} {reason}");
+                    continue;
+                }
+                // Kreuzung am hinteren Ende hängt jetzt am hinteren Teil
+                foreach (var q in plans)
+                    for (int j = 0; j < q.Arms.Length; j++)
+                        if (q.Arms[j].Road == r && q.NodePos.Length > q.NodeOf[j]
+                            && new[] { far.Points[0], far.Points[^1] }.Any(e => Vector3.Distance(q.NodePos[q.NodeOf[j]], MapWriter.ToVector(e)) < 1f))
+                            q.Arms[j] = q.Arms[j] with { Road = far };
+                if (FieldArms.Contains(r)) FieldArms.Add(far);
+                roads.Add(far); plans.Add(p); set++;
+                break;                                               // der Rest liegt in far und kommt noch dran
+            }
+        }
+        return (set, skipped);
     }
 
     /// <summary>Waagrechte Einheitsrichtung.</summary>

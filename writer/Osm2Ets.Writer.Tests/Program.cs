@@ -98,6 +98,7 @@ var tests = new List<(string Name, Action Body)>
     ("Zufahrten: kleine Kreuzung mit schmalen Seitenarmen, Übergang nur an breiten Armen", NarrowArms),
     ("Einmündung mit Schotterweg geradeaus, kurzes Feldwegstück zwischen Asphalt", DirtThroughTee),
     ("Zusatzteile: Feldwegkreuzung nur mit crossing:markings in OSM", TrackCrossingParts),
+    ("Wechsel Asphalt/Schotter auf einer Straße: Übergang, Kreuzung am hinteren Teil, Nachbarstraße, Brücke", SurfaceChangeOnRoad),
     ("Kleine Kreuzung mit Schotterweg als Seitenarm, befestigtes Paar durchgehend", DirtCrossingSmall),
     ("Schotterweg an einer schmalen Straße und Gabelung 22 m dahinter: zwei Prefabs in einer Kette, Runde geteilt", GravelForkChain),
     ("Schotterwege: Übergang je nach Arm, Straßenmodell „enter“ an schmaler Einmündung, Zufahrt an der 2+1-Straße schmal", GravelArms),
@@ -3751,6 +3752,54 @@ static void DirtThroughTee()
           $"Prefab {p.Def.Prefab.Unit}, Arme {string.Join(",", p.Arms.Select(a => a.Road.Id))}");
 }
 
+
+static void SurfaceChangeOnRoad()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    using var src = FakePrefabs(
+        (Junctions.CrossTrans, [(new(0, 0, 2.91f), -Vector3.UnitZ), (new(0, 0, -7.09f), Vector3.UnitZ)]),
+        (Junctions.CrossTransMinim, [(Vector3.Zero, -Vector3.UnitZ), (new(0, 0, -5), Vector3.UnitZ)]));
+    string Type(RunEntry x) => cfg.Resolve(x).RoadType;
+    // Straße nach Osten, ab x = 100 Schotter; kink: Schotter biegt nach Norden ab
+    List<RoadEntry> Build(bool kink, bool bridge = false)
+    {
+        var r = new RoadEntry
+        {
+            Id = "r", Role = "visible", Start = new() { Kind = "node", OsmNode = 1 }, End = new() { Kind = "node", OsmNode = 2 },
+            Points = [[0, 0, 0], [80, 0, 0], [90, 0, 0], [100, 0, 0], kink ? [100, 0, -100] : [200, 0, 0]],
+            Runs = [new RunEntry { From = 0, To = 1, Highway = "unclassified", Role = "visible" },
+                    new RunEntry { From = 1, To = 2, Highway = "unclassified", Role = "visible", Bridge = bridge },
+                    new RunEntry { From = 2, To = 3, Highway = "unclassified", Role = "visible" },
+                    new RunEntry { From = 3, To = 4, Highway = "track", Surface = "gravel", Role = "visible" }],
+        };
+        return [r];
+    }
+    foreach (bool kink in new[] { false, true })
+    {
+        Junctions.Reset(); Junctions.DirtCrossings.Clear(); Junctions.DirtSides.Clear();
+        Driveways.Join(new IntermediateFile(), [], cfg.Resolve, (_, _) => 0f);
+        var roads = Build(kink); var plans = new List<Junctions.Plan>();
+        var (n, skipped) = Junctions.SurfaceChanges(roads, plans, Type, src);
+        Check(n == 1 && skipped.Count == 0 && roads.Count == 2 && plans.Count == 1, $"{n} Übergänge, {string.Join(", ", skipped)}");
+        var p = plans[0];
+        Check(p.Def.Prefab == Junctions.CrossTrans && Type(p.Arms[0].Road.Runs[0]) == "ger1" && p.Arms[1].Road.Runs.All(Junctions.IsDirtTrack), "Seiten vertauscht");
+        // Asphaltseite auf der Straßenlinie, Schotterseite weiter östlich
+        Check(MathF.Abs(p.NodePos[1].Z) < 0.1f && MathF.Abs(p.NodePos[0].Z) < 0.1f && p.NodePos[0].X - p.NodePos[1].X > 9.9f, $"Lage {p.NodePos[1]} → {p.NodePos[0]}");
+        Check(kink ? MathF.Abs(p.NodePos[0].X - 100) < 0.1f : MathF.Abs((p.NodePos[0].X + p.NodePos[1].X) / 2 - 100) < 0.1f, $"Mitte {p.NodePos[0].X}");
+    }
+    // Brücke dicht davor, Nachbarstraße im Bogen: Straße bleibt unverändert
+    foreach (bool bridge in new[] { true, false })
+    {
+        Junctions.Reset();
+        var roads = Build(!bridge, bridge); var plans = new List<Junctions.Plan>();
+        if (!bridge) roads.Add(new RoadEntry { Id = "n", Role = "core", Points = [[109, 0, 50], [109, 0, -150]], Runs = [new RunEntry { From = 0, To = 1, Highway = "secondary", Role = "core" }] });
+        var before = roads[0].Points.Select(q => string.Join(",", q)).ToList();
+        var (n, skipped) = Junctions.SurfaceChanges(roads, plans, Type, src);
+        Check(n == 0 && skipped.Count == 1 && plans.Count == 0 && roads.Count == (bridge ? 1 : 2) && roads[0].Points.Select(q => string.Join(",", q)).SequenceEqual(before)
+              && roads[0].End!.OsmNode == 2 && !Junctions.Fixed.Contains(roads[0]), $"Straße verändert: {n}, {string.Join(", ", skipped)}");
+    }
+    Junctions.Reset();
+}
 
 static void DirtCrossingSmall()
 {
