@@ -263,21 +263,29 @@
     "no_through_traffic": "lux_5g00m",
     "clearance": 0.8, "after_junction": 15, "repeat_after_junctions": true, "left_min_lanes": 2,
     // Ortstafeln (OSM traffic_sign=city_limit/DE:310): "city 90x60 de enter/exit" mit traffic_rule.city_start
-    // bzw. city_end. Ortsname auf der Tafel wird (noch) nicht gesetzt. Die Tafel allein schaltet im Spiel nicht
+    // bzw. city_end. Die Tafel allein schaltet im Spiel nicht
     // auf „innerorts“ (v267 getestet: dahinter weiter 60 für Lkw) – das tut wie in der SCS-Karte eine
     // Verkehrsfläche [context][urban] (traffic_rules.sii: village_area, city_area, city_xl_area) über dem Ort.
     // osm2ets legt sie über die Straßen zwischen den Ortstafeln. Innerorts entfallen dann 50er-Schilder, außer
     // nach einer anderen Begrenzung (z. B. Ende einer 30-Zone); direkt hinter der Ortstafel entfällt nur ein
     // 50er (Ortsanfang) bzw. 100er/Ende-Schild (Ortsende), wenn das dort so gemappt ist.
     // Ortsname über die Schildvorlagen der SCS-Karte (/def/sign/templates.sii: sign_templ.694 = de_city_small,
-    // 695 = de_city_small_exit, beide Tafel sign_board.148): Textfelder wie dort belegt (Ortsanfang: Name in Feld
-    // 1351614464, übrige leer; Ortsende: Name in 2099118079, übrige ausgeblendet). Ortsanfang mit 50 direkt
-    // dahinter: Verkehrsregel der Tafel → traffic_rule.limit_50 – so in der SCS-Karte (Kassel).
+    // 695 = de_city_small_exit, beide Tafel sign_board.148): Textfelder wie dort belegt. In v273 fehlten damit im Spiel
+    // Tempolimits und Straßen auf der Karte; v274 schaltete die Vorlagen ab und versteckte zugleich weniger Straßen –
+    // sehr wahrscheinlich war nur das Verstecken schuld. Im Spiel noch nicht geprüft. Ohne Namen: die beiden Vorlagen
+    // weglassen (oder OSM2ETS_NO_SIGN_BOARDS=1, dann bleiben auch die Wegweiser weg).
     "city_start": "2i07a", "city_end": "2i07b", "city_snap": 25,
-    // v273 mit Vorlagen: im Spiel keine Tempolimits mehr und fast alle Straßen fehlten auf der Karte – bis zur
-    // Klärung ohne Vorlagen (Tafeln ohne Namen, Regel city_start wie bis v272). Zum Einschalten die Zeile aufnehmen:
-    // "city_start_template": "sign_templ.694", "city_end_template": "sign_templ.695",
+    "city_start_template": "sign_templ.694", "city_end_template": "sign_templ.695",
     "urban_village": "village_area", "urban_city": "city_area", "urban_xl": "city_xl_area", "urban_xl_population": 500000
+  },
+  // Schilder an Kreuzungen und Ausfahrten (Signage.cs): sign_model wie in den deutschen Sektoren der SCS-Karte. Weglassen
+  // oder null = dieses Schild nicht setzen. derive: „Vorfahrt achten“ auch nach der Straßenklasse, wo OSM an der Kreuzung
+  // weder highway=give_way noch stop hat. Texttafeln (Ausfahrten, Wegweiser) haben feste Vorlagen (SignBoards.cs).
+  "signs": {
+    "give_way": "19", "stop": "35", "priority": "de_5", "no_entry": "24",
+    "motorway_start": "21", "motorway_end": "20",
+    "countdown": ["720", "721", "722"], "gore": "126",
+    "derive": true, "clearance": 1.0, "view_distance": 400, "board_view_distance": 950
   },
   // Städtenamen auf der Weltkarte: je Ort (OSM place=city/town/village mit Namen, höchstens near_road m neben einer
   // Straße der Karte; Orte mit Ortstafel, aber ohne place-Knoten im Ausschnitt: Mitte ihres Gebiets „innerorts“)

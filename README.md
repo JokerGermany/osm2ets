@@ -83,7 +83,8 @@ How fill and road terrain fit together:
   prefab) at least 3 m higher, the terrain lies at the level of the lower road; from both
   bridge ends it falls as a slope (1 : 1.5, steeper if the span is short), beyond the deck edges
   as a cone. This is an upper limit applied to every grid query, so road terrain and fill follow
-  it; embankments of at-grade roads and prefabs next to it stay. The slope quads of the road terrain get the
+  it; embankments of at-grade roads and prefabs next to it stay. Below the bridge the terrain keeps 0.3 m below the deck as written
+  (between nodes of different pitch it sags; off: `OSM2ETS_UNDERPASS_NODECK=1`). The slope quads of the road terrain get the
   stone material of the SCS map (token `175`). Bridges without a bridge body (see below) carry the
   railing `railing_01_ger` (token `mod_ger_3`) at the model edges – motorway carriageways only on
   the outer (right) side, as in the SCS map; other roads on both sides.
@@ -149,13 +150,14 @@ Findings from editor tests that shaped this (useful if you work on it):
 - Where road terrain of two roads at clearly different heights meets (busy interchanges), steps
   of 1–3 m remain in a few places.
 - Junctions without a prefab: road piece between two junctions too short, or angle more
-  than 40° off T/X. There the roads still overlap.
+  than 40° off T/X. There one pair of roads runs through, the others end with their end face at its carriageway edge (from 60° with
+  its middle, flatter with the nearer corner; `OSM2ETS_ROAD_EDGE=0`: half their width before it, as in the past).
 - Node clusters at motorway triangles are not yet handled as a whole.
 - **Overlap check:** only a bridge or tunnel may overlap another road surface. The writer
   reports every violation (`<input>.overlaps.geojson`). Pieces of the same road that lie closer
   together along the road than its width count as neighbours (densely placed points in curves are no
   violation, only real folding back); so do the pieces of a connected road that still lie inside the
-  rough prefab outline in front of the prefab node.
+  rough prefab outline in front of the prefab node. Road ends count as straight end faces, not as half circles.
 - **Bounding volumes:** TruckLib only writes placeholders; the writer computes them itself (`Kdop.cs`, otherwise
   only the editor does with "Map → Recompute map"). Format as in editor maps: five axes x, y, z, (x+z)/2, (x−z)/2,
   the diagonals from the corners of the axis-aligned box. The box is generous on purpose (nodes, curve bulge,
@@ -474,6 +476,10 @@ This is an approximation from OSM tags, not a survey.
   `points` [x, z], `surface`, `access` – see Car parks on company areas.
 - `rest_areas[]`: rest areas with `osm_way`, `name`, `points` [x, z], `parking[]` (`osm_way`, `points`, `hgv`, `capacity`, `capacity_hgv`,
   `surface`) and `furniture[]` (`osm_node`, `kind` = `picnic_table`|`bench`, `position` [x, z]) – see Rest areas.
+- `signs`: signage from OSM (positions [x, z]): `right_of_way[]` (`highway=give_way|stop`: `osm`, `kind`, `position`, `heading` = travel
+  direction or null, `ways`), `motorway_exits[]` (ramps branching off: `osm`, `ref[]`, `name[]`, `position`, `arriving`/`leaving` = OSM ways),
+  `destinations[]` (`way`, `start`, `end`, `forward`/`backward`/`leaving` with `to`, `ref`, `colour`, `symbol`, `lanes[]`), `distance_signs[]`
+  and `sign_posts[]` – see Signs at junctions and exits.
 - `driveways[]`: driveways near the route with `osm_way`, `points` [x, z], `surface` – see Visible pieces.
 - `junctions[]`: nodes with all adjoining road ends and their directions.
 - `qa.low_clearance_crossings`: grade-separated crossings with < 4.5 m clearance.
@@ -481,9 +487,9 @@ This is an approximation from OSM tags, not a survey.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 149 tests, synthetic networks
+python3 -m pytest                                   # 154 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 112 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 126 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # only tests with this text in their (German) name
 ```
 
@@ -630,14 +636,24 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - Where a road changes between asphalt and gravel without a junction, a transition is placed: `2y01o` (10 m) on `ger1`/`ger3`,
   `ch_4202a` (5 m) on `ger4`. It follows the road; behind a bend only the gravel track makes up for the angle. No transition
   less than 20 m from a bridge or where the gravel curve would run into a neighbouring road (`OSM2ETS_NO_SURFACE_TRANS=1` = off).
+- Where a paved road meets two gravel tracks, its last 17–20 m become gravel: the fork sits at the node, the transition before it. If the angles
+  do not fit the fork, the transition stays; roads under 36–42 m are left alone (off: `OSM2ETS_NO_GRAVEL_ENDS=1`).
+- Roads moved sideways next to a motorway or ramp keep their ends at prefabs; the shift fades out over 25 m there (`OSM2ETS_PUSH_PREFABENDS=0`: as
+  before). An S-bend of 14° or more left at a prefab becomes a curve of up to 45 m (off: `OSM2ETS_NO_ENDCURVES=1`). Where a road between two
+  close prefabs (up to 70 m) bends by more than 60°, one curve runs from prefab to prefab (off: `OSM2ETS_NO_PLAINSMOOTH=1`).
+- Pieces steeper than 12 % (tracks and paths 16 %) spread their height over up to 250 m of road before them: at most 10 % (15 %), between fixed
+  ends as flat as possible. Prefabs keep their height, bridges do not sink (off: `OSM2ETS_NO_GRADES=1`).
+- Junctions of three narrow roads (`ger4`) follow the first 10 m of their arms if a different pair is opposite there than over 40 m
+  (off: `OSM2ETS_NO_SMALL_AWAY=1`).
 - Additional parts (`_midlines`, `_giveroad`, `_parking` …) are left out at junctions where only tracks and service roads meet
   (at least one track), unless OSM has a crossing with `crossing:markings` (other than `no`) there.
 - Where three gravel tracks meet, the fork `dlc_blke_173` ("blke road dirt t junction", look 2_balt) is placed. Where a gravel
   track branches off a service road or a paved track (from 20 degrees to the road, from 35 m long), narrow roads (`ger4`) get
   `mod_ger_42` with the transition `ch_4202a`, others `at_2i02y`. If both are so close that no road piece fits in between, the
   prefabs are attached directly to each other; the fork moves at most 8 m for that. Behind it the tracks turn tightly (radius
-  from 8 m if possible) back onto their OSM line. A fork that would put more than 30 m² extra into water is left out. Roads
-  that end at their own start node are split in the middle for this. Every paved arm with gravel right behind it gets a
+  from 8 m if possible) back onto their OSM line. A fork that would put more than 30 m² extra into water is left out. Where the
+  third track branches off at less than 45°, the fork moves up to 45 m towards it until its side arm meets it squarely
+  (off: `OSM2ETS_NO_FORK_MOVE=1`). Roads that end at their own start node are split in the middle for this. Every paved arm with gravel right behind it gets a
   transition (`2y01o` or `ch_4202a`). A paved track joining from the side gets `mod_ger_47` instead of `mod_ger_67`.
   `OSM2ETS_NO_GRAVEL_T=1` disables this.
 - Tracks (`highway=track`, two-way, from 35 m) at a through country road (two opposite ordinary arms, each from
@@ -1079,8 +1095,35 @@ sign (within 10 m) with 50 (start) or 100/none (end). The town sign alone does n
 signs, not over motorways or roads with rural limits, at most 8 km). Inside, 50 signs are omitted unless a
 different limit precedes them. Town sign nodes on a way stay road vertices (a road item starts at the sign); areas
 extend 2 m beyond. Town names use the SCS sign templates `sign_templ.694`/`695` (text fields as in the SCS map);
-nameless signs (or names with digits) take the nearest `place` on the town side. A town start with 50 mapped
-directly behind carries `traffic_rule.limit_50`, as in the SCS map. The town name is not written on the sign yet.
+nameless signs (or names with digits) take the nearest `place` on the town side; long names use the narrow font or two lines.
+The lettering is unverified in game; without it: drop the two `city_…_template` entries in `mapping.jsonc` (or
+`OSM2ETS_NO_SIGN_BOARDS=1`, which also drops the direction signs).
+
+Signs stand on the finished terrain (`Ground.cs`): they follow the ground from 1.2 m below to 1.5 m above the carriageway and stay at
+carriageway height on higher slopes. Spots where the ground differs by at most 0.6 m are preferred (off: `OSM2ETS_NO_SIGN_GROUND=1`).
+
+## Signs at junctions and exits
+
+Models in `mapping.jsonc` (`signs`), text boards with the templates from `/def/sign/templates.sii` (`SignBoards.cs`). Position, rotation and use of
+the text fields were measured in the German sectors of the SCS map; TruckLib writes such signs byte for byte (checked on 3189 German boards).
+They are not verified in game yet.
+
+- **Give way/stop:** from `highway=give_way|stop` (`direction=forward|backward`, else the direction of the one-way road) on the arm the node leads
+  to (within 30 m). Where OSM says nothing (`derive`), by road class: roads joining a higher one from `tertiary` up, ramps and motorway entries –
+  unless the prefab itself gives that arm priority. The through road then gets "priority" (sign 301), 10 m before the junction in towns, up to
+  100 m outside. Without derived signs: `OSM2ETS_NO_DERIVED_SIGNS=1`.
+- **No entry** on both sides at the end of one-way roads, **motorway/end of motorway** at interchanges.
+- **Exits** (`highway=motorway_junction` and every other branching ramp): announcement with number and name at 1000 m, for interchanges also at
+  2000 m, advance sign at 500 m, countdown markers at 300/200/100 m, exit sign at the start of the exit lane, "Ausfahrt" in the gore. Where a ramp
+  splits or the motorway ends there are two boards. Rest areas: P (and WC) with the name. Distances count from the start of the exit lane and
+  are rounded on the board; where OSM has a sign on the approach (`traffic_sign=destination`), the board stands there.
+- **Direction signs** from `destination`, `destination:ref`, `:colour`, `:symbol`, `:lanes`, per direction and from `destination_sign` relations:
+  arrows at the far corner of the side road, a board opposite roads that end, an advance sign before roads leading to the motorway. Numbers only
+  of A and B roads. Relations with `distance` become distance boards (the farthest and the two nearest targets).
+- If a name does not fit even in the narrow font, the board is left out. The width of the game font is estimated (calibrated on the boards of
+  the SCS map).
+
+Off: `OSM2ETS_NO_SIGNS=1` (all), `OSM2ETS_NO_SIGN_BOARDS=1` (only boards with text, town names included). `OSM2ETS_SIGNDBG=1` logs the matching.
 
 ## Town names (world map)
 

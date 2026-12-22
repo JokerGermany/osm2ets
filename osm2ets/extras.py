@@ -1199,18 +1199,24 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
     16 m Loch (St 2183 unter der A 70) sieht schlimmer aus als eine kurze steile Böschung. Fast parallel
     neben einer Straße höherer Klasse und höchstens BEND_DY m höher oder tiefer zählt mindestens ``bend_gap``
     (Spielmeter) als Abstand: Dort führt der Writer den Weg in größerem Bogen (ParallelClearance). Die Stücke
-    werden an den verdichteten Punkten geteilt; Reste unter ``min_m`` ohne Anschluss entfallen.
+    werden an den verdichteten Punkten geteilt; Reste unter ``min_m`` ohne Anschluss an ein anderes Stück entfallen.
     Ändert ``pieces`` an Ort und Stelle.
 
     Rückgabe: {"pieces_split", "removed_m"}.
     """
     import numpy as np
 
-    from .geometry import Dense, Piece
+    from .geometry import NO_NODE, Dense, Piece
     from .network import is_bridge
 
     def is_visible(part) -> bool:
         return part.edge.role == "visible"
+
+    # Knoten, an denen mehrere Stücke hängen (ein freies Wegende ist kein Anschluss)
+    uses: dict = {}
+    for p in pieces:
+        for n in {int(v) for v in p.dense.node_ids if v != NO_NODE}:
+            uses[n] = uses.get(n, 0) + 1
 
     la, lb, lza, lzb, lh, lr = [], [], [], [], [], []
     for p in pieces:
@@ -1333,7 +1339,8 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
             j = k + 1
         for n_sub, (i0, i1) in enumerate(keep_runs):
             length = float(d.s_game[i1] - d.s_game[i0])
-            at_end = (i0 == 0 and not p.start_cut) or (i1 == m - 1 and not p.end_cut)
+            at_end = (i0 == 0 and not p.start_cut and uses.get(int(d.node_ids[0]), 0) > 1) or \
+                (i1 == m - 1 and not p.end_cut and uses.get(int(d.node_ids[-1]), 0) > 1)
             if length < min_m / scale_h and not at_end:
                 stats["removed_m"] += length
                 continue

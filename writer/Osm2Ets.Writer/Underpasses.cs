@@ -40,6 +40,8 @@ public sealed class Underpasses
     public const float SideMargin = 2f;
     /// <summary>Am Brückenende höchstens bis so weit unter die Fahrbahn (m).</summary>
     public const float DeckDrop = 0.3f;
+    /// <summary>Gelände überall unter der Fahrbahn der Brücke halten, wie sie in der Karte steht (aus: OSM2ETS_UNDERPASS_NODECK=1).</summary>
+    public static bool UnderDeck = Environment.GetEnvironmentVariable("OSM2ETS_UNDERPASS_NODECK") != "1";
     /// <summary>Steinmaterial der Böschung (Token aus der SCS-Karte, Terrain unter Brückenenden).</summary>
     public static string StoneMaterial = Environment.GetEnvironmentVariable("OSM2ETS_ABUT_MATERIAL") ?? "175";
     /// <summary>Flach um einen Prefab-Spurpunkt (m): Punkte alle 2 m bis 4,5 m neben der Spur, Modellrand rund 1 m weiter.</summary>
@@ -69,6 +71,18 @@ public sealed class Underpasses
         public readonly List<Vector3> SupportPoints = [];
         /// <summary>Untere Straßen: Diese Dämme dürfen nicht auf sie ragen.</summary>
         public readonly List<(Vector2 A, Vector2 B, float YA, float YB, float Hw)> LowerSegs = [];
+        /// <summary>Fahrbahnhöhe der geschriebenen Brücke (Stelle S auf der Linie, aufsteigend). Zwischen Knoten mit verschiedener
+        /// Neigung hängt sie durch oder wölbt sich – bis 0,7 m neben der geraden Verbindung.</summary>
+        public readonly List<(float S, float Y)> Deck = [];
+        public float? DeckAt(float s)
+        {
+            if (Deck.Count == 0) return null;
+            int i = Deck.FindIndex(d => d.S >= s);
+            if (i < 0) return Deck[^1].Y;
+            if (i == 0) return Deck[0].Y;
+            var (a, b) = (Deck[i - 1], Deck[i]);
+            return b.S - a.S < 1e-3f ? MathF.Min(a.Y, b.Y) : a.Y + (b.Y - a.Y) * (s - a.S) / (b.S - a.S);
+        }
     }
 
     private readonly List<Span> spans = [];
@@ -96,8 +110,9 @@ public sealed class Underpasses
         return res;
     }
 
+    /// <param name="written">Punkte auf der Fahrbahn einer Straße, wie sie in der Karte steht (null: nicht gebaut).</param>
     public static Underpasses Build(List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles, List<Vector3> prefabLanes,
-                                    List<BridgeShot>? shots = null, Func<RunEntry, ResolvedStyle>? resolve = null)
+                                    List<BridgeShot>? shots = null, Func<RunEntry, ResolvedStyle>? resolve = null, Func<RoadEntry, List<Vector3>?>? written = null)
     {
         var u = new Underpasses();
         var segs = new List<(RoadEntry R, Vector3 A, Vector3 B, float Hw, bool Bridge)>();
@@ -131,7 +146,10 @@ public sealed class Underpasses
                     left = MathF.Max(left, sty.Width / 2 - sty.ModelCenter);
                     right = MathF.Max(right, sty.Width / 2 + sty.ModelCenter);
                 }
-                u.TryAdd($"{r.Id}[{run.From}-{run.To}]", r, p.GetRange(run.From, n), left, right, segs, prefabLanes);
+                if (u.TryAdd($"{r.Id}[{run.From}-{run.To}]", r, p.GetRange(run.From, n), left, right, segs, prefabLanes) is not { } sp || !UnderDeck || written?.Invoke(r) is not { } w) continue;
+                foreach (var q in w)
+                    if (Project(sp, new Vector2(q.X, q.Z), out float s, out float v, out _) && MathF.Abs(v) < 3) sp.Deck.Add((s, q.Y));
+                sp.Deck.Sort();
             }
         }
         // Brückenteile, die ein Anschluss-Prefab übernommen hat: kein Brückenlauf mehr in der Nähe
@@ -195,11 +213,11 @@ public sealed class Underpasses
 
     /// <summary>Unterführung unter einer Brücke (Linie <paramref name="line"/>, Modellränder links/rechts),
     /// wenn eine Straße oder Prefab-Spur mindestens <see cref="MinClear"/> tiefer kreuzt.</summary>
-    private void TryAdd(string id, RoadEntry self, List<Vector3> line, float left, float right,
+    private Span? TryAdd(string id, RoadEntry self, List<Vector3> line, float left, float right,
                         List<(RoadEntry R, Vector3 A, Vector3 B, float Hw, bool Bridge)> segs, List<Vector3> prefabLanes)
     {
         int n = line.Count;
-        if (n < 2) return;
+        if (n < 2) return null;
         var P = new Vector2[n]; var Y = new float[n]; var C = new float[n];
         for (int k = 0; k < n; k++)
         {
@@ -235,7 +253,7 @@ public sealed class Underpasses
             byS[key] = byS.TryGetValue(key, out var y0) ? MathF.Min(y0, l.Y) : l.Y;
         }
         foreach (var (key, y) in byS) sp.Lower.Add((key, y, 3f));
-        if (sp.Lower.Count == 0) return;   // Brücke über Tal/Fluss: nichts tun
+        if (sp.Lower.Count == 0) return null;   // Brücke über Tal/Fluss: nichts tun
         // Böschung je Ende: muss vom Brückenende bis an die flache Sohle reichen
         var first = sp.Lower.MinBy(x => x.S - x.W);
         var last = sp.Lower.MaxBy(x => x.S + x.W);
@@ -265,6 +283,7 @@ public sealed class Underpasses
         }
         spans.Add(sp);
         if (Environment.GetEnvironmentVariable("OSM2ETS_UPROBE") is not null) Console.Error.WriteLine($"UNDERPASS {id} ({line[0].X:0},{line[0].Z:0})-({line[^1].X:0},{line[^1].Z:0}) lower {string.Join(" ", sp.Lower.Select(l => $"{l.S:0}/{l.Y:0.0}/{l.W:0}"))} slopeA {sp.SlopeA:0.00} slopeB {sp.SlopeB:0.00} len {sp.Len:0} support {sp.Support.Count}");
+        return sp;
     }
 
     private static float SlopeFor(float drop, float room)
@@ -296,7 +315,9 @@ public sealed class Underpasses
             if (!Project(sp, q, out float s, out float v, out _)) continue;
             float e = MathF.Max(0, MathF.Max(v - sp.Right, -v - sp.Left));
             if (e > sp.Reach) continue;
-            float c = Floor(sp, s) + Slope * e;
+            // unter der Fahrbahn der Brücke, auch wo die Böschung vor dem Brückenende schon höher reicht
+            float? deck = sp.DeckAt(s);
+            float c = MathF.Min(Floor(sp, s), deck - DeckDrop ?? float.MaxValue) + Slope * e;
             if (c >= h) continue;
             // neben ebenerdigen Straßen (andere Richtungsfahrbahn, Fortsetzung hinter dem Brückenende)
             // nicht in deren Damm schneiden
@@ -327,6 +348,7 @@ public sealed class Underpasses
                 }
                 if (ps > c) c = ps;
             }
+            if (deck is { } y && v > SideMargin - sp.Left && v < sp.Right - SideMargin) c = MathF.Min(c, y - FloorDrop);
             if (c < h) h = c;
         }
         return h;

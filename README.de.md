@@ -84,7 +84,9 @@ Wie Füll- und Straßengelände zusammenpassen:
   Prefab) mindestens 3 m höher überquert, liegt das Gelände auf Höhe der unteren Straße; von beiden
   Brückenenden fällt es als Böschung ab (1 : 1,5, steiler bei kurzer Brücke), seitlich über die
   Brückenränder hinaus als Kegel. Das ist eine Obergrenze für jede Rasterabfrage, Straßen- und
-  Füllgelände folgen ihr; Dämme ebenerdiger Straßen und Prefabs daneben bleiben stehen. Die Böschungsquads des
+  Füllgelände folgen ihr; Dämme ebenerdiger Straßen und Prefabs daneben bleiben stehen. Unter der Brücke bleibt das Gelände 0,3 m unter
+  der Fahrbahn, wie sie in der Karte steht (zwischen verschieden geneigten Knoten hängt sie durch; aus: `OSM2ETS_UNDERPASS_NODECK=1`).
+  Die Böschungsquads des
   Straßengeländes bekommen das Steinmaterial der SCS-Karte (Token `175`). Brücken ohne Brückenkörper
   (siehe unten) tragen am Modellrand das Geländer `railing_01_ger` (Token `mod_ger_3`) –
   Richtungsfahrbahnen von Autobahnen nur außen (rechts) wie in der SCS-Karte, andere Straßen auf
@@ -152,13 +154,14 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
 - Wo Straßengelände zweier deutlich verschieden hoher Straßen aneinanderstößt (dichte
   Anschlussstellen), bleiben an wenigen Stellen Stufen von 1–3 m.
 - Kreuzungen ohne Prefab: Straßenstück zwischen zwei Kreuzungen zu kurz oder Winkel mehr als
-  40° von T/X entfernt. Dort überlagern sich die Straßen weiterhin.
+  40° von T/X entfernt. Dort läuft ein Straßenpaar durch, die übrigen enden mit ihrer Stirnseite an seinem Fahrbahnrand (ab 60° mit
+  deren Mitte, flacher mit der näheren Ecke; `OSM2ETS_ROAD_EDGE=0`: wie früher um ihre halbe Breite davor).
 - Knotenhäufungen an Autobahndreiecken werden noch nicht als Ganzes behandelt.
 - **Überlagerungsprüfung:** Nur eine Brücke oder ein Tunnel darf eine andere Fahrbahn überlagern.
   Der Writer meldet jeden Verstoß (`<input>.overlaps.geojson`). Stücke derselben Straße, die entlang
   der Straße näher beieinander liegen als ihre Breite, gelten als Nachbarn (dicht gesetzte Punkte in
   Bögen sind kein Verstoß, nur echtes Zurückfalten); ebenso die Stücke einer angeschlossenen Straße, die
-  vor dem Prefab-Knoten noch im groben Prefab-Umriss liegen.
+  vor dem Prefab-Knoten noch im groben Prefab-Umriss liegen. Straßenenden zählen als gerade Stirnseite, nicht als Halbkreis.
 - **Begrenzungskörper:** TruckLib schreibt nur Platzhalter; der Writer berechnet sie selbst (`Kdop.cs`, sonst erst
   im Editor per „Map → Recompute map“). Format wie in Editor-Karten: fünf Achsen x, y, z, (x+z)/2, (x−z)/2, die
   Diagonalen aus den Ecken der achsparallelen Box. Die Box ist bewusst großzügig (Knoten, Kurvenbogen, Gelände über
@@ -478,6 +481,10 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
   `points` [x, z], `surface`, `access` – siehe Parkplätze auf Firmenflächen.
 - `rest_areas[]`: Rastplätze mit `osm_way`, `name`, `points` [x, z], `parking[]` (`osm_way`, `points`, `hgv`, `capacity`, `capacity_hgv`,
   `surface`) und `furniture[]` (`osm_node`, `kind` = `picnic_table`|`bench`, `position` [x, z]) – siehe Rastplätze.
+- `signs`: Beschilderung aus OSM (Positionen [x, z]): `right_of_way[]` (`highway=give_way|stop`: `osm`, `kind`, `position`, `heading`
+  = Fahrtrichtung oder null, `ways`), `motorway_exits[]` (Abzweige von Rampen: `osm`, `ref[]`, `name[]`, `position`, `arriving`/`leaving` =
+  OSM-Wege), `destinations[]` (`way`, `start`, `end`, `forward`/`backward`/`leaving` mit `to`, `ref`, `colour`, `symbol`, `lanes[]`),
+  `distance_signs[]` und `sign_posts[]` – siehe Schilder an Kreuzungen und Ausfahrten.
 - `driveways[]`: Grundstückszufahrten nahe der Strecke mit `osm_way`, `points` [x, z], `surface` – siehe Sichtstücke.
 - `junctions[]`: Knoten mit allen angrenzenden Straßenenden und deren Richtung –
   Grundlage für die geplanten Kreuzungs-Prefabs.
@@ -486,9 +493,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 149 Tests, synthetische Netze
+python3 -m pytest                                   # 154 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 112 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 126 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # nur Tests mit diesem Text im Namen
 ```
 
@@ -641,6 +648,15 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   `ch_4202a` (5 m) an `ger4`. Er liegt in Richtung der Straße, hinter einem Knick gleicht der Schotterweg allein aus. Ohne
   Übergang bleibt der Wechsel unter 20 m vor einer Brücke und wo der Schotterbogen in eine Nachbarstraße liefe
   (`OSM2ETS_NO_SURFACE_TRANS=1` schaltet ab).
+- Trifft eine befestigte Straße auf zwei Schotterwege, wird ihr Ende auf den letzten 17–20 m zu Schotter: Am Knoten sitzt die Gabelung, davor der
+  Übergang. Passen die Winkel nicht zur Gabelung, bleibt der Übergang; Straßen unter 36–42 m bleiben, wie sie sind (aus: `OSM2ETS_NO_GRAVEL_ENDS=1`).
+- Straßen, die neben einer Autobahn oder Rampe zur Seite rücken, behalten ihre Enden an Prefabs; die Verschiebung läuft dort auf 25 m aus
+  (`OSM2ETS_PUSH_PREFABENDS=0`: wie früher). Bleibt am Prefab ein S-Knick ab 14°, wird er ein Bogen bis 45 m Länge (aus: `OSM2ETS_NO_ENDCURVES=1`).
+  Knickt eine Straße zwischen zwei nahen Prefabs (bis 70 m) über 60° ab, liegt dort ein Bogen von Prefab zu Prefab (aus: `OSM2ETS_NO_PLAINSMOOTH=1`).
+- Stücke über 12 % Steigung (Feld- und Fußwege 16 %) verteilen ihre Höhe auf bis zu 250 m Strecke davor: höchstens 10 % (15 %), zwischen festen
+  Enden so flach, wie es geht. Prefabs bleiben auf ihrer Höhe, Brücken sinken nicht (aus: `OSM2ETS_NO_GRADES=1`).
+- Einmündungen dreier schmaler Straßen (`ger4`) richten sich nach den ersten 10 m ihrer Arme, wenn dort ein anderes Paar gegenüberliegt als
+  über 40 m (aus: `OSM2ETS_NO_SMALL_AWAY=1`).
 - Zusatzteile (Additional Parts wie `_midlines`, `_giveroad`, `_parking`) entfallen an Kreuzungen, an denen nur Feld- und
   Service-Wege (mindestens ein Feldweg) zusammentreffen, außer OSM hat dort einen Übergang mit `crossing:markings`
   (nicht `no`).
@@ -649,8 +665,9 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   schmalen Straßen (`ger4`) `mod_ger_42` mit dem Übergang `ch_4202a`, sonst `at_2i02y`. Liegen beide Stellen so dicht
   beieinander, dass kein Straßenstück dazwischen passt, hängen die Prefabs direkt aneinander; die Gabelung rückt dafür höchstens
   8 m. Die Wege biegen dahinter eng (Radius möglichst ab 8 m) auf ihre OSM-Linie ein. Läge eine Gabelung dabei mit mehr als
-  30 m² zusätzlich in einem Gewässer, entfällt sie. Straßen, die an ihrem Anfangsknoten wieder enden, werden dafür in der Mitte
-  geteilt. An jedem Asphalt-Arm, hinter dem gleich Schotter beginnt, sitzt ein Übergang (`2y01o` bzw. `ch_4202a`). Mündet ein
+  30 m² zusätzlich in einem Gewässer, entfällt sie. Zweigt der dritte Weg flacher als 45° ab, rückt die Gabelung ihm bis 45 m
+  entgegen, bis ihr Seitenarm quer auf ihn trifft (aus: `OSM2ETS_NO_FORK_MOVE=1`). Straßen, die an ihrem Anfangsknoten wieder
+  enden, werden dafür in der Mitte geteilt. An jedem Asphalt-Arm, hinter dem gleich Schotter beginnt, sitzt ein Übergang (`2y01o` bzw. `ch_4202a`). Mündet ein
   asphaltierter Feldweg seitlich ein, kommt `mod_ger_47` statt `mod_ger_67`. Aus: `OSM2ETS_NO_GRAVEL_T=1`.
 - Feldwege (`highway=track`, zweirichtungs, ab 35 m) an einer durchgehenden Landstraße (zwei gegenüberliegende
   gewöhnliche Arme, je ab 15 m, Abzweig steiler als 40°): wie in der SCS-Karte (Deutschland) das T-Prefab
@@ -1128,9 +1145,36 @@ Tafel beginnt im Spiel ein neues Straßenstück. Die Verkehrsflächen reichen 2 
 ein Stück erst, wenn es ganz in der Fläche liegt; in der SCS-Karte liegt der Rand ebenso einige Meter vor der
 Tafel). Ortsname über die Schildvorlagen der SCS-Karte (`sign_templ.694` „de_city_small“, `695`
 „de_city_small_exit“, Tafel `sign_board.148`), Textfelder belegt wie dort; Schriftgröße nach Namenslänge
-(geschätzt), lange Namen in der schmalen Schrift. Name aus `name` der Tafel, ohne Namen (oder mit Ziffern, z. B.
-„U 47 (A 70)“) der nächste Ort (`place`, bis 3 km) auf der Ortsseite. Ist direkt hinter dem Ortsanfang 50
-gemappt, trägt die Tafel wie in der SCS-Karte (Kassel) die Verkehrsregel `traffic_rule.limit_50`. Der Ortsname wird noch nicht auf die Tafel geschrieben.
+(geschätzt), lange Namen in der schmalen Schrift oder zweizeilig. Name aus `name` der Tafel, ohne Namen (oder mit Ziffern, z. B.
+„U 47 (A 70)“) der nächste Ort (`place`, bis 3 km) auf der Ortsseite. Im Spiel ist die Beschriftung noch nicht geprüft; ohne sie: die beiden
+`city_…_template` in `mapping.jsonc` weglassen (oder `OSM2ETS_NO_SIGN_BOARDS=1`, dann fehlen auch die Wegweiser).
+
+Schilder stehen auf dem fertigen Gelände (`Ground.cs`): bis 1,2 m unter und 1,5 m über der Fahrbahn folgen sie dem Boden, an höheren
+Böschungen bleiben sie auf Fahrbahnhöhe. Gesucht wird zuerst eine Stelle, an der der Boden höchstens 0,6 m abweicht (aus: `OSM2ETS_NO_SIGN_GROUND=1`).
+
+## Schilder an Kreuzungen und Ausfahrten
+
+Modelle in `mapping.jsonc` (`signs`), Texttafeln mit den Vorlagen aus `/def/sign/templates.sii` (`SignBoards.cs`). Lage, Drehung und Belegung der
+Textfelder sind an den deutschen Sektoren der SCS-Karte gemessen; TruckLib schreibt solche Schilder byte-gleich (geprüft an 3189 deutschen
+Tafeln). Im Spiel sind sie noch nicht geprüft.
+
+- **Vorfahrt achten/Stopp:** aus `highway=give_way|stop` (`direction=forward|backward`, sonst die Richtung der Einbahnstraße) am Arm der
+  Kreuzung, auf den der Knoten zuführt (bis 30 m). Wo OSM nichts sagt (`derive`), nach der Straßenklasse: Straßen, die in eine höhere ab
+  `tertiary` münden, Rampen und die Einfahrten der Autobahn – außer das Prefab gibt dem Arm selbst Vorfahrt. An der durchgehenden Straße
+  steht dann „Vorfahrt“ (Zeichen 301), innerorts 10 m, außerorts bis 100 m davor. Nur abgeleitete weglassen: `OSM2ETS_NO_DERIVED_SIGNS=1`.
+- **Einfahrt verboten** beiderseits am Ende von Einbahnstraßen, **Autobahn/Ende der Autobahn** an Anschlussstellen.
+- **Ausfahrten** (`highway=motorway_junction` und jede andere abzweigende Rampe): Ankündigung mit Nummer und Name 1000 m, an Kreuzen und
+  Dreiecken auch 2000 m vorher, Vorwegweiser 500 m, Baken 300/200/100 m, Wegweiser am Beginn des Ausfahrtstreifens, „Ausfahrt“ auf der
+  Trenninsel. Gabelt sich eine Rampe oder endet die Autobahn, stehen dort zwei Tafeln. Rastplätze: P (und WC) mit Name. Entfernungen zählen
+  ab dem Beginn des Ausfahrtstreifens und stehen gerundet auf der Tafel; hat OSM auf der Zufahrt einen Wegweiser
+  (`traffic_sign=destination`), steht die Tafel dort.
+- **Wegweiser** nach `destination`, `destination:ref`, `:colour`, `:symbol`, `:lanes`, je Richtung und aus Relationen `destination_sign`: Pfeile an
+  der abgewandten Ecke der Einmündung, gegenüber endenden Straßen eine Tafel, vor Einmündungen zur Autobahn ein Vorwegweiser. Nummern nur von
+  Autobahnen und Bundesstraßen. Relationen mit `distance` werden Entfernungstafeln (das weiteste und die zwei nächsten Ziele).
+- Passt ein Name selbst in der schmalen Schrift nicht, entfällt die Tafel. Die Breite der Spielschrift ist geschätzt (an den Tafeln der SCS-Karte
+  geeicht).
+
+Aus: `OSM2ETS_NO_SIGNS=1` (alle), `OSM2ETS_NO_SIGN_BOARDS=1` (nur Tafeln mit Text, auch Ortsnamen). `OSM2ETS_SIGNDBG=1` protokolliert die Zuordnung.
 
 ## Städtenamen (Weltkarte)
 

@@ -481,6 +481,8 @@ public static class BridgeBodies
     {
         var a = r.Points[k - 1]; var p = r.Points[k]; var b = r.Points[k + 1];
         float la = Dist2(a, p), lb = Dist2(p, b);
+        // die nächste freie Stelle – wird es dort steiler als JointGrade (Stoß dicht am Brückenende), die flachste
+        double[]? best = null; double flat = double.MaxValue;
         for (float dlt = 2; dlt <= 20; dlt += 2)
             foreach (float sg in new[] { 1f, -1f })
             {
@@ -500,11 +502,17 @@ public static class BridgeBodies
                 double need = off > 0 ? a[1] + (p[1] - a[1]) * (la + off) / la
                                       : b[1] + (p[1] - b[1]) * (lb - off) / lb;
                 if (need > q[1]) q[1] = need;
-                r.Points[k] = q;
-                return true;
+                double grade = Math.Max(Math.Abs(q[1] - a[1]) / Dist2(a, q), Math.Abs(b[1] - q[1]) / Dist2(q, b));
+                if (grade < flat - 0.005) { flat = grade; best = q; }
+                if (best is not null && flat <= JointGrade) { r.Points[k] = best; return true; }
             }
-        return false;
+        if (best is null) return false;
+        r.Points[k] = best;
+        return true;
     }
+
+    /// <summary>So steil darf ein verschobener Stoß die Brücke machen, ohne dass eine flachere Stelle gesucht wird.</summary>
+    public const float JointGrade = 0.08f;
 
     public const string JunctionLineId = "junction@lane";
     /// <summary>Halbe Breite um eine Spurlinie eines Kreuzungs-Prefabs (Mitte und Ränder sind Linien).</summary>

@@ -119,6 +119,20 @@ var tests = new List<(string Name, Action Body)>
     ("Rastplatz: Flächen vereinigen, Kerben füllen; geformter Boden mit Umriss; Fahrbahnrand bei Querneigung", RestShapes),
     ("Straßengelände am Hang: läuft zum tieferen Anschluss-Prefab hinunter, nicht zu einer Autobahn weit darunter", TerrainDownToKit),
     ("Prefab, dessen Ursprungsknoten rückwärts schaut, wird gemeldet", TurnedOrigin),
+    ("Schildtext: passt in die Breite, lange Namen schmal oder in zwei Zeilen", SignTextFits),
+    ("Schildtafeln: Ziele und Nummern in ihren Feldern, unbenutzte Felder ausgeblendet; übersteht Speichern/Laden", SignBoardFields),
+    ("Schilder am T: Vorfahrt achten an der Rampe, Vorfahrt an der Straße, Einfahrt verboten, Autobahnende; Stopp aus OSM geht vor", RightOfWaySigns),
+    ("Wegweiser nach destination: Tafel gegenüber der endenden Straße, Pfeile an der Ecke, nichts auf der Fahrbahn", DirectionSigns),
+    ("Schilder am Hang: auf dem Gelände, bei Böschung auf Fahrbahnhöhe", SignsOnGround),
+    ("Steilstück an waagrechtem Prefab: Höhe auf die Strecke davor verteilt; Brücke sinkt nicht, Stufe an ihrem Ende weg", SteepPieces),
+    ("Straßenende am Prefab: Versatz als Bogen statt S-Knick; Kurven aus OSM bleiben", EndKinks),
+    ("Nebenstraße neben der Autobahn wegschieben: Enden an Prefabs bleiben liegen", PushKeepsPrefabEnds),
+    ("Asphalt trifft auf zwei Schotterwege: Ende wird Schotter für Gabelung und Übergang, kurze Zufahrt bleibt", PavedMeetsGravel),
+    ("Unterführung: Gelände bleibt unter der durchhängenden Fahrbahn der Brücke", TerrainBelowSaggingDeck),
+    ("Flach abzweigender Schotterweg: Gabelung rückt ihm entgegen, bis der Arm quer auf ihn trifft; steile bleiben", FlatGravelFork),
+    ("Schmale Straßen, die gleich hinter der Einmündung abbiegen: Einmündung richtet sich nach ihren ersten Metern", NarrowTeeByFirstMetres),
+    ("Abzweig ohne Prefab: Stirnseite liegt am Fahrbahnrand (flach: ihre Ecke), kein Streifen Gelände davor; Straße mit Knick bleibt", BranchReachesEdge),
+    ("Scharfer Knick dicht zwischen zwei Prefabs: ein Bogen in deren Richtungen; sanfter Knick und Abzweig bleiben", BendBetweenPrefabs),
     ("Kurze Auffahrt: ein Bogen neben die Fahrbahn, Einmündung im Beschleunigungsstreifen stromab", ShortRamp),
 };
 
@@ -3468,13 +3482,11 @@ static void CityLimitSigns()
     var a = Road.Add(map, new Vector3(0, 0, 0), new Vector3(100, 0, 0), style.RoadType, 5, 5);
     var b = a.Append(new Vector3(200, 0, 0));
     var info = new Dictionary<Road, SpeedLimits.Info> { [a] = new(Run(100, 100), style), [b] = new(Run(50, 50), style) };
-    // Vorlagen sind in der mitgelieferten Zuordnung vorerst aus (v273: Probleme im Spiel) – hier eingeschaltet
-    sp.CityStartTemplate = "sign_templ.694"; sp.CityEndTemplate = "sign_templ.695";
     var r = SpeedLimits.Apply(map, info, sp, [], [], [new CityLimitEntry { Position = [100, 1], Name = "Testdorf" }]);
     var signs = map.MapItems.Values.OfType<Sign>().ToList();
     var start = signs.Single(x => x.Model.ToString() == sp.CityStart);
     var end = signs.Single(x => x.Model.ToString() == sp.CityEnd);
-    // Vorlage und Ortsname wie in der SCS-Karte; 50 dahinter: Tafel mit traffic_rule.limit_50; übersteht Speichern/Laden
+    // Vorlage und Ortsname wie in der SCS-Karte, die übrigen Felder ausgeblendet; übersteht Speichern/Laden
     var dir = Path.Combine(Path.GetTempPath(), "osm2ets-citytest-" + Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(dir);
     try
@@ -3485,8 +3497,12 @@ static void CityLimitSigns()
         var e2 = again.MapItems.Values.OfType<Sign>().Single(x => x.Model.ToString() == sp.CityEnd);
         string Txt(Sign sg, uint id) => sg.SignOverrides.Where(o => o.Id == id).SelectMany(o => o.Attributes).Where(a => a.Index == 0).Select(a => a.GetValue()?.ToString()).FirstOrDefault() ?? "-";
         Check(s2.SignTemplate == sp.CityStartTemplate && Txt(s2, 1351614464) == "Testdorf", $"Ortsanfang: Vorlage {s2.SignTemplate}, Name {Txt(s2, 1351614464)}");
-        Check(Txt(s2, uint.MaxValue) == "traffic_rule.limit_50", $"Ortsanfang-Regel {Txt(s2, uint.MaxValue)}");
-        Check(e2.SignTemplate == sp.CityEndTemplate && Txt(e2, 2099118079) == "Testdorf" && Txt(e2, uint.MaxValue) == "-", $"Ortsende: Vorlage {e2.SignTemplate}, Name {Txt(e2, 2099118079)}");
+        Check(e2.SignTemplate == sp.CityEndTemplate && Txt(e2, 1351614464) == "Testdorf", $"Ortsende: Vorlage {e2.SignTemplate}, Name {Txt(e2, 1351614464)}");
+        foreach (var sg in new[] { s2, e2 })
+        {
+            var off = sg.SignOverrides.Where(o => o.Attributes.Any(a => a.Index == 4 && a.GetValue() is float f && f == 0)).Select(o => o.Id).Order().ToList();
+            Check(off.SequenceEqual([211812352u, 727449600u]) && sg.ItemFile == ItemFile.Base, $"ausgeblendet {string.Join(" ", off)}, Datei {sg.ItemFile}");
+        }
     }
     finally { Directory.Delete(dir, true); }
     Check(start.Node.Position.Z > 4 && Vector3.Transform(new Vector3(0, 0, -1), start.Node.Rotation).X > 0.99f, $"Ortsanfang bei {start.Node.Position}");
@@ -4215,4 +4231,369 @@ static void TurnedOrigin()
         Check(PrefabFootprint.TurnedOrigins(map).Single() == pf, "umgedrehter Ursprung nicht erkannt");
     }
     finally { PrefabFootprint.Reset(); }
+}
+
+static void SignTextFits()
+{
+    foreach (var t in new[] { "Hof", "Nürnberg", "Neudrossenfeld", "Dreieck Bayreuth", "Universitätsstadt Weimar", "Größ-Ölßnitz (Süd)" })
+        foreach (float w in new[] { 1f, 2.5f, 3.6f })
+            if (SignText.Fit(t, w, 0.6f, 0.05f) is { } f)
+                Check(SignText.Width(t, f.Size, f.Narrow) <= w + 0.01f && f.Size <= 0.6f, $"{t} auf {w} m: {f.Size} {(f.Narrow ? "schmal" : "normal")} ist {SignText.Width(t, f.Size, f.Narrow):0.00} m breit");
+            else Check(false, $"{t} passt nie");
+    Check(SignText.Fit("Hof", 3.6f, 0.6f, 0.4f) == (0.6f, false), "kurzer Name nicht in voller Größe");
+    Check(SignText.Fit("Unterbrücklein", 0.72f, 0.2f, 0.15f) is { Narrow: true }, "langer Name nicht in der schmalen Schrift");
+    Check(SignText.Fit("Unterbrücklein", 0.72f, 0.2f, 0.19f) is null, "Mindestgröße nicht beachtet");
+    Check(SignText.Split("Dreieck Bayreuth/Kulmbach") == ("Dreieck Bayreuth/", "Kulmbach"), $"Trennung {SignText.Split("Dreieck Bayreuth/Kulmbach")}");
+    Check(SignText.Split("Unterbrücklein") is null, "Name ohne Trennstelle geteilt");
+}
+
+static void SignBoardFields()
+{
+    var map = new Map();
+    int x = 0;
+    Sign Put(SignBoard? b) { Check(b is not null, "Tafel passt nicht"); return b!.Place(map, new Vector3(x += 20, 1, 0), new Vector2(0, -1), 950); }
+    var exit = Put(SignBoard.Exit(["Kulmbach"], ["B 85", "St 2183"]));
+    var far = Put(SignBoard.Distances("A 70", "E 48", [("Hof", 53), ("Nürnberg", 103), ("Dresden", 231), ("Berlin", 355)]));
+    var town = Put(SignBoard.Town("2i07a", "sign_templ.694", "Neustadt am Rübenberge"));
+    Check(SignBoard.Exit([], ["A 9"]) is null && SignBoard.Fork(["Hof"], [], [], []) is null, "Tafel ohne Ziele");
+    // jede Kombination von Richtungen hat eine Vorlage
+    foreach (int bits in Enumerable.Range(1, 63))
+    {
+        var ways = new List<SignBoard.Way>();
+        foreach (var t in Enum.GetValues<SignBoard.Turn>())
+            if ((bits >> (2 * (int)t) & 3) is var k and > 0 and < 3) ways.Add(new(t, ["Hof", "Berlin"], k == 2, ["A 9"]));
+        if (ways.Count > 0) Put(SignBoard.Cross(ways));
+    }
+    var dir = Path.Combine(Path.GetTempPath(), "osm2ets-signtest-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(dir);
+    try
+    {
+        map.Save(dir, "signs", true);
+        var again = Map.Open(Path.Combine(dir, "signs.mbd"));
+        Sign Read(Sign s) => again.MapItems.Values.OfType<Sign>().Single(q => q.Uid == s.Uid);
+        object? Attr(Sign s, uint id, int index) => s.SignOverrides.Where(o => o.Id == id).SelectMany(o => o.Attributes).FirstOrDefault(a => a.Index == index)?.GetValue();
+        exit = Read(exit); far = Read(far); town = Read(town);
+        Check(exit.Model == "de_93" && exit.SignTemplate == "sign_templ.german_20" && exit.ItemFile == ItemFile.Aux && exit.ViewDistance == 950, $"Ausfahrt {exit.Model} {exit.SignTemplate}");
+        Check((string?)Attr(exit, 1728446463, 0) == "Kulmbach" && (string?)Attr(exit, 682360832, 0) == "85", "Ziel oder Nummer fehlt");
+        // Vorgabetexte der Vorlage und ihr Autobahnzeichen sind weg, das gelbe Schild der Bundesstraße ist da
+        Check(Attr(exit, 3702521854, 4) is 0f && Attr(exit, 3032350718, 4) is 0f && Attr(exit, 1040842752, 3) is 0f, "unbenutztes Feld sichtbar");
+        Check(Attr(exit, 4089577470, 1) is 1f, "Nummernschild der Bundesstraße fehlt");
+        // weitestes Ziel oben, darunter die beiden nächsten
+        Check((string?)Attr(far, 77070336, 0) == "Berlin" && (string?)Attr(far, 1947992063, 0) == "355" && (string?)Attr(far, 523108352, 0) == "Nürnberg" && (string?)Attr(far, 2676228095, 0) == "Hof", "Entfernungstafel");
+        Check((string?)Attr(town, 2099118079, 0) == "Neustadt am<br>Rübenberge" && Attr(town, 1351614464, 4) is 0f, $"Ortstafel „{Attr(town, 2099118079, 0)}“");
+    }
+    finally { Directory.Delete(dir, true); }
+}
+
+// T-Kreuzung bei (0, 0, 0): Landstraße von x −150 bis 150, dritter Arm von z 150 (Süden) her. Gibt Karte, Straßen und Eingaben
+// für Signage zurück.
+static (Map Map, Dictionary<Road, SpeedLimits.Info> Info, List<RoadEntry> Roads, Dictionary<RoadEntry, ResolvedStyle[]> Styles, SignSpec Spec) SignTee(RunEntry main, RunEntry side)
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    var ppd = new TruckLib.Models.Ppd.PrefabDescriptor();
+    foreach (var (p, d) in new[] { (new Vector3(-10, 0, 0), Vector3.UnitX), (new Vector3(10, 0, 0), -Vector3.UnitX), (new Vector3(0, 0, 10), -Vector3.UnitZ) })
+        ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = p, Direction = d });
+    // Umriss des Modells: Rand gegenüber der Einmündung, dann die beiden Ecken
+    (float X, float Z)[][] rim = [[(-10, -5), (10, -5)], [(10, 5), (5, 5), (5, 10)], [(-5, 10), (-5, 5), (-10, 5)]];
+    for (int k = 0; k < 3; k++) ppd.Nodes[k].TerrainPoints[0] = rim[k].Select(q => new TruckLib.Models.Ppd.TerrainPoint { Position = new Vector3(q.X, 0, q.Z), Normal = Vector3.UnitY }).ToList();
+    var map = new Map();
+    var loc = Interchanges.CalibrateNodes(ppd, "mod_ger_67", Quaternion.Identity);
+    var pf = Prefab.Add(map, new Vector3(-10, 0, 0), "mod_ger_67", ppd, Interchanges.YawTo(ppd, "mod_ger_67", loc[1] - loc[0], Vector3.UnitX));
+    Check(Vector3.Distance(pf.Nodes[2].Position, new Vector3(0, 0, 10)) < 0.01f, $"Seitenarm bei {pf.Nodes[2].Position}");
+    PrefabFootprint.Reset(); PrefabFootprint.Register(pf, ppd);
+    var info = new Dictionary<Road, SpeedLimits.Info>(); var roads = new List<RoadEntry>(); var styles = new Dictionary<RoadEntry, ResolvedStyle[]>();
+    foreach (var (k, run) in new[] { (0, main), (1, main), (2, side) })
+    {
+        var n = pf.Nodes[k].Position; var outer = n + Vector3.Normalize(n with { Y = 0 }) * 140; var style = cfg.Resolve(run);
+        // Arm 0 und 2 laufen auf die Kreuzung zu, Arm 1 von ihr weg
+        var r = k == 1 ? Road.Add(map, n, outer, style.RoadType, 5, 5) : Road.Add(map, outer, n, style.RoadType, 5, 5);
+        pf.Attach((ushort)k, k == 1 ? r.Node : r.ForwardNode);
+        info[r] = new(run, style);
+        var e = MakeRoad($"r{k}", [[r.Node.Position.X, 0, r.Node.Position.Z], [r.ForwardNode.Position.X, 0, r.ForwardNode.Position.Z]], run.Span(0, 1));
+        roads.Add(e); styles[e] = [style];
+    }
+    return (map, info, roads, styles, cfg.Signs!);
+}
+
+static Vector2 SignFacing(Sign s) { var f = Vector3.Transform(-Vector3.UnitZ, s.Node.Rotation); return new(f.X, f.Z); }
+
+static void RightOfWaySigns()
+{
+    try
+    {
+        foreach (string osm in new[] { "", "stop" })
+        {
+            var (map, info, roads, styles, spec) = SignTee(new() { Highway = "tertiary", Lanes = 2, SpeedForward = 100, SpeedBackward = 100, OsmWays = [1] }, new() { Highway = "motorway_link", Oneway = true, Lanes = 1, OsmWays = [2] });
+            var input = new IntermediateFile();
+            if (osm != "") input.Signs.RightOfWay.Add(new() { Osm = 7, Kind = osm, Position = [0, 14], Heading = [0, -1], Ways = [2] });
+            input.Signs.RightOfWay.Add(new() { Osm = 8, Position = [0, 90], Heading = [0, -1], Ways = [2] });   // zu weit weg
+            var r = Signage.Apply(map, info, spec, input, roads, styles, new Ground(map));
+            var signs = map.MapItems.Values.OfType<Sign>().ToList();
+            List<Sign> Of(string? model) => signs.Where(s => s.Model.ToString() == model).ToList();
+            var yield = Of(osm == "stop" ? spec.Stop : spec.GiveWay);
+            Check(yield.Count == 1 && r.GiveWay + r.Stop == 1 && r.FromOsm == (osm == "" ? 0 : 1) && r.OsmOff == 1, $"„{osm}“: {yield.Count} Schilder, {r.GiveWay}/{r.Stop}, aus OSM {r.FromOsm}, ohne Kreuzung {r.OsmOff}");
+            // rechts neben der Rampe (Fahrt nach Norden: Osten) dicht vor der Kreuzung, zum ankommenden Verkehr
+            var p = yield[0].Node.Position;
+            Check(p.X is > 2 and < 12 && p.Z is > 9 and < 31 && SignFacing(yield[0]).Y < -0.99f && yield[0].ItemFile == ItemFile.Base, $"Vorfahrt achten bei {p}");
+            // Zeichen 301 an beiden Seiten der Landstraße, außerorts weit davor
+            var prio = Of(spec.Priority);
+            Check(prio.Count == 2 && prio.All(s => MathF.Abs(s.Node.Position.X) > 40 && s.Node.Position.X * SignFacing(s).X < 0 && s.Node.Position.Z * SignFacing(s).X > 0), $"Vorfahrt: {string.Join(" ", prio.Select(s => s.Node.Position))}");
+            // Einfahrt verboten beiderseits der Rampe, für Fahrer, die von der Kreuzung kommen
+            var no = Of(spec.NoEntry);
+            Check(no.Count == 2 && no.All(s => SignFacing(s).Y > 0.99f) && no.Min(s => s.Node.Position.X) < -2 && no.Max(s => s.Node.Position.X) > 2, $"Einfahrt verboten: {string.Join(" ", no.Select(s => s.Node.Position))}");
+            Check(Of(spec.MotorwayEnd).Count == 1 && Of(spec.MotorwayStart).Count == 0, "Ende der Autobahn");
+        }
+        // gleichrangige Straßen: rechts vor links, kein Schild
+        {
+            var run = new RunEntry { Highway = "residential", Lanes = 2, OsmWays = [1] };
+            var (map, info, roads, styles, spec) = SignTee(run, new() { Highway = "residential", Lanes = 2, OsmWays = [2] });
+            Check(Signage.Apply(map, info, spec, new(), roads, styles, new Ground(map)).Total == 0, "Schilder unter Wohnstraßen");
+        }
+    }
+    finally { PrefabFootprint.Reset(); }
+}
+
+static void DirectionSigns()
+{
+    try
+    {
+        var (map, info, roads, styles, spec) = SignTee(new() { Highway = "tertiary", Lanes = 2, OsmWays = [1] }, new() { Highway = "tertiary", Lanes = 2, OsmWays = [2] });
+        var input = new IntermediateFile();
+        // Weg 1 von West nach Ost über die Kreuzung, Weg 2 von der Kreuzung nach Süden
+        input.Signs.Destinations.Add(new() { Way = 1, Start = [-150, 0], End = [150, 0], Forward = new() { To = ["Hof"] }, Backward = new() { To = ["Kulmbach", "Thurnau"] } });
+        input.Signs.Destinations.Add(new() { Way = 2, Start = [0, 0], End = [0, 150], Forward = new() { To = ["Bayreuth"] } });
+        var r = Signage.Apply(map, info, spec, input, roads, styles, new Ground(map));
+        var boards = map.MapItems.Values.OfType<Sign>().Where(s => s.SignTemplate != "").ToList();
+        Check(r.Crosses == 1 && r.Arrows == 2, $"{r.Crosses} Tafeln gegenüber, {r.Arrows} Pfeile, {r.NoSpace} ohne Platz");
+        // gegenüber der Einmündung: nördlich der Landstraße, für Fahrer aus dem Süden
+        var cross = boards.Single(s => s.Model.ToString() == "de_80");
+        Check(cross.Node.Position is { X: > -3 and < 3, Z: < -4 } && SignFacing(cross).Y < -0.99f, $"Tafel gegenüber bei {cross.Node.Position}");
+        // Pfeile zur Einmündung in den beiden Ecken südlich der Straße: nach rechts für Fahrer aus Westen, nach links aus Osten
+        var right = boards.Single(s => s.Model.ToString() == "de_86"); var left = boards.Single(s => s.Model.ToString() == "de_84");
+        Check(right.Node.Position is { X: > 4, Z: > 4 } && SignFacing(right) is { X: > 0.5f, Y: > 0.3f }, $"rechter Pfeil bei {right.Node.Position}, Blick {SignFacing(right)}");
+        Check(left.Node.Position is { X: < -4, Z: > 4 } && SignFacing(left) is { X: < -0.5f, Y: > 0.3f }, $"linker Pfeil bei {left.Node.Position}, Blick {SignFacing(left)}");
+    }
+    finally { PrefabFootprint.Reset(); }
+}
+
+static void SignsOnGround()
+{
+    Check(Ground.Stand(null, 10) == 10 && Ground.Stand(9.5f, 10) == 9.5f && Ground.Stand(11, 10) == 11, "Schild nicht auf dem Boden");
+    Check(Ground.Stand(6, 10) == 10 && Ground.Stand(14, 10) == 10, "Schild folgt einer hohen Böschung");
+    // Straße nach Osten, rechts (Süden) fällt das Gelände um 1 m je 10 m
+    var map = new Map(); var r = Road.Add(map, new Vector3(0, 5, 0), new Vector3(30, 5, 0), "ger1", 20, 20);
+    var q = r.Right.Terrain.QuadData; q.Offsets.Clear();
+    for (int i = 0; i <= q.Cols; i++) for (int j = 0; j <= q.Rows; j++)
+        q.Offsets.Add(new VertexData { X = (ushort)i, Y = (ushort)j, Data = new Vector3(30f * i / q.Cols, -2f * j / q.Rows, 5 + 20f * j / q.Rows) });
+    var g = new Ground(map);
+    Check(g.At(new(15, 15)) is { } y && MathF.Abs(y - 4) < 0.05f, $"Höhe {g.At(new(15, 15))} statt 4");
+    Check(g.At(new(15, -200)) is null, "Höhe ohne Gelände");
+    Check(g.Under(new(15, 15), Vector2.UnitY, 5) is { } u && u < 3.7f, "breite Tafel nicht nach dem tiefsten Pfosten");
+}
+
+static void SteepPieces()
+{
+    static double Steepest(RoadEntry e) => e.Points.Zip(e.Points.Skip(1), (a, b) => Math.Abs(b[1] - a[1]) / Math.Sqrt(Math.Pow(b[0] - a[0], 2) + Math.Pow(b[2] - a[2], 2))).Max();
+    RunEntry Road(string hw, int from, int to, bool bridge = false) => new() { From = from, To = to, Highway = hw, Bridge = bridge, Role = "visible" };
+    // 1,5 m auf 5 m hinter dem Prefab, danach eben: höchstens 10 %, Prefab und fernes Ende bleiben
+    var a = MakeRoad("a", [[0, 0, 0], [5, 1.5, 0], [10, 1.6, 0], [20, 1.7, 0], [40, 1.8, 0], [90, 2, 0]], Road("service", 0, 5));
+    var r = RoadGrades.Apply([a], [new Vector3(0, 0, 0)]);
+    Check(r.Pieces == 1 && Steepest(a) <= 0.1001 && a.Points[0][1] == 0 && Math.Abs(a.Points[^1][1] - 2) < 0.3, $"{r.Pieces} Stücke, höchstens {Steepest(a):P1}, Enden {a.Points[0][1]:0.00}/{a.Points[^1][1]:0.00}");
+    // zwischen zwei festen Enden geht es nicht flacher als im Mittel (14 %): gleichmäßig
+    var b = MakeRoad("b", [[0, 0, 0], [5, 2, 0], [10, 2.4, 0], [20, 2.8, 0]], Road("residential", 0, 3));
+    RoadGrades.Apply([b], [new Vector3(0, 0, 0), new Vector3(20, 2.8f, 0)]);
+    Check(Steepest(b) < 0.147 && b.Points[^1][1] == 2.8, $"zwischen festen Enden {Steepest(b):P1}");
+    // sanfte Straßen bleiben, wie sie sind; Feldwege dürfen steiler sein
+    var c = MakeRoad("c", [[0, 0, 0], [10, 1.1, 0], [20, 1.1, 0]], Road("service", 0, 2)); var d = MakeRoad("d", [[0, 0, 50], [10, 1.5, 50], [20, 1.5, 50]], Road("track", 0, 2));
+    Check(RoadGrades.Apply([c, d], []).Points == 0 && c.Points[1][1] == 1.1 && d.Points[1][1] == 1.5, "flache Straße verändert");
+    // steil vor einer Brücke: sie sinkt nicht, die Rampe davor beginnt früher
+    var e = MakeRoad("e", [[0, 0, 0], [40, 0, 0], [48, 2, 0], [80, 2, 0]], Road("service", 0, 2), Road("service", 2, 3, true));
+    RoadGrades.Apply([e], []);
+    Check(e.Points[2][1] >= 1.999 && e.Points[3][1] >= 1.999 && Steepest(e) <= 0.101 && e.Points[1][1] > 1, $"Brücke auf {e.Points[2][1]:0.00}, davor {e.Points[1][1]:0.00}");
+    // Weg auf der Brücke abgeschnitten, der Feldweg dahinter beginnt 1,6 m tiefer am selben Punkt
+    var f = MakeRoad("f", [[0, 4, 0], [30, 4, 0]], Road("path", 0, 1, true)); var g = MakeRoad("g", [[30, 2.4, 0], [37, 2.4, 0], [60, 2.4, 0]], Road("track", 0, 2));
+    RoadGrades.Apply([f, g], []);
+    Check(g.Points[0][1] == 4 && f.Points[1][1] == 4 && Steepest(g) <= 0.151, $"Stufe am Brückenende: {f.Points[1][1]:0.00}/{g.Points[0][1]:0.00}, {Steepest(g):P1}");
+}
+
+static void EndKinks()
+{
+    static float Kink(RoadEntry e, Vector2 o)
+    {
+        var p = e.Points.Select(q => new Vector2((float)q[0], (float)q[2])).ToList(); float w = 0; var d = o;
+        for (int i = 0; i + 1 < p.Count; i++) { var n = Vector2.Normalize(p[i + 1] - p[i]); w = MathF.Max(w, MathF.Acos(Math.Clamp(Vector2.Dot(d, n), -1, 1)) * 180 / MathF.PI); d = n; }
+        return w;
+    }
+    RoadEntry Make(string id, double[][] pts, params RunEntry[] runs) { var e = MakeRoad(id, pts, runs); e.Start = new EndInfo { Kind = "prefab" }; e.End = new EndInfo { Kind = "cut" }; return e; }
+    // Straße um 3 m verschoben, ihr Ende am Prefab nicht: 37° auf 5 m
+    double[][] pts = [[0, 0, 0], [4, 0.4, 3], [12, 1, 3], [20, 2, 3], [30, 3, 3], [60, 6, 3]];
+    RunEntry[] runs = [new() { From = 0, To = 2, Highway = "service" }, new() { From = 2, To = 5, Highway = "residential" }];
+    var a = Make("a", pts, runs);
+    Check(EndCurves.Apply([a], [(Vector2.Zero, Vector2.UnitX)], _ => 2.2f) == 1 && Kink(a, Vector2.UnitX) < 14, $"Knick {Kink(a, Vector2.UnitX):0}°");
+    Check(a.Points[0].SequenceEqual(pts[0]) && a.Points[^1].SequenceEqual(pts[^1]) && a.Points.Zip(a.Points.Skip(1), (p, q) => q[1] - p[1]).All(d => d >= 0), "Enden oder Höhen verändert");
+    Check(a.Runs[0].From == 0 && a.Runs[^1].To == a.Points.Count - 1 && a.Runs.Zip(a.Runs.Skip(1), (p, q) => p.To == q.From).All(t => t) && a.Runs.Select(x => x.Highway).SequenceEqual(["service", "residential"]), "Abschnitte lückenhaft");
+    // umgekehrt gezeichnet dasselbe
+    var b = MakeRoad("b", pts.Reverse().Select(q => (double[])q.Clone()).ToArray(), new RunEntry { From = 0, To = 5, Highway = "service" }); b.End = new EndInfo { Kind = "prefab" };
+    Check(EndCurves.Apply([b], [(Vector2.Zero, Vector2.UnitX)], _ => 2.2f) == 1 && b.Points[^1][0] == 0 && b.Runs[^1].To == b.Points.Count - 1, "Ende statt Anfang am Prefab");
+    // eine Kurve ist kein S; eine Straße dicht daneben hält den Bogen auf
+    var c = Make("c", [[0, 0, 0], [4, 0, 1.5], [8, 0, 5], [9, 0, 12]], new RunEntry { From = 0, To = 3, Highway = "service" });
+    Check(EndCurves.Apply([c], [(Vector2.Zero, Vector2.UnitX)], _ => 2.2f) == 0, "Kurve als Knick behandelt");
+    // Brücke: der Bogen reicht nicht hinauf
+    var d = Make("d", pts, new RunEntry { From = 0, To = 1, Highway = "service" }, new RunEntry { From = 1, To = 5, Highway = "service", Bridge = true });
+    Check(EndCurves.Apply([d], [(Vector2.Zero, Vector2.UnitX)], _ => 2.2f) == 0, "Bogen auf der Brücke");
+}
+
+static void PushKeepsPrefabEnds()
+{
+    // Autobahn bei z = 0, 12 m daneben und gleich hoch eine Straße zwischen zwei Prefabs: in der Mitte weg, an den Enden nicht
+    var mw = MakeRoad("mw", Enumerable.Range(0, 21).Select(i => new double[] { i * 10 - 100, 0, 0 }).ToArray(), new RunEntry { From = 0, To = 20, Highway = "motorway", Oneway = true });
+    var r = MakeRoad("r", Enumerable.Range(0, 13).Select(i => new double[] { i * 10 - 60, 0, 12 }).ToArray(), new RunEntry { From = 0, To = 12, Highway = "residential" });
+    r.Start = new EndInfo { Kind = "prefab" }; r.End = new EndInfo { Kind = "prefab" };
+    MinorPush.Apply([mw, r], run => run.Highway == "motorway" ? (8f, 0f) : (5f, 0f), [], []);
+    Check(r.Points[0][2] == 12 && r.Points[^1][2] == 12, $"Enden verschoben: {r.Points[0][2]:0.0}/{r.Points[^1][2]:0.0}");
+    Check(r.Points[6][2] > 13 && r.Points.Zip(r.Points.Skip(1), (p, q) => Math.Abs(q[2] - p[2])).Max() < 2, $"Mitte bei {r.Points[6][2]:0.0}, größter Sprung {r.Points.Zip(r.Points.Skip(1), (p, q) => Math.Abs(q[2] - p[2])).Max():0.0}");
+}
+
+static void PavedMeetsGravel()
+{
+    foreach (double len in new[] { 100.0, 25 })
+        foreach (bool ends in new[] { true, false })
+        {
+            RoadEntry Way(string id, double[] far, RunEntry run, bool end)
+            {
+                double[][] pts = [[0, 0, 0], [far[0] / 2, 0, far[1] / 2], [far[0], 0, far[1]]];
+                var e = MakeRoad(id, end ? pts.Reverse().ToArray() : pts, run); var node = new EndInfo { Kind = "node", OsmNode = 5 };
+                e.Start = end ? new EndInfo { Kind = "cut" } : node; e.End = end ? node : new EndInfo { Kind = "cut" };
+                return e;
+            }
+            RunEntry Gravel(long w) => new() { From = 0, To = 2, Highway = "track", Surface = "gravel", Role = "visible", OsmWays = [w] };
+            var paved = Way("p", [-len, 0], new() { From = 0, To = 2, Highway = "track", Surface = "asphalt", Role = "visible", OsmWays = [1] }, ends);
+            var roads = new List<RoadEntry> { paved, Way("g1", [80, 0], Gravel(2), false), Way("g2", [0, 80], Gravel(3), false) };
+            int n = Junctions.PrepareGravelForks(roads);
+            if (len < 50) { Check(n == 0 && paved.Runs.Count == 1 && paved.Points.Count == 3, "kurze Zufahrt verändert"); continue; }
+            Check(n == 1 && Junctions.GravelForks.Contains(5) && paved.Runs.Count == 2, $"{n} Gabelungen, {paved.Runs.Count} Abschnitte");
+            var gravel = ends ? paved.Runs[1] : paved.Runs[0]; var rest = ends ? paved.Runs[0] : paved.Runs[1];
+            double L(RunEntry x) => Enumerable.Range(x.From, x.To - x.From).Sum(i => Math.Abs(paved.Points[i + 1][0] - paved.Points[i][0]));
+            Check(Junctions.IsDirtTrack(gravel) && rest.Surface == "asphalt" && gravel.OsmWays.SequenceEqual([1L]) && Math.Abs(L(gravel) - Junctions.EndGravelWide) < 0.01, $"Schotter auf {L(gravel):0.0} m");
+            Check(paved.Runs[0].From == 0 && paved.Runs[0].To == paved.Runs[1].From && paved.Runs[1].To == paved.Points.Count - 1, "Abschnitte lückenhaft");
+        }
+    Junctions.GravelForks.Clear();
+}
+
+static void TerrainBelowSaggingDeck()
+{
+    // Brücke von x 0 (Höhe 0) bis 60 (Höhe 4) über eine Straße bei x 40, 6 m darunter; in der Karte hängt sie bis 0,7 m durch
+    var bridge = MakeRoad("b", [[-50, 0, 0], [0, 0, 0], [60, 4, 0], [90, 4, 0]], new RunEntry { From = 0, To = 1, Highway = "unclassified" }, new RunEntry { From = 1, To = 2, Highway = "unclassified", Bridge = true }, new RunEntry { From = 2, To = 3, Highway = "unclassified" });
+    var low = MakeRoad("l", [[40, -4, -80], [40, -4, 80]], new RunEntry { From = 0, To = 1, Highway = "unclassified" });
+    var cfg = MappingConfig.Load(ShippedMapping()); var roads = new List<RoadEntry> { bridge, low };
+    var styles = roads.ToDictionary(r => r, r => Enumerable.Range(0, r.Points.Count - 1).Select(i => cfg.Resolve(r.Runs.First(x => x.From <= i && i < x.To))).ToArray());
+    static float Deck(float x) => x is < 0 or > 60 ? Math.Clamp(x, 0, 60) / 15 : x / 15 - 0.7f * MathF.Sin(MathF.PI * x / 60);
+    List<Vector3>? Written(RoadEntry r) => ReferenceEquals(r, bridge) ? Enumerable.Range(-25, 70).Select(k => new Vector3(k * 2, Deck(k * 2), 0)).ToList() : null;
+    var with = Underpasses.Build(roads, styles, [], null, null, Written); var without = Underpasses.Build(roads, styles, []);
+    Check(with.Count == 1 && without.Count == 1, "Unterführung fehlt");
+    float worst = Enumerable.Range(1, 59).Max(x => with.Cap(x, 0, 5) - Deck(x)), before = Enumerable.Range(1, 59).Max(x => without.Cap(x, 0, 5) - Deck(x));
+    Check(before > 0.3f && worst <= -0.14f, $"Gelände ohne Fahrbahnhöhe {before:+0.00;-0.00} m, mit ihr {worst:+0.00;-0.00} m zur Fahrbahn");
+    // unter der unteren Straße unverändert, daneben weiter Böschung
+    Check(with.Cap(40, 0, 5) == without.Cap(40, 0, 5) && with.Cap(10, 20, 5) > with.Cap(10, 0, 5), "Sohle oder Kegel verändert");
+}
+
+static void FlatGravelFork()
+{
+    foreach (var (deg, surface, end) in new[] { (30.0, "gravel", false), (30, "gravel", true), (30, "asphalt", false), (30, "asphalt", true), (60, "gravel", false) })
+    {
+        RoadEntry Way(string id, string surf, double a, bool rev, long way)
+        {
+            double c = Math.Cos(a * Math.PI / 180), z = Math.Sin(a * Math.PI / 180);
+            var pts = new[] { 0.0, 40, 90, 150 }.Select(r => new double[] { r * c, r / 50, r * z }).ToArray(); if (rev) Array.Reverse(pts);
+            var e = MakeRoad(id, pts, new RunEntry { From = 0, To = 3, Highway = "track", Surface = surf, Role = "visible", OsmWays = [way] });
+            var node = new EndInfo { Kind = "node", OsmNode = 5 }; e.Start = rev ? new EndInfo { Kind = "cut" } : node; e.End = rev ? node : new EndInfo { Kind = "cut" };
+            return e;
+        }
+        var side = Way("s", surface, deg, end, 3); var roads = new List<RoadEntry> { Way("a", "gravel", 180, false, 1), Way("b", "gravel", 0, end, 2), side };
+        int n = Junctions.PrepareGravelForks(roads); string what = $"{deg}° {surface}{(end ? " rückwärts" : "")}";
+        if (deg > Junctions.FlatFork) { Check(n == 1 && Junctions.ForksMoved == 0 && Junctions.GravelForks.Contains(5) && roads.Count == 3, $"{what}: verschoben"); continue; }
+        Check(n == 1 && Junctions.ForksMoved == 1 && !Junctions.GravelForks.Contains(5) && roads.Count == 4, $"{what}: {n} Gabelungen, {Junctions.ForksMoved} verschoben, {roads.Count} Straßen");
+        long at = Junctions.GravelForks.Single(); var p = side.Points.ToList(); if (end) p.Reverse();
+        Check((end ? side.End : side.Start)!.OsmNode == at && roads.Count(r => r.Start?.OsmNode == at || r.End?.OsmNode == at) == 3, $"{what}: Straßen nicht am neuen Knoten");
+        // beginnt auf dem Schotterweg, läuft quer hinaus und bleibt danach auf seiner Linie; keine Ecke über 30°
+        Check(p[0][2] is > -0.01 and < 0.01 && p[0][0] is > 12 and < 40 && Math.Abs(p[1][0] - p[0][0]) < 0.01 && p[1][2] >= Junctions.GravelArm, $"{what}: Anfang {p[0][0]:0.0}/{p[0][2]:0.0} → {p[1][0]:0.0}/{p[1][2]:0.0}");
+        Check(p.Skip(5).All(q => Math.Abs(q[2] - q[0] * Math.Tan(Math.PI / 6)) < 0.05) && Math.Abs(p[^1][0] - 150 * Math.Cos(Math.PI / 6)) < 0.01, $"{what}: nicht auf der Linie");
+        Check(p.Zip(p.Skip(1), p.Skip(2)).All(q => Math.Acos(Math.Clamp(((q.Second[0] - q.First[0]) * (q.Third[0] - q.Second[0]) + (q.Second[2] - q.First[2]) * (q.Third[2] - q.Second[2])) / Math.Sqrt((Math.Pow(q.Second[0] - q.First[0], 2) + Math.Pow(q.Second[2] - q.First[2], 2)) * (Math.Pow(q.Third[0] - q.Second[0], 2) + Math.Pow(q.Third[2] - q.Second[2], 2))), -1, 1)) < 0.53), $"{what}: Ecke im Bogen");
+        Check(side.Runs[0].From == 0 && side.Runs[^1].To == side.Points.Count - 1 && side.Runs.Zip(side.Runs.Skip(1), (x, y) => x.To == y.From && x.To > x.From).All(x => x), $"{what}: Abschnitte lückenhaft");
+        Check(surface == "gravel" ? side.Runs.Count == 1 : side.Runs.Count == 2 && Junctions.IsDirtTrack(end ? side.Runs[1] : side.Runs[0]) && (end ? side.Runs[0] : side.Runs[1]).Surface == "asphalt", $"{what}: Belag");
+    }
+    Junctions.GravelForks.Clear();
+}
+
+static void NarrowTeeByFirstMetres()
+{
+    // West–Ost gerade durch, die dritte geht 10 m nach Süden und biegt dann nach Südosten ab, die westliche nach Nordwesten:
+    // über 40 m liegen sich diese beiden gegenüber
+    foreach (var (node, type, small) in new[] { (5L, "ger4", true), (5, "ger1", false), (-5, "ger4", false) })
+    {
+        Junctions.Reset(); Junctions.PrepareGravelForks([]);
+        RoadEntry Way(string id, params double[][] pts)
+        {
+            var e = MakeRoad(id, pts, new RunEntry { From = 0, To = pts.Length - 1, Highway = "service" });
+            e.Start = new EndInfo { Kind = "node", OsmNode = node }; e.End = new EndInfo { Kind = "cut" }; return e;
+        }
+        var roads = new List<RoadEntry> { Way("w", [0, 0, 0], [-12, 0, -6], [-40, 0, -45], [-90, 0, -90]), Way("e", [0, 0, 0], [25, 0, -2], [60, 0, -40], [80, 0, -90]), Way("s", [0, 0, 0], [0, 0, 10], [40, 0, 50], [80, 0, 90]) };
+        var p = Junctions.Find(roads, (_, _) => type, []).Single();
+        var side = p.Arms[2].Road.Id;
+        Check(Junctions.SmallNodes.Contains(node) == small && side == (small ? "s" : "e"), $"{type} Knoten {node}: Seitenarm {side}");
+        if (small) Check(p.Arms.Single(a => a.Road.Id == "s").Away is { X: 0, Y: 1 } && Junctions.TightGravel(p, roads[2]), "Richtung nicht nach den ersten Metern");
+    }
+    Junctions.Reset(); Junctions.PrepareGravelForks([]);
+}
+
+static void BranchReachesEdge()
+{
+    RoadEntry Way(string id, double deg, string hw = "residential")
+    {
+        double c = Math.Cos(deg * Math.PI / 180), z = Math.Sin(deg * Math.PI / 180);
+        var e = MakeRoad(id, [[0, 1, 0], [30 * c, 1.5, 30 * z], [80 * c, 2, 80 * z]], new RunEntry { From = 0, To = 2, Highway = hw });
+        e.Start = new EndInfo { Kind = "node", OsmNode = 5 }; e.End = new EndInfo { Kind = "cut" }; return e;
+    }
+    float Half(RunEntry r) => r.Highway == "track" ? 2.25f : 4;
+    foreach (var (deg, hw) in new[] { (90.0, "residential"), (70, "track"), (110, "residential"), (35, "residential"), (150, "track") })
+    {
+        // a und b laufen durch, s zweigt ab
+        RoadEntry a = Way("a", 180), b = Way("b", 0), s = Way("s", deg, hw); a.Points.Reverse(); (a.Start, a.End) = (a.End, a.Start);
+        int n = Overlaps.TrimBranches([a, b, s], [(a, b)], Half, []);
+        double d = s.Points[0][2], h = Half(s.Runs[0]) * Math.Abs(Math.Cos(deg * Math.PI / 180));       // Mitte und halbe Schräge der Stirnseite
+        double gap = Math.Abs(deg - 90) <= 30 ? d - 4 : d - h - 4;
+        Check(n == 1 && s.Start!.Kind == "trimmed" && gap is > -0.35 and < 0.35, $"{deg}° {hw}: Stirnseite {gap:0.00} m vor dem Rand");
+        Check(Math.Abs(s.Points[0][1] - (1 + Math.Abs(s.Points[0][0]) / 60)) < 0.04 && a.Points.Count == 3 && b.Points[0][0] == 0, $"{deg}°: Höhe {s.Points[0][1]:0.00} oder durchgehende Straße verändert");
+    }
+    // nur zwei Enden mit spitzem Knick: wie bisher ganz frei gekürzt
+    {
+        RoadEntry a = Way("a", 0), s = Way("s", 40);
+        Overlaps.TrimBranches([a, s], [], Half, []);
+        Check(s.Points[0][2] > 7 || a.Points[0][2] > 7 || a.Points[0][0] > 7, "Knick zweier Straßen anders gekürzt");
+    }
+}
+
+static void BendBetweenPrefabs()
+{
+    foreach (var (bendZ, third, laid) in new[] { (-6.0, false, true), (-1, false, false), (-6, true, false) })
+    {
+        Junctions.Reset();
+        // Prefab bei (0, 0), Straße nach Osten hinaus; Knick bei (3, bendZ), nächstes Prefab bei (20, 8)
+        RoadEntry Way(string id, bool end, params double[][] pts)
+        {
+            var e = MakeRoad(id, pts, new RunEntry { From = 0, To = pts.Length - 1, Highway = "unclassified" });
+            var node = new EndInfo { Kind = "node", OsmNode = 5 }; e.Start = end ? new EndInfo { Kind = "prefab" } : node; e.End = end ? node : new EndInfo { Kind = "prefab" }; return e;
+        }
+        var a = Way("a", true, [0, 0, 0], [3, 0.2, bendZ]); var b = Way("b", false, [3, 0.2, bendZ], [16, 0.8, 8], [20, 1, 8]);
+        var roads = new List<RoadEntry> { a, b }; if (third) roads.Add(Way("c", false, [3, 0.2, bendZ], [3, 0, -60]));
+        Junctions.PlacedEnds[a] = (new() { OsmNode = 1, Anchor = default, Def = Junctions.TR1, Arms = [new(a, Vector2.UnitX)], NodeOf = [0], Inward = [-Vector3.UnitX] }, 0);
+        int n = Junctions.SmoothPlainChains(roads);
+        Check(n == (laid ? 1 : 0), $"Knick {bendZ}{(third ? " mit Abzweig" : "")}: {n} Bögen");
+        if (!laid) { Check(a.Points.Count == 2 && b.Points.Count == 3, "Linie verändert"); continue; }
+        var p = a.Points.Concat(b.Points.Skip(1)).Select(q => new Vector2((float)q[0], (float)q[2])).ToList();
+        float turn = p.Zip(p.Skip(1), p.Skip(2)).Max(t => MathF.Acos(Math.Clamp(Vector2.Dot(Vector2.Normalize(t.Second - t.First), Vector2.Normalize(t.Third - t.Second)), -1, 1))) * 180 / MathF.PI;
+        Check(p[0] == Vector2.Zero && p[^1] == new Vector2(20, 8) && turn < 40 && a.Points[^1].SequenceEqual(b.Points[0]), $"Bogen mit Ecke {turn:0}° oder verschobenen Enden");
+        Check(a.Runs is [{ From: 0 }] && a.Runs[0].To == a.Points.Count - 1 && b.Runs[0].To == b.Points.Count - 1, "Abschnitte lückenhaft");
+    }
+    Junctions.Reset();
 }

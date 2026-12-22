@@ -437,3 +437,37 @@ def test_rest_area_with_parking_and_furniture(tmp_path, profile):
     from osm2ets.buildings import kind_of
     assert kind_of({"building": "yes", "amenity": "toilets"}, None, 90) == "toilets"
     assert kind_of({"building": "toilets"}, "residential", 12) == "shed"
+
+
+def test_steep_trim_drops_rest_with_free_end():
+    """Feldweg am Fuß eines hohen Damms: Bleibt nach dem Weglassen nur ein kurzer Rest bis zu einem freien Wegende, entfällt er
+    auch; hängt dort eine andere Straße, bleibt er."""
+    from types import SimpleNamespace as NS
+
+    import numpy as np
+
+    from osm2ets.extras import trim_steep_visible
+    from osm2ets.geometry import NO_NODE, Dense, Piece
+
+    def piece(cid, highway, role, pts, first, last, z):
+        xy = np.array(pts, float)
+        ids = np.full(len(xy), NO_NODE, np.int64)
+        ids[0], ids[-1] = first, last
+        d = Dense(xy=xy, s=np.r_[0.0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))], seg_part=np.zeros(len(xy) - 1, np.int64),
+                  node_ids=ids, z=np.full(len(xy), float(z)))
+        d.set_scale(1.0)
+        part = NS(edge=NS(role=role, highway=highway, way=NS(tags={})))
+        p = Piece(chain=NS(id=cid, parts=[part]), index=0, lonlat=np.zeros((2, 2)), node_ids=ids, seg_part=d.seg_part)
+        p.xy, p.dense = xy, d
+        return p
+
+    motorway = [(x, 0) for x in range(0, 401, 10)]
+    track = [(x, -20) for x in range(100, 301, 10)] + [(310, -50), (315, -62)]
+    for joined in (False, True):
+        pieces = [piece(1, "motorway", "road", motorway, 1, 2, 10), piece(2, "track", "visible", track, 3, 4, 0)]
+        if joined:
+            pieces.append(piece(3, "track", "visible", [(315, -62), (320, -160)], 4, 5, 0))
+        st = trim_steep_visible(pieces, 60, 1.0)
+        rest = [p for p in pieces if p.chain.id == 2]
+        assert st["pieces_split"] == 1
+        assert len(rest) == (1 if joined else 0), [p.dense.xy.tolist() for p in rest]

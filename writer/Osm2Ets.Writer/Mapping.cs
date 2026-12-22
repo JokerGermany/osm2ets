@@ -43,6 +43,8 @@ public sealed class MappingConfig
     public CitySpec? Cities { get; set; }
     /// <summary>Tempolimit-Schilder nach OSM maxspeed (siehe <see cref="SpeedLimits"/>); null = keine.</summary>
     public SpeedLimitSpec? SpeedLimits { get; set; }
+    /// <summary>Schilder an Kreuzungen und Ausfahrten (siehe <see cref="Signage"/>); null = keine.</summary>
+    public SignSpec? Signs { get; set; }
 
     // Strenger als beim Zwischenformat: unbekannte Felder (Tippfehler) sind Fehler.
     private static readonly JsonSerializerOptions StrictOptions = new(IntermediateFile.JsonOptions)
@@ -90,6 +92,7 @@ public sealed class MappingConfig
         foreach (var (type, b) in BridgeBodies ?? [])
             b.Validate($"bridge_bodies.{type}", errors);
         SpeedLimits?.Validate("speed_limits", errors);
+        Signs?.Validate("signs", errors);
         Cities?.Validate("cities", errors);
         if (errors.Count > 0)
             throw new InvalidDataException($"{source}:\n  " + string.Join("\n  ", errors));
@@ -213,6 +216,39 @@ public sealed class SpeedLimitSpec
         }
         if (Clearance is < 0 or > 10) errors.Add($"{name}.clearance: 0–10 erwartet");
         if (AfterJunction is < 0 or > 200) errors.Add($"{name}.after_junction: 0–200 erwartet");
+    }
+}
+
+/// <summary>Schilder an Kreuzungen und Ausfahrten: sign_model-Token, null = dieses Schild nicht setzen. Tafeln mit Text haben
+/// feste Vorlagen (<see cref="SignBoard"/>).</summary>
+public sealed class SignSpec
+{
+    /// <summary>„Vorfahrt achten“ (Zeichen 205), Stopp (206), „Vorfahrt“ (301), „Einfahrt verboten“ (267).</summary>
+    public string? GiveWay { get; set; }
+    public string? Stop { get; set; }
+    public string? Priority { get; set; }
+    public string? NoEntry { get; set; }
+    /// <summary>„Autobahn“ und „Ende der Autobahn“ (Zeichen 330.1/330.2) an Anschlussstellen.</summary>
+    public string? MotorwayStart { get; set; }
+    public string? MotorwayEnd { get; set; }
+    /// <summary>Baken vor Ausfahrten (Zeichen 450): 100, 200, 300 m.</summary>
+    public List<string> Countdown { get; set; } = [];
+    /// <summary>„Ausfahrt“ auf der Trenninsel (Zeichen 333).</summary>
+    public string? Gore { get; set; }
+    /// <summary>Vorfahrt nach der Straßenklasse ableiten, wo OSM weder give_way noch stop hat.</summary>
+    public bool Derive { get; set; } = true;
+    /// <summary>Abstand kleiner Schilder vom Modellrand der Straße (m).</summary>
+    public float Clearance { get; set; } = 1f;
+    public ushort ViewDistance { get; set; } = 400;
+    /// <summary>Sichtweite der Tafeln an Autobahnen.</summary>
+    public ushort BoardViewDistance { get; set; } = 950;
+
+    internal void Validate(string name, List<string> errors)
+    {
+        foreach (var (k, v) in new[] { ("give_way", GiveWay), ("stop", Stop), ("priority", Priority), ("no_entry", NoEntry), ("motorway_start", MotorwayStart), ("motorway_end", MotorwayEnd), ("gore", Gore) })
+            StyleSpec.CheckToken(v, $"{name}.{k}", errors);
+        for (int i = 0; i < Countdown.Count; i++) StyleSpec.CheckToken(Countdown[i], $"{name}.countdown[{i}]", errors);
+        if (Clearance is < 0 or > 10) errors.Add($"{name}.clearance: 0–10 erwartet");
     }
 }
 

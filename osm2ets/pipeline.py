@@ -564,6 +564,9 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     stats["car_parks"] = len(car_parks)
     rest_areas = _rest_areas(input_path, projector, profile.scale_h, bbox)
     stats["rest_areas"] = len(rest_areas)
+    from .signs import sign_entries
+    signs, stats["signs"] = sign_entries(input_path, profile, projector,
+                                         {w for r in roads for run in r["runs"] for w in run["osm_ways"]})
     driveways = _driveways(input_path, projector, profile.scale_h, roads,
                            float((profile.extras or {}).get("visible_driveway_m", 0)))
     stats["driveways"] = len(driveways)
@@ -627,6 +630,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         "companies": companies,
         "car_parks": car_parks,
         "rest_areas": rest_areas,
+        "signs": signs,
         "driveways": driveways,
         "sidewalks": sidewalks,
         "stats": stats,

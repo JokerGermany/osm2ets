@@ -433,6 +433,23 @@ public static class PrefabFootprint
         return local.Select(v => Rot(rot, v) + tr).ToList();
     }
 
+    /// <summary>Umriss des Modells (Asphalt samt Rand) aus den Geländepunkten der .ppd: Jeder Knoten nennt den Rand bis zum nächsten
+    /// Knoten; aneinandergehängt ergeben sie den ganzen Umriss. null ohne Geländepunkte.</summary>
+    public static List<Vector2>? Outline(Prefab pf)
+    {
+        if (Descriptor(pf) is not { } ppd) return null;
+        var parts = ppd.Nodes.Select(n => n.TerrainPoints.Values.FirstOrDefault(l => l.Count > 1)?.Select(p => new Vector2(p.Position.X, p.Position.Z)).ToList())
+            .Where(l => l is not null).Select(l => l!).ToList();
+        if (parts.Count < 2) return null;
+        var ring = new List<Vector2>(parts[0]); parts.RemoveAt(0);
+        while (parts.Count > 0)
+        {
+            var next = parts.MinBy(l => Vector2.DistanceSquared(l[0], ring[^1]))!;
+            ring.AddRange(next); parts.Remove(next);
+        }
+        return ToWorld(pf, ppd, ring);
+    }
+
     /// <summary>Knotenzuordnung zuerst nach Prefab.Origin (aus: OSM2ETS_FIT_NO_ORIGIN=1).</summary>
     public static bool UseOriginShift = Environment.GetEnvironmentVariable("OSM2ETS_FIT_NO_ORIGIN") is null;
     private static bool Fit(Prefab pf, PrefabDescriptor ppd, out float rot, out Vector2 tr)

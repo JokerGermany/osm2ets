@@ -105,7 +105,7 @@ public static class SpeedLimits
 
     public static Result Apply(Map map, Dictionary<Road, Info> info, SpeedLimitSpec spec,
                                List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles,
-                               List<CityLimitEntry>? cityLimits = null)
+                               List<CityLimitEntry>? cityLimits = null, Ground? ground = null)
     {
         var res = new Result();
         var live = info.Keys.Where(r => map.MapItems.ContainsKey(r.Uid)).ToHashSet();
@@ -244,7 +244,6 @@ public static class SpeedLimits
                     if (np is not null) { name = np.Name; kind ??= np.Place; pop ??= np.Population; res.CityNamedNear++; }
                 }
                 if (name is null) res.CityNoName++;
-                bool limit50 = Speed(info, st0.R, st0.Fwd) == 50;
                 string rule = (pop >= spec.UrbanXlPopulation ? spec.UrbanXl : null)
                               ?? (kind is "city" or "town" ? spec.UrbanCity : null) ?? spec.UrbanVillage ?? "";
                 if (rule.Length > 0) seeds.Add(new(st0.On.R, st0.On.Fwd, st0.On.At, rule, name, kind, pop));
@@ -271,7 +270,7 @@ public static class SpeedLimits
                         var pr = new Vector2(pos.X, pos.Z) + new Vector2(-dir.Y, dir.X) * ((ItemForward(stand, pos, dir) ? er : el) + spec.Clearance);
                         if (!Free(pr)) continue;
                         citySpots.Add(pr);
-                        AddCity(map, spec, model, start, name, start && limit50, new Vector3(pr.X, pos.Y, pr.Y), dir);
+                        AddCity(map, spec, model, start, name, new Vector3(pr.X, Ground.Stand(ground?.At(pr), pos.Y), pr.Y), dir);
                         citySigns.Add((new Vector2(sm[k0].P.X, sm[k0].P.Z), dir, start));
                         if (start) res.CityStart++; else res.CityEnd++;
                         break;
@@ -347,10 +346,12 @@ public static class SpeedLimits
                     cur = nq; cf = nf;
                 }
                 bool placed = false;
+                // erst nur Stellen, an denen der Boden etwa auf Fahrbahnhöhe liegt (nicht über einer Böschung)
+                foreach (bool level in new[] { true, false })
                 for (float want = at; want <= at + MaxShift && !placed; want += Step)
                 {
                     int k = pts.FindIndex(x => x.S >= want);
-                    if (k < 0) { res.Short++; break; }
+                    if (k < 0) { if (!level) res.Short++; break; }
                     var (_, pos, dir, item) = pts[k];
                     var run = info[item].Run;
                     if (run.Bridge || run.Tunnel) continue;
@@ -361,14 +362,17 @@ public static class SpeedLimits
                     var c = new Vector2(pos.X, pos.Z);
                     var pr = c + right * (edgeR + spec.Clearance);
                     if (!Free(pr) || citySpots.Any(q => Vector2.Distance(q, pr) < CityGap)) continue;
-                    Add(map, spec, model, new Vector3(pr.X, pos.Y, pr.Y), dir);
+                    var soil = ground?.At(pr);
+                    if (level && soil is { } y0 && Ground.Stand(y0, pos.Y) != y0) continue;
+                    Add(map, spec, model, new Vector3(pr.X, Ground.Stand(soil, pos.Y), pr.Y), dir);
                     placed = true; res.Signs++;
                     if (v == 0) res.End++;
                     res.ByValue[v.Value] = res.ByValue.GetValueOrDefault(v.Value) + 1;
                     if (run.Oneway && (run.Lanes ?? 1) >= spec.LeftMinLanes)
                     {
                         var pl = c - right * (edgeL + spec.Clearance);
-                        if (Free(pl)) { Add(map, spec, model, new Vector3(pl.X, pos.Y, pl.Y), dir); res.Left++; res.Signs++; }
+                        var soilL = ground?.At(pl);
+                        if (Free(pl) && (soilL is not { } y1 || Ground.Stand(y1, pos.Y) == y1)) { Add(map, spec, model, new Vector3(pl.X, soilL ?? pos.Y, pl.Y), dir); res.Left++; res.Signs++; }
                     }
                     if (Environment.GetEnvironmentVariable("OSM2ETS_DEBUG") is not null)
                         Console.Error.WriteLine($"SPEED {v} at ({pr.X:0.0},{pr.Y:0.0}) dir ({dir.X:0.00},{dir.Y:0.00}) {(at > 1 ? "repeat" : "change")}");
@@ -450,50 +454,13 @@ public static class SpeedLimits
         return Vector2.Dot(new Vector2(d.X, d.Z), dir) >= 0;
     }
 
-    // Textfelder der Tafel sign_board.148 („de city small“, /def/sign/board/de_city_small.sii) und Attribut-Indizes
-    // der Textobjekte (0 Text, 1 Schrift, 2 Größe, 4 Deckkraft) – so von der SCS-Karte belegt (Ortstafel Kassel)
-    const uint TextTop = 211812352, TextName = 1351614464, TextBottom = 727449600, TextTwoLine = 1177550848, TextExit = 2099118079;
-    const string FontNormal = "/font/sign/de_n.font", FontNarrow = "/font/sign/de_s.font";
-
-    /// <summary>Schriftgröße und Schrift für den Ortsnamen auf der 0,8 m breiten Tafel (geschätzt: Zeichenbreite
-    /// ≈ 0,45 × Größe in de_n; lange Namen schmal in de_s). SCS: „Kassel“ mit 0,2 bzw. 0,22.</summary>
-    internal static (float Size, string Font) NameFont(string name)
+    /// <summary>Ortstafel: mit Vorlage und Ortsnamen, ohne Namen (oder ohne Vorlage im Mapping) die leere Tafel.</summary>
+    static void AddCity(Map map, SpeedLimitSpec spec, string model, bool start, string? name, Vector3 pos, Vector2 dir)
     {
-        int n = Math.Max(name.Length, 1);
-        return n <= 10 ? (MathF.Min(0.22f, 1.3f / n), FontNormal) : (MathF.Max(0.09f, MathF.Min(0.2f, 1.7f / n)), FontNarrow);
-    }
-
-    static SignOverride Text(uint id, string? text = null, string? font = null, float? size = null, float? opacity = null)
-    {
-        var o = new SignOverride { Id = id, AreaName = "ml1" };
-        if (text is not null) o.Attributes.Add(new SignOverrideAttribute<string> { Index = 0, Value = text });
-        if (font is not null) o.Attributes.Add(new SignOverrideAttribute<string> { Index = 1, Value = font });
-        if (size is not null) o.Attributes.Add(new SignOverrideAttribute<float> { Index = 2, Value = size.Value });
-        if (opacity is not null) o.Attributes.Add(new SignOverrideAttribute<float> { Index = 4, Value = opacity.Value });
-        return o;
-    }
-
-    /// <summary>Ortstafel mit Vorlage und Ortsnamen; Ortsanfang mit 50 dahinter trägt traffic_rule.limit_50 (wie SCS).</summary>
-    static void AddCity(Map map, SpeedLimitSpec spec, string model, bool start, string? name, bool limit50, Vector3 pos, Vector2 dir)
-    {
-        var template = start ? spec.CityStartTemplate : spec.CityEndTemplate;
-        var sign = Sign.Add(map, pos, model, template ?? "");
-        sign.Node.Rotation = MathEx.GetNodeRotation(new Vector3(dir.X, 0, dir.Y));
-        sign.ItemFile = ItemFile.Base;
-        sign.ViewDistance = spec.ViewDistance;
-        if (template is null) return;
-        sign.BoardOverrides = [];
-        var (size, font) = NameFont(name ?? "");
-        if (start)
-        {
-            sign.SignOverrides = [Text(TextTop, ""), Text(TextName, name ?? "", font, size), Text(TextBottom, ""), Text(TextTwoLine, "")];
-            if (limit50)
-                sign.SignOverrides.Add(new SignOverride { Id = uint.MaxValue, AreaName = "",
-                    Attributes = [new SignOverrideAttribute<string> { Index = 0, Value = "traffic_rule.limit_50" }] });
-        }
-        else
-            sign.SignOverrides = [Text(TextTop, opacity: 0), Text(TextName, opacity: 0), Text(TextBottom, "", opacity: 0),
-                                  Text(TextExit, name ?? "", font, size, 1)];
+        if (SignBoard.Enabled && (start ? spec.CityStartTemplate : spec.CityEndTemplate) is { } template && name is not null
+            && SignBoard.Town(model, template, name) is { } board)
+            board.Place(map, pos, dir, spec.ViewDistance).ItemFile = ItemFile.Base;   // mit Verkehrsregel
+        else Add(map, spec, model, pos, dir);
     }
 
     static void Add(Map map, SpeedLimitSpec spec, string model, Vector3 pos, Vector2 dir)

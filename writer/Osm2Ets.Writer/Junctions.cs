@@ -1268,14 +1268,19 @@ public static partial class Junctions
     /// zur OSM-Linie und zurück (S mit Knick am Prefab, Zufahrt Autohof an der B 85). Hier wird die ganze
     /// Kette als ein glatter kubischer Bogen zwischen den beiden Prefab-Knoten in deren Richtungen gelegt
     /// (Griffe so gewählt, dass die stärkste Krümmung am kleinsten ist); der Wechselknoten bleibt an
-    /// seinem Anteil der Länge. Nach dem Anschließen der Prefabs aufrufen.
+    /// seinem Anteil der Länge. Nach dem Anschließen der Prefabs aufrufen. Dasselbe, wo eine Straße dicht hinter einem Prefab
+    /// scharf abknickt (über <see cref="Connector.MaxTurnDeg2"/>, die Enden blieben sonst unverbunden aufeinander liegen) und gleich
+    /// das nächste Prefab folgt.
     /// </summary>
     public static int SmoothPlainChains(List<RoadEntry> roads)
     {
         if (!UsePlainSmooth) return 0;
         int n = 0;
         static Vector2 Q(double[] p) => new((float)p[0], (float)p[2]);
-        foreach (var node in Plain21)
+        var bends = EndsOf(roads).Where(e => e.Value.Count == 2 && !Plain21.Contains(e.Key) && e.Value[0].R != e.Value[1].R
+            && e.Value.All(x => !x.R.Closed && !MapWriter.IsRail(x.R) && x.R.Runs is [{ Oneway: false, Bridge: false, Tunnel: false }] && (x.AtStart ? x.R.End : x.R.Start)?.Kind == "prefab")
+            && Vector2.Dot(AwayWithin(e.Value[0].R, e.Value[0].AtStart, 1), AwayWithin(e.Value[1].R, e.Value[1].AtStart, 1)) > -MathF.Cos((float)Connector.MaxTurnDeg2 * MathF.PI / 180)).Select(e => e.Key).ToList();
+        foreach (var node in Plain21.Concat(bends))
         {
             var at = roads.Where(r => r.Start?.OsmNode == node && r.Start.Kind == "node" || r.End?.OsmNode == node && r.End.Kind == "node").ToList();
             if (at.Count != 2 || at[0] == at[1]) continue;
@@ -1296,6 +1301,12 @@ public static partial class Junctions
             var p0 = Q(pa[0]); var p3 = Q(pb[^1]);
             var d0 = Q(pa[1]) - p0; var d3 = p3 - Q(pb[^2]);
             if (d0.LengthSquared() < 1e-4f || d3.LengthSquared() < 1e-4f) continue;
+            // am Prefab in dessen Richtung (das Stück bis zum Knick kann kürzer sein als sein gerader Einlauf)
+            if (bends.Contains(node))
+            {
+                if (PlacedEnds.TryGetValue(at[0], out var e0) && e0.Plan.Inward.Length > 0) { var v = e0.Plan.Inward[e0.Plan.NodeOf[e0.Arm]]; d0 = new(-v.X, -v.Z); }
+                if (PlacedEnds.TryGetValue(at[1], out var e1) && e1.Plan.Inward.Length > 0) { var v = e1.Plan.Inward[e1.Plan.NodeOf[e1.Arm]]; d3 = new(v.X, v.Z); }
+            }
             d0 = Vector2.Normalize(d0); d3 = Vector2.Normalize(d3);
             float L = Vector2.Distance(p0, p3);
             Vector2 B(float t, float k0, float k1)
@@ -2100,6 +2111,19 @@ public static partial class Junctions
                     if (rk > 0 && DirtCrossings.Contains(node) && (IsDirtTrack(runs[i]) || IsDirtTrack(runs[j]))) rk = 0;
                     if (rk > bestRank || rk == bestRank && d < bestDot) { bestDot = d; best = (i, j); bestRank = rk; }
                 }
+            // Drei schmale Straßen (kleines Prefab): Zeigen die ersten Meter klar ein anderes gegenüberliegendes Paar als die Richtung
+            // über 40 m (Straßen, die gleich hinter der Einmündung abbiegen), gelten sie
+            if (UseSmallAway && !near && node > 0 && arms.Length == 3 && best.A >= 0 && list.All(e => roadTypeAt(e.R, e.AtStart) == "ger4" && !RunAt(e.R, e.AtStart).Oneway))
+            {
+                var dir = list.Select(e => Vector2.Normalize(PointAlong(e.R, e.AtStart, SmallArm) - PointAlong(e.R, e.AtStart, 0))).ToArray();
+                float D((int A, int B) q) => Vector2.Dot(dir[q.A], dir[q.B]);
+                var pair = new[] { (A: 0, B: 1), (A: 0, B: 2), (A: 1, B: 2) }.MinBy(D);
+                if (pair != best && D(pair) < D(best) - 0.15f)
+                {
+                    (best, bestDot) = (pair, D(pair)); SmallNodes.Add(node);
+                    arms = arms.Select((a, i) => a with { Away = dir[i] }).ToArray();
+                }
+            }
             // Schotterweg seitlich an einer schmalen Straße: durchgehend ist die Straße
             if (DirtSides.Contains(node) && runs.FindIndex(IsDirtTrack) is >= 0 and int gi && list.Count == 3)
             {

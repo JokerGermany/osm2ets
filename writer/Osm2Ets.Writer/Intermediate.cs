@@ -44,6 +44,8 @@ public sealed class IntermediateFile
     public List<CarParkEntry> CarParks { get; set; } = [];
     /// <summary>Rastplätze (highway=rest_area) mit ihren Parkplätzen, Tischen und Bänken.</summary>
     public List<RestAreaEntry> RestAreas { get; set; } = [];
+    /// <summary>Beschilderung: Vorfahrt achten/Stopp, Ausfahrten, Wegweiser (<see cref="Signage"/>).</summary>
+    public SignsEntry Signs { get; set; } = new();
     /// <summary>Grundstückszufahrten nahe der Strecke (gebaut wird, was man sieht: <see cref="Osm2Ets.Writer.Driveways"/>).</summary>
     public List<DrivewayEntry> Driveways { get; set; } = [];
 
@@ -198,6 +200,88 @@ public sealed class RestAreaEntry
     public List<double[]> Points { get; set; } = [];
     public List<RestLotEntry> Parking { get; set; } = [];
     public List<RestItemEntry> Furniture { get; set; } = [];
+}
+
+/// <summary>Angaben zur Beschilderung aus OSM (pipeline: signs.py).</summary>
+public sealed class SignsEntry
+{
+    public List<RightOfWayEntry> RightOfWay { get; set; } = [];
+    public List<MotorwayExitEntry> MotorwayExits { get; set; } = [];
+    public List<DestinationEntry> Destinations { get; set; } = [];
+    public List<DistanceSignEntry> DistanceSigns { get; set; } = [];
+    /// <summary>Standorte von Wegweisern (traffic_sign=destination auf der Straße) [x, z].</summary>
+    public List<double[]> SignPosts { get; set; } = [];
+}
+
+/// <summary>highway=give_way/stop: Punkt auf der Straße, Fahrtrichtung [dx, dz] (null = unbekannt), OSM-Wege.</summary>
+public sealed class RightOfWayEntry
+{
+    public long Osm { get; set; }
+    public string Kind { get; set; } = "give_way";
+    public double[] Position { get; set; } = [0, 0];
+    public double[]? Heading { get; set; }
+    public List<long> Ways { get; set; } = [];
+}
+
+/// <summary>Knoten, an dem eine Rampe von der Autobahn oder einer anderen Rampe abzweigt; Nummern und Namen aus
+/// highway=motorway_junction (mehrere, wenn eine Abfahrt zu mehreren Ausfahrten führt), OSM-Wege, die ankommen und weiterführen.</summary>
+public sealed class MotorwayExitEntry
+{
+    public long Osm { get; set; }
+    public List<string> Ref { get; set; } = [];
+    public List<string> Name { get; set; } = [];
+    public double[] Position { get; set; } = [0, 0];
+    public List<long> Arriving { get; set; } = [];
+    public List<long> Leaving { get; set; } = [];
+}
+
+/// <summary>Wegweisung eines OSM-Wegs je Fahrtrichtung; Leaving: für die Fahrt von der Kreuzung weg, gleich in welcher Richtung.</summary>
+public sealed class DestinationEntry
+{
+    public long Way { get; set; }
+    public double[] Start { get; set; } = [0, 0];
+    public double[] End { get; set; } = [0, 0];
+    public List<string> Ref { get; set; } = [];
+    public List<string> IntRef { get; set; } = [];
+    public DestinationSide? Forward { get; set; }
+    public DestinationSide? Backward { get; set; }
+    public DestinationSide? Leaving { get; set; }
+}
+
+public sealed class DestinationSide
+{
+    public List<string> To { get; set; } = [];
+    public List<string> Ref { get; set; } = [];
+    public List<string> Colour { get; set; } = [];
+    public List<string> Symbol { get; set; } = [];
+    /// <summary>Je Fahrstreifen von links nach rechts.</summary>
+    public List<DestinationLane> Lanes { get; set; } = [];
+}
+
+public sealed class DestinationLane
+{
+    /// <summary>Ziele in Gruppen (OSM trennt die Felder einer Tafel mit Unterstrichen).</summary>
+    public List<List<string>> To { get; set; } = [];
+    public List<string> Ref { get; set; } = [];
+    public List<string> Colour { get; set; } = [];
+    public List<string> Symbol { get; set; } = [];
+}
+
+/// <summary>Entfernungstafel (Relationen destination_sign mit distance).</summary>
+public sealed class DistanceSignEntry
+{
+    public double[] Position { get; set; } = [0, 0];
+    public double[]? Heading { get; set; }
+    public long Way { get; set; }
+    public List<string> Ref { get; set; } = [];
+    public List<string> IntRef { get; set; } = [];
+    public List<DistanceTarget> Targets { get; set; } = [];
+}
+
+public sealed class DistanceTarget
+{
+    public string Name { get; set; } = "";
+    public double Km { get; set; }
 }
 
 /// <summary>Parkplatz auf einem Rastplatz; hgv, capacity, surface wie in OSM.</summary>

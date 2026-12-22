@@ -22,6 +22,11 @@ public static partial class Junctions
     /// <summary>Armlänge von <see cref="GravelT"/> (m) und größte Abweichung (Grad) eines Schotterwegs von seinem Arm: der enge
     /// Anschlussbogen (<see cref="Driveways.Lead"/>) schafft mehr als der weite der Landstraßen (<see cref="MaxArmDeg"/>).</summary>
     public const float GravelArm = 7.5f, MaxGravelDeg = 70f;
+    /// <summary>Einmündungen dreier schmaler Straßen, die sich nach den ersten Metern (<see cref="SmallArm"/>) ihrer Arme richten.</summary>
+    public static readonly HashSet<long> SmallNodes = [];
+    public const float SmallArm = 10f;
+    /// <summary>Aus: OSM2ETS_NO_SMALL_AWAY=1.</summary>
+    public static bool UseSmallAway = Environment.GetEnvironmentVariable("OSM2ETS_NO_SMALL_AWAY") != "1";
     /// <summary>Nach dieser Strecke (m) richten sich die kleinen Prefabs an Schotterwegen (Landstraßen: 40 m).</summary>
     public const float SmallAway = 12f;
     /// <summary>Kleinster Radius (m) des Anschlussbogens eines Schotterwegs.</summary>
@@ -46,9 +51,9 @@ public static partial class Junctions
 
     static RunEntry RunAt(RoadEntry r, bool atStart) => atStart ? r.Runs[0] : r.Runs[^1];
 
-    /// <summary>Schotterweg an einer Gabelung oder an einer schmalen Straße: enger Anschlussbogen (<see cref="Driveways.Lead"/>),
+    /// <summary>Schotterweg an einer Gabelung oder an einer schmalen Straße, schmale Straße an <see cref="SmallNodes"/>: enger Anschlussbogen (<see cref="Driveways.Lead"/>),
     /// damit er auf seiner Linie bleibt.</summary>
-    public static bool TightGravel(Plan p, RoadEntry r) => p.Def == GravelT || IsSurfaceChange(p.Def) && r == p.Arms[1].Road || (DirtSides.Contains(p.OsmNode) || DirtCrossings.Contains(p.OsmNode)) && IsDirtTrack(RunAt(r, StartsAt(r, p.Anchor)));
+    public static bool TightGravel(Plan p, RoadEntry r) => p.Def == GravelT || SmallNodes.Contains(p.OsmNode) || IsSurfaceChange(p.Def) && r == p.Arms[1].Road || (DirtSides.Contains(p.OsmNode) || DirtCrossings.Contains(p.OsmNode)) && IsDirtTrack(RunAt(r, StartsAt(r, p.Anchor)));
 
     /// <summary>Seitenarm eines Prefabs, dessen Schotterweg so kurz ist, dass die Gabelung an seinem anderen Ende direkt angehängt
     /// wird (sonst −1): beide stehen dann in einer Linie, die Drehung des ersten bestimmt die des zweiten.</summary>
@@ -252,12 +257,148 @@ public static partial class Junctions
     /// <summary>Knoten suchen, an denen genau drei Schotterwege zusammentreffen; Runden vorher teilen.</summary>
     public static int PrepareGravelForks(List<RoadEntry> roads)
     {
-        GravelForks.Clear();
+        GravelForks.Clear(); SmallNodes.Clear();
         if (!UseGravelT) return 0;
         SplitLoops(roads);
+        ForksMoved = 0;
+        var seen = new HashSet<long>();
+        while (UseForkMove && EndsOf(roads).Any(e => seen.Add(e.Key) && Steepen(roads, e.Value))) ForksMoved++;
         foreach (var (node, l) in EndsOf(roads))
-            if (l.Count == 3 && l.All(e => !e.R.Closed && RunAt(e.R, e.AtStart) is { Oneway: false, Bridge: false, Tunnel: false } x && IsDirtTrack(x))) GravelForks.Add(node);
+            if (l.Count == 3 && l.All(e => !e.R.Closed && RunAt(e.R, e.AtStart) is { Oneway: false, Bridge: false, Tunnel: false } x && (IsDirtTrack(x) || GravelEnd(l, e.R)))) GravelForks.Add(node);
         return GravelForks.Count;
+    }
+
+    /// <summary>Flacher (Grad) zweigt ein Weg nicht ab, ohne dass die Gabelung ihm entgegenrückt, höchstens so weit (m).</summary>
+    public const float FlatFork = 45f, ForkMoveMax = 45f;
+    /// <summary>So steil wird der Weg dabei höchstens, wo er auf einer anderen Höhe liegt als der Schotterweg.</summary>
+    public const float ForkGrade = 0.08f;
+    public static bool UseForkMove = Environment.GetEnvironmentVariable("OSM2ETS_NO_FORK_MOVE") != "1";
+    /// <summary>So viele Gabelungen sind einem flach abzweigenden Weg entgegengerückt (<see cref="Steepen"/>).</summary>
+    public static int ForksMoved;
+
+    /// <summary>
+    /// Zweigt ein Weg flach von einem Schotterweg ab, steht der Seitenarm der Gabelung quer dazu, und der Weg lief hinter dem
+    /// Prefab in einer engen Schleife auf seine Linie zurück. Die Gabelung rückt deshalb den Schotterweg entlang, bis der quer
+    /// stehende Arm und ein Bogen mit Radius <see cref="GravelRadius"/> genau auf den Weg treffen; das Stück davor entfällt.
+    /// </summary>
+    static bool Steepen(List<RoadEntry> roads, List<(RoadEntry R, bool AtStart)> l)
+    {
+        if (l.Count != 3 || l.Select(e => e.R).Distinct().Count() != 3
+            || l.Any(e => e.R.Closed || RunAt(e.R, e.AtStart) is { Oneway: true } or { Bridge: true } or { Tunnel: true })) return false;
+        var d = l.Select(e => AwayWithin(e.R, e.AtStart, SmallAway)).ToArray();
+        int side = new[] { 0, 1, 2 }.MinBy(k => Vector2.Dot(d[(k + 1) % 3], d[(k + 2) % 3]));
+        int near = new[] { (side + 1) % 3, (side + 2) % 3 }.MaxBy(k => Vector2.Dot(d[side], d[k])), far = 3 - side - near;
+        if (Vector2.Dot(d[near], d[far]) > -0.866f || Vector2.Dot(d[side], d[near]) < MathF.Cos(FlatFork * MathF.PI / 180)) return false;
+        var (m, t) = (l[near], l[side]);
+        var run = RunAt(t.R, t.AtStart);
+        bool paved = !IsDirtTrack(run);
+        if (!IsDirtTrack(RunAt(m.R, m.AtStart)) || !IsDirtTrack(RunAt(l[far].R, l[far].AtStart)) || paved && !UseGravelEnds) return false;
+        float ml = (float)Interchanges.ArcLengthOf(m.R), tl = (float)Interchanges.ArcLengthOf(t.R);
+        float own = 0;                                       // Länge des ersten Abschnitts: nur in ihm ändert sich etwas
+        for (int k = run.From; k < run.To; k++) own += (float)Dist(t.R.Points[k], t.R.Points[k + 1]);
+        float mOwn = 0; var mr = RunAt(m.R, m.AtStart);
+        for (int k = mr.From; k < mr.To; k++) mOwn += (float)Dist(m.R.Points[k], m.R.Points[k + 1]);
+        var tp = t.R.Points.Select(P).ToList(); if (!t.AtStart) tp.Reverse();
+        for (float x = 2; x <= MathF.Min(MathF.Min(ForkMoveMax, mOwn - 5), ml - 2 * GravelArm - MinTail); x++)
+        {
+            var p = PointAlong(m.R, m.AtStart, x); var u = Vector2.Normalize(PointAlong(m.R, m.AtStart, x + 5) - PointAlong(m.R, m.AtStart, MathF.Max(0, x - 5)));
+            var nrm = new Vector2(-u.Y, u.X); if (Vector2.Dot(nrm, d[side]) < 0) nrm = -nrm;
+            // Strahl quer zum Schotterweg trifft den abzweigenden Weg nach s m, dessen Stelle r
+            float s = 0, r = -1, acc = 0;
+            for (int k = 1; k < tp.Count && r < 0; k++)
+            {
+                float len = Vector2.Distance(tp[k - 1], tp[k]);
+                if (LinesMeet(p, p + nrm * 40, tp[k - 1], tp[k], out var f, out var g)) { s = f * 40; r = acc + g * len; }
+                acc += len;
+            }
+            if (r < 0) continue;
+            var q = p + nrm * s; var v = Vector2.Normalize(PointAlong(t.R, t.AtStart, r + 6) - q);
+            float turn = MathF.Acos(Math.Clamp(Vector2.Dot(nrm, v), -1, 1)), tan = GravelRadius * MathF.Tan(turn / 2);
+            if (s < GravelArm + tan + 0.5f) continue;
+            if (r + tan + 1 > own || tl - r - tan < (paved ? 2 * EndGravelWide - GravelArm + EndPaved : 2 * GravelArm)) return false;
+            if (roads.Any(o => o != m.R && o != t.R && Enumerable.Range(1, o.Points.Count - 1).Any(k => LinesMeet(p, q, P(o.Points[k - 1]), P(o.Points[k]), out _, out _)))) return false;
+            // Schotterweg dort teilen
+            long node = synthField--; float yp = HeightAt(m.R, m.AtStart, x), yq = HeightAt(t.R, t.AtStart, r + tan);
+            if (!m.AtStart) Connector.Reverse(m.R);
+            if (SplitAtArc(m.R, x, node) is not { } rest) { if (!m.AtStart) Connector.Reverse(m.R); return false; }
+            rest.Id = m.R.Id + "g"; roads.Add(rest);
+            if (FieldArms.Contains(m.R)) FieldArms.Add(rest);
+            p = P(rest.Points[0]); yp = (float)rest.Points[0][1];
+            // der Weg beginnt dort: quer hinaus, Bogen, weiter auf seiner Linie
+            if (!t.AtStart) Connector.Reverse(t.R);
+            var end = PointAlong(t.R, true, r + tan); var a = q - nrm * tan;
+            var head = new List<Vector2> { p, a };
+            for (int k = 1; k < 4; k++) { float w = k / 4f; head.Add((1 - w) * (1 - w) * a + 2 * w * (1 - w) * q + w * w * end); }
+            head.Add(end);
+            int cut = 0; double at = 0;
+            while (cut < t.R.Points.Count - 2 && at + Dist(t.R.Points[cut], t.R.Points[cut + 1]) <= r + tan + 1) at += Dist(t.R.Points[cut], t.R.Points[++cut]);
+            int shift = head.Count - (cut + 1);
+            t.R.Points = [.. head.Select(h => new double[] { h.X, yq, h.Y }), .. t.R.Points.Skip(cut + 1)];
+            foreach (var o in t.R.Runs) { if (o.From > 0) o.From += shift; o.To += shift; }
+            // Höhenunterschied der beiden Wege dort auf ForkGrade verteilen
+            double all = 0; for (int k = 1; k < head.Count; k++) all += Vector2.Distance(head[k - 1], head[k]);
+            double blend = Math.Clamp(Math.Abs(yp - yq) / ForkGrade, all, Interchanges.ArcLengthOf(t.R) / 2), done = 0;
+            if (blend > all + 1) InsertPoint(t.R, blend);
+            for (int k = 0; k < t.R.Points.Count && done < blend; k++)
+            {
+                var c = t.R.Points[k]; double left = 1 - done / blend;
+                if (k + 1 < t.R.Points.Count) done += Dist(c, t.R.Points[k + 1]);
+                t.R.Points[k] = [c[0], c[1] + (yp - yq) * left, c[2]];
+            }
+            t.R.Start = new EndInfo { Kind = "node", OsmNode = node };
+            t.R.LengthM = Interchanges.ArcLengthOf(t.R);
+            if (!t.AtStart) Connector.Reverse(t.R);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Punkt <paramref name="at"/> m hinter dem Anfang einfügen; gibt seine Stelle zurück.</summary>
+    static int InsertPoint(RoadEntry r, double at)
+    {
+        double acc = 0; int i = 0;
+        for (; i < r.Points.Count - 2; i++) { double d = Dist(r.Points[i], r.Points[i + 1]); if (acc + d >= at) break; acc += d; }
+        double f = (at - acc) / Math.Max(Dist(r.Points[i], r.Points[i + 1]), 1e-3);
+        r.Points.Insert(i + 1, [.. Enumerable.Range(0, 3).Select(k => r.Points[i][k] + (r.Points[i + 1][k] - r.Points[i][k]) * f)]);
+        foreach (var x in r.Runs) { if (x.From > i) x.From++; if (x.To > i) x.To++; }
+        return i + 1;
+    }
+
+    static bool LinesMeet(Vector2 a, Vector2 b, Vector2 c, Vector2 e, out float f, out float g)
+    {
+        var r = b - a; var s = e - c; float den = r.X * s.Y - r.Y * s.X; f = g = 0;
+        if (MathF.Abs(den) < 1e-6f) return false;
+        var w = c - a; f = (w.X * s.Y - w.Y * s.X) / den; g = (w.X * r.Y - w.Y * r.X) / den;
+        return f is >= 0 and <= 1 && g is >= 0 and <= 1;
+    }
+
+    /// <summary>So lang (m) wird das Ende einer befestigten Straße an einer Schotter-Gabelung zu Schotter: Arm der Gabelung, Rest vor
+    /// dem Übergang und dessen halbe Länge (ger4: 5 m, sonst 10 m); dahinter bleiben mindestens EndPaved m befestigt.</summary>
+    public const float EndGravelNarrow = GravelArm + MinTail + 3.5f, EndGravelWide = GravelArm + MinTail + 6f, EndPaved = 10f;
+    public static bool UseGravelEnds = Environment.GetEnvironmentVariable("OSM2ETS_NO_GRAVEL_ENDS") != "1";
+
+    /// <summary>
+    /// Trifft eine befestigte Straße auf zwei Schotterwege, stieß der Asphalt stumpf auf den Schotter. Ihr Ende wird deshalb auf
+    /// den letzten Metern zu Schotter: Am Knoten sitzt die Gabelung (<see cref="GravelT"/>), davor der Übergang
+    /// (<see cref="SurfaceChanges"/>). false, wenn das nicht passt (andere Arme, zu kurz, Brücke).
+    /// </summary>
+    static bool GravelEnd(List<(RoadEntry R, bool AtStart)> l, RoadEntry paved)
+    {
+        if (!UseGravelEnds || l.Select(e => e.R).Distinct().Count() != 3) return false;
+        var (r, st) = l.First(e => e.R == paved); var run = RunAt(r, st);
+        var dirt = l.Where(e => e.R != paved).Select(e => RunAt(e.R, e.AtStart)).ToList();
+        if (!dirt.All(IsDirtTrack) || run.Highway is not ("track" or "service" or "unclassified" or "residential") || run.Service == "parking_entry" || run.Lanes > 2) return false;
+        float len = run.Highway == "service" ? EndGravelNarrow : EndGravelWide;
+        float all = (float)Interchanges.ArcLengthOf(r);
+        if (all < 2 * len - GravelArm + EndPaved || DistToBridge(r, st) is >= 0 and var b && b < len + SurfaceBridge) return false;
+        // Punkt am Wechsel einfügen, das Ende davor bekommt die Angaben des Schotterwegs (OSM-Weg und Rolle bleiben)
+        double own = 0; for (int k = run.From; k < run.To; k++) own += Dist(r.Points[k], r.Points[k + 1]);
+        if (own <= len) return false;
+        int cut = InsertPoint(r, st ? len : all - len);
+        var end = dirt[0].Span(st ? 0 : cut, st ? cut : run.To);
+        (end.OsmWays, end.Role, end.Ref, end.FieldArm, end.Tag) = (run.OsmWays, run.Role, null, false, null);
+        if (st) { run.From = cut; r.Runs.Insert(0, end); } else { run.To = cut; r.Runs.Add(end); }
+        return true;
     }
 
     static Dictionary<long, List<(RoadEntry R, bool AtStart)>> EndsOf(List<RoadEntry> roads)

@@ -113,7 +113,7 @@ public static class MapWriter
             if (pg > 0) warnings.Add($"Info: {pg} kurze Feldwegstücke ohne surface zwischen befestigten Straßen als Straße gebaut");
             Junctions.PrepareFieldTees(valid, warnings);
             int gf = Junctions.PrepareGravelForks(valid);
-            if (gf > 0) warnings.Add($"Info: {gf} Gabelungen von Schotterwegen");
+            if (gf > 0) warnings.Add($"Info: {gf} Gabelungen von Schotterwegen{(Junctions.ForksMoved > 0 ? $", {Junctions.ForksMoved} davon einem flach abzweigenden Weg entgegengerückt" : "")}");
             int dt = Junctions.DirtThroughTees(valid);
             if (Junctions.DirtSides.Count > 0) warnings.Add($"Info: {Junctions.DirtSides.Count} Einmündungen von Schotterwegen in Service-Wege und asphaltierte Feldwege: {string.Join(", ", Junctions.DirtSides)}");
             if (dt > 0) warnings.Add($"Info: {dt} Einmündungen mit einem Schotterweg geradeaus: {string.Join(", ", Junctions.DirtThrough)}");
@@ -235,7 +235,7 @@ public static class MapWriter
             Junctions.TuckAtSide50(junctionPlans, run => mapping.Resolve(run).Width / 2);
             int smooth = Junctions.SmoothPlainChains(valid);
             Junctions.SmoothShortEnds(junctionPlans);
-            if (smooth > 0) warnings.Add($"Info: {smooth} kurze Verbindungen zwischen zwei Prefabs über einen Wechsel 2+1 ↔ Landstraße als ein glatter Bogen gelegt");
+            if (smooth > 0) warnings.Add($"Info: {smooth} kurze Verbindungen zwischen zwei Prefabs (Wechsel 2+1 ↔ Landstraße oder scharfer Knick) als ein glatter Bogen gelegt");
         }
 
         if (Junctions.Dragged > 0) warnings.Add($"Info: {Junctions.Dragged} Arme weggerückter Kreuzungen seitlich mitgezogen (Versatz weich ausgeglichen, {Junctions.DraggedOn} davon über den nächsten Knoten hinaus)");
@@ -252,6 +252,7 @@ public static class MapWriter
         TransBends.Clear();
         // Flip: die Straße beginnt am Übergang (ihre Richtung liegt am anderen Ende fest) – sein Ursprung kommt an die Kreuzung
         var fieldCuts = new Dictionary<(Junctions.Plan, int), (Vector3 P, Vector3 U, Interchanges.PrefabDef T, bool Flip)>();
+        var transHeads = new List<(Vector2 P, Vector2 Out)>();   // straßenseitige Enden der Übergänge
         foreach (var jp in junctionPlans)
             for (int i = 0; i < jp.Arms.Length; i++)
             {
@@ -285,6 +286,7 @@ public static class MapWriter
                 for (int q = 1; q < pts.Count; q++) cum.Add(cum[^1] + Vector3.Distance(ToVector(pts[q - 1]) with { Y = 0 }, ToVector(pts[q]) with { Y = 0 }));
                 var others = valid.Where(r => r != ar).SelectMany(r => r.Points).Select(q => new Vector2((float)q[0], (float)q[2])).ToList();
                 List<double[]>? np = null; int jFar = -1;
+                transHeads.Add((new(head.X, head.Z), new(dOut.X, dOut.Z)));
                 if (narrowing && Driveways.Is(ar) || dirtArm && Junctions.TightGravel(jp, ar))
                 {
                     if (!Driveways.Lead(ar, st, head, dOut, narrowing ? 0 : Junctions.GravelRadius)) continue;
@@ -412,6 +414,16 @@ public static class MapWriter
                     if (!e.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link")) DropCollinear(e, 0.02);
         }
 
+        // Straßenenden an Kreuzungen, denen das Wegschieben einen S-Knick gegeben hat
+        var curves = new List<string>();
+        if (EndCurves.Apply(valid, junctionPlans.SelectMany(jp => jp.NodePos.Select((q, k) => (new Vector2(q.X, q.Z), Vector2.Normalize(-new Vector2(jp.Inward[k].X, jp.Inward[k].Z))))).Concat(transHeads).ToList(),
+                            run => mapping.Resolve(run).Width / 2, curves) is > 0 and var ec)
+            warnings.Add($"Info: {ec} Straßenenden an Kreuzungen ohne S-Knick geführt: {string.Join("; ", curves)}");
+        // Steilstücke an waagrechten Prefabs auf die Strecke davor verteilen (bevor Abzweige und Zufahrten sich nach den Höhen richten)
+        var levels = placed.SelectMany(pl => new[] { pl.First, pl.Last, pl.RampPrefab }).OfType<Prefab>().SelectMany(pf => pf.Nodes.Select(n => n.Position))
+                           .Concat(junctionPlans.SelectMany(jp => jp.NodePos)).ToList();
+        var grades = RoadGrades.Apply(valid, levels);
+
         // Abzweige ohne Prefab bis an den Fahrbahnrand der anderen Straße zurücknehmen
         Overlaps.CenterOf = run => mapping.Resolve(run).ModelCenter;
         Overlaps.FootEnds = 0;
@@ -491,6 +503,12 @@ public static class MapWriter
                 warnings.Add($"Info: Brückenkörper an {singles.Count} einzelnen Brücken ({singles.Count(s => !s.Merged)} aus mehreren Stücken): " +
                              string.Join(", ", singles.GroupBy(s => s.Type.Railing).Select(g => $"{g.Key} {g.Count()}×")));
         }
+        // noch einmal: Brücken als ein Stück heben ihre Enden, Enden an der Autobahn wurden gesenkt
+        foreach (var (ie, ist) in Overlaps.InsideEnds)
+            if (ie.Points.Count >= 2) { levels.Add(ToVector(ie.Points[ist ? 0 : ^1])); levels.Add(ToVector(ie.Points[ist ? 1 : ^2])); }
+        var late = RoadGrades.Apply(valid, levels, attached: true);
+        grades = new(grades.Pieces + late.Pieces, grades.Points + late.Points, MathF.Max(grades.Most, late.Most), late.Left);
+        if (grades.Points > 0) warnings.Add($"Info: {grades.Pieces} steile Straßenstücke (über {RoadGrades.Trigger:P0}) flacher gelegt, {grades.Points} Punkte bis {grades.Most:0.0} m verschoben" + (grades.Left > 0 ? $"; {grades.Left} bleiben steil" : ""));
         // An Anschluss-Prefabs kein Straßengelände auf den ersten 30 m: die Geländestreifen von
         // Rampe und Hauptfahrbahn kreuzen sich dort im spitzen Winkel und falten sich ins Prefab
         foreach (var pl in TerrainFill.WideRoadTerrain ? [] : interchangePlans)
@@ -889,9 +907,21 @@ public static class MapWriter
         // Füllgelände zuletzt: dann sind alle Prefabs gesetzt und ihre Fahrspuren bekannt
         if (input.TerrainGrid is { Nx: > 1, Nz: > 1 } tg2 && Environment.GetEnvironmentVariable("OSM2ETS_NOFILL") is null)
         {
+            // Fahrbahnmitte der gesetzten Stücke einer Straße, alle 2 m
+            List<Vector3>? Written(RoadEntry e)
+            {
+                if (!firstItem.TryGetValue(e, out var it) || !lastItem.TryGetValue(e, out var end)) return null;
+                var l = new List<Vector3>();
+                for (var rd = it; rd is not null; rd = ReferenceEquals(rd, end) ? null : rd.ForwardNode.ForwardItem as Road)
+                {
+                    int n = Math.Max(2, (int)(Vector3.Distance(rd.Node.Position, rd.ForwardNode.Position) / 2f));
+                    for (int k = 0; k <= n; k++) l.Add(AreaCheck.Hermite(rd, k / (float)n).P);
+                }
+                return l;
+            }
             // Unterführungen: unter Brücken über Straßen Gelände auf Höhe der unteren Straße,
             // Böschungen von den Brückenenden (wie in der SCS-Karte) – als Obergrenze des Rasters
-            var underpasses = Underpasses.Enabled ? Underpasses.Build(valid, styles, PrefabFootprint.All3(map), bridgeShots, mapping.Resolve) : null;
+            var underpasses = Underpasses.Enabled ? Underpasses.Build(valid, styles, PrefabFootprint.All3(map), bridgeShots, mapping.Resolve, Written) : null;
             Func<float, float, float, float>? post = underpasses is { Count: > 0 } ? underpasses.Cap : null;
             // Böschung neben Prefabs als Untergrenze jeder Rasterabfrage – auch für das Straßengelände
             // anderer Straßen. Bisher nur für das Füllgelände; das breite Straßengelände einer Straße
@@ -1154,11 +1184,13 @@ public static class MapWriter
         DeadEndsPlaced = DeadEnds.Apply(map, valid, styles, firstItem, lastItem);
         if (DeadEndsPlaced.Count > 0) warnings.Add($"Info: {DeadEndsPlaced.Count} Sperrbaken an Straßenenden, die ins Nichts führen (davon {DeadEnds.Networks} vor Sackgassen-Netzen)");
         var towns = new List<Cities.City>();
+        // alles Gelände steht: Schilder auf den Boden stellen
+        var signGround = new Ground(map);
         if (mapping.SpeedLimits is { } sls)
         {
-            int nt = AccessSigns.Apply(map, valid, styles, sls);
+            int nt = AccessSigns.Apply(map, valid, styles, sls, signGround);
             if (nt > 0) warnings.Add($"Info: {nt} Schilder „Durchfahrt verboten“ an Einfahrten in gesperrte Wege (access=no/private)");
-            var sl = SpeedLimits.Apply(map, speedInfo, sls, valid, styles, input.CityLimits);
+            var sl = SpeedLimits.Apply(map, speedInfo, sls, valid, styles, input.CityLimits, signGround);
             foreach (var (nm, kind, pop, at) in sl.Urban.Towns) towns.Add(new(nm, kind ?? "village", pop, at, "ortstafel"));
             warnings.Add($"Info: Tempolimits: {sl.Signs} Schilder ({sl.Changes} Wechsel, {sl.Repeats} nach Prefab/Straßenanfang, {sl.End} Ende, {sl.Left} zusätzlich links)" +
                          (sl.ByValue.Count > 0 ? ": " + string.Join(", ", sl.ByValue.Select(kv => $"{(kv.Key == 0 ? "Ende" : kv.Key.ToString())} {kv.Value}")) : "") +
@@ -1171,6 +1203,16 @@ public static class MapWriter
                              $"und {sl.Urban.Prefabs} Prefabs in {sl.Urban.Areas} Verkehrsflächen" +
                              (sl.Urban.ByRule.Count > 0 ? " (" + string.Join(", ", sl.Urban.ByRule.Select(kv => $"{kv.Key} {kv.Value}")) + ")" : "") +
                              $", {sl.Urban.Capped}× Ausbreitung nach {UrbanAreas.MaxFlood / 1000:0} km gestoppt, {sl.UrbanSkipped} 50er-Schilder innerorts entbehrlich");
+        }
+        if (mapping.Signs is { } sgs && Signage.Enabled)
+        {
+            var sg = Signage.Apply(map, speedInfo, sgs, input, valid, styles, signGround);
+            warnings.Add($"Info: Schilder an Kreuzungen und Ausfahrten: {sg.Total} – Vorfahrt achten {sg.GiveWay}, Stopp {sg.Stop} (davon {sg.FromOsm} aus OSM give_way/stop" +
+                         (sg.OsmOff > 0 ? $", {sg.OsmOff} OSM-Knoten ohne Kreuzung in der Karte" : "") + (sg.PrefabMajor > 0 ? $"; {sg.PrefabMajor} Arme mit Vorfahrt im Prefab ausgelassen" : "") + $"), Vorfahrt {sg.Priority}, " +
+                         $"Einfahrt verboten {sg.NoEntry}, Autobahn {sg.MotorwayStart}, Autobahnende {sg.MotorwayEnd}; {sg.Exits} Gabelungen/Ausfahrten: {sg.Announce} Ankündigungen, {sg.Advance} Vorwegweiser, " +
+                         $"{sg.Countdown} Baken, {sg.ExitBoards} Wegweiser, {sg.Gore} „Ausfahrt“, {sg.Forks} Tafelpaare, {sg.Rest} Rastplatz; {sg.Distances} Entfernungstafeln, " +
+                         $"{sg.Arrows} Pfeilwegweiser, {sg.Crosses} Wegweiser gegenüber, {sg.CrossAhead} vor der Kreuzung; {sg.NoSpace} ohne Platz");
+            foreach (var nt in sg.Notes) warnings.Add("Info: " + nt);
         }
         // Städtenamen der Weltkarte: OSM-Orte, dann Orte nur aus Ortstafeln (Name noch nicht vergeben)
         CitiesPlaced = null;

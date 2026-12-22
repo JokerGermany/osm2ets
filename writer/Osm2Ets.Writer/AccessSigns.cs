@@ -20,7 +20,7 @@ public static class AccessSigns
     public const float MotorwayOffset = 3f;
     /// <summary>Abstand (m) des Schilds vom Rand des Stummels.</summary>
     public const float StubGap = 1.5f;
-    public static int Apply(Map map, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles, SpeedLimitSpec spec)
+    public static int Apply(Map map, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles, SpeedLimitSpec spec, Ground? ground = null)
     {
         if (spec.NoThroughTraffic is not { } model) return 0;
         int n = 0;
@@ -66,7 +66,7 @@ public static class AccessSigns
                     var side = new Vector2(-sdir.Y, sdir.X);
                     if (Vector2.Dot(side, tg) > 0) side = -side;
                     var pos2 = new Vector2(at.X, at.Z) + side * (stub.Width / 2 + StubGap);
-                    float y = at.Y;
+                    float y = Ground.Stand(ground?.At(pos2), at.Y);
                     var sg = Sign.Add(map, new Vector3(pos2.X, y, pos2.Y), model);
                     // Bildseite zur Autobahn (wie bei den übrigen Schildern: Richtung = Blickrichtung des Betrachters)
                     sg.Node.Rotation = MathEx.GetNodeRotation(new Vector3(outward.X, 0, outward.Y));
@@ -88,7 +88,7 @@ public static class AccessSigns
                 var style = st[atStart ? 0 : st.Length - 1];
                 var right = new Vector2(-dir.Y, dir.X);
                 var c = new Vector2(pos.X, pos.Z) + right * (style.Width / 2 + spec.Clearance);
-                var sign = Sign.Add(map, new Vector3(c.X, pos.Y, c.Y), model);
+                var sign = Sign.Add(map, new Vector3(c.X, Ground.Stand(ground?.At(c), pos.Y), c.Y), model);
                 sign.Node.Rotation = MathEx.GetNodeRotation(new Vector3(dir.X, 0, dir.Y));
                 sign.ItemFile = ItemFile.Base;
                 sign.ViewDistance = spec.ViewDistance;

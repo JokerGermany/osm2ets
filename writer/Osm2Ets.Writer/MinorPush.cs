@@ -22,6 +22,10 @@ public static class MinorPush
     public static float MaxDz = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_PUSH_MAXDZ"), System.Globalization.CultureInfo.InvariantCulture, out var md) ? md : 6f;        // nur bei Höhenunterschied darunter (OSM2ETS_PUSH_MAXDZ)
     public const float Slope = 1.5f;      // Böschung zwischen den Rändern: so viele m Breite je m Höhe
 
+    /// <summary>Auslauf der Verschiebung von Nebenstraßen an Kreuzungs-Prefabs (m); aus: OSM2ETS_PUSH_PREFABENDS=0.</summary>
+    public const float PrefabTaper = 25f;
+    public static bool PrefabEnds = Environment.GetEnvironmentVariable("OSM2ETS_PUSH_PREFABENDS") != "0";
+
     public const float MinParallel = 0.87f;  // |cos| des Winkels zur großen Straße (≤ 30°)
     public static int Moved;
 
@@ -190,9 +194,10 @@ public static class MinorPush
                     var c = push[j] * f;
                     if (c.Length() > v.Length()) v = c;
                 }
-                // Rampen und Feldwege auch an Prefabs: deren Knoten bleibt liegen, sonst knickt der Weg gleich dahinter
-                float fixA = r.Start?.Kind == "node" || (links || tracks) && r.Start?.Kind == "prefab" ? Math.Clamp(s[i] / Taper, 0, 1) : 1;
-                float fixB = r.End?.Kind == "node" || (links || tracks) && r.End?.Kind == "prefab" ? Math.Clamp((s[^1] - s[i]) / Taper, 0, 1) : 1;
+                // auch an Prefabs: deren Knoten bleibt liegen, sonst knickt die Straße gleich dahinter (gemessen: 4 m Versatz auf 5 m)
+                float Out(EndInfo? e, float d) => e?.Kind == "node" || (links || tracks) && e?.Kind == "prefab" ? Math.Clamp(d / Taper, 0, 1)
+                    : e?.Kind == "prefab" && PrefabEnds ? Math.Clamp(d / PrefabTaper, 0, 1) : 1;
+                float fixA = Out(r.Start, s[i]), fixB = Out(r.End, s[^1] - s[i]);
                 sm[i] = v * MathF.Min(fixA, fixB);
             }
             for (int i = 0; i < n; i++)

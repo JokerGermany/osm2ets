@@ -119,8 +119,10 @@ public static class Overlaps
                     }
                     need = 0;
                 }
+                // Abzweig neben einem durchgehenden Paar bzw. dritten Weg (zwei Enden allein sind eine Straße mit Knick)
+                bool face = !noPrefab && RoadsToEdge && ends.Count > 2 && !IsFoot(run) && !MapWriter.IsRail(br.R);
                 foreach (var o in others)
-                    need = MathF.Max(need, NeededTrim(br.R, br.AtStart, o, noPrefab ? -SteepOverlapLink : hw, halfWidth, step: noPrefab ? 0.1f : 1f));
+                    need = MathF.Max(need, face ? FaceTrim(br.R, br.AtStart, o, hw, halfWidth) : NeededTrim(br.R, br.AtStart, o, noPrefab ? -SteepOverlapLink : hw, halfWidth, step: noPrefab ? 0.1f : 1f));
                 if (noPrefab)
                 {
                     if (need > Tolerance && ArcLength(br.R) >= need + 3) CutEnd(br.R, br.AtStart, need);
@@ -154,6 +156,7 @@ public static class Overlaps
                 if (Environment.GetEnvironmentVariable("OSM2ETS_CONNDBG") is { } dbg && dbg.Split(',').Contains(br.R.Id))
                     Console.Error.WriteLine($"TRIM {node} {br.R.Id} {(br.AtStart ? "^" : "$")} need {need:0.0} others {string.Join(",", others.Select(o => o.Id))} pairs {string.Join(",", pairs.Where(pp => pp.From == br.R || pp.To == br.R).Select(pp => pp.From.Id + ">" + pp.To.Id))}");
                 CutEnd(br.R, br.AtStart, need);
+                if (face) LiftEnd(br.R, br.AtStart, others.Where(o => !IsFoot(o.Runs[0])).DefaultIfEmpty(others[0]).ToList(), perpendicular: false);
                 // Ende ist jetzt frei: nicht mehr als Knotenende behandeln
                 var cut = new EndInfo { Kind = "trimmed", OsmNode = node };
                 if (br.AtStart) br.R.Start = cut; else br.R.End = cut;
@@ -757,6 +760,32 @@ public static class Overlaps
     /// <summary>So weit (m) vom Ende wird nach einer Querung der Fahrbahn gesucht, wenn das Ende selbst frei liegt.</summary>
     private const float CrossLook = 12f;
 
+    /// <summary>Abzweige ohne Prefab bis an den Rand der anderen Straße führen; sonst enden sie um ihre halbe Breite davor
+    /// (aus: OSM2ETS_ROAD_EDGE=0).</summary>
+    public static bool RoadsToEdge = Environment.GetEnvironmentVariable("OSM2ETS_ROAD_EDGE") != "0";
+    /// <summary>Ab diesem Winkel (Sinus; 60°) stößt die Mitte der Stirnseite an den Rand, flacher schon ihre nähere Ecke.</summary>
+    public const float FaceSteep = 0.866f;
+
+    /// <summary>So weit (m) muss ein Abzweig gekürzt werden, bis seine Stirnseite am Rand der anderen Straße liegt.</summary>
+    private static float FaceTrim(RoadEntry r, bool atStart, RoadEntry o, float hw, Func<RunEntry, float> halfWidth)
+    {
+        var pts = atStart ? r.Points : Enumerable.Reverse(r.Points).ToList();
+        float acc = 0, shift = CenterOf(atStart ? r.Runs[0] : r.Runs[^1]) * (atStart ? 1 : -1); bool touched = false;
+        for (int i = 0; i + 1 < pts.Count && acc <= MaxTrim + 1; i++)
+        {
+            Vector2 a = P(pts[i]), b = P(pts[i + 1]), n = Right(a, b); float len = Vector2.Distance(a, b);
+            for (float t = 0; t < len; t += 0.25f)
+            {
+                var c = Vector2.Lerp(a, b, t / len) + n * shift; var tg = NearestDir(o, c);
+                bool steep = MathF.Abs(Vector2.Dot(tg, n)) >= FaceSteep;          // n steht quer zum Abzweig
+                if (!Touches(c, Tolerance - FootReach, o, halfWidth) && (steep || !Touches(c + n * hw, Tolerance, o, halfWidth) && !Touches(c - n * hw, Tolerance, o, halfWidth))) return touched ? acc + t : 0;
+                touched = true;
+            }
+            acc += len;
+        }
+        return touched ? acc : 0;
+    }
+
     private static bool Touches(Vector2 p, float hw, RoadEntry o, Func<RunEntry, float> halfWidth, bool symmetric = false)
     {
         for (int i = 0; i < o.Points.Count - 1; i++)
@@ -999,7 +1028,7 @@ public static class Overlaps
                 // Straße und Prefab, an das sie angeschlossen ist
                 if ((s.Road is null || o.Road is null) && SharesEndPoint(s, o, arcs)) continue;
                 var (d, pa, pb) = SegSeg(P2(s.A), P2(s.B), P2(o.A), P2(o.B));
-                float overlap = s.HalfWidth + o.HalfWidth - d;
+                float overlap = Reach(s, pa, pb) + Reach(o, pb, pa) - d;
                 if (overlap <= Tolerance) continue;
                 float hs = HeightAt(s, pa), ho = HeightAt(o, pb);
                 float dz = MathF.Abs(hs - ho);
@@ -1014,6 +1043,19 @@ public static class Overlaps
                 if (!found.TryGetValue(key, out var old) || old.Overlap < overlap) found[key] = v;
             }
         return found.Values.OrderByDescending(v => v.Overlap).ToList();
+    }
+
+    /// <summary>So weit reicht die Fläche eines Stücks von seinem Punkt <paramref name="at"/> zu einem Punkt daneben: die halbe Breite,
+    /// an einem Straßenende nur die Ecke der geraden Stirnseite.</summary>
+    private static float Reach(Seg s, Vector2 at, Vector2 to)
+    {
+        if (s.Road is null || Vector2.DistanceSquared(at, to) < 1e-6f) return s.HalfWidth;
+        Vector2 a = P2(s.A), b = P2(s.B), v = Vector2.Normalize(to - at), d = b - a;
+        if (d.LengthSquared() < 1e-6f) return s.HalfWidth;
+        d = Vector2.Normalize(d);
+        bool first = s.Index == 0 && Vector2.DistanceSquared(at, a) < 1e-4f && Vector2.Dot(v, d) < 0;
+        bool last = s.Index == s.Road.Points.Count - 2 && Vector2.DistanceSquared(at, b) < 1e-4f && Vector2.Dot(v, d) > 0;
+        return first || last ? s.HalfWidth * MathF.Abs(d.X * v.Y - d.Y * v.X) : s.HalfWidth;
     }
 
     /// <summary>Länge entlang der Straße zwischen zwei Stücken (Ende des vorderen bis Anfang des hinteren).</summary>
