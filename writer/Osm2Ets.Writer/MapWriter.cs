@@ -826,6 +826,9 @@ public static class MapWriter
                                     continue;
                                 }
                                 pf.Attach(ni, other, qi);
+                                // der gemeinsame Knoten behält beim Verbinden die Drehung des Nachbarn. Ist er hier der Ursprung, legt das
+                                // Spiel dieses Prefab nach ihm: er muss hineinschauen, sonst läge es rückwärts über dem Nachbarn
+                                if (ni == 0) pf.Nodes[0].Rotation = MathEx.GetNodeRotation(jp.Inward[jp.NodeOf[i]]);
                                 // Kette Rücken an Rücken: gemeinsamer Knoten schaut in das zuletzt gesetzte Prefab
                                 if (jp.Def == Junctions.B2BX || jp.SnapTo.Plan.Def == Junctions.B2BX) pf.Nodes[ni].Rotation = MathEx.GetNodeRotation(jp.Inward[jp.NodeOf[i]]);
                             }
@@ -873,6 +876,8 @@ public static class MapWriter
         RestParking.Reset();
         if (prefabs is not null && input.RestAreas.Count > 0)
             RestParking.Plan(map, input, valid, styles, firstItem, lastItem, warnings);
+        if (PrefabFootprint.TurnedOrigins(map) is { Count: > 0 } turned)
+            warnings.Add($"Warnung: {turned.Count} Prefabs, deren Ursprungsknoten nicht in ihre Richtung schaut (das Spiel legte sie falsch): {string.Join(", ", turned.Select(p => $"{p.Model} ({p.Nodes[0].Position.X:0}, {p.Nodes[0].Position.Z:0})"))}");
         if (PrefabFootprint.PitchFixed > 0) warnings.Add($"Info: Neigung von {PrefabFootprint.PitchFixed} Prefab-Knoten an die Prefab-Lage angepasst");
         if (prefabs is not null)
             warnings.Insert(0, $"Info: Kreuzungen mit Prefabs: {junctionPlans.Count} geplant, {junctionsSet} gesetzt, {Junctions.BridgeShifted} von Brücken weggerückt, {Interchanges.OsmAux} Zusatzspuren mit OSM-Länge, {Overlaps.Transitions} gesperrte Zufahrten schräg an den Autobahnrand geführt, {junctionPlans.Count(q => q.Placed is not null && q.Grade != 0)} Übergänge nach dem Gefälle geneigt, {Junctions.SidewalkCornersSet} Gehweg-Ecken, {FieldTransPlaced} Feldweg-Übergänge (Schotter → Landstraße){(TransBends.Count > 0 ? $", Bogen danach {string.Join("/", TransBends.Select(b => b.ToString("0")))} m" : "")}");

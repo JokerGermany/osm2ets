@@ -267,6 +267,22 @@ public static class PrefabFootprint
         }
     }
 
+    /// <summary>Prefabs, deren Ursprungsknoten nicht in die Richtung schaut, die ihre .ppd dort verlangt. Das Spiel legt ein Prefab allein
+    /// nach diesem Knoten; die übrigen Knoten in der Karte stünden dann neben dem Modell.</summary>
+    public static List<Prefab> TurnedOrigins(Map map)
+    {
+        var res = new List<Prefab>();
+        foreach (var (pf, ppd) in Ppd.ToList())
+        {
+            if (!map.MapItems.ContainsKey(pf.Uid) || pf.Nodes.Count < 2 || !Fit(pf, ppd, out var rot, out var tr)) continue;
+            var o = new Vector2(pf.Nodes[0].Position.X, pf.Nodes[0].Position.Z);
+            var n = ppd.Nodes.MinBy(k => Vector2.DistanceSquared(Rot(rot, new Vector2(k.Position.X, k.Position.Z)) + tr, o))!;
+            var want = Rot(rot, new Vector2(n.Direction.X, n.Direction.Z)); var have = Vector3.Transform(-Vector3.UnitZ, pf.Nodes[0].Rotation);
+            if (Vector2.Dot(want, new Vector2(have.X, have.Z)) < 0.9f * want.Length()) res.Add(pf);
+        }
+        return res;
+    }
+
     /// <summary>
     /// Autobahn-Anschluss-Prefabs: zusätzliche Spurpunkte so weit neben jeder Spur (m). Ihr Modell
     /// hat neben der äußeren Spur einen Seitenstreifen; mit nur 3 m um die Spurmitte lag das

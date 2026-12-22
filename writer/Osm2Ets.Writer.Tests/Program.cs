@@ -118,6 +118,7 @@ var tests = new List<(string Name, Action Body)>
     ("Rastplatz: Lkw schräg zwischen den Fahrgassen und längs im Streifen, Pkw quer; Plätze auf der geneigten Ebene, WC-Vorplatz, Möbel", RestLots),
     ("Rastplatz: Flächen vereinigen, Kerben füllen; geformter Boden mit Umriss; Fahrbahnrand bei Querneigung", RestShapes),
     ("Straßengelände am Hang: läuft zum tieferen Anschluss-Prefab hinunter, nicht zu einer Autobahn weit darunter", TerrainDownToKit),
+    ("Prefab, dessen Ursprungsknoten rückwärts schaut, wird gemeldet", TurnedOrigin),
     ("Kurze Auffahrt: ein Bogen neben die Fahrbahn, Einmündung im Beschleunigungsstreifen stromab", ShortRamp),
 };
 
@@ -4187,4 +4188,22 @@ static void TerrainDownToKit()
     }
     Check(MathF.Abs(End(4.5f) + 4.5f) < 0.3f, $"Ende auf {End(4.5f):0.00} statt −4,5 m");
     Check(End(7) > -0.5f, "Gelände zu einer Autobahn weit darunter hinuntergezogen");
+}
+
+static void TurnedOrigin()
+{
+    var ppd = new TruckLib.Models.Ppd.PrefabDescriptor();
+    ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = Vector3.Zero, Direction = -Vector3.UnitZ });
+    ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = new(0, 0, -8), Direction = Vector3.UnitZ });
+    var map = new Map(); var pf = Prefab.Add(map, new Vector3(100, 5, 50), "mod_ger_9", ppd, Quaternion.CreateFromYawPitchRoll(1, 0, 0));
+    PrefabFootprint.Reset(); PrefabFootprint.Register(pf, ppd);
+    try
+    {
+        var into = Vector3.Normalize(pf.Nodes[1].Position - pf.Nodes[0].Position);
+        pf.Nodes[0].Rotation = TruckLib.MathEx.GetNodeRotation(into);
+        Check(PrefabFootprint.TurnedOrigins(map).Count == 0, "richtig gesetztes Prefab gemeldet");
+        pf.Nodes[0].Rotation = TruckLib.MathEx.GetNodeRotation(-into);
+        Check(PrefabFootprint.TurnedOrigins(map).Single() == pf, "umgedrehter Ursprung nicht erkannt");
+    }
+    finally { PrefabFootprint.Reset(); }
 }
