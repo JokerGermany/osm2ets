@@ -629,8 +629,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   60 m, die in eine Straße übergehen und am anderen Ende auf eine befestigte treffen, zählen als Teil der Straße.
   Kreuzen sich zwei befestigte Wege geradeaus und zwei Feld- oder Service-Wege seitlich, davon mindestens einer Schotter,
   kommt die kleine Kreuzung `mod_ger_46` mit dem Übergang `ch_4202a` zum Schotter; durchgehend ist das befestigte Paar.
-  Treffen drei Schotterwege auf einen asphaltierten Feld- oder Service-Weg, kommt `ger_14006` (alle Arme 4,8 m breit) mit drei
-  Übergängen `ch_4202a`; ein asphaltierter Feldweg wird dort bis zum nächsten Abschnitt (z. B. Brücke) mit `ger4` gebaut.
+  Treffen drei Schotterwege auf einen asphaltierten Feld- oder Service-Weg, kommt an schmalen Wegen (`ger4`) `ger_14006`, sonst
+  `mod_ger_46`, dessen breiter Arm ohne Breitensprung an den Feldweg (`ger3`) passt; dazu drei Übergänge zum Schotter.
 - Treffen sich drei Schotterwege, sitzt dort die Gabelung `dlc_blke_173` („blke road dirt t junction“, Look 2_balt). Zweigt ein
   Schotterweg seitlich von einem Service-Weg oder asphaltierten Feldweg ab (ab 20° zur Straße, ab 35 m lang), kommt an
   schmalen Straßen (`ger4`) `mod_ger_42` mit dem Übergang `ch_4202a`, sonst `at_2i02y`. Liegen beide Stellen so dicht

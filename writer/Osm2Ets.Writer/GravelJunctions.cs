@@ -43,8 +43,6 @@ public static partial class Junctions
     public static readonly HashSet<long> OnePavedNodes = [];
     /// <summary>So viel Weg (m) bleibt an ihnen mindestens zwischen Prefab und Brücke (Landstraßen: <see cref="BridgeLead"/>).</summary>
     public const float SmallBridgeLead = 2.5f;
-    /// <summary>Kennung (service) für asphaltierte Feldwege, die an so einer Kreuzung schmal gebaut werden (mapping.jsonc).</summary>
-    public const string NarrowTrack = "narrow_track";
 
     static RunEntry RunAt(RoadEntry r, bool atStart) => atStart ? r.Runs[0] : r.Runs[^1];
 
@@ -157,7 +155,8 @@ public static partial class Junctions
     /// <summary>
     /// Vier Arme, davon drei Schotterwege und ein schmaler befestigter Weg (Service-Weg, asphaltierter Feldweg), der
     /// gegenüber (≥ 150°) als Schotterweg weiterläuft, die beiden anderen auf je einer Seite (steiler als 35°): kleine Kreuzung
-    /// <see cref="XMM"/> mit drei Übergängen. Der asphaltierte Feldweg wird bis zum nächsten Lauf (z. B. Brücke) schmal.
+    /// mit drei Übergängen – <see cref="XMM"/> an schmalen Wegen (ger4), sonst <see cref="XMINIM"/>: Dessen breiter Arm
+    /// schließt ohne Breitensprung an den asphaltierten Feldweg (ger3) an.
     /// </summary>
     static bool OnePaved(List<(RoadEntry R, bool AtStart)> l)
     {
@@ -174,8 +173,6 @@ public static partial class Junctions
         if (s[0] * s[1] >= 0) return false;
         if (dirt.Any(e => Interchanges.ArcLengthOf(e.R) < 25 + FieldTransLength) || Interchanges.ArcLengthOf(paved[0].R) < 20) return false;
         foreach (var e in dirt) { var run = RunAt(e.R, e.AtStart); run.FieldArm = true; FieldRuns.Add(run); FieldArms.Add(e.R); }
-        var pr = RunAt(paved[0].R, paved[0].AtStart);
-        if (pr.Highway == "track") pr.Service = NarrowTrack;
         return true;
     }
 

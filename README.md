@@ -620,8 +620,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   turn into a road and meet a paved one at the other end count as part of that road.
   Where two paved ways go straight on and two tracks or service ways branch off to the sides, at least one of them gravel,
   the small crossing `mod_ger_46` is placed with the transition `ch_4202a` to the gravel; the paved pair is the through road.
-  Where three gravel tracks meet a paved track or service road, `ger_14006` (all arms 4.8 m wide) is placed with three
-  `ch_4202a` transitions; a paved track is built with `ger4` there up to its next section (e.g. a bridge).
+  Where three gravel tracks meet a paved track or service road, narrow roads (`ger4`) get `ger_14006`, others `mod_ger_46`,
+  whose wide arm matches the paved track (`ger3`) without a step in width; plus three transitions to the gravel.
 - Where three gravel tracks meet, the fork `dlc_blke_173` ("blke road dirt t junction", look 2_balt) is placed. Where a gravel
   track branches off a service road or a paved track (from 20 degrees to the road, from 35 m long), narrow roads (`ger4`) get
   `mod_ger_42` with the transition `ch_4202a`, others `at_2i02y`. If both are so close that no road piece fits in between, the

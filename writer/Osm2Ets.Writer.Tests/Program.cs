@@ -3755,11 +3755,11 @@ static void DirtCrossingSmall()
     Check(Junctions.DirtCrossings.Contains(1) && Junctions.FieldArms.Contains(roads[2]), "Kreuzung mit Schotterweg nicht erkannt");
     var p = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []).Single(q => q.OsmNode == 1);
     Check(p.Def == Junctions.XMINIM && p.Arms.Take(2).Select(a => a.Road.Id).Order().SequenceEqual(["a", "b"]), $"{p.Def.Prefab.Unit}, durchgehend {p.Arms[0].Road.Id}/{p.Arms[1].Road.Id}");
-    // nur ein befestigter Arm: schmale Kreuzung, der asphaltierte Feldweg wird bis zum nächsten Lauf schmal
+    // nur ein befestigter Arm: asphaltierter Feldweg (ger3) am breiten Arm
     List<RoadEntry> one = [R("a", 2, 100, 5, "track", "asphalt"), R("b", 3, -100, 5, "track"), R("g", 4, 0, 100, "track", "gravel"), R("s", 5, 0, -100, "track")];
     Junctions.PrepareFieldTees(one, []); Junctions.DirtThroughTees(one);
     var po = Junctions.Find(one, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []).Single(q => q.OsmNode == 1);
-    Check(po.Def == Junctions.XMM && cfg.Resolve(one[0].Runs[0]).RoadType == "ger4" && cfg.Resolve(one[1].Runs[0]).RoadType == "blke27", $"drei Schotterwege, ein Asphaltweg: {po.Def.Prefab.Unit}");
+    Check(po.Def == Junctions.XMINIM && po.Arms.Take(2).Any(a => a.Road.Id == "a") && cfg.Resolve(one[0].Runs[0]).RoadType == "ger3" && cfg.Resolve(one[1].Runs[0]).RoadType == "blke27", $"drei Schotterwege, ein Asphaltweg: {po.Def.Prefab.Unit}");
     var shorty = Build(20);
     Junctions.PrepareFieldTees(shorty, []); Junctions.DirtThroughTees(shorty);
     Check(Junctions.DirtCrossings.Count == 0, "zu kurzer Schotterweg darf nicht zählen");

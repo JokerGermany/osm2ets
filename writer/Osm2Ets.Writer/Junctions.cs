@@ -2101,6 +2101,12 @@ public static partial class Junctions
                 best = gi == 0 ? (1, 2) : gi == 1 ? (0, 2) : (0, 1);
                 bestDot = Vector2.Dot(arms[best.A].Away, arms[best.B].Away);
             }
+            // drei Schotterwege und ein befestigter: durchgehend ist der befestigte mit dem Schotterweg gegenüber
+            if (OnePavedNodes.Contains(node) && runs.FindIndex(x => !IsDirtTrack(x)) is >= 0 and int pv)
+            {
+                best = (pv, Enumerable.Range(0, 4).Where(i => i != pv).MinBy(i => Vector2.Dot(arms[i].Away, arms[pv].Away)));
+                bestDot = Vector2.Dot(arms[best.A].Away, arms[best.B].Away);
+            }
             if (best.A < 0 || bestDot > -MathF.Cos(60 * MathF.PI / 180))
             {
                 warnings.Add($"Knoten {node}: Kreuzung ohne gegenüberliegende Arme – kein Prefab");
@@ -2116,7 +2122,7 @@ public static partial class Junctions
                 def = Minim(best.A) && Minim(best.B) ? XMM : XMINIM;
             else if (UseMinim && def == XR1 && Enumerable.Range(0, 4).All(Minim)) def = XMM;
             else if (UseMinim && def == XR1 && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B).All(Minim)) def = XMINIM;
-            if (OnePavedNodes.Contains(node)) def = XMM;
+            if (OnePavedNodes.Contains(node)) def = Enumerable.Range(0, 4).Any(i => !IsDirtTrack(runs[i]) && Minim(i)) ? XMM : XMINIM;   // Arm so breit wie der befestigte Weg
             if (def == TR1 && UseEnterT)
             {
                 int side = 3 - best.A - best.B;
