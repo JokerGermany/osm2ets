@@ -35,7 +35,8 @@ internal static class Driveways
     static List<BuildingEntry> _buildings = [];
     public const float JunctionArm = 18f;    // Arm eines Landstraßen-Prefabs an der nächsten Kreuzung
     public const float MergeMax = 25f;       // höchstens so weit neben einer Einmündung der Gegenseite: Arm von deren Kreuzung
-    public const float CrossArm = 19f;       // Arm der Kreuzung (18 m) und 1 m gerade
+    public const float CrossArm = 10f;       // Arm der kleinen Kreuzung (rund 9 m) und 1 m gerade; den Bogen am fertigen Prefab legt Lead
+    public const float NarrowMax = 100f;     // so lange Sichtstücke gegenüber werden schmal gebaut
     public static int Joined, Merged, NetBuilt;
 
     public static int Built, Open, Unseen, NoRoom;
@@ -349,6 +350,9 @@ internal static class Driveways
         return r;
     }
 
+    /// <summary>Zufahrten und schmal gebaute Sichtstücke bekommen den engen Anschlussbogen (<see cref="Lead"/>).</summary>
+    public static bool TightLead(RoadEntry r) => Is(r) || r.Runs.All(x => x.Narrow);
+
     /// <summary>Zufahrt am Prefab-Knoten in dessen Richtung beginnen lassen und im Bogen auf ihre Linie zurückführen: der
     /// kürzeste Bogen mit Radius ab <see cref="LeadRadius"/>, sonst der mit dem größten Radius; nicht durch Häuser. Der
     /// Bogen der Landstraßen (<see cref="Interchanges.SetHead"/>) schnitte enge Schleifen ab.</summary>
@@ -526,6 +530,13 @@ internal static class Driveways
                 e.Points = np; e.Runs = [e.Runs[0].Span(0, np.Count - 1)];
                 foreach (var x in e.Runs) x.FieldArm = true;
                 SetEnd(e, atStart, c3, n);
+                // Straße gegenüber nur ein kurzes Sichtstück mit offenem Ende: ebenso schmal, dann passt die kleine Kreuzung
+                if (side.R.Role == MappingConfig.VisibleRole && (side.S ? side.R.End : side.R.Start)?.Kind == "cut" && Len(side.R) < NarrowMax)
+                {
+                    foreach (var x in side.R.Runs) x.Narrow = true;
+                    // dichtere Punkte für den engen Anschlussbogen (Lead)
+                    if (side.R.Runs.Count == 1) { MapWriter.Subdivide(side.R, PointGap); side.R.LengthM = Len(side.R); }
+                }
                 return true;
             }
             return false;

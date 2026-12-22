@@ -345,6 +345,10 @@ In addition, in every level (`extras` and `industry` in the profile):
      places the matching T prefab, with at least 13 m per arm, 31 m next to a junction of a main road. If that does
      not fit but a side road joins on the opposite side at most 25 m away, the driveway becomes the fourth arm of that
      junction. Otherwise it ends at the road edge as above. `OSM2ETS_NO_DRIVEWAY_JUNCTIONS=1` disables only the junctions.
+     If the road opposite is only a visible piece of up to 100 m with an open end, it is built just as narrow (`narrow`
+     in `mapping.jsonc`) so that the small junction `mod_ger_46` fits. Where a narrow road (`ger4`) otherwise meets a wide
+     junction arm and is at least 35 m long, the 20 m transition `ch_4203b` goes in between
+     (`OSM2ETS_NO_MINIM_TRANS=1` disables it).
 
 6. **Railways** (role `rail`, in every level): like the visible pieces, only sections that can be
    seen from the route – at most 300 m next to a road of the level (core and ramps, not access

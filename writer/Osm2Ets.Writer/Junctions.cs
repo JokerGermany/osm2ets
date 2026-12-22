@@ -2103,6 +2103,7 @@ public static partial class Junctions
             if (UseMinim && def == XDIRT && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B).All(i => Minim(i) || runs[i].Highway == "track"))
                 def = Minim(best.A) && Minim(best.B) ? XMM : XMINIM;
             else if (UseMinim && def == XR1 && Enumerable.Range(0, 4).All(Minim)) def = XMM;
+            else if (UseMinim && def == XR1 && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B).All(Minim)) def = XMINIM;
             if (def == TR1 && UseEnterT)
             {
                 int side = 3 - best.A - best.B;
@@ -2342,6 +2343,13 @@ public static partial class Junctions
     public static readonly Interchanges.PrefabDef CrossTrans = new("2y01o", "/prefab2/fork_temp/ger/ger_r1_dirt_x_r1_end.ppd", "dirt", "ger_1");
     /// <summary>Übergang Feldweg → minim-Arm (mod_ger_46 u. ä.): „ger r1 minim dirt x r1 minim end“ (ch_4202a), 5 m.</summary>
     public static readonly Interchanges.PrefabDef CrossTransMinim = new("ch_4202a", "/prefab2/fork_temp/ger/ger_r1_dirt_x_minim_end.ppd", "dirt", "ger_1");
+    /// <summary>Übergang breiter Kreuzungsarm → schmale Straße (ger4): „ger fork r1 narrow x r1 minim tmpl“, 20 m,
+    /// Knoten 1 = breite Seite (10,5 m), Knoten 0 = schmale (4,8 m).</summary>
+    public static readonly Interchanges.PrefabDef MinimTrans = new("ch_4203b", "/prefab2/fork_temp/ger/ger_fork_r1_narrow_x_r1_minim_tmpl.ppd", "default", "ger_1");
+    public const float MinimTransLength = 20f;
+    public static bool UseMinimTrans = Environment.GetEnvironmentVariable("OSM2ETS_NO_MINIM_TRANS") != "1";
+    /// <summary>Ist der Arm am Prefab-Knoten <paramref name="node"/> so breit wie eine Landstraße?</summary>
+    public static bool WideArm(Def d, ushort node) => d == TR1 || d == XR1 || d == TENTER || (d == TMINIM || d == XMINIM) && d.Through.Contains(node);
     public const float CrossTransMinimLength = 5f;
     /// <summary>Abstand (m) der beiden T-Einmündungen einer Kreuzung mit zwei Feldwegen (Durchgangsknoten ±10 m).</summary>
     public const float FieldPairGap = 20f;
@@ -3581,7 +3589,7 @@ public static partial class Junctions
         for (int i = 0; i < p.Arms.Length; i++)
         {
             // Grundstückszufahrten: eigener Anschlussbogen (Driveways.Lead)
-            if (Driveways.Is(p.Arms[i].Road)) p.Bend[i] = 0;
+            if (Driveways.TightLead(p.Arms[i].Road)) p.Bend[i] = 0;
             float r = Vector2.Distance(P(V(p.NodePos[p.NodeOf[i]])), P(V(p.Anchor)));
             if (i == p.SnapArm) continue;
             float arc = (float)Interchanges.ArcLengthOf(p.Arms[i].Road);
@@ -3631,7 +3639,7 @@ public static partial class Junctions
                 float d0 = Vector2.Distance(n2, P(V(MapWriter.ToVector(a.Road.Points[0])))), d1 = Vector2.Distance(n2, P(V(MapWriter.ToVector(a.Road.Points[^1]))));
                 atStart = d0 < d1; rad = MathF.Min(d0, d1);
             }
-            if (Driveways.Is(a.Road) && Driveways.Lead(a.Road, atStart, n, -inward))
+            if (Driveways.TightLead(a.Road) && Driveways.Lead(a.Road, atStart, n, -inward))
             {
                 if (atStart) a.Road.Start = new EndInfo { Kind = "prefab" }; else a.Road.End = new EndInfo { Kind = "prefab" };
                 continue;

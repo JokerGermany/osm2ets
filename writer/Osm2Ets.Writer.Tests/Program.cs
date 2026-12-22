@@ -95,6 +95,7 @@ var tests = new List<(string Name, Action Body)>
     ("Städte: Stadtfläche nahe einer Straße, Token ohne Umlaute, Stadt-Definition wie in den SCS-Daten", CityAreasAndDefs),
     ("Zufahrten: nur sichtbare, bis unter den Fahrbahnrand, Schluss vor dem Haus", VisibleDriveways),
     ("Zufahrten: Kreuzung mit eigener Teilung der Straße, sonst Arm der nahen Einmündung", DrivewayJunctions),
+    ("Zufahrten: kleine Kreuzung mit schmalen Seitenarmen, Übergang nur an breiten Armen", NarrowArms),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
     ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe und Straße ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
     ("Wasserläufe: Bach unter einer Straße – zwei Abschnitte bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
@@ -3649,4 +3650,35 @@ static void DrivewayJunctions()
     Check(Driveways.Lead(d, true, new Vector3(-96, 0, 9), Vector3.Normalize(new Vector3(0.5f, 0, 1))), "kein Anschlussbogen");
     Check(Math.Abs(d.Points[0][0] + 96) < 0.01 && d.Points[^1] == end || Math.Abs(d.Points[^1][2] - end[2]) < 0.01, "Bogen muss am Knoten beginnen und die Zufahrt behalten");
     Check(d.Points[1][0] > -96 && d.Runs[^1].To == d.Points.Count - 1, $"Bogen läuft zuerst in Knotenrichtung ({d.Points[1][0]:0.0})");
+}
+
+
+static void NarrowArms()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    EndInfo N(long id) => new() { Kind = "node", OsmNode = id };
+    RoadEntry R(string id, string hw, string role, EndInfo a, EndInfo b, params double[][] pts) => new()
+    {
+        Id = id, Role = role, Start = a, End = b, Points = [.. pts], LengthM = 0,
+        Runs = [new RunEntry { From = 0, To = pts.Length - 1, Highway = hw, Role = role }],
+    };
+    // Einmündung nur als kurzes Sichtstück, Zufahrt gegenüber: beide Seitenarme schmal, kleine Kreuzung
+    List<RoadEntry> Build(double len) =>
+    [
+        R("w", "secondary", "core", N(1), N(2), [-300, 0, 0], [0, 0, 0]), R("e", "secondary", "core", N(2), N(3), [0, 0, 0], [300, 0, 0]),
+        R("s", "residential", "visible", N(2), new EndInfo { Kind = "cut" }, [0, 0, 0], [0, 0, len]),
+    ];
+    var input = new IntermediateFile { Driveways = [new DrivewayEntry { OsmWay = 2, Points = [[20, 0], [20, -50]] }] };
+    foreach (var (len, small) in new[] { (40.0, true), (250.0, false) })
+    {
+        var roads = Build(len);
+        Driveways.Join(input, roads, cfg.Resolve, (_, _) => 0f);
+        var plans = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []);
+        var p = plans.Single(q => q.OsmNode == 2);
+        Check(p.Def == (small ? Junctions.XMINIM : Junctions.XR1), $"Sichtstück {len} m: Prefab {p.Def.Prefab.Unit}");
+        Check((cfg.Resolve(roads.Single(r => r.Id == "s").Runs[0]).RoadType == "ger4") == small, $"Sichtstück {len} m: Breite");
+    }
+    // der Übergang breit → schmal gehört an Landstraßen-Arme, nicht an die schmalen Seitenarme
+    Check(Junctions.WideArm(Junctions.XR1, 0) && Junctions.WideArm(Junctions.TR1, 1) && !Junctions.WideArm(Junctions.XMINIM, 0)
+          && Junctions.WideArm(Junctions.XMINIM, 1) && !Junctions.WideArm(Junctions.TMM, 1), "breite Arme falsch erkannt");
 }

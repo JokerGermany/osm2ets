@@ -233,12 +233,17 @@ public static class MapWriter
             for (int i = 0; i < jp.Arms.Length; i++)
             {
                 var ar = jp.Arms[i].Road;
-                if (!Junctions.FieldArms.Contains(ar) || !valid.Contains(ar)) continue;
+                if (!valid.Contains(ar)) continue;
+                // schmale Straße (ger4) an einem breiten Kreuzungsarm: Übergang breit → schmal
+                bool narrowing = Junctions.UseMinimTrans && !Junctions.FieldArms.Contains(ar) && i != jp.SnapArm && Junctions.WideArm(jp.Def, jp.NodeOf[i])
+                    && mapping.Resolve(Junctions.StartsAt(ar, jp.NodePos[jp.NodeOf[i]]) ? ar.Runs[0] : ar.Runs[^1]).RoadType == "ger4";
+                if (!Junctions.FieldArms.Contains(ar) && !narrowing) continue;
                 // eigene Feldweg-Einmündung bringt den Schotter mit; sonst (T + Übergang, Kreuzung mit Feldweg-Arm) Übergang setzen
-                if (Junctions.FieldT is not null && jp.Def == Junctions.FieldT) continue;
+                if (!narrowing && Junctions.FieldT is not null && jp.Def == Junctions.FieldT) continue;
                 var transDef = Junctions.FieldT is not null ? Junctions.CrossTrans : Junctions.FieldTrans;
                 bool minimArm = jp.Def == Junctions.XMINIM || jp.Def == Junctions.XMM || jp.Def == Junctions.TMINIM || jp.Def == Junctions.TMM;
                 if (minimArm) transDef = Junctions.CrossTransMinim;
+                if (narrowing) transDef = Junctions.MinimTrans;
                 var pk = jp.NodePos[jp.NodeOf[i]];
                 bool st = Junctions.StartsAt(ar, pk);
                 var pts = st ? ar.Points : Enumerable.Reverse(ar.Points).ToList();
@@ -246,7 +251,7 @@ public static class MapWriter
                 var u = ToVector(pts[1]) - p0; u.Y = 0;
                 if (u.LengthSquared() < 1e-4f) continue;
                 u = Vector3.Normalize(u);
-                float L = minimArm ? Junctions.CrossTransMinimLength : Junctions.FieldTransLength;
+                float L = narrowing ? Junctions.MinimTransLength : minimArm ? Junctions.CrossTransMinimLength : Junctions.FieldTransLength;
                 if (Interchanges.ArcLengthOf(ar) < L + 15) continue;
                 // Übergang auf der Achse des Prefab-Arms (nicht der Feldwegrichtung), danach ein Bogen zurück auf den
                 // Feldweg – so lang, wie Feldweg und Umgebung zulassen (TransBendMax…TransBendMin m vom Knoten, keine
@@ -259,7 +264,15 @@ public static class MapWriter
                 for (int q = 1; q < pts.Count; q++) cum.Add(cum[^1] + Vector3.Distance(ToVector(pts[q - 1]) with { Y = 0 }, ToVector(pts[q]) with { Y = 0 }));
                 var others = valid.Where(r => r != ar).SelectMany(r => r.Points).Select(q => new Vector2((float)q[0], (float)q[2])).ToList();
                 List<double[]>? np = null; int jFar = -1;
-                for (float bend = TransBendMax; bend >= TransBendMin && np is null; bend -= 5)
+                if (narrowing && Driveways.Is(ar))
+                {
+                    if (!Driveways.Lead(ar, st, head, dOut)) continue;
+                    if (st) Connector.Reverse(ar);
+                    Junctions.Fixed.Add(ar);
+                    fieldCuts[(jp, i)] = (pk, dOut, transDef);
+                    continue;
+                }
+                for (float bend = TransBendMax; bend >= (narrowing ? L + 10 : TransBendMin) && np is null; bend -= 5)
                 {
                     int jj = cum.FindIndex(c => c >= bend);
                     if (jj < 1 || jj >= pts.Count - 1 || cum[^1] - cum[jj] < 15) continue;

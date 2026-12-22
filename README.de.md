@@ -347,6 +347,10 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      setzt das passende T-Prefab, je Arm mit mindestens 13 m, an Kreuzungen der Landstraße 31 m. Reicht das nicht,
      liegt aber höchstens 25 m daneben auf der Gegenseite eine Einmündung, wird die Zufahrt deren vierter Arm. Sonst
      endet sie wie oben am Fahrbahnrand. `OSM2ETS_NO_DRIVEWAY_JUNCTIONS=1` schaltet nur die Kreuzungen ab.
+     Ist die Straße gegenüber nur ein Sichtstück bis 100 m mit offenem Ende, wird sie ebenso schmal gebaut (`narrow` in
+     `mapping.jsonc`), damit die kleine Kreuzung `mod_ger_46` passt. Hängt sonst eine schmale Straße (`ger4`) an einem
+     breiten Kreuzungsarm und ist sie mindestens 35 m lang, kommt der 20-m-Übergang `ch_4203b` dazwischen
+     (`OSM2ETS_NO_MINIM_TRANS=1` schaltet ihn ab).
 
 6. **Eisenbahn** (Rolle `rail`, in allen Stufen): Wie die Sichtstücke nur Abschnitte, die man von
    der Strecke aus sieht – höchstens 300 m neben einer Straße der Stufe (Kern und Rampen, nicht

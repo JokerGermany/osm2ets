@@ -260,6 +260,9 @@ public sealed class RunEntry
     /// <summary>Vom Writer gesetzt: Stück mit Sperrfläche in der Mitte (Arm gegenüber der Abbiegespur einer
     /// Einmündung). Die Zuordnung "hatched" ersetzt dann den Straßentyp; Rolle und übrige Regeln bleiben.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool Hatched { get; set; }
+    /// <summary>Vom Writer gesetzt: kurzes Sichtstück an einer Kreuzung mit einer Zufahrt gegenüber, schmal gebaut, damit eine
+    /// kleine Kreuzung passt (Zuordnung "narrow").</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool Narrow { get; set; }
     /// <summary>Hilfsverweis beim Aufteilen (nicht gespeichert).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public object? Tag { get; set; }
     public bool Bridge { get; set; }

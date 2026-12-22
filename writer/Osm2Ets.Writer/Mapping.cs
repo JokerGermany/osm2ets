@@ -32,6 +32,8 @@ public sealed class MappingConfig
     /// <summary>Überschreibt Werte auf Stücken mit Sperrfläche in der Mitte (vom Writer gesetzt, siehe
     /// RunEntry.Hatched), zusätzlich zur Regel.</summary>
     public StyleSpec? Hatched { get; set; }
+    /// <summary>Überschreibt Werte auf schmal gebauten Sichtstücken (vom Writer gesetzt, siehe RunEntry.Narrow).</summary>
+    public StyleSpec? Narrow { get; set; }
     /// <summary>Brückenkörper für Paare paralleler Autobahnbrücken über Straßen (siehe BridgeBodies).</summary>
     public BridgeBodySpec? BridgeBody { get; set; }
     /// <summary>Brückenkörper je Straßentyp für alle übrigen Brücken ("*" = alle anderen Typen).</summary>
@@ -83,6 +85,7 @@ public sealed class MappingConfig
         if (Sidewalk is not null) foreach (var (k, v) in Sidewalk) v.Validate($"sidewalk.{k}", errors);
         Visible?.Validate("visible", errors);
         Hatched?.Validate("hatched", errors);
+        Narrow?.Validate("narrow", errors);
         BridgeBody?.Validate("bridge_body", errors);
         foreach (var (type, b) in BridgeBodies ?? [])
             b.Validate($"bridge_bodies.{type}", errors);
@@ -118,6 +121,8 @@ public sealed class MappingConfig
         }
         if (run.Hatched && Hatched is not null)
             style = Hatched.ToResolved(style);
+        if (run.Narrow && Narrow is not null)
+            style = Narrow.ToResolved(style);
         if (run.Bridge && Bridge is not null)
             style = Bridge.ToResolved(style);
         else if (run.Tunnel && Tunnel is not null)
