@@ -609,12 +609,15 @@ def is_sidewalk_way(tags) -> bool:
     return tags.get("highway") in ("footway", "cycleway", "path") and any(tags.get(k) == "sidewalk" for k in SIDEWALK_KEYS)
 
 
+FOOT_ONLY = frozenset({"footway", "path", "cycleway", "bridleway", "pedestrian", "steps"})
+
+
 def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, near_m: float,
                   extra_edges=(), blocked=frozenset(), tol_m: float = 5.0, gap_m: float = 40.0,
                   min_m: float = 30.0, keep_off_m: float = 15.0, height=None, slope: float = 0.67,
                   tol_h: float = 1.0, id_start: int = -2_000_000_000, role: str | None = None,
                   cut_nodes=frozenset(), cut_m: float = 0.0, label: str = "Sichtstücke",
-                  bend_gap: float = BEND_GAP) -> dict:
+                  bend_gap: float = BEND_GAP, in_sight=None, sight_m: float = 0.0) -> dict:
     """5. Straßen, die man von der Strecke aus sieht oder die unmittelbar daneben liegen.
 
     Straßen, die nicht zur Auswahl gehören (Klasse in ``classes``), werden mit aufgenommen:
@@ -632,6 +635,11 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
       Feldweg am Fuß eines hohen Autobahndamms: Das Straßengelände endete dort an einer Wand.
       Fast parallel neben einer Straße höherer Klasse und höchstens BEND_DY m höher oder tiefer zählt
       mindestens ``bend_gap`` (Echtmeter) als Abstand – der Writer führt den Weg dort in größerem Bogen.
+
+    - Mit ``in_sight`` ((lon, lat) → sichtbar?, siehe sight.py): Wo so ein Stück mitten auf einer Straße
+      (nicht auf einem Fuß-/Radweg) enden würde, geht es weiter, solange man es von der Strecke aus
+      sieht – das Vierfache von ``sight_m`` am Stück höchstens, verdeckte Lücken bis ``gap_m`` eingeschlossen, an Knoten
+      geradeaus, sonst in alle Abzweige. Steile Abschnitte bleiben offen.
 
     An Knoten einer Autobahn-/Kraftfahrstraßenfahrbahn (z. B. Betriebszufahrten) enden die
     Stücke ``keep_off_m`` davor – ebenerdige Einmündungen in die Fahrbahn gibt es im Spiel nicht.
@@ -893,6 +901,103 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                 add(e.idx, a, b, False)
             if good.any():
                 near_ways.add(e.way.id)
+
+    # --- offene Enden, die man von der Strecke aus sieht, weiterführen
+    stats["sight_m"] = 0.0
+    stats["sight_ends"] = 0
+    if in_sight is not None and sight_m > 0:
+        cache: dict = {}
+
+        def lonlat(ei, s):
+            ids, _, cum = geo(ei)
+            k = max(m for m in range(len(cum) - 1) if cum[m] <= s + 1e-9)
+            t = (s - cum[k]) / max(cum[k + 1] - cum[k], 1e-9)
+            (la, pa), (lb, pb) = loc[ids[k]], loc[ids[k + 1]]
+            return la + t * (lb - la), pa + t * (pb - pa)
+
+        def visible(ei, s):
+            key = (ei, round(s))
+            if key not in cache:
+                cache[key] = bool(in_sight(*lonlat(ei, s)))
+            return cache[key]
+
+        def roadlike(ei):
+            e = net.edges[ei]
+            return usable(e) and e.highway not in FOOT_ONLY and not is_tunnel(e.way.tags) and geo(ei) is not None
+
+        def onward(ei, forward):
+            """Weiterführende Kanten am Ende von ei: die geradeste bis 45°, sonst alle."""
+            ids, pts, _ = geo(ei)
+            node, p, q = (ids[-1], pts[-2], pts[-1]) if forward else (ids[0], pts[1], pts[0])
+            if node in sel_nodes:
+                return []
+            h0, out = heading(p, q), []
+            for ej, end in net.adjacency.get(node, ()):
+                if ej == ei or not roadlike(ej):
+                    continue
+                f = geo(ej)[1]
+                h1 = heading(f[0], f[1]) if end == 0 else heading(f[-1], f[-2])
+                out.append((abs((h1 - h0 + math.pi) % (2 * math.pi) - math.pi), ej, end == 0))
+            out.sort()
+            if any(ej in cover for _, ej, _ in out):
+                return []                       # dort geht schon ein Stück weiter
+            return [o[1:] for o in (out[:1] if out and out[0][0] <= math.radians(45) else out)]
+
+        SIGHT_STEP, SIGHT_HIDE, SIGHT_PATH = 5.0, 10.0, 4.0   # Länge höchstens das Vierfache der Sichtweite
+        todo = []
+        for ei, ivs in list(cover.items()):
+            if not roadlike(ei):
+                continue
+            length = geo(ei)[2][-1]
+            for a, b in _merge(ivs, gap_m):
+                todo.append((ei, b, True, 0.0, 0.0))
+                todo.append((ei, a, False, 0.0, 0.0))
+        done = set()
+        while todo:
+            ei, s, forward, used, hidden = todo.pop(0)
+            length = geo(ei)[2][-1]
+            if (ei, round(s), forward) in done:
+                continue
+            done.add((ei, round(s), forward))
+            sg = 1.0 if forward else -1.0
+            goal = length if forward else 0.0
+            others = [iv for iv in cover.get(ei, []) if iv[0] <= s + sg <= iv[1]]
+            if others:                          # schon ein anderes Stück
+                continue
+            pos = last = s
+            ok = True
+            while abs(goal - pos) > 1e-6:
+                nxt = goal if abs(goal - pos) <= SIGHT_STEP else pos + sg * SIGHT_STEP
+                step_len = abs(nxt - pos)
+                if used + step_len > SIGHT_PATH * sight_m or any(x < max(pos, nxt) and y > min(pos, nxt) for x, y in steep.get(ei, [])):
+                    ok = False
+                    break
+                pos = nxt
+                used += step_len
+                if visible(ei, pos):
+                    last, hidden = pos, 0.0
+                else:
+                    hidden += step_len
+                    if hidden <= SIGHT_HIDE:    # das Ende selbst liegt im Verdeckten
+                        last = pos
+                    if hidden > gap_m:
+                        ok = False
+                        break
+            # verdeckter Rest bis zum nächsten Knoten zählt mit, wenn es dahinter sichtbar weitergeht
+            if ok:
+                nexts = onward(ei, forward)
+                if hidden > 0 and not any(visible(ej, min(SIGHT_STEP, geo(ej)[2][-1]) if fw else max(geo(ej)[2][-1] - SIGHT_STEP, 0.0))
+                                          for ej, fw in nexts):
+                    nexts = []
+                else:
+                    last = pos
+                for ej, fw in nexts:
+                    todo.append((ej, 0.0 if fw else geo(ej)[2][-1], fw, used, hidden))
+            if abs(last - s) > 1e-6:
+                add(ei, min(s, last), max(s, last), False)
+                stats["sight_m"] += abs(last - s)
+                stats["sight_ends"] += 1
+        stats["sight_m"] = round(stats["sight_m"])
 
     # --- Stücke: zusammenfassen, an Fahrbahnknoten zurücknehmen, freistehende Reste weglassen
     pieces: list[list] = []

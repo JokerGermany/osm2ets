@@ -308,8 +308,27 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
                 def height(lon, lat, _pr=pr0, _dem=dem0):
                     return _dem.sample(_pr.forward(np.asarray(lon, float), np.asarray(lat, float)))
             from .extras import BEND_GAP
+            # Sichtlinie: offene Enden der Sichtstücke weiterführen, solange man sie sieht
+            seen, sight_m = None, float(ext.get("visible_sight_m", 0)) * profile.scale_h
+            if height is not None and sight_m > 0:
+                from .extras import FOOT_ONLY
+                from .network import is_tunnel
+                from .sight import read_sight
+                sight = read_sight(input_path, dem0.sample, pr0, sight_m)
+                lines = []
+                for e in [e for e in net2.edges if e.role not in (None, "blocked")] + list(end_parts):
+                    if e.highway in FOOT_ONLY or is_tunnel(e.way.tags):
+                        continue
+                    pl = [vis_loc[n] for n in e.node_ids() if n in vis_loc]
+                    if len(pl) >= 2:
+                        lines.append(pr0.forward(np.array([p[0] for p in pl]), np.array([p[1] for p in pl])))
+                sight.add_eyes(lines)
+
+                def seen(lon, lat, _s=sight, _pr=pr0):
+                    return _s.seen(_pr.forward(np.array([lon]), np.array([lat]))[0])
             vis_stats = visible_roads(net2, local_xy(vis_loc), vis_loc, vis_classes, vis_cross, vis_near,
                                       height=height, extra_edges=end_parts, bend_gap=BEND_GAP * profile.scale_h,
+                                      in_sight=seen, sight_m=sight_m,
                                       blocked=frozenset(ends_stats["partial_src"]) if ends_stats else frozenset())
             if ends_stats and ends_stats["partial"]:
                 from .extras import close_end_gaps
@@ -561,7 +580,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
                         if rail_stats else None)
     stats["visible_roads"] = ({k: v for k, v in vis_stats.items()
                                if k in ("crossings", "ways", "near_ways", "edges", "dropped", "kept_off", "steep_m",
-                                        "trim")}
+                                        "trim", "sight_m", "sight_ends")}
                                   | {"partial": len(vis_stats["partial"])}) if vis_stats else None
     crossings = crossing_clearances(roads)
     low = [c for c in crossings if c["clearance_m"] < MIN_CLEARANCE_M]

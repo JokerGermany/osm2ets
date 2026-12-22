@@ -494,7 +494,8 @@ public static class MapWriter
                 obstacles.Add((pf.Nodes.Select(n => n.Position).ToArray(), 8f));
         foreach (var jp in junctionPlans) obstacles.Add((jp.NodePos, 6f));
         Driveways.Forks.Clear();
-        Driveways.Forks.AddRange(junctionPlans.Where(p => p.NodePos.Length >= 3 && p.Arms.All(a => Driveways.Is(a.Road)))
+        Driveways.Forks.AddRange(junctionPlans.Where(p => p.NodePos.Length >= 3 && (p.Arms.All(a => Driveways.Is(a.Road))
+            || p.Arms.All(a => a.Road.Role == MappingConfig.VisibleRole) && (p.Def == Junctions.TMM || p.Def == Junctions.TMINIM || p.Def == Junctions.XMM || p.Def == Junctions.XMINIM)))
             .Select(p => p.NodePos.Aggregate(Vector2.Zero, (a, v) => a + new Vector2(v.X, v.Z)) / p.NodePos.Length));
         // Grundstückszufahrten, die man von der Strecke aus sieht (Straßen und Prefabs liegen jetzt fest)
         if (input.TerrainGrid is { Nx: > 1, Nz: > 1 } tgd && Driveways.Enabled && input.Driveways.Count > 0)

@@ -26,7 +26,7 @@ internal static class Driveways
 
     /// <summary>OSM-Wege, die mit Kreuzungen im Straßennetz stehen (<see cref="Join"/>).</summary>
     public static readonly HashSet<long> InNetwork = [];
-    /// <summary>Mitten der Kreuzungs-Prefabs, an denen nur Zufahrten hängen (setzt der MapWriter nach der Planung).</summary>
+    /// <summary>Mitten der schmalen Kreuzungs-Prefabs, an denen nur Zufahrten oder Sichtstücke hängen (setzt der MapWriter nach der Planung).</summary>
     public static readonly List<Vector2> Forks = [];
     const int NetFlat = 8;                   // mit Kreuzung: so weit (m) eben ab der Achse (Arm des Prefabs)
     public const float ArmRoom = 13f;        // Platz (m) je Arm auf der Straße für ein schmales T-Prefab
@@ -36,7 +36,6 @@ internal static class Driveways
     public const float JunctionArm = 18f;    // Arm eines Landstraßen-Prefabs an der nächsten Kreuzung
     public const float MergeMax = 25f;       // höchstens so weit neben einer Einmündung der Gegenseite: Arm von deren Kreuzung
     public const float CrossArm = 10f;       // Arm der kleinen Kreuzung (rund 9 m) und 1 m gerade; den Bogen am fertigen Prefab legt Lead
-    public const float NarrowMax = 100f;     // so lange Sichtstücke gegenüber werden schmal gebaut
     public static int Joined, Merged, NetBuilt;
 
     public static int Built, Open, Unseen, NoRoom;
@@ -402,6 +401,9 @@ internal static class Driveways
         return MathF.Abs(Vector2.Dot(d, u)) < b.Length / 2 + Half && MathF.Abs(Vector2.Dot(d, new(-u.Y, u.X))) < b.Width / 2 + Half;
     }
 
+    static bool CanNarrow(RoadEntry r) => r.Role == MappingConfig.VisibleRole && r.Runs.All(x => x is { Oneway: false, Lanes: null, Width: null, Bridge: false, Tunnel: false }
+        && x.Highway is "residential" or "living_street" or "service" or "unclassified" or "road");
+
     static double Len(RoadEntry r) => Interchanges.ArcLengthOf(r);
 
     static Vector2 Dir(RoadEntry r, bool atStart, float reach)
@@ -430,7 +432,7 @@ internal static class Driveways
         static bool Usable(RunEntry x) => !x.Oneway && !x.Bridge && !x.Tunnel && x.Highway is "primary" or "secondary" or "tertiary" or "unclassified"
             or "residential" or "living_street" or "road" or "service" or "track" && !(x.Highway == "track" && Junctions.IsDirtTrack(x)) && (x.Lanes is null or <= 2);
         long next = -8_000_000_000_000;
-        var failed = new List<RoadEntry>(); var joinedNow = new HashSet<RoadEntry>();
+        var failed = new List<RoadEntry>(); var joinedNow = new HashSet<RoadEntry>(); var done = new HashSet<(RoadEntry, bool)>();
 
         // Straße (nicht Zufahrt) bzw. Zufahrt, auf deren Achse der Punkt liegt: Bogenlänge dort
         (RoadEntry R, double S)? Target(RoadEntry e, bool atStart, bool driveway)
@@ -472,7 +474,9 @@ internal static class Driveways
                     end = new EndInfo { Kind = "node", OsmNode = n0 };
                     if (st) r.Start = end; else r.End = end;
                 }
-                else return false;
+                // schon ein Knoten: dazu, wenn dort nur Zufahrten hängen und noch ein Arm frei ist
+                else if (n0 > next && n0 > -8_000_000_000_001 || own.Count(o => o.Start?.OsmNode == n0 || o.End?.OsmNode == n0) >= 4
+                         || roads.Any(o => !Is(o) && (o.Start?.OsmNode == n0 || o.End?.OsmNode == n0))) return false;
                 SetEnd(e, atStart, st ? r.Points[0] : r.Points[^1], n0);
                 return true;
             }
@@ -530,12 +534,17 @@ internal static class Driveways
                 e.Points = np; e.Runs = [e.Runs[0].Span(0, np.Count - 1)];
                 foreach (var x in e.Runs) x.FieldArm = true;
                 SetEnd(e, atStart, c3, n);
-                // Straße gegenüber nur ein kurzes Sichtstück mit offenem Ende: ebenso schmal, dann passt die kleine Kreuzung
-                if (side.R.Role == MappingConfig.VisibleRole && (side.S ? side.R.End : side.R.Start)?.Kind == "cut" && Len(side.R) < NarrowMax)
+                // Straße gegenüber nur ein Sichtstück (Wohn- oder Nebenstraße ohne Spurangabe): ebenso schmal, dann passt die
+                // kleine Kreuzung – samt ihrer Fortsetzung auf denselben OSM-Wegen, sonst wechselte die Breite am nächsten Knoten
+                if (CanNarrow(side.R))
                 {
-                    foreach (var x in side.R.Runs) x.Narrow = true;
-                    // dichtere Punkte für den engen Anschlussbogen (Lead)
-                    if (side.R.Runs.Count == 1) { MapWriter.Subdivide(side.R, PointGap); side.R.LengthM = Len(side.R); }
+                    var ways = side.R.Runs.SelectMany(x => x.OsmWays).ToHashSet();
+                    foreach (var o in roads.Where(o => o == side.R || CanNarrow(o) && o.Runs.Any(x => x.OsmWays.Any(ways.Contains))).ToList())
+                    {
+                        foreach (var x in o.Runs) x.Narrow = true;
+                        // dichtere Punkte für den engen Anschlussbogen (Lead)
+                        if (o.Runs.Count == 1) { MapWriter.Subdivide(o, PointGap); o.LengthM = Len(o); }
+                    }
                 }
                 return true;
             }
@@ -550,6 +559,14 @@ internal static class Driveways
                     Say($"{e.Id} an {t.R.Id} bei {t.S:0.0} von {Len(t.R):0.0} m");
                     if (Attach(e, st, t.R, t.S, roads)) { Joined++; joinedNow.Add(e); }
                     else if (ToNeighbour(e, st, t.R, t.S)) { Merged++; joinedNow.Add(e); }
+                    else if (Target(e, !st, true) is not null && Len(e) > 2 * ArmRoom)
+                    {
+                        // hier kein Platz, am anderen Ende hängt sie an einer Zufahrt: dieses Ende nur unter den Fahrbahnrand
+                        Overlaps.CutEnd(e, st, resolve(t.R.Runs[0]).Width / 2 - Tuck);
+                        (st ? e.Points[0] : e.Points[^1])[1] -= Sink;
+                        if (st) e.Start = new EndInfo { Kind = "trimmed" }; else e.End = new EndInfo { Kind = "trimmed" };
+                        done.Add((e, st)); joinedNow.Add(e);
+                    }
                     else if (!joinedNow.Contains(e)) failed.Add(e);
                 }
         failed.RemoveAll(joinedNow.Contains);
@@ -566,7 +583,7 @@ internal static class Driveways
             foreach (bool st in new[] { true, false })
             {
                 var e = st ? e0 : own.Where(x => x == e0 || x.Id.StartsWith(e0.Id + "w")).MinBy(x => x == e0 ? 1 : 0) is { } l && l != e0 && e0.End?.Kind == "node" ? l : e0;
-                if ((st ? e.Start : e.End)?.Kind is not ("trimmed" or "cut") || Target(e, st, true) is not { } t)
+                if (done.Contains((e, st)) || (st ? e.Start : e.End)?.Kind is not ("trimmed" or "cut") || Target(e, st, true) is not { } t)
                 { Say($"{e.Id} {(st ? "Anfang" : "Ende")} {(st ? e.Start : e.End)?.Kind} ({(st ? e.Points[0] : e.Points[^1])[0]:0.0},{(st ? e.Points[0] : e.Points[^1])[2]:0.0}): nichts"); continue; }
                 if (Attach(e, st, t.R, t.S, own)) { Joined++; continue; }
                 Say($"{e.Id} an {t.R.Id} bei {t.S:0.0} von {Len(t.R):0.0} m, eigene Länge {Len(e):0.0}: kein Knoten");

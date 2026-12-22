@@ -333,6 +333,11 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      ihn der Writer in größerem Bogen (sonst fehlten 40 m der Fuhrmannshöhe neben der Rampe am
      Bindlacher Berg, nur 1,3 m höher). Ganze Kanten bleiben auch, wenn sie kurz sind: Sie
      verbinden zwei Knoten (z. B. 6 m Feldweg zwischen Brückenende und Einmündung).
+   - Offene Enden (außer an Fuß- und Radwegen) gehen weiter, solange man sie von einer befahrbaren Straße der Stufe
+     aus sieht (`extras.visible_sight_m`, Vorgabe 300 m Sichtweite, 0 = aus): Sichtlinie von 2,5 m über der Fahrbahn,
+     verdeckt durch Gelände, OSM-Gebäude und Wald. Verdeckte Lücken bis 40 m zählen mit, an Knoten geht es geradeaus,
+     sonst in alle Abzweige, höchstens viermal die Sichtweite. An zu steilen Stellen bleibt das Ende offen. Nur mit
+     Geländemodell.
    - Klassen: alles, was L5 zeigt (`extras.visible_highway`). An Autobahnfahrbahnen enden die
      Stücke 15 m davor (keine ebenerdige Einmündung). Im Spiel: Straßentyp wie sonst, aber nicht
      auf Karte/Navi, Navi meidet; KI-Verkehr wie sonst (`visible` in `mapping.jsonc`).
@@ -347,7 +352,7 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      setzt das passende T-Prefab, je Arm mit mindestens 13 m, an Kreuzungen der Landstraße 31 m. Reicht das nicht,
      liegt aber höchstens 25 m daneben auf der Gegenseite eine Einmündung, wird die Zufahrt deren vierter Arm. Sonst
      endet sie wie oben am Fahrbahnrand. `OSM2ETS_NO_DRIVEWAY_JUNCTIONS=1` schaltet nur die Kreuzungen ab.
-     Ist die Straße gegenüber nur ein Sichtstück bis 100 m mit offenem Ende, wird sie ebenso schmal gebaut (`narrow` in
+     Ist die Straße gegenüber nur ein Sichtstück (Wohn- oder Nebenstraße ohne Spurangabe), wird sie ebenso schmal gebaut (`narrow` in
      `mapping.jsonc`), damit die kleine Kreuzung `mod_ger_46` passt. Hängt sonst eine schmale Straße (`ger4`) an einem
      breiten Kreuzungsarm und ist sie mindestens 35 m lang, kommt der 20-m-Übergang `ch_4203b` dazwischen
      (`OSM2ETS_NO_MINIM_TRANS=1` schaltet ihn ab).

@@ -331,6 +331,11 @@ In addition, in every level (`extras` and `industry` in the profile):
      Fuhrmannshöhe next to the Bindlacher Berg ramp, only 1.3 m higher, went missing). Whole edges stay
      even when short: they connect two nodes (e.g. 6 m of track between a bridge end and a
      junction).
+   - Open ends (except of foot and cycle ways) continue as long as they can be seen from a drivable road of the level
+     (`extras.visible_sight_m`, default 300 m sight distance, 0 = off): line of sight from 2.5 m above the road, blocked
+     by terrain, OSM buildings and forest. Hidden gaps up to 40 m are bridged; at nodes it goes straight on, otherwise
+     into all branches, at most four times the sight distance. Where the terrain is too steep the end stays open. Needs
+     a terrain model.
    - Classes: everything L5 shows (`extras.visible_highway`). At motorway carriageways the pieces
      end 15 m before (no at-grade junction). In the game: road type as usual, but not on the
      map/GPS, GPS avoids; AI traffic as usual (`visible` in `mapping.jsonc`).
@@ -345,7 +350,7 @@ In addition, in every level (`extras` and `industry` in the profile):
      places the matching T prefab, with at least 13 m per arm, 31 m next to a junction of a main road. If that does
      not fit but a side road joins on the opposite side at most 25 m away, the driveway becomes the fourth arm of that
      junction. Otherwise it ends at the road edge as above. `OSM2ETS_NO_DRIVEWAY_JUNCTIONS=1` disables only the junctions.
-     If the road opposite is only a visible piece of up to 100 m with an open end, it is built just as narrow (`narrow`
+     If the road opposite is only a visible piece (residential or minor road without lane tags), it is built just as narrow (`narrow`
      in `mapping.jsonc`) so that the small junction `mod_ger_46` fits. Where a narrow road (`ger4`) otherwise meets a wide
      junction arm and is at least 35 m long, the 20 m transition `ch_4203b` goes in between
      (`OSM2ETS_NO_MINIM_TRANS=1` disables it).

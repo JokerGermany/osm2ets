@@ -125,6 +125,7 @@ internal static class OsmBuildings
     public const float BankHeight = 2f;      //   Geländehöhe liegt (sonst steht das Haus in der Böschung)
     public const float PrefabGap = 8f;       // Abstand zu Prefab-Spurpunkten
     public const float DrivewayForkReach = 12f;
+    public const float TightGap = 3f;        // Abstand zur Spur schmaler Kreuzungen (ger4, Rand 1,2 m neben der Spur)
     public const float DepotGap = 3f;        // Abstand zum Umriss eines Firmen-Depots (eigene Gebäude)
     public const float MaxBuried = 3f;       // so tief darf die Bergseite im Gelände stecken
     public const int MaxTiles = 8;
@@ -298,16 +299,22 @@ internal static class OsmBuildings
             }
         }
         var lanes = new Dictionary<(int, int), List<Vector2>>();
+        var tight = new Dictionary<(int, int), List<Vector2>>();
         foreach (var p in prefabLanes)
         {
-            // Gabelung zweier Zufahrten: liegt in OSM zwischen den Häusern, die bleiben stehen
-            if (Driveways.Forks.Any(f => Vector2.DistanceSquared(f, p) < DrivewayForkReach * DrivewayForkReach)) continue;
+            // schmale Kreuzung zweier Zufahrten oder Sichtstücke: liegt in OSM dicht zwischen den Häusern
+            if (Driveways.Forks.Any(f => Vector2.DistanceSquared(f, p) < DrivewayForkReach * DrivewayForkReach))
+            {
+                var k = ((int)MathF.Floor(p.X / cell), (int)MathF.Floor(p.Y / cell));
+                (tight.TryGetValue(k, out var tl) ? tl : tight[k] = []).Add(p);
+                continue;
+            }
             var key = ((int)MathF.Floor(p.X / cell), (int)MathF.Floor(p.Y / cell));
             if (!lanes.TryGetValue(key, out var l)) lanes[key] = l = [];
             l.Add(p);
         }
-        // Prefab-Flächen (Kreis um die Knoten)
-        var prefabDisks = map.MapItems.Values.OfType<Prefab>().Select(pf =>
+        // Prefab-Flächen (Kreis um die Knoten); gerade Stücke mit zwei Knoten nicht: dort genügt der Abstand zur Spur
+        var prefabDisks = map.MapItems.Values.OfType<Prefab>().Where(pf => pf.Nodes.Count > 2).Select(pf =>
         {
             var c = pf.Nodes.Aggregate(Vector2.Zero, (s, n) => s + new Vector2(n.Position.X, n.Position.Z)) / pf.Nodes.Count;
             float rad = pf.Nodes.Max(n => Vector2.Distance(c, new Vector2(n.Position.X, n.Position.Z)));
@@ -361,11 +368,12 @@ internal static class OsmBuildings
         }
         bool NearLane(Vector2 q)
         {
-            for (int dx = -1; dx <= 1; dx++)
-                for (int dz = -1; dz <= 1; dz++)
-                    if (lanes.TryGetValue(((int)MathF.Floor(q.X / cell) + dx, (int)MathF.Floor(q.Y / cell) + dz), out var l))
-                        foreach (var p in l)
-                            if (Vector2.DistanceSquared(p, q) < PrefabGap * PrefabGap) return true;
+            foreach (var (dict, gap) in new[] { (lanes, PrefabGap), (tight, TightGap) })
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dz = -1; dz <= 1; dz++)
+                        if (dict.TryGetValue(((int)MathF.Floor(q.X / cell) + dx, (int)MathF.Floor(q.Y / cell) + dz), out var l))
+                            foreach (var p in l)
+                                if (Vector2.DistanceSquared(p, q) < gap * gap) return true;
             return false;
         }
 

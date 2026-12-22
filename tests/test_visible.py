@@ -187,3 +187,56 @@ def test_driveways_near_the_road_are_a_separate_list(tmp_path, profile):
     assert not any(31 in run["osm_ways"] for r in model["roads"] for run in r["runs"])
     profile.extras["visible_driveway_m"] = 0
     assert build(path, profile, "L1")["driveways"] == []
+
+
+def test_line_of_sight_buildings_terrain_and_forest():
+    """Sichtlinie: frei, hinter einem Haus, über ein niedriges Haus hinweg, hinter einem Hügel, im Wald, zu weit."""
+    from osm2ets.sight import Sight
+
+    def box(x0, y0, x1, y1):
+        return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], float)
+
+    flat = lambda xy: np.zeros(len(xy))                              # noqa: E731
+    road = [np.array([[0.0, 0.0], [10.0, 0.0]])]
+    s = Sight(flat, 300.0, [(box(-50, 50, 60, 60), 8.0)], [(box(100, -20, 200, 20), [])])
+    s.add_eyes(road)
+    assert s.seen((0, 40)) and not s.seen((0, 100)) and s.seen((0, -200)) and not s.seen((0, -320))
+    assert not s.seen((180, 0))
+    low = Sight(flat, 300.0, [(box(-50, 50, 60, 60), 1.0)])
+    low.add_eyes(road)
+    assert low.seen((0, 100))
+    hill = Sight(lambda xy: np.where(np.abs(xy[:, 1] - 80) < 15, 6.0, 0.0), 300.0)
+    hill.add_eyes(road)
+    assert hill.seen((0, 50)) and not hill.seen((0, 150))
+
+
+def test_visible_piece_goes_on_while_in_sight(profile):
+    """Abzweig an einer Straße der Stufe: ohne Sichtprüfung 60 m, mit ihr bis hinter den letzten sichtbaren Punkt –
+    über den nächsten Knoten hinweg; ein Fußweg bleibt bei 60 m."""
+    from osm2ets.extras import local_xy, visible_roads
+    from osm2ets.network import Network
+    from osm2ets.osmread import Way
+    from array import array
+
+    def way(i, nodes, hw):
+        return Way(id=i, nodes=array("q", nodes), tags={"highway": hw})
+
+    loc = {1: _pt(-300, 0), 2: _pt(0, 0), 3: _pt(300, 0), 4: _pt(0, 100), 5: _pt(0, 500), 6: _pt(200, 0), 7: _pt(200, 400)}
+
+    def run(**kw):
+        net = Network([way(1, [1, 2, 6, 3], "secondary"), way(2, [2, 4], "track"), way(3, [4, 5], "track"), way(4, [6, 7], "footway")], profile)
+        for e in net.edges:
+            if e.way.id == 1:
+                e.role = "core"
+        st = visible_roads(net, local_xy(loc), loc, frozenset({"track", "footway"}), 0.0, 60.0, **kw)
+        ll = {**loc, **st["locations"]}
+        top = {}
+        for e in [e for e in net.edges if e.role == "visible"] + st["partial"]:
+            for n in e.node_ids():
+                top[e.highway] = max(top.get(e.highway, 0.0), (ll[n][1] - LAT) / DY)
+        return top
+
+    plain = run()
+    assert 55 < plain["track"] < 70 and 55 < plain["footway"] < 70
+    seen = run(in_sight=lambda lon, lat: (lat - LAT) / DY < 250, sight_m=300.0)
+    assert 250 < seen["track"] < 270 and 55 < seen["footway"] < 70

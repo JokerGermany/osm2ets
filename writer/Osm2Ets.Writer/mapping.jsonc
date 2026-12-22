@@ -226,7 +226,7 @@
   // Sperrfläche (lane_offsets 2,25 m → Spuren 4,5 m neben der Mittellinie, wie Knoten 2 des Prefabs).
   // Gelände, Navi usw. wie nach der Regel des Stücks. Breite wie 2+1 angenommen, nicht vermessen.
   "hatched": { "road_type": "ger26", "width": 14.25 },
-  // Kurzes Sichtstück (offenes Ende) gegenüber einer Grundstückszufahrt: schmal wie sie, damit statt der großen
+  // Sichtstück (Wohn-/Nebenstraße) gegenüber einer Grundstückszufahrt: schmal wie sie, damit statt der großen
   // Kreuzung mod_ger_63 die kleine mod_ger_46 passt (Seitenarme "minim"). ger4 hat keine Spuren für KI-Verkehr.
   "narrow": { "road_type": "ger4", "width": 4.5, "ai_vehicles": false },
   // Tempolimits nach OSM maxspeed / maxspeed:forward|backward: Schilder mit Verkehrsregel (sign.sii,

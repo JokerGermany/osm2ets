@@ -128,6 +128,10 @@ extras:
   #       Abzweige an Knoten des Netzes, Wege bis an die Strecke heran). Etwa die Breite von
   #       Fahrbahn und Straßengelände einer Autobahn. 0 = aus.
   visible_near_m: 60
+  #    Offene Enden von a) und b) (außer Fuß- und Radwege) gehen weiter, solange man sie von einer
+  #    befahrbaren Straße der Stufe aus sieht: Sichtlinie mit Geländemodell, Gebäuden und Wald, das
+  #    Auge höchstens so weit entfernt, die Verlängerung höchstens viermal so lang. 0 = aus.
+  visible_sight_m: 300
   #    c) Grundstückszufahrten (highway=service, service=driveway) höchstens so weit neben einer
   #       Straße der Stufe. Eigene Liste "driveways" im Zwischenformat, kein Teil des Straßennetzes:
   #       der Writer baut nur, was man von einer befahrbaren Straße aus wirklich sieht (Sichtlinie

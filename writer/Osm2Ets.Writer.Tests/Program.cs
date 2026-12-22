@@ -3669,9 +3669,10 @@ static void NarrowArms()
         R("s", "residential", "visible", N(2), new EndInfo { Kind = "cut" }, [0, 0, 0], [0, 0, len]),
     ];
     var input = new IntermediateFile { Driveways = [new DrivewayEntry { OsmWay = 2, Points = [[20, 0], [20, -50]] }] };
-    foreach (var (len, small) in new[] { (40.0, true), (250.0, false) })
+    foreach (var (len, small) in new[] { (40.0, true), (250.0, true), (41.0, false) })
     {
         var roads = Build(len);
+        if (!small) roads[2].Runs[0].Lanes = 2;        // mit Spurangabe bleibt die Breite
         Driveways.Join(input, roads, cfg.Resolve, (_, _) => 0f);
         var plans = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []);
         var p = plans.Single(q => q.OsmNode == 2);
