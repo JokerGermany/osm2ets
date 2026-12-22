@@ -393,3 +393,13 @@ def test_company_area_with_road_in_reached_over_it(tmp_path, profile):
     assert c["gated"] is True and c["entrances"] == [9]
     gate = [run for r in model["roads"] for run in r["runs"] if 9 in (run["osm_ways"] or [])]
     assert gate and all(run["role"] == "connector" and run["access"] is None for run in gate)
+
+
+def test_crossing_markings(tmp_path):
+    from osm2ets.osmread import read_stations
+    osm = tmp_path / "m.osm"
+    vals = {1: "zebra", 2: "dashes", 3: "no", 4: None}
+    osm.write_text('<osm version="0.6">' + "".join(
+        f'<node id="{i}" version="1" lat="50.0" lon="11.5"><tag k="highway" v="crossing"/>'
+        + (f'<tag k="crossing:markings" v="{v}"/>' if v else "") + "</node>" for i, v in vals.items()) + "</osm>")
+    assert [(s, k) for s, k, _ in read_stations(str(osm))] == [("n1", "zebra_crossing"), ("n2", "marked_crossing")]

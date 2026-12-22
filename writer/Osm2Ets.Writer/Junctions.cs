@@ -1996,6 +1996,8 @@ public static partial class Junctions
         public Interchanges.PrefabDef? SnapTrans; // Übergang Schotter → Asphalt zwischen SnapTo und diesem Prefab
         public Prefab? Placed;
         public float Grade;                    // Neigung eines Übergangs längs (Anteil, 0 = eben)
+        /// <summary>Feldwegkreuzung: nur Feld- und Service-Wege, mindestens ein Feldweg (<see cref="PrefabParts"/>).</summary>
+        public bool TrackOnly;
         public Vector3 Displace;               // Prefab-Mitte gegenüber dem OSM-Knoten verschoben (waagrecht)
     }
 
@@ -2202,7 +2204,8 @@ public static partial class Junctions
             // Arme so ordnen: durchgehend A, durchgehend B, dann die übrigen
             var order = new List<int> { best.A, best.B };
             order.AddRange(Enumerable.Range(0, arms.Length).Where(i => i != best.A && i != best.B));
-            plans.Add(new Plan { OsmNode = node, Anchor = anchor, Def = def, Arms = order.Select(i => arms[i]).ToArray() });
+            plans.Add(new Plan { OsmNode = node, Anchor = anchor, Def = def, Arms = order.Select(i => arms[i]).ToArray(),
+                                 TrackOnly = runs.All(x => x.Highway is "track" or "service") && runs.Any(x => x.Highway == "track") });
         }
         // Freie Rechtsabbieger an 2+1-Kreuzungen: einspurige Einbahnstraße, beide Enden an Knoten ohne
         // passendes Prefab (2+1) und nahe derselben Abbiegespur-Kreuzung – ETS2 hat kein Prefab, um sie

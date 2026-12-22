@@ -868,7 +868,7 @@ def _stations(input_path: str, projector, scale_h: float, bbox) -> list[dict]:
         pts = [[round(float(x), 2), round(float(-y), 2)] for x, y in xy]
         if kind in ("parking", "parking_hgv") and len(pts) == 1:   # Parkplatz nur als Fläche
             continue
-        if len(pts) == 1 and kind not in ("traffic_signals", "zebra_crossing"):   # Ampel bleibt ein Punkt
+        if len(pts) == 1 and kind not in ("traffic_signals", "zebra_crossing", "marked_crossing"):   # Ampel bleibt ein Punkt
             (x, z), = pts
             pts = [[x - 5, z - 5], [x + 5, z - 5], [x + 5, z + 5], [x - 5, z + 5], [x - 5, z - 5]]
         out.append({"osm_way": int(sid[1:]) if sid[0] == "w" else -int(sid[1:]), "kind": kind, "points": pts})

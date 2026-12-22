@@ -631,6 +631,9 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   kommt die kleine Kreuzung `mod_ger_46` mit dem Übergang `ch_4202a` zum Schotter; durchgehend ist das befestigte Paar.
   Treffen drei Schotterwege auf einen asphaltierten Feld- oder Service-Weg, kommt an schmalen Wegen (`ger4`) `ger_14006`, sonst
   `mod_ger_46`, dessen breiter Arm ohne Breitensprung an den Feldweg (`ger3`) passt; dazu drei Übergänge zum Schotter.
+- Zusatzteile (Additional Parts wie `_midlines`, `_giveroad`, `_parking`) entfallen an Kreuzungen, an denen nur Feld- und
+  Service-Wege (mindestens ein Feldweg) zusammentreffen, außer OSM hat dort einen Übergang mit `crossing:markings`
+  (nicht `no`).
 - Treffen sich drei Schotterwege, sitzt dort die Gabelung `dlc_blke_173` („blke road dirt t junction“, Look 2_balt). Zweigt ein
   Schotterweg seitlich von einem Service-Weg oder asphaltierten Feldweg ab (ab 20° zur Straße, ab 35 m lang), kommt an
   schmalen Straßen (`ger4`) `mod_ger_42` mit dem Übergang `ch_4202a`, sonst `at_2i02y`. Liegen beide Stellen so dicht

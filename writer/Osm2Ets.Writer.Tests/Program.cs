@@ -97,6 +97,7 @@ var tests = new List<(string Name, Action Body)>
     ("Zufahrten: Kreuzung mit eigener Teilung der Straße, sonst Arm der nahen Einmündung", DrivewayJunctions),
     ("Zufahrten: kleine Kreuzung mit schmalen Seitenarmen, Übergang nur an breiten Armen", NarrowArms),
     ("Einmündung mit Schotterweg geradeaus, kurzes Feldwegstück zwischen Asphalt", DirtThroughTee),
+    ("Zusatzteile: Feldwegkreuzung nur mit crossing:markings in OSM", TrackCrossingParts),
     ("Kleine Kreuzung mit Schotterweg als Seitenarm, befestigtes Paar durchgehend", DirtCrossingSmall),
     ("Schotterweg an einer schmalen Straße und Gabelung 22 m dahinter: zwei Prefabs in einer Kette, Runde geteilt", GravelForkChain),
     ("Schotterwege: Übergang je nach Arm, Straßenmodell „enter“ an schmaler Einmündung, Zufahrt an der 2+1-Straße schmal", GravelArms),
@@ -195,6 +196,19 @@ static TruckLib.Models.Ppd.PrefabDescriptor ThreeArmPpd(params string[] semaphor
     foreach (var sp in semaphoreProfiles)
         ppd.Semaphores.Add(new TruckLib.Models.Ppd.Semaphore { Profile = sp });
     return ppd;
+}
+
+static void TrackCrossingParts()
+{
+    var map = new Map();
+    Prefab Add(float x) => Prefab.Add(map, new Vector3(x, 0, 0), "mod_ger_47", ThreeArmPpd());
+    var road = Add(0); var plain = Add(500); var dashes = Add(1000); var zebra = Add(1500);
+    AreaEntry At(Prefab p, string kind) => new() { Kind = kind, Points = [[p.Nodes[0].Position.X, p.Nodes[0].Position.Z]] };
+    PrefabParts.Apply(map, [At(zebra, "zebra_crossing")], null, new HashSet<Prefab> { plain, dashes, zebra }, [At(dashes, "marked_crossing")]);
+    bool Has(Prefab p) => new[] { "_midlines", "_giveroad", "_parking" }.All(x => p.AdditionalParts.Any(t => t.ToString() == x));
+    Check(Has(road), "Landstraße: Zusatzteile fehlen");
+    Check(plain.AdditionalParts.Count == 0 && PrefabParts.Bare == 1, "Feldwegkreuzung ohne Markierung in OSM hat Zusatzteile");
+    Check(Has(dashes) && Has(zebra), "Feldwegkreuzung mit Markierung in OSM ohne Zusatzteile");
 }
 
 static void TrafficSignalSwitchesSemaphoresOn()

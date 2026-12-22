@@ -206,6 +206,9 @@ def read_stations(path: str) -> list[tuple[str, str, list[int]]]:
         if kind is None and o.is_node() and (t.get("crossing:markings") == "zebra" or t.get("crossing") == "zebra"
                                              or t.get("crossing_ref") == "zebra"):
             kind = "zebra_crossing"
+        # andere Markierung (lines, dashes, surface …): Der Writer lässt an Feldwegkreuzungen ohne Markierung die Zusatzteile weg
+        elif kind is None and o.is_node() and t.get("crossing:markings", "no") != "no":
+            kind = "marked_crossing"
         if kind is None:
             continue
         if o.is_node():

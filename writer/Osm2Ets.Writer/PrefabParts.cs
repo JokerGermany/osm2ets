@@ -57,14 +57,29 @@ internal static class PrefabParts
     };
     static readonly System.Text.RegularExpressions.Regex Foreign = new(@"_(at|ch|fr|it|ru|blkw|blke|balt|ib)$");
 
-    public static (int Set, int Zebra, int FromPmg) Apply(Map map, List<AreaEntry> zebras, Interchanges.PpdSource? src)
+    /// <summary>Feldwegkreuzungen ohne Zusatzteile (OSM ohne crossing:markings oder =no).</summary>
+    public static int Bare;
+
+    static bool Near(Prefab p, List<Vector2> points)
+    {
+        if (p.Nodes.Count == 0) return false;
+        var c = p.Nodes.Aggregate(Vector2.Zero, (s, n) => s + new Vector2(n.Position.X, n.Position.Z)) / p.Nodes.Count;
+        float r = p.Nodes.Max(n => Vector2.Distance(c, new Vector2(n.Position.X, n.Position.Z)));
+        return points.Any(q => Vector2.Distance(q, c) <= r + ZebraReach);
+    }
+
+    public static (int Set, int Zebra, int FromPmg) Apply(Map map, List<AreaEntry> zebras, Interchanges.PpdSource? src,
+                                                             IReadOnlySet<Prefab>? trackOnly = null, List<AreaEntry>? marked = null)
     {
         if (!Enabled) return (0, 0, 0);
         int fromPmg = 0;
         var zp = zebras.Where(z => z.Points.Count > 0).Select(z => new Vector2((float)z.Points[0][0], (float)z.Points[0][1])).ToList();
+        var mp = (marked ?? []).Where(z => z.Points.Count > 0).Select(z => new Vector2((float)z.Points[0][0], (float)z.Points[0][1])).Concat(zp).ToList();
+        Bare = 0;
         int set = 0, zebra = 0;
         foreach (var p in map.MapItems.Values.OfType<Prefab>())
         {
+            if (trackOnly?.Contains(p) == true && !Near(p, mp)) { Bare++; continue; }
             string[]? parts = null;
             (string[] Plain, string[] Signals)? arm = null;
             if (src is not null && PrefabFootprint.Descriptor(p) is { } ppd && src.PathOf(ppd) is { } pp)
@@ -117,12 +132,7 @@ internal static class PrefabParts
             if (arm is { } am)
                 foreach (var x in signals ? am.Signals : am.Plain)
                     if (parts.Contains(x)) Add(x);
-            if (parts.Any(x => Zebra.IsMatch(x)) && p.Nodes.Count > 0)
-            {
-                var c = p.Nodes.Aggregate(Vector2.Zero, (s, n) => s + new Vector2(n.Position.X, n.Position.Z)) / p.Nodes.Count;
-                float r = p.Nodes.Max(n => Vector2.Distance(c, new Vector2(n.Position.X, n.Position.Z)));
-                if (zp.Any(q => Vector2.Distance(q, c) <= r + ZebraReach)) { foreach (var x in parts.Where(x => Zebra.IsMatch(x))) Add(x); zebra++; }
-            }
+            if (parts.Any(x => Zebra.IsMatch(x)) && Near(p, zp)) { foreach (var x in parts.Where(x => Zebra.IsMatch(x))) Add(x); zebra++; }
             if (any) set++;
         }
         return (set, zebra, fromPmg);
