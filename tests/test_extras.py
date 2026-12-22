@@ -403,3 +403,37 @@ def test_crossing_markings(tmp_path):
         f'<node id="{i}" version="1" lat="50.0" lon="11.5"><tag k="highway" v="crossing"/>'
         + (f'<tag k="crossing:markings" v="{v}"/>' if v else "") + "</node>" for i, v in vals.items()) + "</osm>")
     assert [(s, k) for s, k, _ in read_stations(str(osm))] == [("n1", "zebra_crossing"), ("n2", "marked_crossing")]
+
+
+def test_rest_area_with_parking_and_furniture(tmp_path, profile):
+    """Rastplatz (highway=rest_area): seine Parkplätze mit hgv/capacity, Tische und Bänke auf ihm (samt ein paar Metern
+    Rand) und die Art „toilets“ für das WC-Haus kommen ins Zwischenformat; Fremdes daneben und Rastplätze ohne
+    Parkplatz nicht."""
+    nodes = {1: _pt(-3000, 0), 2: _pt(-300, 0), 3: _pt(300, 0), 4: _pt(3000, 0), 5: _pt(-200, 40), 6: _pt(200, 40),
+             10: _pt(-250, 15), 11: _pt(250, 15), 12: _pt(250, 120), 13: _pt(-250, 120),
+             20: _pt(-60, 45), 21: _pt(0, 45), 22: _pt(0, 70), 23: _pt(-60, 70),
+             24: _pt(40, 45), 25: _pt(70, 45), 26: _pt(70, 52), 27: _pt(40, 52),
+             28: _pt(400, 45), 29: _pt(430, 45), 30: _pt(430, 60), 31: _pt(400, 60),
+             40: _pt(100, 60), 41: _pt(110, 60), 42: _pt(110, 69), 43: _pt(100, 69),
+             60: _pt(900, 300), 61: _pt(950, 300), 62: _pt(950, 340), 63: _pt(900, 340)}
+    nodes |= {50: (*_pt(80, 80), {"leisure": "picnic_table"}), 51: (*_pt(90, 122), {"amenity": "bench"}),
+              52: (*_pt(90, 160), {"amenity": "bench"}), 53: (*_pt(95, 80), {"amenity": "waste_basket"})}
+    ways = [(1, [1, 2, 3, 4], {"highway": "motorway", "oneway": "no", "ref": "A 9"}),
+            (2, [2, 5], {"highway": "motorway_link", "oneway": "yes"}),
+            (3, [5, 6], {"highway": "service", "oneway": "yes"}),
+            (4, [6, 3], {"highway": "motorway_link", "oneway": "yes"}),
+            (10, [10, 11, 12, 13, 10], {"highway": "rest_area", "name": "Rotmaintal"}),
+            (11, [20, 21, 22, 23, 20], {"amenity": "parking", "hgv": "designated", "capacity:hgv": "8"}),
+            (12, [24, 25, 26, 27, 24], {"amenity": "parking", "access": "yes"}),
+            (13, [28, 29, 30, 31, 28], {"amenity": "parking"}),
+            (14, [40, 41, 42, 43, 40], {"building": "yes", "amenity": "toilets"}),
+            (15, [60, 61, 62, 63, 60], {"highway": "rest_area"})]
+    model = build(str(write_osm(tmp_path / "ra.osm", nodes, ways)), profile, "L1")
+    (r,) = model["rest_areas"]
+    assert r["osm_way"] == 10 and r["name"] == "Rotmaintal" and len(r["points"]) == 5
+    assert [p["osm_way"] for p in r["parking"]] == [11, 12]
+    assert r["parking"][0]["hgv"] == "designated" and r["parking"][0]["capacity_hgv"] == "8" and "hgv" not in r["parking"][1]
+    assert [(f["osm_node"], f["kind"]) for f in r["furniture"]] == [(50, "picnic_table"), (51, "bench")]
+    from osm2ets.buildings import kind_of
+    assert kind_of({"building": "yes", "amenity": "toilets"}, None, 90) == "toilets"
+    assert kind_of({"building": "toilets"}, "residential", 12) == "shed"

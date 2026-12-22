@@ -42,6 +42,8 @@ public sealed class IntermediateFile
     public List<CompanyEntry> Companies { get; set; } = [];
     /// <summary>Ebenerdige Parkplätze auf angebundenen Firmenflächen (Untergrund und Stellplätze: <see cref="CarParks"/>).</summary>
     public List<CarParkEntry> CarParks { get; set; } = [];
+    /// <summary>Rastplätze (highway=rest_area) mit ihren Parkplätzen, Tischen und Bänken.</summary>
+    public List<RestAreaEntry> RestAreas { get; set; } = [];
     /// <summary>Grundstückszufahrten nahe der Strecke (gebaut wird, was man sieht: <see cref="Osm2Ets.Writer.Driveways"/>).</summary>
     public List<DrivewayEntry> Driveways { get; set; } = [];
 
@@ -187,6 +189,34 @@ public sealed class CarParkEntry
     public string? Access { get; set; }
     /// <summary>Fahrgassen (OSM service=parking_aisle) auf der Fläche, je Linie [x, z].</summary>
     public List<List<double[]>> Aisles { get; set; } = [];
+}
+
+public sealed class RestAreaEntry
+{
+    public long OsmWay { get; set; }
+    public string? Name { get; set; }
+    public List<double[]> Points { get; set; } = [];
+    public List<RestLotEntry> Parking { get; set; } = [];
+    public List<RestItemEntry> Furniture { get; set; } = [];
+}
+
+/// <summary>Parkplatz auf einem Rastplatz; hgv, capacity, surface wie in OSM.</summary>
+public sealed class RestLotEntry
+{
+    public long OsmWay { get; set; }
+    public List<double[]> Points { get; set; } = [];
+    public string? Hgv { get; set; }
+    public string? Capacity { get; set; }
+    public string? CapacityHgv { get; set; }
+    public string? Surface { get; set; }
+}
+
+/// <summary>Tisch oder Bank (picnic_table, bench).</summary>
+public sealed class RestItemEntry
+{
+    public long OsmNode { get; set; }
+    public string Kind { get; set; } = "";
+    public double[] Position { get; set; } = [0, 0];
 }
 
 public sealed class CompanyEntry

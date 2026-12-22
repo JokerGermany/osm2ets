@@ -79,7 +79,7 @@ public static class AreaCheck
     }
 
     // Hermite-Mittellinie wie im Spiel (Tangentenlänge = Knotenabstand)
-    private static (Vector3 P, Vector2 Right) Hermite(Road it, float t)
+    internal static (Vector3 P, Vector2 Right) Hermite(Road it, float t)
     {
         var a = it.Node.Position; var b = it.ForwardNode.Position; float L = Vector3.Distance(a, b);
         var t0 = Vector3.Transform(-Vector3.UnitZ, it.Node.Rotation) * L; var t1 = Vector3.Transform(-Vector3.UnitZ, it.ForwardNode.Rotation) * L;

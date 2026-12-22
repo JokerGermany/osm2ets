@@ -790,7 +790,7 @@ public static class TerrainFill
     /// z quer, links negativ). Höhe wird am Weltpunkt neben der Straße abgefragt.
     /// </summary>
     internal static int ShapeRoadSide(RoadTerrain side, TerrainGridEntry grid, Vector3 pa, Vector3 pb, float size, float zSign, float edge, Vector2? tA = null, Vector2? tB = null, Func<float, float, float, (float Dist, float Height, bool Bridge)>? other = null, Vector3? dA = null, Vector3? dB = null, Func<Vector2, Vector2, float, float>? rayFree = null,
-                                       Func<float, float, (float Dist, float Height)>? prefabNear = null)
+                                       Func<float, float, (float Dist, float Height)>? prefabNear = null, float rollA = 0, float rollB = 0)
     {
         var q = side.QuadData;
         q.Offsets.Clear();
@@ -912,6 +912,7 @@ public static class TerrainFill
                 if (curve3) { var c3 = C3(u); c = new Vector2(c3.X, c3.Z); roadY = c3.Y; var tg = D3(u); nrm = new Vector2(-tg.Y, tg.X); x = 0; }
                 else if (world) { c = C(u); var tg = Dn(u); nrm = new Vector2(-tg.Y, tg.X); x = 0; }
                 else { x = len * u; c = a + f * x; nrm = new Vector2(-f.Y, f.X); }
+                roadY += (rollA + (rollB - rollA) * u) * zSign * edge;      // quer geneigt (an geneigten Prefabs): Höhe des Fahrbahnrands
                 var w = c + nrm * (zSign * d);
                 float h = grid.HeightAt(w.X, w.Y);
                 if (float.IsNaN(h)) continue;
@@ -1003,6 +1004,15 @@ public static class TerrainFill
                 n++;
             }
         return n;
+    }
+
+    /// <summary>Querneigung einer Straße an einem ihrer Knoten: Höhe je m nach rechts, in Richtung <paramref name="along"/> gesehen. Nur
+    /// an geneigten Prefabs (<see cref="PrefabFootprint.Tilted"/>) ungleich 0; dazwischen dreht das Spiel gleichmäßig.</summary>
+    internal static float Roll(Quaternion q, Vector3 along)
+    {
+        var r = Vector3.Transform(Vector3.UnitX, q); float h = MathF.Sqrt(r.X * r.X + r.Z * r.Z);
+        float s = h < 1e-6f || MathF.Abs(r.Y) < 1e-4f ? 0 : r.Y / h;
+        return Vector3.Dot(Vector3.Transform(-Vector3.UnitZ, q), along) < 0 ? -s : s;
     }
 
     /// <summary>Größte Breite, bis zu der keine Quad-Zeile umklappt (Kreuzprodukt wechselt Vorzeichen).</summary>

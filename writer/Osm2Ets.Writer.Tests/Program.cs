@@ -114,6 +114,10 @@ var tests = new List<(string Name, Action Body)>
     ("Weggerückte Kreuzung: Arm zieht den Versatz mit, weich über den einfachen Knoten hinaus", DragArmAcrossPlainNode),
     ("Kreuzungsarm ohne geraden Einlauf: Bogen ab dem Prefab-Knoten, tangential und ohne Überschwingen", JunctionArmFromNode),
     ("Parkplatzrand: Rasterpunkte auf die schräge Kante, kein Quad halb drinnen; Kante rückt mit den Reihen hinaus", ParkEdgeSnap),
+    ("Rastplatz: Fahrgassen zwischen Aus- und Auffahrt, Gabeln links/rechts, Übergänge, Einmündung; Prefabs mit der Fahrgasse geneigt", RestLanes),
+    ("Rastplatz: Lkw schräg zwischen den Fahrgassen und längs im Streifen, Pkw quer; Plätze auf der geneigten Ebene, WC-Vorplatz, Möbel", RestLots),
+    ("Rastplatz: Flächen vereinigen, Kerben füllen; geformter Boden mit Umriss; Fahrbahnrand bei Querneigung", RestShapes),
+    ("Kurze Auffahrt: ein Bogen neben die Fahrbahn, Einmündung im Beschleunigungsstreifen stromab", ShortRamp),
 };
 
 int failed = 0, run = 0;
@@ -275,7 +279,7 @@ static void RailWrittenAsTrack()
 static void BuildingCatalogShipped()
 {
     var cat = BuildingCatalog.Load(ShippedBuildings());
-    var kinds = new HashSet<string> { "house", "apartments", "garage", "shed", "industrial", "commercial", "retail", "farm", "church", "silo", "greenhouse" };
+    var kinds = new HashSet<string> { "house", "apartments", "garage", "shed", "industrial", "commercial", "retail", "farm", "church", "silo", "greenhouse", "toilets" };
     Check(cat.Models.Count > 100, $"nur {cat.Models.Count} Modelle");
     Check(cat.Models.All(m => kinds.Contains(m.Kind)), "unbekannte Art");
     Check(cat.Models.Select(m => (m.Token, m.Variant)).Distinct().Count() == cat.Models.Count, "doppelte Modell/Variante");
@@ -294,6 +298,8 @@ static void BuildingCatalogShipped()
     Check(picks.Select(p => (p.Token, p.Variant)).Distinct().Count() > picks.Select(p => p.Token).Distinct().Count(), "keine Abwechslung bei den Varianten");
     var looks = Enumerable.Range(0, 40).Select(i => OsmBuildings.LookFor(picks[i], $"w{i}")).ToList();
     Check(looks.Select((l, i) => picks[i].Looks.Contains(l)).All(x => x) && looks.Distinct().Count() > 1, "Looks nicht aus dem Modell oder ohne Abwechslung");
+    // WC-Haus eines Rastplatzes: das Modell deutscher Rastplätze, obwohl das Rechteck in OSM etwas abweicht
+    Check(OsmBuildings.Choose(cat, "toilets", 10.5, 8.7, null, "w3") is { Model.Token: "dlc_fr_139", Tiles: 1 }, "WC-Haus nicht gefunden");
     // Winzige Hütte (2 × 1,5 m): kein Modell passt
     Check(OsmBuildings.Choose(cat, "shed", 2, 1.5, null, "w2") is null, "Hütte 2 × 1,5 m bekam ein Modell");
     // Gewächshäuser: Module 9,3 m breit; jede Breite ab 6,5 m lässt sich treffen (0,7…1,45), große Anlagen
@@ -3960,4 +3966,206 @@ static void GravelLeadHugsLine()
     var road = MakeRoad("r", [[-50, 0, 0], [200, 0, 0]], MakeRun(0, 1, "motorway"));
     MinorPush.Apply([road, way], run => (run.Highway == "motorway" ? 6 : 2.25f, 0), [], [], tracks: true);
     Check(way.Points[0][2] == 8 && way.Points[15][2] > 10 && way.Points[1][2] - 8 < 1, $"Ende {way.Points[0][2]:0.0}, 5 m dahinter {way.Points[1][2]:0.0}, Mitte {way.Points[15][2]:0.0}");
+}
+
+// ---------------------------------------------------------------- Rastplätze
+
+static void RestLanes()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    const float q = 0.70710678f;
+    using var src = FakePrefabs(
+        (RestAreas.SplitL.Prefab, [(new(-4.5f, 0, -15), Vector3.UnitZ), (new(3.414f, 0, -1.414f), new(-q, 0, -q)), (new(-4.5f, 0, 0), -Vector3.UnitZ)]),
+        (RestAreas.SplitR.Prefab, [(new(-4.5f, 0, -15), Vector3.UnitZ), (new(-4.5f, 0, 0), -Vector3.UnitZ), (new(-11.096f, 0, -4.596f), new(q, 0, -q))]),
+        (RestAreas.JoinR.Prefab, [(Vector3.Zero, -Vector3.UnitZ), (new(0, 0, -15), Vector3.UnitZ), (new(6.596f, 0, -4.596f), new(-q, 0, -q))]),
+        (RestAreas.JoinL.Prefab, [(Vector3.Zero, -Vector3.UnitZ), (new(-7.914f, 0, -1.414f), new(q, 0, -q)), (new(0, 0, -15), Vector3.UnitZ)]),
+        (RestAreas.Off.Prefab, [(Vector3.Zero, -Vector3.UnitZ), (new(0, 0, -8), Vector3.UnitZ)]),
+        (RestAreas.On.Prefab, [(Vector3.Zero, -Vector3.UnitZ), (new(0, 0, -8), Vector3.UnitZ)]));
+    // Rampe nach Osten (4 % Gefälle), Fahrgasse geradeaus, zweite Fahrgasse auf der Seite side (z: rechts der Fahrtrichtung > 0)
+    const double g = -0.04;
+    List<RoadEntry> Net(int side, bool on = true, bool access = false)
+    {
+        RoadEntry R(string id, string hw, bool oneway, long a, long b, params (double X, double Z)[] pts)
+        {
+            var r = MakeRoad(id, [.. pts.Select(p => new[] { p.X, 100 + g * p.X, p.Z })], new RunEntry { From = 0, To = pts.Length - 1, Highway = hw, Oneway = oneway, Role = "core" });
+            r.Start = TNode(a); r.End = TNode(b); return r;
+        }
+        var l = new List<RoadEntry> { R("off", "motorway_link", true, 9, 1, (-200, 0), (-100, 0), (0, 0)), R("side", "service", true, 1, 2, (0, 0), (30, 30 * side), (130, 30 * side), (160, 0)) };
+        if (access) { l.Add(R("m1", "service", true, 1, 5, (0, 0), (80, 0))); l.Add(R("m2", "service", true, 5, 2, (80, 0), (160, 0))); l.Add(R("access", "service", false, 5, 6, (80, 0), (80, -60 * side))); }
+        else l.Add(R("main", "service", true, 1, 2, (0, 0), (80, 0), (160, 0)));
+        if (on) l.Add(R("on", "motorway_link", true, 2, 8, (160, 0), (260, 0), (360, 0)));
+        return l;
+    }
+    foreach (int side in new[] { 1, -1 })
+    {
+        Junctions.Reset();
+        var roads = Net(side);
+        Check(RestAreas.Prepare(roads) == 2 && RestAreas.Transitions.Count == 2 && roads.Count == 6, $"{RestAreas.Transitions.Count} Übergänge, {roads.Count} Straßen");
+        Check(roads.Where(r => r.Runs[0].Highway == "service").All(r => cfg.Resolve(r.Runs[0]) is { RoadType: "ger10" } && r.Runs.All(x => x.Service == RestAreas.Lane)), "Fahrgasse nicht als ger10");
+        // Ecke der zweiten Fahrgasse innen gerundet: nirgends außerhalb der OSM-Linie
+        Check(roads.Single(r => r.Id == "side").Points.All(p => p[2] * side <= 30.01 && p[2] * side >= -0.01), "Ecke nach außen gerundet");
+        var plans = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []).Where(p => RestAreas.Is(p.Def)).ToList();
+        string got = string.Join(" ", plans.OrderBy(p => p.Anchor.X).Select(p => p.Def.Prefab.Unit));
+        Check(got == (side > 0 ? "mod_ger_10 mod_ger_13 mod_ger_11 mod_ger_9" : "mod_ger_10 mod_ger_14 ch_42039 mod_ger_9"), got);
+        Check(plans.Where(p => RestAreas.IsFork(p.Def)).All(p => p.Arms[1].Road.Id == "main" && p.Arms[2].Road.Id == "side"), "Seitenast vertauscht");
+        // Teilung setzen: Stammknoten auf der Rampe vor dem Knoten, Prefab neigt sich mit der Fahrgasse, Knoten auf ihrer Höhe
+        foreach (var jp in plans) Junctions.PendingNodes.Add(jp.OsmNode);
+        RestAreas.SetPlans(plans);
+        var split = plans.Single(p => p.OsmNode == 1);
+        Check(Junctions.Prepare(split, src, out var why), why ?? "?");
+        Check(MathF.Abs(split.Slope.X - (float)g) < 0.005f && MathF.Abs(split.Slope.Y) < 0.005f, $"Gefälle {split.Slope}");
+        Check(split.NodePos.All(p => MathF.Abs(p.Y - (100 + (float)g * p.X)) < 0.1f), "Knoten nicht auf der Fahrgasse");
+        Check(split.NodePos[split.NodeOf[0]].X < 0 && split.NodePos[split.NodeOf[1]].X > 5 && split.NodePos[split.NodeOf[2]].Z * side > 0, "Gabel falsch herum");
+    }
+    // Zufahrt mit Gegenverkehr in die Fahrgasse: Einmündung auf ihrer Seite
+    foreach (int side in new[] { 1, -1 })
+    {
+        Junctions.Reset();
+        var roads = Net(side, access: true);
+        Check(RestAreas.Prepare(roads) == 3 && RestAreas.Tees.SetEquals([5]), "Zufahrt nicht erkannt");
+        var tee = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []).Single(p => p.OsmNode == 5);
+        Check(tee.Def == (side > 0 ? RestAreas.TeeL : RestAreas.TeeR), tee.Def.Prefab.Unit);
+    }
+    // ohne Auffahrt kein Rastplatz
+    var none = Net(1, on: false);
+    Check(RestAreas.Prepare(none) == 0 && none.All(r => r.Runs[0].Service is null) && none.Count == 3, "Fahrgassen ohne Auffahrt erkannt");
+    // quer höchstens 3,5 %, längs unverändert
+    var plan = new Junctions.Plan { OsmNode = 1, Anchor = Vector3.Zero, Def = RestAreas.SplitR, Arms = [new(none[0], Vector2.UnitX), new(none[1], Vector2.UnitX), new(none[2], Vector2.UnitX)], NodeOf = [0, 1, 2] };
+    var s = RestAreas.PlaneOf(plan, [Vector3.Zero, new(15, 0, 0), new(10, 0, 6)], [100, 100.6f, 101]);
+    Check(MathF.Abs(s.X - 0.04f) < 1e-3f && MathF.Abs(s.Y - RestAreas.MaxCross) < 1e-3f, $"Ebene {s}");
+    Junctions.Reset(); RestAreas.Prepare([]); RestAreas.SetPlans([]);
+    foreach (var d in Directory.GetDirectories(Path.GetTempPath(), "osm2ets-test-*")) Directory.Delete(d, true);
+}
+
+static void RestLots()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    var run = new RunEntry { From = 0, To = 4, Highway = "service", Service = RestAreas.Lane, Oneway = true, Role = "visible" };
+    float Y(float x, float z) => 100 + 0.02f * x + 0.025f * z;                  // Hang: 2 % längs, 2,5 % quer
+    var map = new Map(); var roads = new List<RoadEntry>(); var styles = new Dictionary<RoadEntry, ResolvedStyle[]>();
+    var first = new Dictionary<RoadEntry, Road>(); var last = new Dictionary<RoadEntry, Road>();
+    // zwei Fahrgassen nach Osten (Fahrbahn 5,5 m links bis 1 m rechts der Linie), dazwischen 33 m
+    foreach (float z in new[] { 0f, 40f })
+    {
+        var r = MakeRoad($"l{z}", [.. Enumerable.Range(0, 5).Select(i => new double[] { i * 40, Y(i * 40, z), z })], run.Span(0, 4));
+        var a = Road.Add(map, new(0, Y(0, z), z), new(40, Y(40, z), z), "ger10"); var b = a;
+        for (int i = 2; i < 5; i++) b = b.Append(new(i * 40, Y(i * 40, z), z));
+        roads.Add(r); first[r] = a; last[r] = b; styles[r] = [.. Enumerable.Repeat(cfg.Resolve(run), 4)];
+    }
+    int nx = 61, nz = 41;
+    var grid = new TerrainGridEntry { Origin = [-50, -50], Cell = 5, Nx = nx, Nz = nz, Heights = [.. Enumerable.Range(0, nx * nz).Select(i => Y(-50 + 5 * (i % nx), -50 + 5 * (i / nx)))] };
+    RestLotEntry Lot(long id, string? hgv, params (double X, double Z)[] p) => new() { OsmWay = id, Hgv = hgv, Points = [.. p.Append(p[0]).Select(v => new[] { v.X, v.Z })] };
+    var input = new IntermediateFile
+    {
+        TerrainGrid = grid,
+        RestAreas = [new RestAreaEntry { OsmWay = 1, Points = [[-10, -30], [170, -30], [170, 60], [-10, 60], [-10, -30]],
+            Parking = [Lot(11, "designated", (40, 3), (120, 3), (120, 33), (40, 33)), Lot(12, null, (20, 42), (60, 42), (60, 49), (20, 49)), Lot(13, null, (80, 41.5), (140, 41.5), (140, 44.5), (80, 44.5))],
+            Furniture = [new RestItemEntry { OsmNode = 5, Kind = "picnic_table", Position = [40, 49.5] }, new RestItemEntry { OsmNode = 6, Kind = "bench", Position = [10, 52] }] }],
+    };
+    try
+    {
+        var w = new List<string>();
+        Check(RestParking.Plan(map, input, roads, styles, first, last, w) == 3 && RestParking.Lots.SetEquals([11, 12, 13]), string.Join(" | ", w));
+        var hooks = map.MapItems.Values.OfType<Hookup>().ToList(); var curves = map.MapItems.Values.OfType<Curve>().ToList();
+        Vector2 P(INode n) => new(n.Position.X, n.Position.Z);
+        Vector2 F(INode n) { var v = Vector3.Transform(-Vector3.UnitZ, n.Rotation); return Vector2.Normalize(new(v.X, v.Z)); }
+        bool OnGround(INode n) => MathF.Abs(n.Position.Y - (Y(n.Position.X, n.Position.Z) - RestParking.Sink)) < 0.12f;
+        bool AtLane(INode n) => MathF.Abs(n.Position.Y - (Y(n.Position.X, 40) - RestParking.Sink)) < 0.02f;       // neben nur einer Fahrgasse: quer waagrecht
+        // Lkw schräg: links der Fahrgasse bei z = 40 hinein, 45° zur ihr, vorwärts hinaus; mindestens zwei Plätze je Block frei
+        var angled = curves.Where(c => c.Subcurves[0].Model.ToString() == RestParking.TruckCurve).ToList();
+        var trucks = hooks.Where(h => h.Name == RestParking.TruckPool).ToList(); var wide = trucks.Where(h => h.Node.Position.Z < 36).ToList();
+        int stalls = angled.Sum(c => (int)MathF.Round(Vector2.Distance(P(c.Node), P(c.ForwardNode)) / RestParking.TruckW) - 2);
+        Check(angled.Count >= 1 && stalls >= 8 && wide.Count >= stalls / 3 && wide.Count <= stalls * 0.65f, $"{angled.Count} Blöcke, {stalls} Plätze, {wide.Count} Lkw ({string.Join(" | ", w)})");
+        foreach (var h in wide)
+        {
+            var f = F(h.Node);
+            Check(MathF.Abs(f.X - 0.707f) < 0.12f && f.Y < -0.6f && P(h.Node).Y > 1 && (P(h.Node) - f * 16).Y < 34.5f, $"Lkw bei {P(h.Node)} Richtung {f}");
+            Check(OnGround(h.Node) && Vector3.Transform(Vector3.UnitX, h.Node.Rotation).Y != 0, $"Lkw nicht auf der geneigten Ebene: {h.Node.Position}, {Y(h.Node.Position.X, h.Node.Position.Z):0.00}, quer {Vector3.Transform(Vector3.UnitX, h.Node.Rotation).Y:0.000}");
+        }
+        // schmaler Streifen: Lkw hintereinander in Fahrtrichtung, eigener Auslöser zum Rasten
+        var strip = trucks.Where(h => h.Node.Position.Z > 41).ToList();
+        Check(strip.Count >= 1 && strip.All(h => F(h.Node).X > 0.99f && AtLane(h.Node)), $"{strip.Count} Lkw im Streifen");
+        Check(map.MapItems.Values.OfType<Trigger>().Any(t => t.Actions.Any(a => a.Name.ToString() == "hud_parking")), "kein Auslöser am Streifen");
+        // Pkw quer zur Fahrgasse, Front zur hinteren Kante
+        var cars = hooks.Where(h => h.Name == CarParks.CarPool).ToList();
+        Check(cars.Count >= 10 && cars.All(h => F(h.Node).Y > 0.98f && P(h.Node) is { X: > 20 and < 60, Y: > 45 and < 51.6f } && AtLane(h.Node)), $"{cars.Count} Pkw, z {cars.Min(h => h.Node.Position.Z):0.0}…{cars.Max(h => h.Node.Position.Z):0.0}");
+        Check(curves.Count(c => c.Subcurves[0].Model.ToString() == CarParks.LineCurve) == 1, "Markierung der Pkw-Reihe");
+        // Fläche bündig an der Fahrbahn, Asphalt am Fahrbahnrand, Karte und Verkehrsregel
+        Check(Yards.Rings.Count == 3 && Yards.Rings.All(r => MathF.Abs(r.At(r.Ring[0]) - TerrainFill.FillDrop + RestParking.Sink - Y(r.Ring[0].X, r.Ring[0].Y)) < 0.12f), "Boden nicht auf Höhe der Fahrbahn");
+        Check(first[roads[0]].Right.RightEdge.ToString() != RestParking.Edge && map.MapItems.Values.OfType<Road>().Any(r => r.Right.RightEdge.ToString() == RestParking.Edge), "Fahrbahnrand neben dem Parkplatz");
+        Check(map.MapItems.Values.OfType<MapArea>().Count() == 3 && map.MapItems.Values.OfType<TrafficArea>().Single().Rule.ToString() == RestParking.Rule, "Kartenfläche oder Verkehrsregel fehlt");
+        // WC-Haus rechts der zweiten Fahrgasse, Vorderseite zu ihr: Pflaster bis an die Fahrbahn; Möbel mit Abstand zum Parkplatz
+        OsmBuildings.Toilets.Add((new(70, 54), -Vector2.UnitY, 5, 5));
+        Check(RestParking.Pave(input) == 1, "kein Vorplatz");
+        var yard = input.Landcover.Single(l => l.Kind == "carpark_paving").Outer.Select(p => new Vector2((float)p[0], (float)p[1])).ToList();
+        Check(yard.Min(p => p.Y) < 41 && yard.Max(p => p.Y) > 59.5f && (yard.Min(p => p.X) < 62 || yard.Max(p => p.X) > 78), $"{string.Join(" ", yard)}: Vorplatz reicht nicht bis zur Fahrgasse und zum Parkplatz");
+        Check(RestParking.Furnish(map, input, (x, z) => Y(x, z)) == 2, "Tisch oder Bank fehlt");
+        var items = map.MapItems.Values.OfType<Model>().ToList(); var table = items.Single(m => m.Name.ToString() == "dlc_fr_149"); var bench = items.Single(m => m.Name.ToString() == "dlc_balt_605");
+        Check(P(table.Node).Y > 51 && Vector2.Distance(P(table.Node), new(40, 49.5f)) < 8 && P(bench.Node) == new Vector2(10, 52), $"Tisch bei {P(table.Node)}, Bank bei {P(bench.Node)}");
+        var look = Vector3.Transform(Vector3.UnitX, bench.Node.Rotation);
+        Check(look.Z < -0.9f, "Bank schaut nicht zur Fahrgasse");
+    }
+    finally { RestParking.Reset(); Yards.Flats.Clear(); TerrainFill.FineAreas.Clear(); ParkEdges.Shapes.Clear(); Junctions.DepotZones.Clear(); OsmBuildings.Toilets.Clear(); }
+}
+
+static void RestShapes()
+{
+    static float Area(Vector2[] r) { float a = 0; for (int i = 0; i < r.Length; i++) { var p = r[i]; var n = r[(i + 1) % r.Length]; a += p.X * n.Y - n.X * p.Y; } return MathF.Abs(a / 2); }
+    static Vector2[] Rect(float x0, float z0, float x1, float z1) => [new(x0, z0), new(x1, z0), new(x1, z1), new(x0, z1)];
+    var u = RestParking.Union(Rect(0, 0, 20, 10), [.. Rect(15, 4, 30, 8).Reverse()]);
+    Check(u is not null && MathF.Abs(Area(u) - (200 + 60 - 20)) < 0.1f, "Vereinigung");
+    Check(RestParking.Union(Rect(0, 0, 5, 5), Rect(10, 0, 15, 5)) is null && RestParking.Union(Rect(0, 0, 20, 10), Rect(2, 2, 4, 4)) is { } big && Area(big) == 200, "getrennt oder ineinander");
+    // Kerbe 1 × 2 m füllen, große Einbuchtung lassen, winzige Spitze kappen
+    var s = RestParking.Smooth([new(0, 0), new(20, 0), new(20, 10), new(12, 10), new(12, 8), new(11, 8), new(11, 10), new(0, 10)]);
+    Check(MathF.Abs(Area(s) - 200) < 0.1f, $"Kerbe bleibt ({Area(s):0.0} m²)");
+    s = RestParking.Smooth([new(0, 0), new(20, 0), new(20, 10), new(12, 10), new(12, 4), new(6, 4), new(6, 10), new(0, 10)]);
+    Check(MathF.Abs(Area(s) - 164) < 0.1f, "große Einbuchtung gefüllt");
+    var h = RestParking.Hull([new(0, 0), new(4, 0), new(2, 1), new(4, 4), new(0, 4), new(2, 2)]);
+    Check(h.Length == 4 && Area(h) == 16, "konvexe Hülle");
+    // Boden mit Umriss: innen und 1 m daneben auf seiner Höhe, dann Übergang; Strahl vom Fahrbahnrand endet davor
+    try
+    {
+        Yards.Rings.Add(new(Rect(0, 0, 20, 10), p => 5 + 0.1f * p.X, 4));
+        var post = Yards.Post(null);
+        Check(Yards.Any && MathF.Abs(post(10, 5, 0) - 6) < 1e-4f && MathF.Abs(post(10, 10.9f, 0) - 6) < 1e-4f && MathF.Abs(post(10, 13, 0) - 3) < 1e-3f && post(10, 15.1f, 0) == 0, "Höhe am Umriss");
+        Check(Yards.AreaDistance(10, 5) == 0 && MathF.Abs(Yards.FlatDistance(10, 14) - 3) < 1e-4f, "Abstand zum Umriss");
+        Check(MathF.Abs(Yards.RayFree(new(10, 20), -Vector2.UnitY, 30, null!) - 9) < 1e-3f && Yards.RayFree(new(40, 20), -Vector2.UnitY, 30, null!) == 30, "Strahl zum Umriss");
+    }
+    finally { Yards.Rings.Clear(); }
+    // Straße nach Osten, am Anfang 3 % nach rechts ansteigend, am Ende eben: das Gelände beginnt am geneigten Rand
+    var tilt = Quaternion.CreateFromYawPitchRoll(-MathF.PI / 2, 0, MathF.Atan(0.03f));
+    Check(MathF.Abs(TerrainFill.Roll(tilt, Vector3.UnitX) - 0.03f) < 1e-4f && MathF.Abs(TerrainFill.Roll(tilt, -Vector3.UnitX) + 0.03f) < 1e-4f, "Querneigung");
+    var map = new Map(); int nx = 21, nz = 21;
+    var grid = new TerrainGridEntry { Origin = [-50, -50], Cell = 10, Nx = nx, Nz = nz, Heights = new float[nx * nz] };
+    var rd = Road.Add(map, Vector3.Zero, new Vector3(30, 0, 0), "ger1", 20, 20);
+    TerrainFill.ShapeRoadSide(rd.Right.Terrain, grid, rd.Node.Position, rd.ForwardNode.Position, 20, +1, 4f, Vector2.UnitX, Vector2.UnitX, null, Vector3.UnitX, Vector3.UnitX, rollA: 0.03f);
+    var row = rd.Right.Terrain.QuadData.Offsets.Where(o => o.Y == 1).OrderBy(o => o.X).Select(o => o.Data.Y).ToList();
+    Check(MathF.Abs(row[0] - row[^1] - 0.12f) < 0.03f, $"Geländerand {row[0]:0.00} … {row[^1]:0.00}");
+}
+
+static void ShortRamp()
+{
+    using var src = FakePrefabs(
+        (Interchanges.Hw2.Join!, [(new(0, 0, -40), Vector3.UnitZ), (new(-4.5f, 0, 0), -Vector3.UnitZ), (new(-15.21f, 0, -38.08f), Vector3.Normalize(new(0.2955f, 0, 0.9553f)))]),
+        (Interchanges.Hw2.Narrow!, [(Vector3.Zero, Vector3.UnitZ), (new(4.5f, 0, 40), -Vector3.UnitZ)]));
+    RunEntry M(int n, int lanes) => new() { From = 0, To = n, Highway = "motorway", Oneway = true, Lanes = lanes, Role = "core" };
+    foreach (var (len, routed) in new[] { (85.0, true), (160.0, false) })
+    {
+        // Fahrbahn nach Osten, Rampe von rechts (z > 0) bis auf ihre Achse, danach 200 m Beschleunigungsstreifen
+        var mi = MakeRoad("in", [[-300, 0, 0], [-150, 0, 0], [0, 0, 0]], M(2, 2)); var mo = MakeRoad("out", [[0, 0, 0], [100, 0, 0], [200, 0, 0], [500, 0, 0]], M(1, 3), new RunEntry { From = 1, To = 2, Highway = "motorway", Oneway = true, Lanes = 3, Role = "core" }, new RunEntry { From = 2, To = 3, Highway = "motorway", Oneway = true, Lanes = 2, Role = "core" });
+        double x0 = -Math.Sqrt(len * len - 25 * 25);
+        var ra = MakeRoad("ramp", [[x0, 2, 25], [x0 / 2, 1, 16], [0, 0, 0]], new RunEntry { From = 0, To = 2, Highway = "motorway_link", Oneway = true, Lanes = 1, Role = "link" });
+        mi.End = mo.Start = ra.End = TNode(1); ra.Start = TNode(2); mi.Start = TNode(3); mo.End = TNode(4);
+        int n = Interchanges.RouteShortRamps([mi, mo, ra], src);
+        Check(n == (routed ? 1 : 0) && Interchanges.DownShift.ContainsKey(1) == routed, $"{len} m: {n} Auffahrten gelegt");
+        if (!routed) { Check(ra.Points.Count == 3, "lange Auffahrt geändert"); continue; }
+        // endet neben der Fahrbahn statt auf ihrer Achse, ohne Haken, Höhe gleichmäßig
+        var pts = ra.Points.Select(p => new Vector2((float)p[0], (float)p[2])).ToList(); float down = Interchanges.DownShift[1];
+        var dirs = pts.Zip(pts.Skip(1), (a, b) => Vector2.Normalize(b - a)).ToList();
+        Check(down is >= 0 and <= 120 && pts[^1].Y > 8 && pts.Min(p => p.Y) > 8 && pts[^1].X > down - 45 && ra.Runs.Single().To == pts.Count - 1, $"Ende bei {pts[^1]}, Einmündung {down:0} m stromab");
+        Check(dirs.Zip(dirs.Skip(1), Vector2.Dot).Min() > MathF.Cos(12 * MathF.PI / 180), "Haken in der Auffahrt");
+        Check(ra.Points[0][1] == 2 && Math.Abs(ra.Points[^1][1]) < 0.01 && ra.Points.Zip(ra.Points.Skip(1), (a, b) => a[1] - b[1]).All(d => d >= 0), "Höhe der Auffahrt");
+    }
+    Interchanges.RouteShortRamps([], src);
+    foreach (var d in Directory.GetDirectories(Path.GetTempPath(), "osm2ets-test-*")) Directory.Delete(d, true);
 }

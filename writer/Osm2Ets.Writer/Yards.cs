@@ -145,8 +145,46 @@ public static class Yards
         public float At(Vector2 p) => Level + Vector2.Dot(Grad, p - Area.C);
         public static implicit operator Flat((Box Area, float Level) t) => new(t.Area, t.Level);
     }
-    /// <summary>Gibt es eingeebnete Flächen (Höfe oder <see cref="Flats"/>)?</summary>
-    public static bool Any => Placed.Count > 0 || Flats.Count > 0;
+    /// <summary>Weitere geformte Flächen mit beliebigem Umriss (Parkplätze auf Rastplätzen, <see cref="RestParking"/>); ein
+    /// Rechteck aus <see cref="Flats"/> darin hat Vorrang.</summary>
+    public static readonly List<FlatRing> Rings = [];
+    /// <summary>Fläche mit Umriss und vorgegebener Höhe; daneben auf <paramref name="Soft"/> m Übergang ins Gelände.</summary>
+    public sealed record FlatRing(Vector2[] Ring, Func<Vector2, float> At, float Soft = Blend)
+    {
+        public readonly Vector2 Min = new(Ring.Min(p => p.X), Ring.Min(p => p.Y)), Max = new(Ring.Max(p => p.X), Ring.Max(p => p.Y));
+        /// <summary>Weiter weg als <paramref name="m"/> (nach dem umgebenden Rechteck)?</summary>
+        public bool Far(Vector2 p, float m) => p.X < Min.X - m || p.X > Max.X + m || p.Y < Min.Y - m || p.Y > Max.Y + m;
+        /// <summary>Abstand außerhalb (0 innen).</summary>
+        public float Distance(Vector2 p)
+        {
+            if (InRing(Ring, p)) return 0;
+            float best = float.MaxValue;
+            for (int i = 0, j = Ring.Length - 1; i < Ring.Length; j = i++)
+            {
+                var e = Ring[i] - Ring[j]; float l2 = e.LengthSquared();
+                float t = l2 < 1e-9f ? 0 : Math.Clamp(Vector2.Dot(p - Ring[j], e) / l2, 0, 1);
+                best = MathF.Min(best, Vector2.DistanceSquared(p, Ring[j] + e * t));
+            }
+            return MathF.Sqrt(best);
+        }
+        /// <summary>Freie Länge des Strahls o + dir·t bis <see cref="FlatMargin"/> vor den Umriss (0, wenn er dort beginnt).</summary>
+        public float Entry(Vector2 o, Vector2 dir, float maxD)
+        {
+            if (Distance(o) <= FlatMargin) return 0;
+            float best = float.MaxValue;
+            for (int i = 0, j = Ring.Length - 1; i < Ring.Length; j = i++)
+            {
+                var e = Ring[i] - Ring[j]; var w = Ring[j] - o;
+                float den = dir.X * e.Y - dir.Y * e.X;
+                if (MathF.Abs(den) < 1e-7f) continue;
+                float t = (w.X * e.Y - w.Y * e.X) / den, f = (w.X * dir.Y - w.Y * dir.X) / den;
+                if (t > 0 && f >= 0 && f <= 1) best = MathF.Min(best, t);
+            }
+            return MathF.Min(maxD, MathF.Max(0, best - FlatMargin));
+        }
+    }
+    /// <summary>Gibt es eingeebnete Flächen (Höfe, <see cref="Flats"/> oder <see cref="Rings"/>)?</summary>
+    public static bool Any => Placed.Count > 0 || Flats.Count > 0 || Rings.Count > 0;
     /// <summary>Spalten von Straßengelände, die vor einem Hof enden (<see cref="RayFree"/>).</summary>
     public static int RaysClamped;
     /// <summary>Straßen, an denen eine Hofzufahrt endet: Ziel für die Sackgassen-Netze (<see cref="DeadEnds"/>).</summary>
@@ -450,6 +488,7 @@ public static class Yards
     {
         var yards = Placed.ToList();
         var flats = Flats.ToList();
+        var rings = Rings.ToList();
         return (x, z, h) =>
         {
             if (inner is not null) h = inner(x, z, h);
@@ -461,6 +500,14 @@ public static class Yards
                 float wf = df <= 0 ? 1 : Math.Clamp(1 - df / Blend, 0, 1);
                 if (wf > bestW) { bestW = wf; bestH = f.At(p); }
             }
+            if (bestW < 1)
+                foreach (var f in rings)
+                {
+                    if (f.Far(p, f.Soft + 1f)) continue;
+                    float df = f.Distance(p) - 1f;
+                    float wf = df <= 0 ? 1 : Math.Clamp(1 - df / f.Soft, 0, 1);
+                    if (wf > bestW) { bestW = wf; bestH = f.At(p); }
+                }
             foreach (var y in yards)
             {
                 float dy = y.Area.Distance(p) - 1f;                 // 1 m Rand eben
@@ -485,7 +532,7 @@ public static class Yards
         {
             var cs = b.Corners(2f);
             return (new Vector2(cs.Min(q => q.X), cs.Min(q => q.Y)), new Vector2(cs.Max(q => q.X), cs.Max(q => q.Y)), false);
-        });
+        }).Concat(Rings.Select(r => (r.Min - new Vector2(2), r.Max + new Vector2(2), false)));
 
     /// <summary>Abstand zur ebenen Fläche eines Hofs (Hof und Zufahrt samt <see cref="FlatMargin"/>; 0 innen) –
     /// für das Straßengelände (<see cref="TerrainFill.FlatNear"/>).</summary>
@@ -504,6 +551,8 @@ public static class Yards
             if (Vector2.Distance(p, fa.C) > fa.HL + fa.HW + TerrainFill.FlatReach + FlatMargin) continue;
             best = MathF.Min(best, MathF.Max(fa.Distance(p) - FlatMargin, 0));
         }
+        foreach (var r in Rings)
+            if (best > 0 && !r.Far(p, TerrainFill.FlatReach + FlatMargin)) best = MathF.Min(best, MathF.Max(r.Distance(p) - FlatMargin, 0));
         return best;
     }
 
@@ -515,6 +564,9 @@ public static class Yards
         float best = float.MaxValue;
         foreach (var y in Placed) best = MathF.Min(best, MathF.Max(y.Area.Distance(p) - FlatMargin, 0));
         foreach (var (fa, _, _) in Flats) best = MathF.Min(best, MathF.Max(fa.Distance(p) - FlatMargin, 0));
+        // weiter weg genügt der Abstand zum umgebenden Rechteck (er ist höchstens so groß wie der echte)
+        foreach (var r in Rings)
+            if (best > 0) best = MathF.Min(best, MathF.Max((r.Far(p, 20) ? Vector2.Distance(p, Vector2.Clamp(p, r.Min, r.Max)) : r.Distance(p)) - FlatMargin, 0));
         return best;
     }
 
@@ -535,6 +587,8 @@ public static class Yards
             if (Vector2.Distance(o, fa.C) > maxD + fa.HL + fa.HW + FlatMargin) continue;
             best = MathF.Min(best, Entry(fa, o, dir, maxD));
         }
+        foreach (var r in Rings)
+            if (!r.Far(o, maxD + FlatMargin)) best = MathF.Min(best, r.Entry(o, dir, best));
         if (best < maxD) RaysClamped++;
         return best;
     }

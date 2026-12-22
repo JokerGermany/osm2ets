@@ -217,6 +217,44 @@ def test_twin_carriageways_have_no_height_steps(tmp_path, profile, monkeypatch):
     assert model["stats"]["elevation"]["aligned_points"] > 0
 
 
+def test_rest_area_lanes_follow_the_ground(tmp_path, profile):
+    """Fahrgassen eines Rastplatzes liegen samt ihren Gabeln auf dem Geländemodell (kurzes Glättungsfenster, keine waagerechte
+    Fläche an den Knoten – der Writer neigt die Prefabs); ohne zweite Rampe ist es kein Rastplatz."""
+    rasterio = pytest.importorskip("rasterio")
+    from rasterio.transform import from_origin
+
+    pr = Projector(profile.crs, profile.origin_lonlat)
+    center = pr.forward(np.array([11.5]), np.array([LAT]))[0] + np.array(pr.origin)
+    n, cell = 1800, 2.0
+    x0, y1 = center[0] - 1800, center[1] + 1800
+
+    def ground(x, y):       # neben der Autobahn Wellen von 120 m Länge und ±1 m
+        return 100 + np.sin(2 * np.pi * x / 120) * np.clip((y - 20) / 15, 0, 1)
+
+    xs, ys = x0 + (np.arange(n) + 0.5) * cell - center[0], y1 - (np.arange(n) + 0.5) * cell - center[1]
+    dem = tmp_path / "dgm.tif"
+    with rasterio.open(dem, "w", driver="GTiff", width=n, height=n, count=1, dtype="float32",
+                       crs=profile.crs, transform=from_origin(x0, y1, cell, cell)) as ds:
+        ds.write(ground(*np.meshgrid(xs, ys)).astype("float32"), 1)
+        ds.update_tags(OSM2ETS_DEM_KIND="dtm")
+    nodes = {1: _pt(-1500, 0), 2: _pt(-400, 0), 3: _pt(400, 0), 4: _pt(1500, 0),
+             5: _pt(-200, 45), 6: _pt(200, 45), 7: _pt(-150, 90), 8: _pt(150, 90)}
+    main = [(1, [1, 2, 3, 4], {"highway": "motorway", "oneway": "yes", "ref": "A 1"}),
+            (2, [2, 5], {"highway": "motorway_link", "oneway": "yes"}),
+            (3, [5, 6], {"highway": "service", "oneway": "yes"}),
+            (4, [5, 7, 8, 6], {"highway": "service", "oneway": "yes"})]
+
+    def worst(name, ways):
+        model = build(str(write_osm(tmp_path / name, nodes, ways)), profile, "L5", dem_path=str(dem))
+        rel = pr.forward(np.array([11.5]), np.array([LAT]))[0]
+        pts = [p for r in model["roads"] if all(k["highway"] == "service" for k in r["runs"]) for p in r["points"]]
+        assert pts
+        return max(abs(p[1] - ground(p[0] - rel[0], -p[2] - rel[1])) for p in pts)
+
+    assert worst("r.osm", main + [(5, [6, 3], {"highway": "motorway_link", "oneway": "yes"})]) < 0.25
+    assert worst("n.osm", main) > 0.5
+
+
 def test_major_worst_oblique_grades():
     """Lichtraum über Autobahn/Rampe an der ungünstigsten Stelle der Überdeckung: schräg gekreuzt, untere
     Straße steigt, obere fällt – kleiner als an den Achsen (A 9 über die Rampe bei Bayreuth-Nord)."""

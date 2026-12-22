@@ -138,6 +138,12 @@
       "right": { "look": "ger_1", "variant": "it_lin", "left_edge": "ger_sh_15", "right_edge": "ger_sh_15" } },
     { "name": "sonstige Rampe, einspurig", "match": { "highway": ["primary_link", "secondary_link", "tertiary_link"], "oneway": true },
       "road_type": "ger5", "width": 6.5, "terrain_left": 10, "terrain_right": 10 },
+    // Rastplätze: einspurige Einbahn-Service-Wege zwischen Aus- und Auffahrtsrampe (service "rest_area" setzt der Writer, siehe
+    // RestAreas). ger10 = "ger gas road 1" wie an allen deutschen Raststätten der SCS-Karte; gemessen (ger_gas_road_1.pmd):
+    // Fahrbahn −5,5…1,0 m, Randlinien −4,65…0,15, Spurmitte −2,25 – passt genau an die Gabeln mod_ger_11/13/14.
+    { "name": "Rastplatz-Fahrgasse", "match": { "highway": ["service"], "service": ["rest_area"], "oneway": true },
+      "road_type": "ger10", "width": 6.5, "model_center": -2.25, "offset": 2.25, "edge_left": 3.25, "terrain_left": 8, "terrain_right": 8,
+      "right": { "look": "ger_1", "variant": "default", "left_edge": "ger_sh_15", "right_edge": "ger_sh_15" } },
     { "name": "Einbahn zweispurig", "match": { "oneway": true, "lanes_min": 2 }, "road_type": "ger9", "width": 9 },
     { "name": "Einbahn", "match": { "oneway": true }, "road_type": "ger5", "width": 6.5 },
     // 2+1 ohne Mitteltrennung, gemessen (ETS2, road_look.template.sii und .pmd):

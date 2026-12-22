@@ -541,6 +541,58 @@ def _piece_window(piece: Piece, default: float, extra: Optional[dict] = None) ->
     return best
 
 
+# Fahrgassen von Rastplätzen folgen dem Geländemodell genau (dort ist die Fahrbahn schon drin, und dazwischen liegen
+# Parkplätze); mit dem üblichen Fenster lagen die kurzen Stücke bis 1 m daneben. Ihre Rampen: halb so lang wie sonst
+REST_WINDOW_M = 30.0
+REST_RAMP_WINDOW_M = 60.0
+
+
+def rest_lanes(pieces: list[Piece]) -> tuple[set[int], set[int]]:
+    """Fahrgassen von Rastplätzen – zusammenhängende Einbahn-Service-Wege ohne Bauwerke, an denen wenigstens zwei Rampen
+    (motorway_link/trunk_link) hängen – und diese Rampen, als Indizes in ``pieces``."""
+    def service(part) -> bool:
+        return part.edge.highway == "service" and part.edge.way.tags.get("oneway") in ("yes", "1", "true", "-1")
+
+    def lane(p: Piece) -> bool:
+        return all(service(part) for part in p.chain.parts) and not any(f[0] or f[1] for f in _segment_flags(p))
+
+    def ramp(p: Piece) -> bool:       # am Ende darf ein Stück Service-Weg hängen
+        link = [part.edge.highway.endswith("_link") for part in p.chain.parts]
+        return any(link) and all(k or service(part) for k, part in zip(link, p.chain.parts))
+
+    at: dict = {}
+    for i, p in enumerate(pieces):
+        if len(p.dense.xy) < 2:
+            continue
+        for st in (True, False):
+            key = _endpoint_key(p, st)
+            if key[0] == "n":
+                at.setdefault(key, []).append(i)
+    is_lane = [len(p.dense.xy) >= 2 and lane(p) for p in pieces]
+    is_ramp = [len(p.dense.xy) >= 2 and ramp(p) for p in pieces]
+    lanes: set[int] = set()
+    ramps: set[int] = set()
+    seen: set[int] = set()
+    for i0 in range(len(pieces)):
+        if not is_lane[i0] or i0 in seen:
+            continue
+        net, own, stack = {i0}, set(), [i0]
+        while stack:
+            p = pieces[stack.pop()]
+            for st in (True, False):
+                for j in at.get(_endpoint_key(p, st), ()):
+                    if is_lane[j] and j not in net:
+                        net.add(j)
+                        stack.append(j)
+                    elif is_ramp[j]:
+                        own.add(j)
+        seen |= net
+        if len(own) >= 2:
+            lanes |= net
+            ramps |= own
+    return lanes, ramps
+
+
 def _road_width(piece: Piece, seg: int) -> float:
     """Geschätzte Fahrbahnbreite (Spielmeter) – passend zu mapping.jsonc des Writers."""
     edge = piece.chain.parts[piece.dense.seg_part[seg]].edge
@@ -766,9 +818,10 @@ def twin_ties(pieces, offsets, canon, movable, max_gap: float = 25.0):
     return [(a, b, w) for (a, b), w in ties.items()]
 
 
-def junction_plateaus(pieces, offsets, canon, adj, degree, movable, radius: float = 25.0):
+def junction_plateaus(pieces, offsets, canon, adj, degree, movable, radius: float = 25.0, sloped=frozenset()):
     """Ebenerdige Kreuzungen normaler Straßen bekommen eine waagerechte Fläche
-    (Radius ≈ Kreuzungs-Prefab), weil die Prefabs waagerecht eingesetzt werden."""
+    (Radius ≈ Kreuzungs-Prefab), weil die Prefabs waagerecht eingesetzt werden. Nicht an den Punkten ``sloped``
+    (Gabeln auf Rastplätzen: der Writer neigt deren Prefabs mit der Fahrgasse)."""
     motorway = set()
     for p, off in zip(pieces, offsets):
         for j, part_idx in enumerate(p.dense.seg_part):
@@ -777,7 +830,7 @@ def junction_plateaus(pieces, offsets, canon, adj, degree, movable, radius: floa
                 motorway.add(int(canon[off + j])); motorway.add(int(canon[off + j + 1]))
     ties = []
     for v, deg in degree.items():
-        if deg < 3 or v in motorway or not movable[v]:
+        if deg < 3 or v in motorway or not movable[v] or v in sloped:
             continue
         dist = {v: 0.0}
         stack = [v]
@@ -968,7 +1021,9 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
     smoothed = []
     end_sum: dict[int, float] = {}
     end_cnt: dict[int, int] = {}
-    for p, off in zip(pieces, offsets):
+    lanes, lane_ramps = rest_lanes(pieces)
+    lane_ends = {int(canon[offsets[i] + k]) for i in lanes for k in (0, len(pieces[i].dense.xy) - 1)}
+    for pi, (p, off) in enumerate(zip(pieces, offsets)):
         d = p.dense
         if dem is None:
             smoothed.append(None)
@@ -977,6 +1032,8 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
         has_dtm = bool(dtm_w.any())
         has_dsm = bool((dtm_w < 1.0).any())
         win = _piece_window(p, profile.smoothing_window_m, extra_windows)
+        if not has_dsm:
+            win = REST_WINDOW_M if pi in lanes else min(win, REST_RAMP_WINDOW_M) if pi in lane_ramps else win
         if has_dsm:
             ground = low_percentile_along(d.s, raw, profile.smoothing_window_m / 2, 25.0)
         else:
@@ -1014,6 +1071,8 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
         smoothed.append(sm)
         for idx in (0, len(d.xy) - 1):
             c = int(canon[off + idx])
+            if c in lane_ends and pi not in lanes and not has_dsm:
+                continue            # an Rastplätzen bestimmen die Fahrgassen die Höhe des Knotens
             end_sum[c] = end_sum.get(c, 0.0) + float(sm[idx])
             end_cnt[c] = end_cnt.get(c, 0) + 1
     for p, off, sm in zip(pieces, offsets, smoothed):
@@ -1237,7 +1296,7 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
         ties = overlap_ties(pieces, offsets, canon, movable)
         twins = twin_ties(pieces, offsets, canon, movable)
         ties += twins
-        ties += junction_plateaus(pieces, offsets, canon, adj, degree, movable)
+        ties += junction_plateaus(pieces, offsets, canon, adj, degree, movable, sloped=lane_ends)
         # Kantenlänge so skalieren, dass die Hülle je Kante deren eigene Grenze einhält
         adj2: dict = {}
         for e, (a, b, w) in enumerate(zip(ea_l, eb_l, elen_l)):

@@ -62,6 +62,7 @@ LANDUSE_KEYS = frozenset({"residential", "industrial", "commercial", "retail", "
 GREENHOUSE_SPAN, GREENHOUSE_PATH, GREENHOUSE_MARGIN, GREENHOUSE_MIN_LENGTH = 9.4, 2.5, 1.5, 10.0
 # kleiner: Gartengewächshaus – als Schuppen
 GREENHOUSE_MIN_AREA = 60.0
+TOILETS_MIN_AREA = 40.0
 
 
 def kind_of(tags: dict, landuse: str | None, area: float, length: float = 0.0, width: float = 0.0) -> str:
@@ -69,6 +70,8 @@ def kind_of(tags: dict, landuse: str | None, area: float, length: float = 0.0, w
     landuse-Fläche, der Grundfläche (m²) und dem Rechteck (Länge, Breite in m: schmal und lang im
     Wohngebiet = Garagenzeile)."""
     b = tags.get("building", "yes")
+    if (tags.get("amenity") == "toilets" or b == "toilets") and area >= TOILETS_MIN_AREA:
+        return "toilets"             # WC-Haus (Rastplatz); kleiner: Schuppen
     if b in KIND_BY_BUILDING:
         k = KIND_BY_BUILDING[b]
         if k == "house" and b != "terrace" and area > 400:

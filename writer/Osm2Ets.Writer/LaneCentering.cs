@@ -97,6 +97,12 @@ public static class LaneCentering
             foreach (var (id, l) in at)
             {
                 RunEntry Run((RoadEntry R, bool AtStart) e) => e.AtStart ? e.R.Runs[0] : e.R.Runs[^1];
+                // Zufahrt mündet in eine Rastplatz-Fahrgasse: nur die Fahrgasse ist versetzt, die Zufahrt endet auf ihrer Achse
+                if (RestAreas.Tees.Contains(id) && l.Where(e => Run(e).Oneway).ToList() is { Count: 2 } gl)
+                {
+                    shift[id] = (Right(gl[0].R, gl[0].AtStart) + Right(gl[1].R, gl[1].AtStart)) / 2 * Seg(gl[0].R, gl[0].AtStart ? 0 : gl[0].R.Points.Count - 2);
+                    continue;
+                }
                 if (l.Count < 2 || l.Any(e => Run(e).Oneway || Junctions.UnTRoads.Contains(e.R)) || plainChanges?.Contains(id) == true) continue;
                 var main = l.Where(e => St(e.R, e.AtStart ? 0 : e.R.Points.Count - 2).Width >= widest[id] - 0.01f).ToList();
                 if (!main.Any(e => Seg(e.R, e.AtStart ? 0 : e.R.Points.Count - 2) != 0)) continue;

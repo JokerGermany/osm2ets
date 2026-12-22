@@ -1373,7 +1373,8 @@ public static class Interchanges
         }
         else
         {
-            if (UseParallelMerge) MoveMergeUpstream(p, src);
+            if (DownShift.TryGetValue(p.OsmNode, out float down)) { if (down > 0) MoveNodeDownstream(p, down); }
+            else if (UseParallelMerge) MoveMergeUpstream(p, src);
             float lenNear = Length(src, p.K.Join!, JoinMain, JoinOut), lenFar = p.K.Narrow is null ? 0f : Length(src, p.K.Narrow, NarrowIn, NarrowOut);
             float len = lenNear + lenFar;
             if (SkipAtStructures && HasStructure(p.MainOut.Points, p.MainOut.Runs, false, len + Slack)) { p.Blocked = true; return false; }
@@ -1698,6 +1699,160 @@ public static class Interchanges
         return false;
     }
 
+    /// <summary>Teilung bzw. Einmündung um d m stromab rücken: der Anfang der weiterführenden Fahrbahn wird Ende der ankommenden.</summary>
+    private static bool MoveNodeDownstream(Plan p, float d)
+    {
+        // Hauptfahrbahn danach bei d teilen
+        var pts = p.MainOut.Points; double acc = 0; int k = 0;
+        while (k < pts.Count - 1 && acc + Dist(pts[k], pts[k + 1]) < d) { acc += Dist(pts[k], pts[k + 1]); k++; }
+        if (k >= pts.Count - 1) return false;
+        float rest = (float)(d - acc), seg = (float)Dist(pts[k], pts[k + 1]);
+        var a = pts[k]; var b = pts[k + 1];
+        double t = seg > 0 ? rest / seg : 0;
+        var cut = new[] { a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t };
+        var head = pts.Take(k + 1).Skip(1).Append(cut).ToList();      // vom OSM-Knoten bis zum Schnitt
+        int add = head.Count;
+        int nIn = p.MainIn.Points.Count - 1;
+        p.MainIn.Points = p.MainIn.Points.Concat(head).ToList();
+        p.MainIn.Runs[^1].To = p.MainIn.Points.Count - 1;
+        var outPts = new List<double[]> { cut };
+        outPts.AddRange(pts.Skip(k + 1));
+        int drop = k;   // Abschnitte 0..k-1 und das Stück von k bis zum Schnitt fallen weg
+        p.MainOut.Runs = p.MainOut.Runs.Where(x => x.To > k).Select(x => { x.From = Math.Max(x.From - k, 0); x.To -= k; return x; }).ToList();
+        p.MainOut.Runs[0].From = 0;
+        p.MainOut.Points = outPts;
+        p.MainOut.Runs[^1].To = outPts.Count - 1;
+        LaneCentering.JoinLines(p.MainIn, p.MainOut);
+        // gespeicherte OSM-Lage genauso teilen (wie beim Verschieben stromauf)
+        if (LaneCentering.Original.TryGetValue(p.MainIn, out var oIn) && LaneCentering.Original.TryGetValue(p.MainOut, out var oOut)
+            && oIn.Points.Count == nIn + 1 && oOut.Points.Count == pts.Count)
+        {
+            var oa = oOut.Points[k]; var ob = oOut.Points[k + 1];
+            var oc = new[] { oa[0] + (ob[0] - oa[0]) * t, oa[1] + (ob[1] - oa[1]) * t, oa[2] + (ob[2] - oa[2]) * t };
+            var oInPts = oIn.Points.Concat(oOut.Points.Take(k + 1).Skip(1)).Append(oc).ToList();
+            var oOutPts = new List<double[]> { oc }; oOutPts.AddRange(oOut.Points.Skip(k + 1));
+            LaneCentering.Original[p.MainIn] = (oInPts, p.MainIn.Runs.Select(x => x.Span(x.From, x.To)).ToList());
+            LaneCentering.Original[p.MainOut] = (oOutPts, p.MainOut.Runs.Select(x => x.Span(x.From, x.To)).ToList());
+        }
+        else
+        {
+            LaneCentering.Original.Remove(p.MainIn);
+            LaneCentering.Original.Remove(p.MainOut);
+        }
+        p.Anchor = MapWriter.ToVector(cut);
+        p.Direction = Direction(p.MainIn, p.MainOut);
+        return true;
+    }
+
+    /// <summary>Kurze Auffahrten, die <see cref="RouteShortRamps"/> neu gelegt hat: Knoten → Einmündung so weit (m) stromab.</summary>
+    public static readonly Dictionary<long, float> DownShift = [];
+    public static bool UseShortRamps = Environment.GetEnvironmentVariable("OSM2ETS_NO_SHORTRAMP") != "1";
+    /// <summary>Bis zu dieser Länge (m) gilt eine Auffahrt als kurz: für das Verschieben stromauf reicht sie nicht.</summary>
+    public const float MaxShortRamp = 100f;
+    /// <summary>Drehung (Grad) des Rampenanfangs höchstens, Schrittweite der Einmündung (m).</summary>
+    private const float ShortTurn = 12f, ShortStep = 5f;
+    /// <summary>Spurmitte der Rampe mindestens so weit (m) neben der Achse (Fahrbahn 8 m, zweimal Bankett, halbe Rampe); dafür
+    /// darf ihr Anfang samt den Wegen dort so weit zur Seite rücken, auf dieser Länge auslaufend.</summary>
+    private const float ShortClear = 13f, ShortAside = 5f, ShortAsideReach = 35f;
+
+    /// <summary>
+    /// Kurze Auffahrten auf eine zweispurige Fahrbahn mit Beschleunigungsstreifen: OSM führt die Rampe bis auf die Achse der
+    /// Fahrbahn, der Rampenknoten des Prefabs liegt aber 15 m daneben und 17° schräg. Für das Verschieben stromauf
+    /// (<see cref="MoveMergeUpstream"/>) ist die Rampe zu kurz; am OSM-Knoten angeschlossen schlüge sie auf den letzten 30 m
+    /// einen engen Haken. Deshalb wird sie als ein Bogen von ihrem Anfang bis zum Prefab gelegt und die Einmündung – nur
+    /// innerhalb des Beschleunigungsstreifens aus OSM – so weit stromab gerückt, bis der Bogen weit genug ist.
+    /// Vor <see cref="LaneCentering"/> aufrufen. Aus: OSM2ETS_NO_SHORTRAMP=1.
+    /// </summary>
+    public static int RouteShortRamps(List<RoadEntry> roads, PpdSource src)
+    {
+        DownShift.Clear();
+        if (!UseShortRamps) return 0;
+        var ends = new Dictionary<long, List<(RoadEntry R, bool AtStart)>>();
+        foreach (var r in roads)
+            foreach (var st in new[] { true, false })
+                if ((st ? r.Start : r.End) is { Kind: "node", OsmNode: long id }) (ends.TryGetValue(id, out var l) ? l : ends[id] = []).Add((r, st));
+        int n = 0;
+        foreach (var (node, l) in ends)
+        {
+            if (l.Count != 3) continue;
+            var mi = l.Where(e => !e.AtStart && IsMotorwayLanes(e.R, 2)).ToList();
+            var mo = l.Where(e => e.AtStart && e.R.Runs[0].Highway == "motorway" && e.R.Runs[0].Lanes == 3).ToList();
+            var ra = l.Where(e => !e.AtStart && IsRamp(e.R) && e.R.Runs.All(x => x.Lanes is null or 1 && !x.Bridge && !x.Tunnel)).ToList();
+            if (mi.Count != 1 || mo.Count != 1 || ra.Count != 1) continue;
+            var ramp = ra[0].R; var mainOut = mo[0].R;
+            if (ArcLength(ramp) > MaxShortRamp || ramp.Points.Count < 2) continue;
+            var ppd = src.Get(Hw2.Join!.PpdPath);
+            var loc = Calibrate(ppd, Hw2.Join.Unit, Quaternion.Identity); var dirs = WorldDirections(ppd, loc);
+            var f0 = -new Vector2(dirs[JoinOut].X, dirs[JoinOut].Z);                 // Fahrtrichtung der Hauptfahrbahn
+            var rv = new Vector2(loc[JoinRamp].X - loc[JoinMain].X, loc[JoinRamp].Z - loc[JoinMain].Z);
+            float phi = SignedAng(f0, new Vector2(dirs[JoinRamp].X, dirs[JoinRamp].Z));
+            float lon = Vector2.Dot(rv, f0), lat = f0.X * rv.Y - f0.Y * rv.X;          // rechts > 0
+            float kit = Length(src, Hw2.Join, JoinMain, JoinOut) + Length(src, Hw2.Narrow!, NarrowIn, NarrowOut);
+            float room = MathF.Max(0, AuxLength(mainOut, true) - kit);
+            Vector2 At(float d) { var q = PointAlong(mainOut.Points, d); return new(q.X, q.Z); }
+            var a0 = P(ramp.Points[0]); var t0 = PointAlong(ramp.Points, 15); var h0 = Vector2.Normalize(new Vector2(t0.X, t0.Z) - a0);
+            var axis = mi[0].R.Points.Select(P).Concat(mainOut.Points.Skip(1).Select(P)).ToList();
+            // seitlicher Abstand der Spurmitte von der Achse (rechts > 0)
+            float Lat(Vector2 q, out Vector2 right)
+            {
+                float bd = float.MaxValue, lt = 0; right = Vector2.Zero;
+                for (int i = 1; i < axis.Count; i++)
+                {
+                    var ab = axis[i] - axis[i - 1]; float l2 = ab.LengthSquared(); if (l2 < 1e-6f) continue;
+                    var c = axis[i - 1] + ab * Math.Clamp(Vector2.Dot(q - axis[i - 1], ab) / l2, 0, 1); float dd = Vector2.Distance(q, c);
+                    if (dd < bd) { bd = dd; right = Vector2.Normalize(new Vector2(-ab.Y, ab.X)); lt = Vector2.Dot(q - c, right); }
+                }
+                return lt;
+            }
+            Lat(a0, out var away);
+            float bestJ = float.MaxValue, bestD = 0, bestE = 0; List<Vector2>? best = null;
+            for (float e = 0; e <= ShortAside; e += 1)
+            for (float d = 0; d <= room + 0.1f; d += ShortStep)
+            {
+                var ax = Vector2.Normalize(At(d + 40) - At(d)); var rt = new Vector2(-ax.Y, ax.X);
+                var trav = Rot2(ax, phi);
+                // Ziel der Spurmitte: 2,2 m links vom Rampenknoten
+                var b = At(d) + ax * lon + rt * lat - new Vector2(-trav.Y, trav.X) * RampLane;
+                var a = a0 + away * e;
+                for (float turn = -ShortTurn; turn <= ShortTurn; turn += 2)
+                    foreach (float m in new[] { 0.8f, 1f, 1.2f })
+                    {
+                        float c = Vector2.Distance(a, b) * m;
+                        var ta = Rot2(h0, turn * MathF.PI / 180) * c; var tb = trav * c;
+                        var pts = Enumerable.Range(0, 25).Select(i => { float t = i / 24f, t2 = t * t, t3 = t2 * t; return (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * ta + (3 * t2 - 2 * t3) * b + (t3 - t2) * tb; }).ToList();
+                        float k = 0;
+                        for (int i = 1; i + 1 < pts.Count; i++)
+                            k = MathF.Max(k, MathF.Abs(SignedAng(pts[i] - pts[i - 1], pts[i + 1] - pts[i])) / (Vector2.Distance(pts[i - 1], pts[i + 1]) / 2));
+                        float j = 1e4f * k * k + turn * turn / 50 + d / 40 + e * e / 16;
+                        if (j >= bestJ) continue;
+                        float near = 0; for (int i = 0; i < pts.Count; i += 2) { float s0 = MathF.Max(0, ShortClear - Lat(pts[i], out _)); near = MathF.Max(near, s0); }
+                        j += near * near;
+                        if (j < bestJ) { bestJ = j; bestD = d; bestE = e; best = pts; }
+                    }
+            }
+            if (best is null) continue;
+            // Punkte etwa alle 8 m, Höhe gleichmäßig vom Rampenanfang bis zur Fahrbahn
+            float len = 0; var arc = new float[best.Count]; for (int i = 1; i < best.Count; i++) arc[i] = len += Vector2.Distance(best[i - 1], best[i]);
+            double y0 = ramp.Points[0][1], y1 = PointAlong(mainOut.Points, bestD).Y;
+            int cnt = Math.Max(2, (int)MathF.Round(len / 8)); var np = new List<double[]>();
+            for (int i = 0; i <= cnt; i++)
+            {
+                float s = len * i / cnt; int q = 1; while (q < best.Count - 1 && arc[q] < s) q++;
+                float t = arc[q] > arc[q - 1] ? Math.Clamp((s - arc[q - 1]) / (arc[q] - arc[q - 1]), 0, 1) : 0;
+                var v = Vector2.Lerp(best[q - 1], best[q], t); np.Add([v.X, y0 + (y1 - y0) * i / cnt, v.Y]);
+            }
+            // die Fahrgassen am Rampenanfang rücken mit, weich auslaufend
+            if (bestE > 0 && ramp.Start is { Kind: "node", OsmNode: long sn })
+                foreach (var (o, st) in ends[sn]) if (o != ramp) TaperShift(o, new Vector3(away.X, 0, away.Y) * bestE, ShortAsideReach, !st);
+            ramp.Points = np; ramp.Runs = [ramp.Runs[0].Span(0, cnt)]; ramp.LengthM = ArcLength(ramp);
+            DownShift[node] = bestD; n++;
+            if (Environment.GetEnvironmentVariable("OSM2ETS_IPROBE") is not null) Console.Error.WriteLine($"SHORTRAMP {node} {ramp.Id} stromab {bestD:0} m von {room:0}, Anfang {bestE:0} m zur Seite, Bewertung {bestJ:0.00}, Länge {len:0}");
+        }
+        return n;
+    }
+    /// <summary>Spurmitte der Rampe links ihrer Linie (m), wie „offset“ von ger2.</summary>
+    private const float RampLane = 2.2f;
+
     private static void MoveSplitDownstream(Plan p, PpdSource src)
     {
         var ppd = src.Get(p.K.Split!.PpdPath);
@@ -1746,45 +1901,7 @@ public static class Interchanges
         var qf = AxisAt(p.MainOut, true, found);
         float after = (float)ArcLength(p.Ramp) - RampArcAt(p.Ramp, new Vector2(qf.X, qf.Z));
         if (after < (p.Ramp.End?.Kind == "prefab" ? MinRampBefore * 3 : MinRampBefore)) return;
-        // Hauptfahrbahn danach bei d teilen
-        var pts = p.MainOut.Points; double acc = 0; int k = 0;
-        while (k < pts.Count - 1 && acc + Dist(pts[k], pts[k + 1]) < d) { acc += Dist(pts[k], pts[k + 1]); k++; }
-        if (k >= pts.Count - 1) return;
-        float rest = (float)(d - acc), seg = (float)Dist(pts[k], pts[k + 1]);
-        var a = pts[k]; var b = pts[k + 1];
-        double t = seg > 0 ? rest / seg : 0;
-        var cut = new[] { a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t };
-        var head = pts.Take(k + 1).Skip(1).Append(cut).ToList();      // vom OSM-Knoten bis zum Schnitt
-        int add = head.Count;
-        int nIn = p.MainIn.Points.Count - 1;
-        p.MainIn.Points = p.MainIn.Points.Concat(head).ToList();
-        p.MainIn.Runs[^1].To = p.MainIn.Points.Count - 1;
-        var outPts = new List<double[]> { cut };
-        outPts.AddRange(pts.Skip(k + 1));
-        int drop = k;   // Abschnitte 0..k-1 und das Stück von k bis zum Schnitt fallen weg
-        p.MainOut.Runs = p.MainOut.Runs.Where(x => x.To > k).Select(x => { x.From = Math.Max(x.From - k, 0); x.To -= k; return x; }).ToList();
-        p.MainOut.Runs[0].From = 0;
-        p.MainOut.Points = outPts;
-        p.MainOut.Runs[^1].To = outPts.Count - 1;
-        LaneCentering.JoinLines(p.MainIn, p.MainOut);
-        // gespeicherte OSM-Lage genauso teilen (wie beim Verschieben stromauf)
-        if (LaneCentering.Original.TryGetValue(p.MainIn, out var oIn) && LaneCentering.Original.TryGetValue(p.MainOut, out var oOut)
-            && oIn.Points.Count == nIn + 1 && oOut.Points.Count == pts.Count)
-        {
-            var oa = oOut.Points[k]; var ob = oOut.Points[k + 1];
-            var oc = new[] { oa[0] + (ob[0] - oa[0]) * t, oa[1] + (ob[1] - oa[1]) * t, oa[2] + (ob[2] - oa[2]) * t };
-            var oInPts = oIn.Points.Concat(oOut.Points.Take(k + 1).Skip(1)).Append(oc).ToList();
-            var oOutPts = new List<double[]> { oc }; oOutPts.AddRange(oOut.Points.Skip(k + 1));
-            LaneCentering.Original[p.MainIn] = (oInPts, p.MainIn.Runs.Select(x => x.Span(x.From, x.To)).ToList());
-            LaneCentering.Original[p.MainOut] = (oOutPts, p.MainOut.Runs.Select(x => x.Span(x.From, x.To)).ToList());
-        }
-        else
-        {
-            LaneCentering.Original.Remove(p.MainIn);
-            LaneCentering.Original.Remove(p.MainOut);
-        }
-        p.Anchor = MapWriter.ToVector(cut);
-        p.Direction = Direction(p.MainIn, p.MainOut);
+        if (!MoveNodeDownstream(p, d)) return;
         p.Moved = d;
         SplitMoved++;
         if (Environment.GetEnvironmentVariable("OSM2ETS_IPROBE") is not null) Console.Error.WriteLine($"SPLITMOVE {p.OsmNode} {p.K.Name} d {d:0} lat {lat:0.0} lon {lon:0.0}");

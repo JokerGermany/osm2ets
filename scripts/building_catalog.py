@@ -61,6 +61,14 @@ GREENHOUSE = re.compile(r"/greenhouse\d*_\d+m\.pmd$")
 US_FILE = re.compile(r"^(al|ak|az|ar|ca|co|ct|fl|ga|hi|id|il|in|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|"
                      r"nj|nm|ny|nc|nd|oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy)_")
 
+# Von Hand: Modelle, deren Geometrie nicht in den entpackten Ordnern liegt. WC-Haus deutscher Rastplätze („gas wc 01 fr“ aus
+# model.sii; SCS stellt es im deutschen Teil der Originalkarte auf, immer var_2) – Box aus den Hüllen, die die Karte je
+# Objekt speichert; −z zeigt dort zur Fahrgasse.
+EXTRA = [
+    {"token": "dlc_fr_139", "variant": "var_2", "looks": ["default"], "kind": "toilets", "country": "de",
+     "min": [-5.23, -1.32, -7.35], "max": [4.62, 4.66, 3.16], "model": "/prefab2/gas_station/gas_wc_01_fr.pmd"},
+]
+
 
 def token_str(v):
     s = ""
@@ -231,6 +239,7 @@ def main():
             rows.append({"token": tok, "variant": var, "looks": looks, "kind": k, "country": c or "-",
                          "min": [round(v, 2) for v in lo], "max": [round(v, 2) for v in hi], "model": model})
             models.add(tok)
+    rows += EXTRA
     rows.sort(key=lambda r: (r["kind"], r["country"] != "de", r["token"], r["variant"]))
     out = ["// SPDX-License-Identifier: GPL-2.0-or-later",
            "// Gebäudekatalog – erzeugt von scripts/building_catalog.py aus den Spieldateien (ETS2 1.61):",

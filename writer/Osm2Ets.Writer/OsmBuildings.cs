@@ -125,6 +125,11 @@ internal static class OsmBuildings
     public const float BankHeight = 2f;      //   Geländehöhe liegt (sonst steht das Haus in der Böschung)
     public const float PrefabGap = 8f;       // Abstand zu Prefab-Spurpunkten
     public const float DrivewayForkReach = 12f;
+    /// <summary>WC-Haus (Rastplatz) zur Spurmitte eines Prefabs: es steht dicht an den schmalen Gabeln der Fahrgassen (halbe
+    /// Fahrbahn 3,25 m und 2 m Abstand) und darf vor ihnen ausweichen.</summary>
+    public const float ToiletsGap = 5.25f;
+    /// <summary>Gesetzte WC-Häuser: Mitte, Richtung der Vorderseite, halbe Tiefe und Breite (für <see cref="RestParking"/>).</summary>
+    public static readonly List<(Vector2 C, Vector2 Front, float HalfDepth, float HalfWidth)> Toilets = [];
     public const float TightGap = 3f;        // Abstand zur Spur schmaler Kreuzungen (ger4, Rand 1,2 m neben der Spur)
     public const float DepotGap = 3f;        // Abstand zum Umriss eines Firmen-Depots (eigene Gebäude)
     public const float MaxBuried = 3f;       // so tief darf die Bergseite im Gelände stecken
@@ -145,7 +150,7 @@ internal static class OsmBuildings
         ["house"] = ["apartments"], ["apartments"] = ["commercial", "house"], ["garage"] = ["shed"],
         ["shed"] = ["garage"], ["farm"] = ["industrial", "house"], ["retail"] = ["commercial", "industrial"],
         ["commercial"] = ["apartments", "industrial"], ["industrial"] = ["commercial"], ["church"] = ["commercial"],
-        ["silo"] = ["industrial"],
+        ["silo"] = ["industrial"], ["toilets"] = ["shed", "commercial"],
     };
     static readonly HashSet<string> Tileable = ["industrial", "farm", "retail", "garage", "house", "apartments", "commercial", "greenhouse"];
 
@@ -264,6 +269,7 @@ internal static class OsmBuildings
         var byKind = new Dictionary<string, int>();
         var byCountry = new Dictionary<string, int>();
         int placed = 0, items = 0, tiled = 0, noModel = 0, onRoad = 0, onPrefab = 0, steep = 0;
+        Toilets.Clear();
         Shifted = 0; ref int shifted = ref Shifted; Shrunk = 0; ref int shrunk = ref Shrunk;
         var pads = new List<Pad>();
         if (input.Buildings.Count == 0) return new(0, 0, 0, 0, 0, 0, 0, byKind, byCountry, pads);
@@ -371,9 +377,9 @@ internal static class OsmBuildings
                 }
             return false;
         }
-        bool NearLane(Vector2 q)
+        bool NearLane(Vector2 q, float laneGap = PrefabGap)
         {
-            foreach (var (dict, gap) in new[] { (lanes, PrefabGap), (tight, TightGap) })
+            foreach (var (dict, gap) in new[] { (lanes, laneGap), (tight, TightGap) })
                 for (int dx = -1; dx <= 1; dx++)
                     for (int dz = -1; dz <= 1; dz++)
                         if (dict.TryGetValue(((int)MathF.Floor(q.X / cell) + dx, (int)MathF.Floor(q.Y / cell) + dz), out var l))
@@ -388,7 +394,7 @@ internal static class OsmBuildings
             double? h = b.Height ?? (b.Levels is double lv ? lv * 3.0 + 2.0 : null);
             var ch = Choose(cat, b.Kind, b.Length, b.Width, h, b.Osm);
             if (ch is null) { noModel++; if (Debug) Console.Error.WriteLine($"BNOMODEL {b.Kind} {b.Length:0.0} {b.Width:0.0} {b.Osm}"); continue; }
-            var m = ch.Model;
+            var m = ch.Model; bool wc = m.Kind == "toilets";
             float ang = (float)(b.Angle * Math.PI / 180);
             var u = new Vector2(MathF.Cos(ang), MathF.Sin(ang));
             var nrm = new Vector2(-u.Y, u.X);
@@ -433,7 +439,7 @@ internal static class OsmBuildings
                     float hq = terrain?.Invoke(q.X, q.Y) ?? float.NaN;
                     if (float.IsNaN(hq)) hq = float.IsNaN(nq.Y) ? 0 : nq.Y;
                     if (nq.Edge < RoadGap || (nq.Edge < BankDist && MathF.Abs(nq.Y - hq) > BankHeight)) { failRoad = true; skip = true; if (Debug) Console.Error.WriteLine($"BROAD {b.Kind} {b.Osm} q {q} p {nq.P} rand {nq.Edge:0.0} m, Höhe Fahrbahn−Gelände {nq.Y - hq:0.0} m"); break; }
-                    if (NearLane(q) || prefabDisks.Any(d => Vector2.DistanceSquared(d.C, q) < d.R * d.R) || Junctions.InDepot(q, DepotGap, rows: false)) { failPrefab = true; skip = true; if (Debug) Console.Error.WriteLine($"BPREFAB {b.Kind} {b.Osm} q {q} lane {NearLane(q)} disk {prefabDisks.Any(d => Vector2.DistanceSquared(d.C, q) < d.R * d.R)} depot {Junctions.InDepot(q, DepotGap, rows: false)} f {f} shift {shift}"); break; }
+                    if (NearLane(q, wc ? ToiletsGap : PrefabGap) || !wc && prefabDisks.Any(d => Vector2.DistanceSquared(d.C, q) < d.R * d.R) || Junctions.InDepot(q, DepotGap, rows: false)) { failPrefab = true; skip = true; if (Debug) Console.Error.WriteLine($"BPREFAB {b.Kind} {b.Osm} q {q} lane {NearLane(q)} disk {prefabDisks.Any(d => Vector2.DistanceSquared(d.C, q) < d.R * d.R)} depot {Junctions.InDepot(q, DepotGap, rows: false)} f {f} shift {shift}"); break; }
                     hmin = MathF.Min(hmin, hq); hmax = MathF.Max(hmax, hq);
                 }
                 tiles.Add((tc, 0));
@@ -442,9 +448,9 @@ internal static class OsmBuildings
                 if (!skip && AxisCrosses(center, u, nrm, bl / 2 - (shift == Vector2.Zero ? 0.5f : 0f), bw / 2 - (shift == Vector2.Zero ? 0.5f : 0f)))
                 { failRoad = true; skip = true; if (Debug) Console.Error.WriteLine($"BAXIS {b.Kind} {b.Osm} shift {shift}"); }
                 if (!skip) { if (shift != Vector2.Zero) shifted++; break; }
-                if (failPrefab) break;   // Prefab: nicht verschieben
+                if (failPrefab && !wc) break;   // Prefab: nicht verschieben
             }
-            if (!skip || failPrefab) break;
+            if (!skip || failPrefab && !wc) break;
             }
             if (!skip && fac < 1) { shrunk++; sx *= fac; sz *= fac; scale = new Vector3(sx, ch.ScaleY, sz); }
             if (skip) { if (failRoad) onRoad++; else onPrefab++; }
@@ -478,6 +484,7 @@ internal static class OsmBuildings
                 items++;
             }
             placed++;
+            if (wc) Toilets.Add((center, front, (m.LongIsX ? bw : bl) / 2, (m.LongIsX ? bl : bw) / 2));
             // Stellplatz-Reihen weichen dem Gebäude (sie sind vorher gesetzt, das Gebäude hat Vorrang)
             Junctions.RemoveParkRows(map, center, u, nrm, bl / 2, bw / 2);
             if (ch.Tiles * ch.Rows > 1) tiled++;

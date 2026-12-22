@@ -17,7 +17,7 @@ public static class PrefabFootprint
     public static int Unfitted;
 
     public static void Register(Prefab pf, PrefabDescriptor ppd) => Ppd[pf] = ppd;
-    public static void Reset() { Ppd.Clear(); Areas.Clear(); Unfitted = 0; }
+    public static void Reset() { Ppd.Clear(); Areas.Clear(); Tilted.Clear(); Unfitted = 0; }
 
     /// <summary>
     /// Flächen-Prefabs ohne Fahrspuren in der .ppd (Firmen-Depots): Umriss in der Welt. Ihr Inneres zählt
@@ -103,7 +103,7 @@ public static class PrefabFootprint
         foreach (var (pf, ppd) in Ppd.ToList())
         {
             if (!map.MapItems.ContainsKey(pf.Uid)) continue;
-            float drop = Interchanges.ShoulderOf(pf.Model) <= 0 ? JunctionDrop : 0f;
+            float drop = Interchanges.ShoulderOf(pf.Model) <= 0 && !Tilted.ContainsKey(pf) ? JunctionDrop : 0f;
             if (!Fit(pf, ppd, out var rot, out var tr)) continue;
             var pts = LanesOf(pf, ppd, 0f);
             if (pts is null) continue;
@@ -161,7 +161,8 @@ public static class PrefabFootprint
             // dazu tiefer: die Modellfläche fällt zu den Rändern und Ecken hin ab (Quergefälle), mit
             // nur 0,18 m Abstand zur Knotenebene kam die Erde in Innenecken durch (mod_ger_67, x 1768, z −2540)
             float drop = 0f;
-            if (side <= 0) { side = Junctions.IsNarrowPart(pf) ? MathF.Min(NarrowSide, JunctionSide) : JunctionSide; drop = JunctionDrop; }
+            if (side <= 0 && Tilted.ContainsKey(pf)) side = MathF.Min(NarrowSide, JunctionSide);
+            else if (side <= 0) { side = Junctions.IsNarrowPart(pf) ? MathF.Min(NarrowSide, JunctionSide) : JunctionSide; drop = JunctionDrop; }
             var pts = LanesOf(pf, ppd, sides ? side : 0f);
             if (pts is null) continue;
             var (h0, g, o) = Plane(pf);
@@ -176,9 +177,14 @@ public static class PrefabFootprint
         return res;
     }
 
+    /// <summary>Je Prefab die Spurmitten und die Punkte <paramref name="side"/> m links und rechts davon (ohne Höhe).</summary>
+    public static List<(Prefab Pf, List<Vector2> Points)> Beside(Map map, float side, Func<Prefab, bool> where) =>
+        [.. Ppd.ToList().Where(e => map.MapItems.ContainsKey(e.Key.Uid) && where(e.Key))
+               .Select(e => (e.Key, LanesOf(e.Key, e.Value, side)?.Select(q => q.P).ToList() ?? [])).Where(e => e.Item2.Count > 2)];
+
     /// <summary>
     /// Neigungsebene eines Prefabs aus seinen Knoten: Höhe = h0 + g·(p − o). Bei zwei Knoten
-    /// nur längs der Verbindung (quer eben), sonst kleinste Quadrate.
+    /// nur längs der Verbindung (quer eben, außer <see cref="Tilted"/>), sonst kleinste Quadrate.
     /// </summary>
     public static (float H0, Vector2 G, Vector2 O) Plane(Prefab pf)
     {
@@ -190,7 +196,9 @@ public static class PrefabFootprint
         {
             var d = new Vector2(n[1].X - n[0].X, n[1].Z - n[0].Z);
             float l2 = d.LengthSquared();
-            return l2 < 1e-6f ? (h0, Vector2.Zero, o) : (h0, d * ((n[1].Y - n[0].Y) / l2), o);
+            if (l2 < 1e-6f) return (h0, Vector2.Zero, o);
+            var across = Tilted.TryGetValue(pf, out var s) ? s - d * (Vector2.Dot(s, d) / l2) : Vector2.Zero;
+            return (h0, d * ((n[1].Y - n[0].Y) / l2) + across, o);
         }
         // h − h0 = gx·dx + gz·dz (Normalgleichungen)
         double sxx = 0, sxz = 0, szz = 0, sxh = 0, szh = 0;
@@ -205,6 +213,9 @@ public static class PrefabFootprint
     }
 
     public static int PitchFixed;
+    /// <summary>Prefabs der Rastplätze mit dem Gefälle ihrer Ebene (auch quer). Ihre Modelle sind bis zum Rand ganz eben und haben keine
+    /// Böschung: das Gelände schließt bündig an (<see cref="RestParking"/>), statt wie unter anderen Kreuzungen tiefer zu liegen.</summary>
+    public static readonly Dictionary<Prefab, Vector2> Tilted = [];
 
     /// <summary>
     /// Knotendrehungen aller Prefabs: Gierung bleibt, Neigung = Gefälle der Prefab-Ebene in
@@ -221,12 +232,23 @@ public static class PrefabFootprint
         {
             if (pf.Nodes.Count < 2) continue;
             var (_, g, _) = Plane(pf);
+            bool tilted = Tilted.TryGetValue(pf, out var slope);
             foreach (var nd in pf.Nodes)
             {
                 var f = Vector3.Transform(-Vector3.UnitZ, nd.Rotation);
                 var fh = new Vector2(f.X, f.Z);
                 if (fh.LengthSquared() < 1e-8f) continue;
                 fh = Vector2.Normalize(fh);
+                if (tilted)
+                {
+                    // Ursprungsknoten eines Nachbar-Prefabs: der bestimmt dessen Lage
+                    if (nd != pf.Nodes[0] && map.MapItems.Values.OfType<Prefab>().Any(o => o != pf && o.Nodes[0] == nd)) continue;
+                    // mit Querneigung: rechts vom Knoten die Höhe der Prefab-Ebene (die Straße daran beginnt genauso geneigt)
+                    nd.Rotation = Quaternion.CreateFromYawPitchRoll(MathF.Atan2(-fh.Y, fh.X) - MathF.PI / 2,
+                        MathF.Atan(Vector2.Dot(slope, fh)), MathF.Atan(Vector2.Dot(slope, new Vector2(-fh.Y, fh.X))));
+                    PitchFixed++;
+                    continue;
+                }
                 float want = Vector2.Dot(g, fh);
                 float have = f.Y / MathF.Sqrt(f.X * f.X + f.Z * f.Z);
                 if (MathF.Abs(want - have) < 1e-3f) continue;

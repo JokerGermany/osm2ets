@@ -17,7 +17,7 @@ from .config import Profile, validate_geometry
 from .elevation import align_partner_points, apply_elevation, dem_label, open_dem
 from .geometry import NO_NODE, Projector, build_runs, chain_pieces, clip_piece, densify, finalize_piece
 from .network import Network, build_chains
-from .osmread import Way, read_areas, read_car_parks, read_node_locations, read_stations, read_ways
+from .osmread import Way, read_areas, read_car_parks, read_node_locations, read_rest_areas, read_stations, read_ways
 from .qa import crossing_clearances
 
 log = logging.getLogger(__name__)
@@ -562,6 +562,8 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         sxy = projector.forward(np.array([p[0] for p in ll]), np.array([p[1] for p in ll])) / profile.scale_h
         sidewalks.append({"osm_way": w.id, "points": [[round(float(x), 2), round(float(-y), 2)] for x, y in sxy]})
     stats["car_parks"] = len(car_parks)
+    rest_areas = _rest_areas(input_path, projector, profile.scale_h, bbox)
+    stats["rest_areas"] = len(rest_areas)
     driveways = _driveways(input_path, projector, profile.scale_h, roads,
                            float((profile.extras or {}).get("visible_driveway_m", 0)))
     stats["driveways"] = len(driveways)
@@ -624,6 +626,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         "places": places,
         "companies": companies,
         "car_parks": car_parks,
+        "rest_areas": rest_areas,
         "driveways": driveways,
         "sidewalks": sidewalks,
         "stats": stats,
@@ -725,6 +728,62 @@ def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict]
             entry["aisles"] = [a for _, a in own]
         out.append(entry)
     log.info("%d Parkplätze auf Firmenflächen oder mit eigener Einfahrt", len(out))
+    return out
+
+
+REST_LOT_SHARE = 0.5         # Anteil der Parkplatzfläche auf dem Rastplatz
+REST_LOT_REACH_M = 10.0      # so weit (m) darf ein Parkplatz über den Umriss hinausragen
+REST_FURNITURE_REACH_M = 5.0
+
+
+def _rest_areas(input_path: str, projector, scale_h: float, bbox=None) -> list[dict]:
+    """Rastplätze (highway=rest_area) als Umriss [x, z] (z = Süden) mit ihren ebenerdigen Parkplätzen (parking: Umriss,
+    hgv, capacity, surface) und Möbeln (furniture: picnic_table, bench) – der Writer legt dort Stellplätze für Lkw und
+    Pkw an und stellt Tische und Bänke auf. Rastplätze ohne Parkplatz bleiben weg."""
+    raw, lots, furniture = read_rest_areas(input_path)
+    if not raw:
+        return []
+    from shapely.geometry import Point, Polygon
+    from shapely.validation import make_valid
+    loc = read_node_locations(input_path, {n for _, refs, _ in raw + lots for n in refs})
+
+    def game(ll):
+        xy = projector.forward(np.array([p[0] for p in ll]), np.array([p[1] for p in ll])) / scale_h
+        return [[round(float(x), 2), round(float(-y), 2)] for x, y in xy]
+
+    def poly(pts):
+        g = Polygon(pts)
+        return g if g.is_valid else make_valid(g)
+
+    def outline(refs):
+        ll = [loc[n] for n in refs if n in loc]
+        return game(ll) if len(ll) >= 4 else None
+
+    shapes = [(wid, pts, tags) for wid, refs, tags in lots if (pts := outline(refs))]
+    out = []
+    for wid, refs, tags in raw:
+        ll = [loc[n] for n in refs if n in loc]
+        if len(ll) < 4 or bbox is not None and not any(bbox[0] <= lon <= bbox[2] and bbox[1] <= lat <= bbox[3]
+                                                       for lon, lat in ll):
+            continue
+        pts = game(ll)
+        site = poly(pts)
+        wide = site.buffer(REST_LOT_REACH_M / scale_h)
+        parking = []
+        for lid, lp, lt in shapes:
+            g = poly(lp)
+            if g.area < 1 / scale_h ** 2 or not g.intersects(wide) or g.intersection(wide).area < REST_LOT_SHARE * g.area:
+                continue
+            parking.append({"osm_way": lid, "points": lp} | {k.replace(":", "_"): v for k, v in lt.items()})
+        if not parking:
+            continue
+        near = site.buffer(REST_FURNITURE_REACH_M / scale_h)
+        items = [{"osm_node": nid, "kind": kind, "position": p} for (nid, kind, _), p in
+                 zip(furniture, game([f[2] for f in furniture]) if furniture else []) if near.contains(Point(p))]
+        out.append({"osm_way": wid} | ({"name": tags["name"]} if "name" in tags else {})
+                   | {"points": pts, "parking": parking, "furniture": items})
+    log.info("%d Rastplätze mit %d Parkplätzen, %d Tische und Bänke", len(out), sum(len(r["parking"]) for r in out),
+             sum(len(r["furniture"]) for r in out))
     return out
 
 

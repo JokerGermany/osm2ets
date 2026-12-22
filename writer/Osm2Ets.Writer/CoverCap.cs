@@ -37,6 +37,8 @@ public sealed class CoverCap
     /// jede Absenkung dafür setzte das Füllgelände am Rand des Straßengeländes sichtbar tiefer.
     /// </summary>
     public static float SettleTol = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_SETTLE_TOL"), System.Globalization.CultureInfo.InvariantCulture, out var st) ? st : 0.05f;
+    /// <summary>Kleinster Hebel (Summe der Quadrate der Gewichte) der Ecken, die allein nachgeben dürfen.</summary>
+    public const float LeverMin = 0.06f;
     public static float Slope = RoadCap.Slope;
     public const float ConeReach = 15f;
     private const float Cell = 4f, SrcCell = 5f;
@@ -164,7 +166,7 @@ public sealed class CoverCap
                 // offenes Ende: Straßenende, Prefab oder Brücke/Tunnel dahinter
                 bool openStart = k == 0 || chain[k - 1].Skip || rd.Node.BackwardItem is not Road;
                 bool openEnd = k == chain.Count - 1 || chain[k + 1].Skip || rd.ForwardNode.ForwardItem is not Road;
-                c.AddRoad(rd, eL, eR, openStart, openEnd, CarParks.ShortEntries.Contains(entry));
+                c.AddRoad(rd, eL, eR, openStart, openEnd, CarParks.ShortEntries.Contains(entry) || RestParking.LevelLanes.Contains(entry));
             }
         }
         return c;
@@ -196,10 +198,11 @@ public sealed class CoverCap
             d2 = d2.LengthSquared() > 1e-8f ? Vector2.Normalize(d2) : Vector2.Normalize(new Vector2(pb.X - pa.X, pb.Z - pa.Z));
             return new Vector2(-d2.Y, d2.X);   // rechts
         }
+        float rollA = TerrainFill.Roll(rd.Node.Rotation, pb - pa), rollB = TerrainFill.Roll(rd.ForwardNode.Rotation, pb - pa);
         Vector3 Edge(float t, float off, float drop)
         {
             var p = C3(t); var n = N(t);
-            return new Vector3(p.X + n.X * off, p.Y - drop, p.Z + n.Y * off);
+            return new Vector3(p.X + n.X * off, p.Y - drop + (rollA + (rollB - rollA) * t) * off, p.Z + n.Y * off);
         }
         // Asphalt
         int steps = Math.Max(2, (int)MathF.Ceiling(len3 / 2f));
@@ -503,6 +506,9 @@ public sealed class CoverCap
                     // verdeckte Ecken (unter Fahrbahn/Straßengelände) tragen den Großteil – sichtbare
                     // Ecken daneben möglichst wenig (sonst Stufe am Rand des Straßengeländes)
                     float f1 = free[wt.Item1], f2 = free[wt.Item2], f3 = free[wt.Item3];
+                    // hängt der Punkt fast nur an festen Ecken, müsste die freie viele Meter tief (bis 15 m): dann geben die festen
+                    // die paar Zentimeter nach
+                    if (ww.X * ww.X * f1 + ww.Y * ww.Y * f2 + ww.Z * ww.Z * f3 < LeverMin) f1 = f2 = f3 = 1;
                     float g1 = ww.X * Vis(wt.Item1) * f1, g2 = ww.Y * Vis(wt.Item2) * f2, g3 = ww.Z * Vis(wt.Item3) * f3;
                     float s2 = ww.X * g1 + ww.Y * g2 + ww.Z * g3;
                     if (s2 < 1e-6f) { g1 = ww.X * f1; g2 = ww.Y * f2; g3 = ww.Z * f3; s2 = ww.X * g1 + ww.Y * g2 + ww.Z * g3; }

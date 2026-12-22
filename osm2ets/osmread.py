@@ -241,6 +241,38 @@ def read_car_parks(path: str) -> list[tuple[int, list[int], dict]]:
     return out
 
 
+# Möbel auf Rastplätzen: Schlüssel, Wert → Art im Zwischenformat
+REST_FURNITURE = {("leisure", "picnic_table"): "picnic_table", ("amenity", "bench"): "bench"}
+REST_LOT_TAGS = ("hgv", "capacity", "capacity:hgv", "surface")
+
+
+def read_rest_areas(path: str) -> tuple[list, list, list]:
+    """Rastplätze (highway=rest_area als geschlossener Weg): ([(Weg-ID, Knoten-IDs, Tags)], ebenerdige öffentliche
+    Parkplätze [(Weg-ID, Knoten-IDs, Tags)], Möbel [(Knoten-ID, Art, (lon, lat))]). Ohne Rastplatz bleibt alles leer."""
+    areas, lots = [], []
+    for w in osmium.FileProcessor(path, osmium.osm.WAY).with_filter(osmium.filter.KeyFilter("highway", "amenity")):
+        t = w.tags
+        rest = t.get("highway") == "rest_area"
+        lot = t.get("amenity") == "parking" and t.get("parking") not in CAR_PARK_LEVELS \
+            and t.get("access") not in ("private", "no")
+        if not rest and not lot:
+            continue
+        refs = [n.ref for n in w.nodes]
+        if len(refs) < 4 or refs[0] != refs[-1]:
+            continue
+        keys = ("name",) if rest else REST_LOT_TAGS
+        (areas if rest else lots).append((w.id, refs, {k: t.get(k) for k in keys if t.get(k)}))
+    if not areas:
+        return [], [], []
+    furniture = []
+    for n in osmium.FileProcessor(path, osmium.osm.NODE).with_filter(osmium.filter.KeyFilter("leisure", "amenity")):
+        kind = next((v for (k, val), v in REST_FURNITURE.items() if n.tags.get(k) == val), None)
+        if kind and n.location.valid():
+            furniture.append((n.id, kind, (n.location.lon, n.location.lat)))
+    log.info("%d Rastplätze gelesen", len(areas))
+    return areas, lots, furniture
+
+
 def read_node_locations(path: str, node_ids: Iterable[int]) -> dict[int, tuple[float, float]]:
     """Liefert {Knoten-ID: (lon, lat)} für die angefragten Knoten.
 

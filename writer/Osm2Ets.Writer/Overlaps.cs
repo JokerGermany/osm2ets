@@ -429,7 +429,7 @@ public static class Overlaps
     /// <summary>Gemessen an den Vorlagenmodellen (ETS2 1.61, siehe mapping.jsonc), x des Modells: −L … +R.</summary>
     public static (float L, float R) LaneExtOf(string roadType) => roadType switch
     {
-        "ger2" => (4.65f, 0.25f), "ger13" => (4.45f, 4.65f), "ger16" or "ger17" => (8.94f, 4.66f), "ger18" => (8.95f, 9.15f), _ => (0f, 0f),
+        "ger2" => (4.65f, 0.25f), "ger10" => (4.65f, 0.15f), "ger13" => (4.45f, 4.65f), "ger16" or "ger17" => (8.94f, 4.66f), "ger18" => (8.95f, 9.15f), _ => (0f, 0f),
     };
 
     /// <summary>

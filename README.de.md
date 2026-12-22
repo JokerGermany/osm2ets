@@ -431,7 +431,8 @@ Berechnet auf einem gemeinsamen Graphen aller Straßen; an einem OSM-Knoten habe
 1. Gelände entlang der Straße aus dem Höhenmodell (`--dem`/`--dtm`, GeoTIFF/VRT): bei Oberflächen-
    modellen bodennahes Perzentil (25 %), dann geglättet (Geländemodelle nur geglättet) (120 m; Autobahn 200 m, Kraftfahrstraße 180 m, Rampen 140 m; unter
    Brücken wird überbrückt, damit die Enden nicht ins Tal gezogen werden). Steigung netzweit
-   auf `terrain_max_grade` (6 %) begrenzt. Ohne Modell liegt alles auf Höhe 0.
+   auf `terrain_max_grade` (6 %) begrenzt. Ohne Modell liegt alles auf Höhe 0. Fahrgassen von Rastplätzen folgen einem
+   Geländemodell mit 30 m Fenster (ihre Rampen 60 m) und bestimmen die Höhe ihrer Knoten; dort gibt es keine waagerechte Kreuzungsfläche.
 2. Parallele Richtungsfahrbahnen von Autobahnen/Kraftfahrstraßen bis 25 m Abstand liegen gleich
    hoch (keine Stufe im Mittelstreifen).
 3. Brücken ab `min_bridge_length_m` (8 m), die keine Straße des Netzes kreuzen, werden um
@@ -475,6 +476,8 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
   `reach_m` (Weglänge der Zufahrt) und `buildings[]` (`center`, `area`, `building`) – siehe Firmen.
 - `car_parks[]`: ebenerdige Parkplätze auf diesen Flächen mit `osm_way`, `company` (OSM-Weg der Firmenfläche),
   `points` [x, z], `surface`, `access` – siehe Parkplätze auf Firmenflächen.
+- `rest_areas[]`: Rastplätze mit `osm_way`, `name`, `points` [x, z], `parking[]` (`osm_way`, `points`, `hgv`, `capacity`, `capacity_hgv`,
+  `surface`) und `furniture[]` (`osm_node`, `kind` = `picnic_table`|`bench`, `position` [x, z]) – siehe Rastplätze.
 - `driveways[]`: Grundstückszufahrten nahe der Strecke mit `osm_way`, `points` [x, z], `surface` – siehe Sichtstücke.
 - `junctions[]`: Knoten mit allen angrenzenden Straßenenden und deren Richtung –
   Grundlage für die geplanten Kreuzungs-Prefabs.
@@ -483,9 +486,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 142 Tests, synthetische Netze
+python3 -m pytest                                   # 149 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 96 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 110 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # nur Tests mit diesem Text im Namen
 ```
 
@@ -671,7 +674,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Läuft ein solcher Abzweig am Parkplatz entlang, steht die Sperre erst dort, wo er ihn verlässt (2 m dahinter).
   Das Rastplatz-Symbol kommt vom Auslöser; die frühere Kartenüberlagerung „Parking“ meldet ETS2 1.62 als veraltet
   („use appropriate parking trigger instead“), sie entfällt.
-  Die Fläche bekommt das Geländematerial Schotter („generic gravel 01 01“), damit der Platz sichtbar ist.
+  Die Fläche bekommt das Geländematerial Schotter („generic gravel 01 01“), damit der Platz sichtbar ist (nicht auf Rastplätzen, siehe unten).
 - Tankstellen (`amenity=fuel`): Die Wege auf dem Gelände werden durch ein Tankstellen-Prefab ersetzt
   (getankt wird nur an Tankpunkten in Prefabs). `gas_small_road_01_ger`, wo eine gerade Landstraße 1+1
   (mindestens 188 m ohne Abzweig) vorbeiführt; sonst `gas_universal_03_balt` (Kategorie dlc_balt) mit
@@ -679,6 +682,42 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Straßenende, 26 m bis zu einem Wechsel 2+1, 45 m bis zur nächsten Kreuzung); sonst bleibt alles wie in OSM.
   `OSM2ETS_NO_FUEL=1` bzw. `OSM2ETS_NO_FUEL_BALT=1` schalten das ab.
 - Knotenrollen und Richtungen kommen aus den `.ppd`-Dateien, Varianten/Looks aus den `.pmd`.
+
+### Rastplätze
+
+Rastplätze und Raststätten an Autobahnen (seit v464) entstehen aus denselben Teilen, mit denen SCS deutsche Raststätten baut
+(Maße aus `.ppd`/`.pmg` und der Originalkarte):
+
+- **Fahrgassen** (aus: `OSM2ETS_NO_REST=1`): Zusammenhängende einspurige Einbahn-Service-Wege, in die eine Rampe mündet und aus
+  denen eine hinausführt, werden „ger gas road 1“ (`ger10`, Regel „Rastplatz-Fahrgasse“ in `mapping.jsonc`). Gabeln sind
+  `mod_ger_14` (Abzweig links) und `mod_ger_13` (rechts), Einmündungen `mod_ger_11` (von rechts) und `ch_42039` (von links), Übergänge
+  zu den Rampen `mod_ger_10` und `mod_ger_9` (je 8 m). Jede Gabel wird nach allen drei Wegen eingepasst; ist zwischen zwei Gabeln kein
+  Platz für eine Straße, hängen sie direkt aneinander. Mündet eine Zufahrt mit Gegenverkehr, sitzt dort die Universal-Einmündung
+  `un_1407z` bzw. `un_14080` – eine deutsche gibt es nicht, ihre Fahrbahn ist schmaler. Ecken der Fahrgassen sind innen gerundet (25 m).
+- **Höhen:** Die Fahrgassen folgen einem Geländemodell ohne Bewuchs (DGM) mit kurzem Glättungsfenster. Die Prefabs liegen in der Ebene
+  durch die Fahrgassen an ihren Knoten, längs bis 8 %, quer bis 3,5 % geneigt (SCS neigt Prefabs quer bis 8 %); der Boden schließt
+  daran und an den Fahrgassen bündig an (6 cm tiefer).
+- **Kurze Auffahrten** (bis 100 m; aus: `OSM2ETS_NO_SHORTRAMP=1`) auf eine zweispurige Fahrbahn mit Beschleunigungsstreifen: OSM führt
+  die Rampe bis auf die Achse der Fahrbahn. Der Writer legt sie als einen Bogen neben die Fahrbahn und rückt die Einmündung innerhalb des
+  Beschleunigungsstreifens stromab, bis der Bogen weit genug ist.
+- **Parkplätze** (Zwischenformat `rest_areas[]`; aus: `OSM2ETS_NO_REST_PARKING=1`): Lkw-Plätze (`hgv=yes|designated`) sind schräge
+  Durchfahrstände „parking 45 angled truck“ (`curve.blke_19`, 6 m breit, 45°, 15,4 m tief), links der Fahrgasse, aus der die Lkw
+  kommen. Lange Streifen neben der Fahrgasse (ab 40 m, im Mittel unter 4,25 m tief) bekommen Lkw hintereinander und einen eigenen Auslöser
+  `hud_parking`. Alle übrigen Plätze sind Pkw-Reihen quer zur Gasse („at parking lines“) mit möglichst vielen Stellplätzen am hinteren
+  Rand; sie dürfen bis 2,5 m über den OSM-Umriss ragen, weil die Fahrgassen der Karte breiter sind als die echten, der Asphalt
+  wächst mit. Abgestellte Fahrzeuge kommen aus den Pools `traffic.parked.truck.trailer` und `traffic.parked.car.common`; rund 60 % der
+  Lkw-Plätze sind belegt, mindestens zwei je Block bleiben frei. Untergrund nach `surface` wie bei den Firmenparkplätzen, neben
+  den Plätzen Asphalt-Seitenstreifen `ger_sh_as_15`.
+- **WC-Häuser:** Gebäude mit `amenity=toilets` oder `building=toilets` ab 40 m² (`kind` = `toilets`) werden „gas wc 01 fr“
+  (`dlc_fr_139`, steht im Grundspiel an deutschen Rastplätzen), Vorderseite zur Fahrgasse, mit Pflaster bis an die Fahrbahn und einem Weg zum
+  nächsten Parkplatz. Sie dürfen vor den Gabeln ausweichen.
+- **Tische und Bänke** aus OSM (`leisure=picnic_table`, `amenity=bench`): `dlc_fr_149` und `dlc_balt_605`, zur Fahrgasse gedreht; dicht am
+  Parkplatz rücken sie bis 8 m weg.
+- Über dem Rastplatz liegt die Verkehrsregel `rest_area` (keine KI-Lkw, 30 km/h), je Parkplatz eine helle Fläche in der Spielkarte.
+
+Voraussetzung ist `highway=rest_area` als geschlossener Weg; Parkplätze zählen dazu, wenn sie mindestens zur Hälfte auf ihm liegen (bis 10 m
+darüber hinaus). Endet eine Rampe am Rand des OSM-Ausschnitts, fehlt dort die Aus- oder Auffahrt an der Autobahn. Ungeprüft im Spiel: das
+Rasten auf den Plätzen, ob die Pools dort Fahrzeuge setzen, und das Aussehen der Markierungen.
 
 ### Firmen (Aufträge)
 
@@ -897,7 +936,7 @@ ETS2 kennt keine frei geformten Gebäude; osm2ets setzt auf jedes OSM-Gebäude (
 
 - das kleinste umschließende Rechteck (Mitte, Länge, Breite, Richtung der Längsseite),
 - die Art `kind`: house, apartments, garage, shed, industrial, commercial, retail, farm, church,
-  silo, greenhouse – aus `building=*` (`building=greenhouse` unter 60 m² ist ein Gartengewächshaus →
+  silo, greenhouse, toilets (WC-Haus eines Rastplatzes) – aus `building=*` (`building=greenhouse` unter 60 m² ist ein Gartengewächshaus →
   shed); bei `building=yes` (in Deutschland die meisten) aus `shop`/`amenity`/
   `office`, der umgebenden `landuse`-Fläche und der Grundfläche (z. B. im Wohngebiet unter 15 m²
   Schuppen, unter 40 m² oder schmal und lang (Garagenzeile) Garage, unter 300 m² Haus, sonst

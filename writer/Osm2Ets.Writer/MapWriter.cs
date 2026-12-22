@@ -100,6 +100,14 @@ public static class MapWriter
         Junctions.GarageCities = mapping.Cities;
         var plain21 = new HashSet<long>();
         Junctions.Plain21.Clear(); Junctions.Side50Nodes.Clear();
+        if (prefabs is not null)
+        {
+            if (Interchanges.RouteShortRamps(valid, prefabs) > 0)
+                warnings.Add($"Info: kurze Auffahrten als Bogen neben die Fahrbahn gelegt: {string.Join(", ", Interchanges.DownShift.Select(kv => $"Knoten {kv.Key} (Einmündung {kv.Value:0} m stromab)"))}");
+            int ra = RestAreas.Prepare(valid);
+            if (ra > 0) warnings.Add($"Info: Rastplätze: {ra} Fahrgassen, {RestAreas.Tees.Count} Einmündungen von Zufahrten, {RestAreas.Transitions.Count} Übergänge zu Rampen");
+        }
+        else { RestAreas.Tees.Clear(); RestAreas.Transitions.Clear(); }
         if (prefabs is not null) { Junctions.PrepareSlips(valid, warnings); Junctions.PrepareFuel(valid, warnings); Junctions.PrepareDepots(valid, prefabs.Get, input.TerrainGrid, warnings); 
             int pg = Junctions.PaveGaps(valid);
             if (pg > 0) warnings.Add($"Info: {pg} kurze Feldwegstücke ohne surface zwischen befestigten Straßen als Straße gebaut");
@@ -175,7 +183,7 @@ public static class MapWriter
         RProbe("pre-split", valid);
         TightSplits.Apply(valid, run => ParallelClearance.Reach(mapping.Resolve(run)), warnings);
         RProbe("split", valid);
-        var (bent, squeezed) = ParallelClearance.Bend(valid, run => ParallelClearance.Reach(mapping.Resolve(run)));
+        var (bent, squeezed) = ParallelClearance.Bend(valid, run => run.Service == RestAreas.Lane ? RestAreas.LaneReach : ParallelClearance.Reach(mapping.Resolve(run)));
         if (bent > 0) warnings.Add($"Info: {bent} Straßen in größerem Bogen um dicht daneben laufende Straßen höherer Klasse geführt" +
                                    (squeezed > 0 ? $" ({squeezed:0} m zwischen zwei Straßen eingeklemmt, unverändert)" : ""));
         RProbe("bend", valid);
@@ -198,6 +206,8 @@ public static class MapWriter
             valid.RemoveAll(Junctions.BypassDrops.Contains);
             var lastReason = new Dictionary<Junctions.Plan, string>();
             foreach (var jp in pending) Junctions.PendingNodes.Add(jp.OsmNode);
+            RestAreas.SetPlans(pending);
+            if (pending.Any(p => RestAreas.Is(p.Def))) pending = pending.OrderBy(p => RestAreas.Order(p, prefabs)).ToList();
             // Gabelungen von Schotterwegen zuletzt: sie richten sich nach den Kreuzungen der Straßen
             foreach (bool gravel in new[] { false, true })
             for (bool progress = true; progress;)
@@ -859,6 +869,10 @@ public static class MapWriter
         // Parkplätze auf Firmenflächen: Untergrund nach OSM-surface, Stellplatz-Markierungen (nach den Höfen)
         if (prefabs is not null && CarParks.Enabled && input.CarParks.Count > 0)
             CarParks.Plan(map, input, valid, styles, warnings);
+        // Rastplätze: Stellplätze für Lkw und Pkw neben den Fahrgassen
+        RestParking.Reset();
+        if (prefabs is not null && input.RestAreas.Count > 0)
+            RestParking.Plan(map, input, valid, styles, firstItem, lastItem, warnings);
         if (PrefabFootprint.PitchFixed > 0) warnings.Add($"Info: Neigung von {PrefabFootprint.PitchFixed} Prefab-Knoten an die Prefab-Lage angepasst");
         if (prefabs is not null)
             warnings.Insert(0, $"Info: Kreuzungen mit Prefabs: {junctionPlans.Count} geplant, {junctionsSet} gesetzt, {Junctions.BridgeShifted} von Brücken weggerückt, {Interchanges.OsmAux} Zusatzspuren mit OSM-Länge, {Overlaps.Transitions} gesperrte Zufahrten schräg an den Autobahnrand geführt, {junctionPlans.Count(q => q.Placed is not null && q.Grade != 0)} Übergänge nach dem Gefälle geneigt, {Junctions.SidewalkCornersSet} Gehweg-Ecken, {FieldTransPlaced} Feldweg-Übergänge (Schotter → Landstraße){(TransBends.Count > 0 ? $", Bogen danach {string.Join("/", TransBends.Select(b => b.ToString("0")))} m" : "")}");
@@ -928,6 +942,7 @@ public static class MapWriter
                 buildingResult = OsmBuildings.Apply(map, input, valid, styles, buildings, PrefabFootprint.All(map, pf => !Junctions.IsNarrowPart(pf)), (x, z) => tg2.HeightAt(x, z), PrefabFootprint.All(map, Junctions.IsNarrowPart));
                 if (buildingResult.Pads.Count > 0) tg2.Post = OsmBuildings.PadPost(buildingResult.Pads, post);
             }
+            if (RestParking.Pave(input) is > 0 and var restPaved) warnings.Add($"Info: Rastplätze: {restPaved} gepflasterte Flächen um WC-Häuser");
             // Firmenhöfe: eben, Zufahrt als Rampe – als letzte Nachbearbeitung, damit keine Böschung o. Ä. die Ebene
             // wieder verändert; feinere Füllreihen dort. Straßengelände endet vor Hof und Zufahrt und läuft in
             // ihrer Nähe ganz ins Raster (sonst hingen seine großen Quads in den Hof hinein, bis 2 m)
@@ -938,6 +953,7 @@ public static class MapWriter
                 TerrainFill.FlatNear = Yards.FlatDistance;
                 TerrainFill.FlatAreaNear = Yards.AreaDistance;
             }
+            if (RestParking.Furnish(map, input, (x, z) => tg2.HeightAt(x, z)) is > 0 and var restItems) warnings.Add($"Info: Rastplätze: {restItems} Tische und Bänke");
             if (Environment.GetEnvironmentVariable("OSM2ETS_DEBUG") is not null && underpasses is not null)
                 Console.Error.WriteLine("UNDERPASS " + string.Join(" ", underpasses.Ids));
             if (TerrainFill.WideRoadTerrain)
@@ -998,6 +1014,7 @@ public static class MapWriter
                         Vector2? ta = null, tb = null;
                         Vector3? da = null, db = null;
                         if (TerrainFill.Mode is 'C' or 'D') { ta = Tan(rd.Node.Rotation); tb = Tan(rd.ForwardNode.Rotation); da = Dir3(rd.Node.Rotation); db = Dir3(rd.ForwardNode.Rotation); }
+                        float rollA = TerrainFill.Roll(rd.Node.Rotation, pb - pa), rollB = TerrainFill.Roll(rd.ForwardNode.Rotation, pb - pa);
                         for (int tries = 0; tries < 4; tries++)
                         {
                             Func<float, float, float, (float, float, bool)>? cap = others is null ? null : (x, z, y) => others.NearestOther(x, z, entry, TerrainFill.GoreDist, y);
@@ -1006,8 +1023,8 @@ public static class MapWriter
                                 : (o, dir, maxD) => others.RayFree(o, dir, maxD, entry, sa2, sb2);
                             Func<Vector2, Vector2, float, float>? ray = !Yards.Any ? ray0
                                 : (o, dir, maxD) => MathF.Min(ray0?.Invoke(o, dir, maxD) ?? maxD, Yards.RayFree(o, dir, maxD, entry));
-                            if (TerrainFill.ShapeRoadSide(rd.Left.Terrain, tg2, pa, pb, rd.Left.Terrain.Size, -1, eL, ta, tb, cap, da, db, ray, prefabNear) < 0) bad++;
-                            if (TerrainFill.ShapeRoadSide(rd.Right.Terrain, tg2, pa, pb, rd.Right.Terrain.Size, +1, eR, ta, tb, cap, da, db, ray, prefabNear) < 0) bad++;
+                            if (TerrainFill.ShapeRoadSide(rd.Left.Terrain, tg2, pa, pb, rd.Left.Terrain.Size, -1, eL, ta, tb, cap, da, db, ray, prefabNear, rollA, rollB) < 0) bad++;
+                            if (TerrainFill.ShapeRoadSide(rd.Right.Terrain, tg2, pa, pb, rd.Right.Terrain.Size, +1, eR, ta, tb, cap, da, db, ray, prefabNear, rollA, rollB) < 0) bad++;
                             // gefaltete Quads (Innenseite enger Kurven/Knoten) → Seite schmaler machen
                             float nl = TerrainFill.FoldFreeSize(rd, rd.Left.Terrain, -1, eL, ta, tb, da, db);
                             float nr = TerrainFill.FoldFreeSize(rd, rd.Right.Terrain, +1, eR, ta, tb, da, db);

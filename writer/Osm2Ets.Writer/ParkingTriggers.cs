@@ -73,7 +73,8 @@ public static class ParkingTriggers
             double wid = poly.Max(p => Vector2.Dot(p - c, ay)) - poly.Min(p => Vector2.Dot(p - c, ay));
             string id = $"w{a.OsmWay}";
             if (area < MinArea || len < MinLength || wid < MinWidth) continue;
-            if (Junctions.InDepot(c)) { Skipped.Add($"{id} (im Firmen-Depot)"); continue; }
+            bool rest = RestParking.Lots.Contains(a.OsmWay);      // auf einem Rastplatz schon gebaut
+            if (!rest && Junctions.InDepot(c)) { Skipped.Add($"{id} (im Firmen-Depot)"); continue; }
             // erreichbar: eine Straße der Karte (keine Autobahn) innen oder höchstens MaxRoadDist vom Rand
             var at = roads.Where(r => !r.Runs.All(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link")
                 && r.Points.Any(q => { var p = new Vector2((float)q[0], (float)q[2]); return Inside(poly, p) || DistToPoly(poly, p) <= MaxRoadDist; })).ToList();
@@ -104,7 +105,7 @@ public static class ParkingTriggers
             // Kein MapOverlay „Parking“ mehr: ETS2 1.62 meldet es als veraltet („use appropriate parking trigger
             // instead“) – das Symbol kommt vom Auslöser hud_parking
             // Platz sichtbar machen: Geländematerial Schotter (Landcover-Art „parking“)
-            landcover?.Add(new LandcoverEntry { Osm = id, Kind = "parking", Outer = a.Points.Select(p => new[] { p[0], p[1] }).ToList() });
+            if (!rest) landcover?.Add(new LandcoverEntry { Osm = id, Kind = "parking", Outer = a.Points.Select(p => new[] { p[0], p[1] }).ToList() });
             Placed.Add($"{id} ({area:0} m², {len:0} × {wid:0} m)");
             n++;
         }

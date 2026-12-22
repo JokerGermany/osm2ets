@@ -428,7 +428,8 @@ Computed on a shared graph of all roads; at an OSM node all roads have the same 
 1. Terrain along the road from the elevation model (`--dem`/`--dtm`, GeoTIFF/VRT): for surface
    models a ground-biased percentile (25 %), then smoothed (bare-earth models smoothing only) (120 m; motorway 200 m, trunk 180 m, ramps 140 m;
    bridges are bridged over so their ends are not pulled into the valley). Grade limited
-   network-wide to `terrain_max_grade` (6 %). Without a model everything is at height 0.
+   network-wide to `terrain_max_grade` (6 %). Without a model everything is at height 0. Lanes of rest areas follow a bare-earth
+   model with a 30 m window (their ramps 60 m) and decide the height of their nodes; there is no level junction area there.
 2. Parallel carriageways of motorways/trunk roads within 25 m are tied to the same height
    (no step in the median).
 3. Bridges of at least `min_bridge_length_m` (8 m) that do not cross a road of the network
@@ -471,6 +472,8 @@ This is an approximation from OSM tags, not a survey.
   `;`-separated), `reach_m` (length of the access) and `buildings[]` (`center`, `area`, `building`) – see Companies.
 - `car_parks[]`: ground-level car parks on those areas with `osm_way`, `company` (OSM way of the company area),
   `points` [x, z], `surface`, `access` – see Car parks on company areas.
+- `rest_areas[]`: rest areas with `osm_way`, `name`, `points` [x, z], `parking[]` (`osm_way`, `points`, `hgv`, `capacity`, `capacity_hgv`,
+  `surface`) and `furniture[]` (`osm_node`, `kind` = `picnic_table`|`bench`, `position` [x, z]) – see Rest areas.
 - `driveways[]`: driveways near the route with `osm_way`, `points` [x, z], `surface` – see Visible pieces.
 - `junctions[]`: nodes with all adjoining road ends and their directions.
 - `qa.low_clearance_crossings`: grade-separated crossings with < 4.5 m clearance.
@@ -478,9 +481,9 @@ This is an approximation from OSM tags, not a survey.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 142 tests, synthetic networks
+python3 -m pytest                                   # 149 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 96 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 110 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # only tests with this text in their (German) name
 ```
 
@@ -659,7 +662,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   If such a branch runs along the parking place, the barrier stands where it leaves it (2 m beyond).
   The rest symbol comes from the trigger; the former map overlay "Parking" is reported as obsolete by ETS2 1.62
   ("use appropriate parking trigger instead") and is no longer written.
-  The area gets the gravel terrain material ("generic gravel 01 01") so the place is visible.
+  The area gets the gravel terrain material ("generic gravel 01 01") so the place is visible (not on rest areas, see below).
 - Fuel stations (`amenity=fuel`): the station's own service ways are replaced by a station prefab
   (fuelling only works at prefab refuel points). `gas_small_road_01_ger` where a straight two-lane
   road (≥ 188 m without junction) runs past; otherwise `gas_universal_03_balt` (category dlc_balt)
@@ -667,6 +670,41 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   fits (20 m to a road end, 26 m to a 2+1 change, 45 m to another junction); otherwise unchanged.
   `OSM2ETS_NO_FUEL=1` / `OSM2ETS_NO_FUEL_BALT=1` disable them.
 - Node roles and directions come from the `.ppd` files, variants/looks from the `.pmd`.
+
+### Rest areas
+
+Motorway rest areas (since v464) are built from the same parts SCS uses at German service areas (measured from `.ppd`/`.pmg`
+files and the original map):
+
+- **Lanes** (off: `OSM2ETS_NO_REST=1`): connected single-lane one-way service ways that a ramp leads into and another ramp leads out of
+  become "ger gas road 1" (`ger10`, rule "Rastplatz-Fahrgasse" in `mapping.jsonc`). Forks are `mod_ger_14` (branch to the left) and
+  `mod_ger_13` (right), merges `mod_ger_11` (from the right) and `ch_42039` (from the left), transitions to the ramps `mod_ger_10` and
+  `mod_ger_9` (8 m each). Each fork is fitted to all three ways; where no road fits between two forks they connect directly. A two-way
+  access joining a lane gets the universal T `un_1407z` or `un_14080` – there is no German one, its carriageway is narrower. Corners of the
+  lanes are rounded on the inside (25 m).
+- **Heights:** the lanes follow a bare-earth model (DTM) with a short smoothing window. The prefabs lie in the plane through the lanes at
+  their nodes, tilted up to 8 % along and 3.5 % across (SCS tilts prefabs up to 8 % across); the ground meets them and the lanes flush
+  (6 cm lower).
+- **Short on-ramps** (up to 100 m; off: `OSM2ETS_NO_SHORTRAMP=1`) onto a two-lane carriageway with an acceleration lane: OSM draws the ramp
+  onto the axis of the carriageway. The writer lays it as one arc beside the carriageway and moves the merge downstream within the
+  acceleration lane until the arc is wide enough.
+- **Parking** (intermediate format `rest_areas[]`; off: `OSM2ETS_NO_REST_PARKING=1`): truck lots (`hgv=yes|designated`) get angled
+  drive-through spaces "parking 45 angled truck" (`curve.blke_19`, 6 m wide, 45°, 15.4 m deep), to the left of the lane the trucks come from.
+  Long strips beside a lane (from 40 m, on average less than 4.25 m deep) get trucks in line and their own `hud_parking` trigger. All other
+  lots are car rows across the lane ("at parking lines") with as many spaces as possible at the back edge; they may stick out up to 2.5 m
+  beyond the OSM outline, because the lanes of the map are wider than the real ones, and the asphalt grows with them. Parked vehicles come
+  from the pools `traffic.parked.truck.trailer` and `traffic.parked.car.common`; about 60 % of the truck spaces are taken, at least two per
+  block stay free. Ground by `surface` as on company car parks, asphalt shoulder `ger_sh_as_15` beside the lots.
+- **Toilet buildings:** buildings with `amenity=toilets` or `building=toilets` from 40 m² (`kind` = `toilets`) become "gas wc 01 fr"
+  (`dlc_fr_139`, used by the base game at German rest areas), front towards the lane, with paving up to the carriageway and a path to the
+  nearest lot. They may give way to the forks.
+- **Tables and benches** from OSM (`leisure=picnic_table`, `amenity=bench`): `dlc_fr_149` and `dlc_balt_605`, turned towards the lane; close
+  to a lot they move away by up to 8 m.
+- The traffic rule `rest_area` (no AI trucks, 30 km/h) covers the rest area, and each lot gets a light area on the game map.
+
+This needs `highway=rest_area` as a closed way; lots count when at least half of them lies on it (up to 10 m beyond). Where a ramp ends at
+the edge of the OSM extract, the motorway exit or entry is missing there. Unchecked in game: resting on the spaces, whether the pools spawn
+vehicles there, and how the markings look.
 
 ### Companies (jobs)
 
@@ -875,7 +913,7 @@ For each building the Python part writes to the intermediate format (`buildings[
 
 - the smallest enclosing rectangle (centre, length, width, direction of the long side),
 - the kind `kind`: house, apartments, garage, shed, industrial, commercial, retail, farm, church,
-  silo, greenhouse – from `building=*` (`building=greenhouse` under 60 m² is a garden greenhouse → shed); for `building=yes` (most buildings in Germany) from `shop`/`amenity`/
+  silo, greenhouse, toilets (toilet building of a rest area) – from `building=*` (`building=greenhouse` under 60 m² is a garden greenhouse → shed); for `building=yes` (most buildings in Germany) from `shop`/`amenity`/
   `office`, the surrounding `landuse` area and the footprint (e.g. in a residential area under
   15 m² shed, under 40 m² or narrow and long (row of garages) garage, under 300 m² house,
   otherwise apartments),
