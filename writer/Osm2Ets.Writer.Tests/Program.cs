@@ -1681,6 +1681,15 @@ static void BridgeBodySingle()
     Check(b.Type.Railing == "dlc_no_6" && !b.Merged && tr.Points.Count == 5, "Kuppe: dlc_no_6, nicht zusammengelegt (Lichtraum)");
     var c = singles.Single(x => x.Road == ramp);
     Check(c.Type.Railing == "dlc_no_14" && c.Type.Side == "right", "Rampe: dlc_no_14 rechts");
+    // Rand bis unter die Brüstung: nur Landstraße/asphaltierter Feldweg, ein Gehweg bleibt
+    ResolvedStyle Edge(string hw, string? walk = null)
+    {
+        var st = cfg.Resolve(new RunEntry { From = 0, To = 1, Highway = hw, Role = "visible", Bridge = true, Sidewalk = walk, Oneway = hw == "motorway" });
+        return cfg.BodyFor(st)!.WithEdge(st);
+    }
+    Check(Edge("unclassified").Right is { LeftEdge: "ger_sh_as_15", RightEdge: "ger_sh_as_15" }, "Lücke zwischen Fahrbahn und Brüstung");
+    Check(Edge("unclassified", "left").Right is { LeftEdge: "ger_sw_3m_a", RightEdge: "ger_sh_as_15" }, "Gehweg muss bleiben");
+    Check(Edge("track").Right is not { LeftEdge: not null } && Edge("motorway").Right!.LeftEdge == "ger_sh_15", "Rand nur für edge_types");
     // breite Straße (über max_width) bekommt keinen Körper
     var wide = cfg.Resolve(new RunEntry { From = 0, To = 1, Highway = "primary", Role = "core", Lanes = 4 });
     Check(wide.RoadType == "ger29" && cfg.BodyFor(wide) is null, $"Körper für zu breite Straße ({wide.RoadType}, {wide.Width} m)");

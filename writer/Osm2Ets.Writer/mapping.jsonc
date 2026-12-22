@@ -203,6 +203,8 @@
   //   dlc_no_4  shared_3lanes_x_1way  x −9,25…10,23  (ger16 links: −10,23…9,25 um −9,0…8,0)
   //   dlc_no_14 shared_hw_exit        x −6,88…3,88   (ger2 rechts: −6,88…3,88 um −5,5…2,5)
   //   dlc_no_6  shared_simple         x −6,58…6,58   (Straße mittig auf der Linie, bis 11 m breit)
+  // edge: Asphaltrand (1,0 m) zwischen Fahrbahn und Brüstung für die Straßentypen in edge_types. Gemessen: ger1 bis
+  // 5,25 m, ger3 bis 5,0 m ab der Linie, Brüstung von dlc_no_6 ab rund 6,1 m – ohne Rand sah man dazwischen hindurch.
   // half_width: weiteste Ausdehnung ab der Linie; kreuzt eine Straße schräg darunter, wird die
   // Brücke so weit verlängert, dass sie an allen vier Ecken 3 m Platz bis zu den Widerlagern hat.
   // Ob diese Modelle zum Grundspiel gehören, ist ungeprüft (Token-Präfix dlc_no_); Ersatz aus dem
@@ -212,7 +214,8 @@
     "ger16": { "railing": "dlc_no_4", "side": "left", "offset": 0, "half_width": 10.3 },
     "ger17": { "railing": "dlc_no_4", "side": "left", "offset": 0, "half_width": 10.3 },
     "ger2": { "railing": "dlc_no_14", "side": "right", "offset": 0, "half_width": 6.9 },
-    "*": { "railing": "dlc_no_6", "side": "right", "offset": 0, "max_width": 11, "half_width": 6.6 }
+    "*": { "railing": "dlc_no_6", "side": "right", "offset": 0, "max_width": 11, "half_width": 6.6,
+           "edge": "ger_sh_as_15", "edge_types": ["ger1", "ger3"] }
   },
   // Wege ohne Kfz-Zugang (access=private|no): Straßentyp wie sonst, Geheimstraße (erst nach dem Befahren auf
   // der Karte), Navi meidet, kein KI-Verkehr (z. B. Firmengelände, Privatstraßen, Geheimwege).

@@ -105,7 +105,8 @@ Findings from editor tests that shaped this (useful if you work on it):
   parapets (`bridge_bodies` in `mapping.jsonc`; then without `mod_ger_3`): `ger13` → `dlc_no_5`
   (`shared_2lanes_x_1way`), `ger16`/`ger17` → `dlc_no_4` (`shared_3lanes_x_1way`), both on the
   left with offset 0; `ger2` → `dlc_no_14` (`shared_hw_exit`) on the right; all others up to 11 m
-  wide → `dlc_no_6` (`shared_simple`, also used by the SCS editor tutorial for its bridge). Side and
+  wide → `dlc_no_6` (`shared_simple`, also used by the SCS editor tutorial for its bridge). There the asphalt edge
+  `ger_sh_as_15` (`edge`, 1 m) closes the gap between carriageway and parapet for `ger1` and `ger3`. Side and
   offset are derived from the model dimensions (the parapets then lie 1.2–1.4 m outside the model
   edge), not checked in game. Whether the `dlc_no_` models belong to the base game is unverified;
   base-game models of the same size: `92`, `128`, `13`. Straight bridges become one road item;

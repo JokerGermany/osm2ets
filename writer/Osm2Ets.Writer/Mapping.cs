@@ -231,9 +231,18 @@ public sealed class BridgeBodyType
     /// eine schräg unterquerende Straße an den Brückenkanten seitlich wandert. Fehlt sie: Modellrand
     /// der Straße + 1,5 m.</summary>
     public float? HalfWidth { get; set; }
+    /// <summary>Straßenrand (Token), der die Lücke zwischen Fahrbahn und Brüstung schließt – nur auf der Brücke, nur an
+    /// Seiten ohne eigenen Rand und nur für die Straßentypen in <see cref="EdgeTypes"/>.</summary>
+    public string? Edge { get; set; }
+    public List<string>? EdgeTypes { get; set; }
+
+    /// <summary>Stil des Brückenstücks mit geschlossenem Rand (siehe <see cref="Edge"/>).</summary>
+    public ResolvedStyle WithEdge(ResolvedStyle s) => Edge is null || EdgeTypes?.Contains(s.RoadType) != true ? s
+        : s with { Right = (s.Right ?? new SideSpec()) with { LeftEdge = s.Right?.LeftEdge ?? Edge, RightEdge = s.Right?.RightEdge ?? Edge } };
 
     internal void Validate(string name, List<string> errors)
     {
+        StyleSpec.CheckToken(Edge, $"{name}.edge", errors);
         if (Railing.Length > 0) StyleSpec.CheckToken(Railing, $"{name}.railing", errors);
         if (HalfWidth is < 0 or > 40) errors.Add($"{name}.half_width: 0–40 erwartet");
         if (Side is not ("left" or "right")) errors.Add($"{name}.side: left oder right erwartet");

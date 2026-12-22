@@ -466,7 +466,7 @@ public static class MapWriter
             foreach (var s in singles)
                 for (int k = 0; k < styles[s.Road].Length; k++)
                     if (!ReferenceEquals(s.Road.Runs[segRun[s.Road][k]], s.Run)) continue;
-                    else styles[s.Road][k] = styles[s.Road][k] with
+                    else styles[s.Road][k] = s.Type.WithEdge(styles[s.Road][k]) with
                     {
                         Body = s.Type.Railing, BodyOffset = s.Type.Offset, BodyRight = s.Type.Side == "right", BodyParapet = s.Type.Parapet,
                     };
@@ -1393,6 +1393,8 @@ public static class MapWriter
             // TruckLib hat das Geländeraster schon für HighPoly berechnet
             road.Recalculate();
         }
+        // Ränder nie vom vorigen Stück übernehmen (Rand auf der Brücke liefe sonst auf der Straße dahinter weiter)
+        road.Right.LeftEdge = road.Right.RightEdge = "";
         style.Left?.ApplyTo(road.Left);
         style.Right?.ApplyTo(road.Right);
         road.Boundary = style.Boundary;

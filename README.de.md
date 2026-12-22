@@ -108,7 +108,8 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
   `ger13` → `dlc_no_5` (`shared_2lanes_x_1way`), `ger16`/`ger17` → `dlc_no_4`
   (`shared_3lanes_x_1way`), jeweils links mit Versatz 0; `ger2` → `dlc_no_14` (`shared_hw_exit`)
   rechts; alle anderen bis 11 m Breite → `dlc_no_6` (`shared_simple`, damit baut auch das
-  SCS-Editor-Tutorial seine Brücke). Seite und Versatz sind aus den Modellmaßen abgeleitet (die
+  SCS-Editor-Tutorial seine Brücke). Dort schließt der Asphaltrand `ger_sh_as_15` (`edge`, 1 m) bei `ger1` und `ger3` die
+  Lücke zwischen Fahrbahn und Brüstung. Seite und Versatz sind aus den Modellmaßen abgeleitet (die
   Brüstungen liegen dann 1,2–1,4 m außerhalb des Modellrands), im Spiel ungeprüft. Ob die
   `dlc_no_`-Modelle zum Grundspiel gehören, ist ungeprüft; gleich große Modelle des Grundspiels:
   `92`, `128`, `13`. Gerade Brücken werden ein Straßenstück; Brücken mit Kuppe oder Kurve bleiben
