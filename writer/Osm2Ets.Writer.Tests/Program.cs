@@ -96,6 +96,7 @@ var tests = new List<(string Name, Action Body)>
     ("Zufahrten: nur sichtbare, bis unter den Fahrbahnrand, Schluss vor dem Haus", VisibleDriveways),
     ("Zufahrten: Kreuzung mit eigener Teilung der Straße, sonst Arm der nahen Einmündung", DrivewayJunctions),
     ("Zufahrten: kleine Kreuzung mit schmalen Seitenarmen, Übergang nur an breiten Armen", NarrowArms),
+    ("Einmündung mit Schotterweg geradeaus, kurzes Feldwegstück zwischen Asphalt", DirtThroughTee),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
     ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe und Straße ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
     ("Wasserläufe: Bach unter einer Straße – zwei Abschnitte bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
@@ -3682,4 +3683,28 @@ static void NarrowArms()
     // der Übergang breit → schmal gehört an Landstraßen-Arme, nicht an die schmalen Seitenarme
     Check(Junctions.WideArm(Junctions.XR1, 0) && Junctions.WideArm(Junctions.TR1, 1) && !Junctions.WideArm(Junctions.XMINIM, 0)
           && Junctions.WideArm(Junctions.XMINIM, 1) && !Junctions.WideArm(Junctions.TMM, 1), "breite Arme falsch erkannt");
+}
+
+
+static void DirtThroughTee()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    EndInfo N(long id) => new() { Kind = "node", OsmNode = id };
+    RunEntry U(int a, int b, string hw, string? surface = null) => new() { From = a, To = b, Highway = hw, Surface = surface, Role = "visible" };
+    RoadEntry R(string id, EndInfo a, EndInfo b, List<double[]> pts, params RunEntry[] runs) => new() { Id = id, Role = "visible", Start = a, End = b, Points = pts, Runs = [.. runs] };
+    // Osten: 22 m track ohne surface, dann Wohnstraße; Westen: Schotterweg; Nordwesten: asphaltierter Feldweg
+    List<RoadEntry> Build(double gap, string? surface = null) =>
+    [
+        R("e", N(1), N(2), [[0, 0, 0], [gap, 0, 0], [300, 0, 0]], U(0, 1, "track", surface), U(1, 2, "residential")),
+        R("w", N(1), N(3), [[0, 0, 0], [-20, 0, 0], [-300, 0, 0]], U(0, 2, "track")),
+        R("n", N(4), N(1), [[-90, 0, -100], [-15, 0, -16], [0, 0, 0]], U(0, 2, "track", "asphalt")),
+    ];
+    var roads = Build(22);
+    Check(Junctions.PaveGaps(roads) == 1 && roads[0].Runs[0].Highway == "residential", "kurzes Stück zwischen Asphalt nicht als Straße übernommen");
+    Check(Junctions.PaveGaps(Build(100)) == 0 && Junctions.PaveGaps(Build(22, "gravel")) == 0, "langes Stück oder Schotter laut OSM darf nicht befestigt werden");
+    Junctions.PrepareFieldTees(roads, []);
+    Check(Junctions.DirtThroughTees(roads) == 1 && Junctions.FieldArms.Contains(roads[1]), "Schotterweg geradeaus nicht erkannt");
+    var p = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []).Single(q => q.OsmNode == 1);
+    Check(p.Def == Junctions.TENTER && p.Arms.Take(2).Select(a => a.Road.Id).Order().SequenceEqual(["e", "w"]) && p.Arms[2].Road.Id == "n",
+          $"Prefab {p.Def.Prefab.Unit}, Arme {string.Join(",", p.Arms.Select(a => a.Road.Id))}");
 }

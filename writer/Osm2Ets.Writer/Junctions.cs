@@ -2112,7 +2112,8 @@ public static partial class Junctions
                 if (Environment.GetEnvironmentVariable("OSM2ETS_ENTERDBG") == "1") Console.Error.WriteLine($"ENTERDBG {node} side {runs[side].Highway} {list[side].R.Id} thru {runs[best.A].Highway}/{runs[best.B].Highway} -> {def.Prefab.Unit}");
             }
             // Feldweg-Einmündung als eigenes T-Prefab (OSM2ETS_FIELD_T=fr): fr_r1_x_ger_r1_minim_dirt_t
-            if (list.Count == 3 && !r2 && FieldT is not null && list.Any(e => FieldArms.Contains(e.R))) def = FieldT;
+            if (DirtThrough.Contains(node) && list.Count == 3) def = roadTypeAt(list[3 - best.A - best.B].R, list[3 - best.A - best.B].AtStart) is "ger4" ? TMINIM : TENTER;
+            else if (list.Count == 3 && !r2 && FieldT is not null && list.Any(e => FieldArms.Contains(e.R))) def = FieldT;
             if (UnTNodes.Contains(node) && list.Count == 3)
             {
                 int wide = Enumerable.Range(0, 3).FirstOrDefault(i => Class21(runs[i]) == 2, -1);
@@ -2404,6 +2405,67 @@ public static partial class Junctions
         var ne = new EndInfo { Kind = "node", OsmNode = nn };
         if (mv.AtStart) mv.R.Start = ne; else mv.R.End = ne;
         mv.R.LengthM = Interchanges.ArcLengthOf(mv.R);
+    }
+
+    /// <summary>Knoten, an denen ein Schotterweg die geradeaus weiterführende Seite einer Einmündung ist (<see cref="DirtThroughTees"/>).</summary>
+    public static readonly HashSet<long> DirtThrough = [];
+    /// <summary>Feldwegstücke ohne surface bis zu dieser Länge (m) zwischen zwei befestigten Straßen gelten als befestigt.</summary>
+    public const float PavedGapMax = 60f;
+    static bool Paved(RunEntry x) => x.Highway is "primary" or "secondary" or "tertiary" or "unclassified" or "residential" or "living_street" or "road"
+        || x.Highway == "service" && x.Service is null || x.Highway == "track" && !IsDirtTrack(x);
+
+    /// <summary>
+    /// Kurzes Feldwegstück ohne surface, das in eine Straße übergeht und am anderen Ende auf eine befestigte Straße trifft
+    /// (Wohnstraße – 22 m track – asphaltierter Feldweg bei Unterbrücklein): bekommt die Klasse der Straße, sonst läge ein
+    /// Stück Schotter zwischen zwei Asphaltstrecken.
+    /// </summary>
+    public static int PaveGaps(List<RoadEntry> roads)
+    {
+        int n = 0;
+        foreach (var r in roads)
+            foreach (var st in new[] { true, false })
+            {
+                if (r.Closed || r.Runs.Count < 2) continue;
+                var run = st ? r.Runs[0] : r.Runs[^1]; var next = st ? r.Runs[1] : r.Runs[^2];
+                if (run.Highway != "track" || run.Surface is not null || run.Bridge || run.Tunnel || run.Access is not null || next.Highway == "track" || !Paved(next)) continue;
+                double len = 0;
+                for (int k = run.From; k < run.To; k++) len += Dist(r.Points[k], r.Points[k + 1]);
+                if (len > PavedGapMax || (st ? r.Start : r.End) is not { Kind: "node", OsmNode: long id }) continue;
+                if (!roads.Any(o => o != r && (o.Start is { Kind: "node" } a && a.OsmNode == id && Paved(o.Runs[0]) || o.End is { Kind: "node" } b && b.OsmNode == id && Paved(o.Runs[^1])))) continue;
+                run.Highway = next.Highway; run.Lanes = next.Lanes; run.Width = next.Width; run.Sidewalk = next.Sidewalk;
+                n++;
+            }
+        return n;
+    }
+
+    /// <summary>
+    /// Einmündung, an der ein Schotterweg eine befestigte Straße geradeaus fortsetzt (≥ 150°) und eine zweite befestigte Straße
+    /// seitlich abgeht: T-Prefab mit dem Schotterweg als durchgehendem Arm, dazwischen der Übergang Schotter → Asphalt. Nur
+    /// an Knoten, an denen <see cref="PrepareFieldTees"/> nichts geplant hat (dort ist der Feldweg der Seitenarm).
+    /// </summary>
+    public static int DirtThroughTees(List<RoadEntry> roads)
+    {
+        DirtThrough.Clear();
+        var ends = new Dictionary<long, List<(RoadEntry R, bool AtStart)>>();
+        foreach (var r in roads)
+            foreach (var st in new[] { true, false })
+                if ((st ? r.Start : r.End) is { Kind: "node", OsmNode: long id })
+                    (ends.TryGetValue(id, out var l) ? l : ends[id] = []).Add((r, st));
+        static RunEntry RunAt((RoadEntry R, bool AtStart) e) => e.AtStart ? e.R.Runs[0] : e.R.Runs[^1];
+        foreach (var (node, l) in ends)
+        {
+            if (l.Count != 3 || l.Select(e => e.R).Distinct().Count() != 3 || l.Any(e => e.R.Closed || RunAt(e) is { Oneway: true } or { Bridge: true } or { Tunnel: true })) continue;
+            var dirt = l.Where(e => IsDirtTrack(RunAt(e))).ToList(); var m = l.Where(e => Paved(RunAt(e)) && (RunAt(e).Lanes is null or <= 2)).ToList();
+            if (dirt.Count != 1 || m.Count != 2 || RunAt(dirt[0]).FieldArm) continue;
+            var d = AwayWithin(dirt[0].R, dirt[0].AtStart, 12);
+            var thru = m.MinBy(e => Vector2.Dot(AwayWithin(e.R, e.AtStart, 12), d)); var side = m.First(e => e.R != thru.R);
+            var s = AwayWithin(side.R, side.AtStart, 12);
+            if (Vector2.Dot(AwayWithin(thru.R, thru.AtStart, 12), d) > -0.866f || MathF.Abs(Vector2.Dot(s, d)) > MathF.Cos(40 * MathF.PI / 180)) continue;
+            if (Interchanges.ArcLengthOf(dirt[0].R) < 25 + FieldTransLength || m.Any(e => Interchanges.ArcLengthOf(e.R) < 20)) continue;
+            var run = RunAt(dirt[0]);
+            run.FieldArm = true; FieldRuns.Add(run); FieldArms.Add(dirt[0].R); DirtThrough.Add(node);
+        }
+        return DirtThrough.Count;
     }
 
     /// <summary>

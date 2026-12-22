@@ -610,6 +610,9 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - Sidewalks from OSM `sidewalk=left/right/both` (also `sidewalk:left/right/both=yes`): German 3 m
   sidewalk `ger_sw_3m_a` as road edge on that side (not on motorways/trunks; `separate`/`no`: none).
   Takes precedence over `shoulder`.
+- Where a gravel track continues a junction straight on and a paved road branches off to the side, `mod_ger_47` (side arm
+  `ger4`: `mod_ger_45`) is placed with the transition `2y01o` to the track. Track pieces without `surface` up to 60 m that
+  turn into a road and meet a paved one at the other end count as part of that road.
 - Tracks (`highway=track`, two-way, from 35 m) at a through country road (two opposite ordinary arms, each from
   15 m, branch steeper than 40 degrees): as in the SCS map (Germany) the T prefab `at_2i02y` "at r1 x r1 t minim
   field tmpl" (variant blke_2, look ger_1; node 0 = track). Alternatives: `OSM2ETS_FIELD_T=fr` -
