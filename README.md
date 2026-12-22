@@ -483,7 +483,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 149 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 110 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 111 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # only tests with this text in their (German) name
 ```
 
@@ -651,6 +651,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   map: the arm with more free length (no bridge/tunnel/one-way) is split 20 m after the node and the track on that
   side starts there, across the road. If the other arm has a bridge or similar closer than 30 m, both T prefabs move
   away from it (at least 14 m of road to the bridge as at other junctions, shift at least 15 m) and both tracks start at the new nodes.
+- Beside interchange prefabs, terrain of other roads ends at the edge of the hard shoulder (up to 6.5 m from the lane centre) and slopes down to
+  it when the prefab lies 3 to 6 m lower (off: `OSM2ETS_NO_KITSHOULDER=1`).
 - Truck parking (`amenity=parking` as area; not `access=private|no|permit|customers`, not underground/multi-storey/rooftop,
   not `hgv=no`): at least 25 m long and 15 m wide (main/cross direction) and 375 m² and with a map road (not motorway)
   inside or within 15 m of the edge, a `hud_parking` trigger ("Parking - Large vehicles", inset 1 m): parking

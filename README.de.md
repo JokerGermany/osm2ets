@@ -488,7 +488,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ```sh
 python3 -m pytest                                   # 149 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 110 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 111 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # nur Tests mit diesem Text im Namen
 ```
 
@@ -663,6 +663,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   T-Prefabs direkt hintereinander: der Arm mit mehr freier Strecke (ohne Brücke/Tunnel/Einbahn) wird 20 m nach dem Knoten geteilt, der
   Feldweg in seine Richtung setzt dort quer an. Liegt auf dem anderen Arm eine Brücke o. Ä. näher als 30 m, rücken
   beide T-Prefabs davon weg (mindestens 14 m Straße bis zur Brücke wie an anderen Kreuzungen, Verschiebung mindestens 15 m), beide Feldwege setzen an den neuen Knoten an.
+- Neben Anschluss-Prefabs endet das Gelände anderer Straßen am Rand des Seitenstreifens (bis 6,5 m neben der Spurmitte) und läuft als Böschung
+  dorthin hinunter, wenn das Prefab 3 bis 6 m tiefer liegt (aus: `OSM2ETS_NO_KITSHOULDER=1`).
 - Lkw-Parkplätze (`amenity=parking` als Fläche; nicht `access=private|no|permit|customers`, nicht Tief-/Parkhaus/Dach,
   nicht `hgv=no`): mindestens 25 m lang und 15 m breit (Haupt-/Querrichtung) und 375 m² groß und mit einer Straße der Karte
   (keine Autobahn) innen oder höchstens 15 m vom Rand ein Auslöser `hud_parking` („Parking - Large vehicles“,

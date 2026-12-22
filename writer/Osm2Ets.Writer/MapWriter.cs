@@ -968,6 +968,8 @@ public static class MapWriter
                     ? RoadCap.Build(valid, styles, null) : null;
                 // nächste Prefab-Spur für die Rampe ans Prefab – nicht im Bereich einer Unterführung
                 // (dort liegt das Prefab womöglich über der Straße)
+                var kits = others is null || PrefabFootprint.KitShoulder <= 0 ? null : RoadCap.PrefabsOnly(PrefabFootprint.Kits3(map));
+                Func<float, float, (float, float)>? kitNear = kits is null ? null : (x, z) => kits.NearestPrefab(x, z, TerrainFill.GoreDist);
                 Func<float, float, (float, float)>? prefabNear = others is null ? null : (x, z) =>
                     underpasses is { Count: > 0 } && underpasses.Inside(x, z) ? (TerrainFill.GoreDist, float.NaN)
                                                                               : others.NearestPrefab(x, z, TerrainFill.GoreDist);
@@ -1023,8 +1025,8 @@ public static class MapWriter
                                 : (o, dir, maxD) => others.RayFree(o, dir, maxD, entry, sa2, sb2);
                             Func<Vector2, Vector2, float, float>? ray = !Yards.Any ? ray0
                                 : (o, dir, maxD) => MathF.Min(ray0?.Invoke(o, dir, maxD) ?? maxD, Yards.RayFree(o, dir, maxD, entry));
-                            if (TerrainFill.ShapeRoadSide(rd.Left.Terrain, tg2, pa, pb, rd.Left.Terrain.Size, -1, eL, ta, tb, cap, da, db, ray, prefabNear, rollA, rollB) < 0) bad++;
-                            if (TerrainFill.ShapeRoadSide(rd.Right.Terrain, tg2, pa, pb, rd.Right.Terrain.Size, +1, eR, ta, tb, cap, da, db, ray, prefabNear, rollA, rollB) < 0) bad++;
+                            if (TerrainFill.ShapeRoadSide(rd.Left.Terrain, tg2, pa, pb, rd.Left.Terrain.Size, -1, eL, ta, tb, cap, da, db, ray, prefabNear, rollA, rollB, kitNear) < 0) bad++;
+                            if (TerrainFill.ShapeRoadSide(rd.Right.Terrain, tg2, pa, pb, rd.Right.Terrain.Size, +1, eR, ta, tb, cap, da, db, ray, prefabNear, rollA, rollB, kitNear) < 0) bad++;
                             // gefaltete Quads (Innenseite enger Kurven/Knoten) → Seite schmaler machen
                             float nl = TerrainFill.FoldFreeSize(rd, rd.Left.Terrain, -1, eL, ta, tb, da, db);
                             float nr = TerrainFill.FoldFreeSize(rd, rd.Right.Terrain, +1, eR, ta, tb, da, db);

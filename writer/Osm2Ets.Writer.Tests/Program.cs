@@ -117,6 +117,7 @@ var tests = new List<(string Name, Action Body)>
     ("Rastplatz: Fahrgassen zwischen Aus- und Auffahrt, Gabeln links/rechts, Übergänge, Einmündung; Prefabs mit der Fahrgasse geneigt", RestLanes),
     ("Rastplatz: Lkw schräg zwischen den Fahrgassen und längs im Streifen, Pkw quer; Plätze auf der geneigten Ebene, WC-Vorplatz, Möbel", RestLots),
     ("Rastplatz: Flächen vereinigen, Kerben füllen; geformter Boden mit Umriss; Fahrbahnrand bei Querneigung", RestShapes),
+    ("Straßengelände am Hang: läuft zum tieferen Anschluss-Prefab hinunter, nicht zu einer Autobahn weit darunter", TerrainDownToKit),
     ("Kurze Auffahrt: ein Bogen neben die Fahrbahn, Einmündung im Beschleunigungsstreifen stromab", ShortRamp),
 };
 
@@ -4168,4 +4169,22 @@ static void ShortRamp()
     }
     Interchanges.RouteShortRamps([], src);
     foreach (var d in Directory.GetDirectories(Path.GetTempPath(), "osm2ets-test-*")) Directory.Delete(d, true);
+}
+
+static void TerrainDownToKit()
+{
+    // Weg nach Osten auf Höhe 0, sein Rand bei z = 4; ab z = 12 das Anschluss-Prefab, das Gelände endet dort
+    int nx = 21, nz = 21;
+    var grid = new TerrainGridEntry { Origin = [-50, -50], Cell = 10, Nx = nx, Nz = nz, Heights = new float[nx * nz] };
+    float End(float depth)
+    {
+        var rd = Road.Add(new Map(), Vector3.Zero, new Vector3(30, 0, 0), "ger1", 20, 20);
+        TerrainFill.ShapeRoadSide(rd.Right.Terrain, grid, rd.Node.Position, rd.ForwardNode.Position, 20, +1, 4f, Vector2.UnitX, Vector2.UnitX, null, Vector3.UnitX, Vector3.UnitX,
+            (_, _, max) => MathF.Min(max, 8), kitNear: (_, z) => (MathF.Max(0, 12 - z), -depth));
+        var o = rd.Right.Terrain.QuadData.Offsets.Where(v => v.X == 0).OrderBy(v => v.Y).ToList();
+        Check(o.All(v => v.Data.Z < 12.01f) && o.Zip(o.Skip(1), (a, b) => a.Data.Y - b.Data.Y).All(d => d > -0.02f), "Gelände nicht stetig fallend bis zum Rand");
+        return o[^1].Data.Y;
+    }
+    Check(MathF.Abs(End(4.5f) + 4.5f) < 0.3f, $"Ende auf {End(4.5f):0.00} statt −4,5 m");
+    Check(End(7) > -0.5f, "Gelände zu einer Autobahn weit darunter hinuntergezogen");
 }

@@ -81,7 +81,15 @@ public static class PrefabFootprint
 
     public static List<Vector3> All3(Map map) => Lanes3(map, true);
 
-    /// <summary>Nur die Spurmitten (ohne die Punkte daneben), Höhe wie bei <see cref="All3"/>.</summary>
+    /// <summary>Wie <see cref="Centres3"/>, nur Autobahn-Anschluss-Prefabs.</summary>
+    public static List<Vector3> Kits3(Map map) => Lanes3(map, false, pf => Interchanges.ShoulderOf(pf.Model) > 0);
+
+    /// <summary>Seitenstreifen der Anschluss-Prefabs: ihr Rand liegt 5,75–6,5 m rechts der äußeren Spurmitte (gemessen, ch_4202l,
+    /// ch_4202j), eine Sperrscheibe reicht 3 m – so weit (m) rechts jeder Spur liegt deshalb eine zweite.
+    /// Aus: OSM2ETS_NO_KITSHOULDER=1.</summary>
+    public static float KitShoulder = Environment.GetEnvironmentVariable("OSM2ETS_NO_KITSHOULDER") == "1" ? 0 : 3.5f;
+
+    /// <summary>Nur die Spurmitten (bei Anschluss-Prefabs auch ihr Seitenstreifen, <see cref="KitShoulder"/>), Höhe wie bei <see cref="All3"/>.</summary>
     public static List<Vector3> Centres3(Map map) => Lanes3(map, false);
 
     /// <summary>Punkte bis so weit (m) hinter einer Knotenlinie bekommen diese als Grenze (= Radius der Sperrscheibe).</summary>
@@ -105,7 +113,7 @@ public static class PrefabFootprint
             if (!map.MapItems.ContainsKey(pf.Uid)) continue;
             float drop = Interchanges.ShoulderOf(pf.Model) <= 0 && !Tilted.ContainsKey(pf) ? JunctionDrop : 0f;
             if (!Fit(pf, ppd, out var rot, out var tr)) continue;
-            var pts = LanesOf(pf, ppd, 0f);
+            var pts = LanesOf(pf, ppd, 0f, Interchanges.ShoulderOf(pf.Model) > 0 ? KitShoulder : 0f);
             if (pts is null) continue;
             var (h0, g, o) = Plane(pf);
             float ny = UseNodeRelative ? ppd.Nodes.Average(k => k.Position.Y) : 0f;
@@ -148,12 +156,13 @@ public static class PrefabFootprint
         return res;
     }
 
-    private static List<Vector3> Lanes3(Map map, bool sides)
+    private static List<Vector3> Lanes3(Map map, bool sides, Func<Prefab, bool>? where = null)
     {
         var res = new List<Vector3>();
         foreach (var (pf, ppd) in Ppd.ToList())
         {
             if (!map.MapItems.ContainsKey(pf.Uid)) continue;
+            if (where?.Invoke(pf) == false) continue;
             float side = Interchanges.ShoulderOf(pf.Model);
             // Kreuzungs-Prefabs (kein Anschluss-Kit): Spurmitten ±JunctionSide (4,5 m) dazu, damit die
             // Kreisscheiben die ganze Fahrbahn samt Rand decken – sonst lag Füllgelände an den
@@ -163,7 +172,7 @@ public static class PrefabFootprint
             float drop = 0f;
             if (side <= 0 && Tilted.ContainsKey(pf)) side = MathF.Min(NarrowSide, JunctionSide);
             else if (side <= 0) { side = Junctions.IsNarrowPart(pf) ? MathF.Min(NarrowSide, JunctionSide) : JunctionSide; drop = JunctionDrop; }
-            var pts = LanesOf(pf, ppd, sides ? side : 0f);
+            var pts = LanesOf(pf, ppd, sides ? side : 0f, !sides && Interchanges.ShoulderOf(pf.Model) > 0 ? KitShoulder : 0f);
             if (pts is null) continue;
             var (h0, g, o) = Plane(pf);
             // Die Ebene geht durch die Knoten; Spurhöhen relativ zur mittleren Knotenhöhe der .ppd
@@ -173,7 +182,7 @@ public static class PrefabFootprint
             foreach (var (p, ly) in pts)
                 res.Add(new Vector3(p.X, h0 + Vector2.Dot(g, p - o) + ly - ny - drop, p.Y));
         }
-        res.AddRange(AreaPoints(map));
+        if (where is null) res.AddRange(AreaPoints(map));
         return res;
     }
 
@@ -274,7 +283,7 @@ public static class PrefabFootprint
     /// <summary>Wie <see cref="JunctionSide"/>, an Übergängen und Schotter-Gabelungen (Rand höchstens 3 m neben der Spur).</summary>
     public const float NarrowSide = 3f;
 
-    private static List<(Vector2 P, float LocalY)>? LanesOf(Prefab pf, PrefabDescriptor ppd, float side = 0f)
+    private static List<(Vector2 P, float LocalY)>? LanesOf(Prefab pf, PrefabDescriptor ppd, float side = 0f, float right = 0f)
     {
         if (!Fit(pf, ppd, out var rot, out var tr)) return null;
         var pts = new List<(Vector2, float)>();
@@ -291,14 +300,15 @@ public static class PrefabFootprint
                 float t = (float)i / n, t2 = t * t, t3 = t2 * t;
                 var p = (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * ta + (-2 * t3 + 3 * t2) * b + (t3 - t2) * tb;
                 pts.Add(W(p));
-                if (side > 0)
+                if (side > 0 || right > 0)
                 {
                     var d = (6 * t2 - 6 * t) * a + (3 * t2 - 4 * t + 1) * ta + (-6 * t2 + 6 * t) * b + (3 * t2 - 2 * t) * tb;
                     var q = new Vector3(-d.Z, 0, d.X);
                     if (q.LengthSquared() > 1e-8f)
                     {
-                        q = Vector3.Normalize(q) * side;
-                        pts.Add(W(p + q)); pts.Add(W(p - q));
+                        q = Vector3.Normalize(q);
+                        if (side > 0) { pts.Add(W(p + q * side)); pts.Add(W(p - q * side)); }
+                        if (right > 0) pts.Add(W(p + q * right));
                     }
                 }
             }

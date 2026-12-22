@@ -40,6 +40,8 @@ public static class TerrainFill
     /// <summary>Zwischen zwei Straßen: Gelände als gerade Rampe von der eigenen zur fremden Fahrbahnhöhe,
     /// wenn sich beide höchstens so viel unterscheiden (sonst Raster). Aus: OSM2ETS_RT_NOGAP.</summary>
     public static float GapMaxDh = EnvF("OSM2ETS_GAP_MAXDH", 3f);
+    /// <summary>Bis zu diesem Höhenunterschied (m) läuft Straßengelände zu einem tieferen Anschluss-Prefab hinunter; darüber liegt eher eine Brücke.</summary>
+    public const float KitMaxDh = 6f;
     public static bool GapRamp = Environment.GetEnvironmentVariable("OSM2ETS_RT_NOGAP") is null;
     public static int GapRamped;
     /// <summary>Straßengelände-Punkte, die als Rampe an ein höheres bzw. tieferes Prefab laufen.</summary>
@@ -790,7 +792,7 @@ public static class TerrainFill
     /// z quer, links negativ). Höhe wird am Weltpunkt neben der Straße abgefragt.
     /// </summary>
     internal static int ShapeRoadSide(RoadTerrain side, TerrainGridEntry grid, Vector3 pa, Vector3 pb, float size, float zSign, float edge, Vector2? tA = null, Vector2? tB = null, Func<float, float, float, (float Dist, float Height, bool Bridge)>? other = null, Vector3? dA = null, Vector3? dB = null, Func<Vector2, Vector2, float, float>? rayFree = null,
-                                       Func<float, float, (float Dist, float Height)>? prefabNear = null, float rollA = 0, float rollB = 0)
+                                       Func<float, float, (float Dist, float Height)>? prefabNear = null, float rollA = 0, float rollB = 0, Func<float, float, (float Dist, float Height)>? kitNear = null)
     {
         var q = side.QuadData;
         q.Offsets.Clear();
@@ -941,6 +943,19 @@ public static class TerrainFill
                         float rj = d - edge;
                         float hg = roadY + (ph - roadY) * (rj / MathF.Max(rj + pd, 1e-3f));
                         h = hr + (hg - hr) * k;
+                        PrefabRamped++;
+                        goto shaped;
+                    }
+                }
+                // tieferes Anschluss-Prefab daneben (Autobahn unter einem Weg am Hang): Böschung bis an seinen Rand hinunter, sonst
+                // endete das Gelände als Wand auf oder an seinem Seitenstreifen
+                if (kitNear is not null)
+                {
+                    var (pd, ph) = kitNear(w.X, w.Y);
+                    if (!float.IsNaN(ph) && pd < GoreDist && roadY - ph >= GapMaxDh && roadY - ph < KitMaxDh)
+                    {
+                        float k = Math.Clamp((GoreDist - pd) / (GoreDist - GoreFull), 0, 1), hr = roadY + (h - roadY) * tt;
+                        h = hr + (MathF.Min(hr, roadY + (ph - roadY) * (dd / MathF.Max(dd + pd, 1e-3f))) - hr) * k;
                         PrefabRamped++;
                         goto shaped;
                     }
