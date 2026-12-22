@@ -65,6 +65,7 @@ var tests = new List<(string Name, Action Body)>
     ("Wechsel 1+1 → 2+1 ohne Platz für den Übergang: Linie läuft gerade durch, kein S-Bogen", PlainLaneChangeKeepsLine),
     ("Parkplatz ohne Firma: Streifen mit mittiger Gasse, Reihen an beiden Seiten, Hanglage, Schotter ohne Linien", StripCarPark),
     ("Einmündung, an der die 2+1-Straße beginnt: Universal-Einmündung", Tee12),
+    ("Linksabbiegespuren Rücken an Rücken: Kette aus drei Prefabs geplant, nur mit Schalter", Back2Back),
     ("Einmündung in eine durchgehende 2+1-Straße: passendes Prefab, Knoten einheitlich versetzt", Through21Tee),
     ("Kreuzung mit Fußweg und Feldweg daneben: Wege gelöst, kurzer Arm verbunden, Prefab geplant", MinorWaysDoNotBlockJunction),
     ("Kreuzung 13 m neben einem Feldweg-Stummel: Stummel entfällt, Arm verbunden, Prefab geplant", ShortMinorStubDoesNotBlockJunction),
@@ -3160,6 +3161,38 @@ static void Tee12()
         Check(p?.Def == Junctions.UNTR && p.Arms[0].Road == w && p.Arms[1].Road == e, $"falsches Prefab ({p?.Def.Prefab.Unit})");
     }
     finally { Junctions.UnTNodes.Clear(); Junctions.T12Nodes.Clear(); }
+}
+
+static void Back2Back()
+{
+    // Landstraße von Westen, Einmündung 1 nach Süden, 73 m mit wechselnder mittlerer Spur, Einmündung 2 nach Norden, weiter 2+1
+    RoadEntry R(string id, double[][] pts, List<RunEntry> runs, long a, long b) { var r = MakeRoad(id, pts, runs[0]); r.Runs = runs; r.Start = TNode(a); r.End = TNode(b); return r; }
+    RunEntry Run3(int from, int to, int f, int b) { var x = TRun(from, to, f, b); x.Lanes = 3; return x; }
+    RunEntry Svc() => new() { From = 0, To = 1, Highway = "service", Role = "connector" };
+    foreach (var on in new[] { false, true })
+    {
+        var w = R("w", [[-300, 0, 0], [0, 0, 0]], [TRun(0, 1)], 5, 1);
+        var m = R("m", [[0, 0, 0], [35, 0, 0], [73, 0, 0]], [Run3(0, 1, 1, 2), Run3(1, 2, 2, 1)], 1, 2);
+        var e = R("e", [[73, 0, 0], [400, 0, 0]], [Run3(0, 1, 2, 1)], 2, 6);
+        var s = R("s", [[0, 0, 0], [0, 0, 100]], [Svc()], 1, 7);
+        var n = R("n", [[73, 0, 0], [73, 0, -100]], [Svc()], 2, 8);
+        var roads = new List<RoadEntry> { w, m, e, s, n };
+        var cfg = MappingConfig.Load(ShippedMapping());
+        Junctions.Reset(); Junctions.Plain21.Clear(); Junctions.UnTNodes.Clear(); Junctions.UnTRoads.Clear();
+        bool before = Junctions.UseBack2Back;
+        try
+        {
+            Junctions.UseBack2Back = on;
+            Junctions.AlignShort21(roads);
+            Check(Junctions.PrepareT12(roads) == 1, "Beginn der 2+1-Straße nicht erkannt");
+            var plans = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []);
+            var a = plans.Single(p => p.OsmNode == 1); var b = plans.Single(p => p.OsmNode == 2);
+            Check(a.Def == (on ? Junctions.B2BT : Junctions.UNTR), $"erste Einmündung: {a.Def.Prefab.Unit}");
+            Check(b.Def == (on ? Junctions.B2BS : Junctions.T21L), $"zweite Einmündung: {b.Def.Prefab.Unit}");
+            Check(Junctions.B2BNext.Count == (on ? 1 : 0), "Kette nicht (bzw. ohne Schalter) vorgemerkt");
+        }
+        finally { Junctions.UseBack2Back = before; Junctions.B2BNext.Clear(); Junctions.UnTNodes.Clear(); Junctions.T12Nodes.Clear(); }
+    }
 }
 
 static void MinorWaysDoNotBlockJunction()

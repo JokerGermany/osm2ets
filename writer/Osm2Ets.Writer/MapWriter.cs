@@ -190,9 +190,10 @@ public static class MapWriter
                 progress = false;
                 foreach (var jp in pending.ToList())
                 {
+                    if (Junctions.B2BNext.ContainsValue(jp)) continue;   // wartet auf die Kette davor
                     try
                     {
-                        if (Junctions.Prepare(jp, prefabs, out var reason)) { junctionPlans.Add(jp); pending.Remove(jp); Junctions.PendingNodes.Remove(jp.OsmNode); progress = true; }
+                        if (Junctions.Prepare(jp, prefabs, out var reason)) { junctionPlans.Add(jp); if (Junctions.Back2BackMiddle(jp, prefabs) is { } mid) junctionPlans.Add(mid); pending.Remove(jp); Junctions.PendingNodes.Remove(jp.OsmNode); progress = true; }
                         else lastReason[jp] = reason ?? "?";
                     }
                     catch (Exception ex) { lastReason[jp] = $"{ex.GetType().Name}: {ex.Message}"; pending.Remove(jp); if (Junctions.DepotDebug) Console.Error.WriteLine(ex); }
@@ -726,6 +727,8 @@ public static class MapWriter
                                 var q = jp.SnapTo;
                                 ushort qi = Junctions.NodeIndex(q.Plan, q.Plan.NodeOf[q.Arm], other.Nodes.Count);
                                 pf.Attach(ni, other, qi);
+                                // Kette Rücken an Rücken: gemeinsamer Knoten schaut in das zuletzt gesetzte Prefab
+                                if (jp.Def == Junctions.B2BX || jp.Def == Junctions.B2BS) pf.Nodes[ni].Rotation = MathEx.GetNodeRotation(jp.Inward[jp.NodeOf[i]]);
                             }
                             continue;
                         }

@@ -45,6 +45,9 @@ internal static class PrefabParts
         ["un_cross_1-1_2-1_t_1-1"] = (["_snga", "_crs"], ["_snga", "_stla", "_stlb"]),
         // im Editor gewählt: _brk Spurlinien der 2+1-Straße, _crs gestrichelte Linien über die Einmündung
         ["un_cross_1-2_t_1-1"] = (["_brk", "_crs"], ["_brk", "_stla", "_stlb"]),
+        // Kette Rücken an Rücken (Test, noch nicht im Editor gewählt): Spurlinien durchgezogen, Rand gestrichelt
+        ["un_cross_1-1_1-2_t_1-1"] = (["_snga", "_sngb", "_cross"], ["_snga", "_stla", "_stlb"]),
+        ["un_cross_2-1_t_1-1_invis_enter"] = (["_brka", "_crs"], ["_brka", "_crs"]),
         ["un_cross_1-2_t_1-1_mirrored"] = (["_brk", "_crs"], ["_brk", "_stla", "_stlb"]),
     };
     /// <summary>Wie <see cref="ArmParts"/>, wenn der Seitenarm die wichtigere Straße ist (Junctions.SidePriority).</summary>
@@ -68,6 +71,12 @@ internal static class PrefabParts
             {
                 if (pp.Contains("/fork_temp/"))
                 {
+                    // Richtungswechsel der mittleren Spur: Randlinien und die schräge Linie zwischen den beiden Richtungen
+                    if (Path.GetFileNameWithoutExtension(pp) == "un_fork_2-1_trans_1-2_50m")
+                    {
+                        foreach (var x in new[] { "_prk", "_sng" }) if (!p.AdditionalParts.Any(t => t.ToString() == x)) p.AdditionalParts.Add(x);
+                        set++; continue;
+                    }
                     // Abzweige/Ausfahrten: nur die Variante „wall“ (ohne eingebaute Linien) braucht die Markierungsteile;
                     // bei den anderen Varianten sind sie ohne Wirkung (im Editor geprüft)
                     var v = p.Variant.ToString();

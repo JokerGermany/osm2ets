@@ -123,6 +123,82 @@ public static partial class Junctions
     // Look und Variante im Editor gewählt, Markierungsteile in PrefabParts. Aus: OSM2ETS_NO_T21=1.
     public static readonly Def T21L = new(new("un_14079", "/prefab2/cross_temp/un/un_cross_1-2_t_1-1.ppd", "default", "asph_new_05"), [0, 2], [1]);
     public static readonly Def T21R = new(new("un_1407n", "/prefab2/cross_temp/un/un_cross_1-2_t_1-1_mirrored.ppd", "default", "asph_new_05"), [0, 1], [2]);
+    /// <summary>
+    /// Zwei Einmündungen dicht hintereinander, zwischen denen die mittlere Spur die Richtung wechselt (Linksabbiegespuren Rücken
+    /// an Rücken): eine gerade Kette aus Einmündung mit Linksabbiegespur (<see cref="B2BT"/>), Richtungswechsel
+    /// (<see cref="B2BX"/>, 50 m) und kurzer Einmündung in die 2+1-Straße (<see cref="B2BS"/>, 15 m). Zusammen
+    /// <see cref="B2BLen"/> m zwischen den Knoten. Nur zum Test: OSM2ETS_BACK2BACK=1.
+    /// </summary>
+    public static bool UseBack2Back = Environment.GetEnvironmentVariable("OSM2ETS_BACK2BACK") == "1";
+    public static readonly Def B2BT = new(new("un_14024", "/prefab2/cross_temp/un/un_cross_1-1_1-2_t_1-1.ppd", "default", "asph_new_05"), [0, 1], [2]);
+    public static readonly Def B2BX = new(new("un_1402w", "/prefab2/fork_temp/un/un_fork_2-1_trans_1-2_50m.ppd", "default", "asph_new_05"), [0, 1], []);
+    public static readonly Def B2BS = new(new("un_14138", "/prefab2/cross_temp/un/un_cross_2-1_t_1-1_invis_enter.ppd", "default", "asph_new_05"), [1, 0], [2]);
+    public const float B2BLen = 18f + 50f + 7.5f, B2BTol = 4f, B2BBend = 45f;
+    /// <summary>2+1-Straßen, deren mittlere Spur vor <see cref="AlignShort21"/> die Richtung wechselte.</summary>
+    private static readonly HashSet<RoadEntry> Flipped21 = [];
+
+    /// <summary>Passende Paare von Einmündungen auf die Kette umstellen; die Teile stehen in B2BNext bereit.</summary>
+    private static void PlanBack2Back(List<Plan> plans, List<string> warnings)
+    {
+        B2BNext.Clear();
+        if (!UseBack2Back) return;
+        foreach (var a in plans.Where(p => p.Def == UNTR).ToList())
+        {
+            var road = a.Arms[1].Road;
+            var b = plans.FirstOrDefault(p => p.Def == T21L && p.Arms[0].Road == road);
+            if (b is null || !Flipped21.Contains(road)) continue;
+            var ab = new Vector2(b.Anchor.X - a.Anchor.X, b.Anchor.Z - a.Anchor.Z);
+            if (MathF.Abs(B2BLen - ab.Length()) > B2BTol) continue;
+            var u = Vector2.Normalize(ab);
+            // gerade Kette entlang der Sehne zwischen den beiden Knoten
+            a.Def = B2BT; a.ForceNodes = [0, 1, 2];
+            a.Arms = [new Arm(a.Arms[0].Road, -u), new Arm(road, u), a.Arms[2]];
+            b.Def = B2BS; b.ForceNodes = [1, 0, 2];
+            B2BNext[a] = b;
+            warnings.Add($"Info: Knoten {a.OsmNode} und {b.OsmNode}: Linksabbiegespuren Rücken an Rücken – Kette aus drei Prefabs, Einmündung {b.OsmNode} um {B2BLen - ab.Length():0.0} m verschoben (Test)");
+        }
+    }
+    public static readonly Dictionary<Plan, Plan> B2BNext = [];
+
+    /// <summary>Nach dem Setzen der ersten Einmündung: Richtungswechsel direkt anhängen, geneigt auf die Höhe der zweiten.</summary>
+    public static Plan? Back2BackMiddle(Plan a, Interchanges.PpdSource src)
+    {
+        if (!B2BNext.Remove(a, out var b)) return null;
+        var ppd = src.Get(B2BX.Prefab.PpdPath); var unit = new Token(B2BX.Prefab.Unit);
+        var road = a.Arms[1].Road;
+        var at = a.NodePos[a.NodeOf[1]]; var inA = a.Inward[a.NodeOf[1]];
+        var l0 = Interchanges.CalibrateNodes(ppd, unit, Quaternion.Identity);
+        var d0 = Interchanges.WorldDirectionsOf(ppd, l0);
+        // Knoten 0 schaut ins Teil hinein, also vom ersten Prefab weg
+        var rot = Interchanges.YawTo(ppd, unit, d0[0], -inA);
+        var pl = Interchanges.CalibrateNodes(ppd, unit, rot);
+        var run = pl[1] - pl[0]; run.Y = 0;
+        float grade = Math.Clamp((b.Anchor.Y - at.Y) / run.Length(), -MaxTransGrade, MaxTransGrade);
+        if (MathF.Abs(grade) > 0.002f)
+        {
+            var axis = Vector3.Normalize(Vector3.Cross(Vector3.Normalize(-inA), Vector3.UnitY));
+            foreach (var sgn in new[] { 1f, -1f })
+            {
+                var q = Quaternion.Normalize(Quaternion.Concatenate(rot, Quaternion.CreateFromAxisAngle(axis, sgn * MathF.Atan(grade))));
+                var t = Interchanges.CalibrateNodes(ppd, unit, q);
+                if (MathF.Sign(t[1].Y - t[0].Y) == MathF.Sign(grade)) { rot = q; pl = t; break; }
+            }
+        }
+        var shift = at - pl[0];
+        var x = new Plan { OsmNode = a.OsmNode, Anchor = at, Def = B2BX, Arms = [], NodeOf = [0, 1], Rotation = rot, Grade = grade, SnapArm = 0, SnapTo = (a, 1), Bend = [0, 0] };
+        x.NodePos = pl.Select(v => v + shift).ToArray(); x.Position = x.NodePos[0]; x.Inward = Interchanges.WorldDirectionsOf(ppd, pl);
+        var end = x.NodePos[1];
+        // Platzhalter zwischen Richtungswechsel und zweiter Einmündung: Prepare setzt diese dann direkt an
+        var rest = new RoadEntry { Id = road.Id + "x", Points = [[end.X, end.Y, end.Z], [b.Anchor.X, b.Anchor.Y, b.Anchor.Z]], Runs = [road.Runs[^1].Span(0, 1)],
+                                   Start = new EndInfo { Kind = "prefab" }, End = new EndInfo { Kind = "node", OsmNode = b.OsmNode } };
+        var u = -b.Arms[0].Away; var ua = new Vector2(-inA.X, -inA.Z); u = Vector2.Normalize(ua);
+        x.Arms = [new Arm(road, -u), new Arm(rest, u)];
+        b.Arms = [new Arm(rest, -u), b.Arms[1], b.Arms[2]];
+        Dropped.Add(road); Dropped.Add(rest);
+        PlacedEnds[rest] = (x, 1);
+        return x;
+    }
+
     public static bool UseT21 = Environment.GetEnvironmentVariable("OSM2ETS_NO_T21") != "1";
     /// <summary>Breite (m) einer schmalen Zufahrt an diesen Einmündungen (deren Seitenarm ist 9 m breit).</summary>
     public const double T21SideWidth = 6;
@@ -854,6 +930,7 @@ public static partial class Junctions
     /// </summary>
     public static int AlignShort21(List<RoadEntry> roads)
     {
+        Flipped21.Clear();
         int n = 0;
         bool EndsAtPlain(RoadEntry r, bool atStart)
         {
@@ -878,6 +955,7 @@ public static partial class Junctions
                     bool plainBehind = i - d >= 0 && i - d < r.Runs.Count ? Class21(r.Runs[i - d]) == 1 : EndsAtPlain(r, d > 0);
                     if (Class21(next) != 2 || !plainBehind) continue;
                     if ((next.LanesForward > next.LanesBackward) == (x.LanesForward > x.LanesBackward)) continue;
+                    Flipped21.Add(r);
                     double len = 0;
                     for (int k = x.From; k < x.To; k++) len += Vector2.Distance(P(r.Points[k]), P(r.Points[k + 1]));
                     if (len > Flip21Max) continue;
@@ -2046,6 +2124,7 @@ public static partial class Junctions
             else
                 plans.Add(new Plan { OsmNode = d.Node, Anchor = anc, Def = d.Def.JDef, Arms = [new Arm(acc, Away(acc, st))], ForceNodes = [d.Def.Entrance] });
         }
+        PlanBack2Back(plans, warnings);
         return plans;
     }
 
@@ -2882,6 +2961,12 @@ public static partial class Junctions
             var near = pos[p.Def == UNDIV || p.Def == ATDIV ? 1 : 2]; var far = pos[0];
             return near + Vector3.Normalize(far - near) * 8f;
         }
+        if (p.Def == B2BT)
+        {
+            // Knoten 1 liegt um eine Spur (4,5 m) seitlich: auf der Achse des Landstraßen-Knotens bleiben
+            var xw = Vector3.Transform(Vector3.UnitX, rot); xw.Y = 0;
+            return (pos[0] + pos[1]) / 2 - Vector3.Normalize(xw) * 2.25f;
+        }
         return (pos[p.Def.Through[0]] + pos[p.Def.Through[1]]) / 2;
     }
 
@@ -3012,7 +3097,7 @@ public static partial class Junctions
                 // Kreuzung/Einmündung mit durchgehender Straße: Prefab nur nach den beiden
                 // durchgehenden Armen drehen – sonst zöge ein schräger Seitenarm die gerade
                 // Hauptstraße in ein S (St 2183 an der Zufahrt zur A 70)
-                if (p.Def.Through.Length == 2 && p.Def.Side.Length >= 1 && (p.ForceNodes is null || p.Def == TTURN || p.Def == ATDIV || p.Def == ATMRG || p.Def == UNTL || p.Def == UNTR || p.Def == T21L || p.Def == T21R)
+                if (p.Def.Through.Length == 2 && p.Def.Side.Length >= 1 && (p.ForceNodes is null || p.Def == TTURN || p.Def == ATDIV || p.Def == ATMRG || p.Def == UNTL || p.Def == UNTR || p.Def == T21L || p.Def == T21R || p.Def == B2BT)
                     && Vector2.Dot(p.Arms[0].Away, p.Arms[1].Away) < -MathF.Cos(StraightThroughDeg * MathF.PI / 180))
                 {
                     float tx = 0, ty = 0;
@@ -3123,6 +3208,11 @@ public static partial class Junctions
         // Einmündung mit Abbiegespur: Ursprung lieber an der Nebenstraße oder am Abbiegearm – der
         // gegenüberliegende Arm führt zum Übergang HATCH11, der ihn als Ursprung braucht, wenn seine
         // Landstraßen-Seite schon an einem anderen Übergang festliegt
+        if (p.Def == B2BT)
+        {
+            originArm = new[] { 2, 0 }.Where(i => !StartsAt(p.Arms[i].Road, p.Anchor)).DefaultIfEmpty(-1).First();
+            if (originArm < 0) originArm = new[] { 2, 0 }.Where(i => !Fixed.Contains(p.Arms[i].Road) && p.Arms[i].Road.Runs.All(x => !x.Oneway)).DefaultIfEmpty(-1).First();
+        }
         if (p.Def == TTURN)
             originArm = new[] { 2, 0, 1 }.Where(i => !StartsAt(p.Arms[i].Road, p.Anchor)).DefaultIfEmpty(-1).First();
         // Übergang 2+1 ↔ Landstraße: Ursprung an der Landstraße, damit die 2+1-Straße sich in ihrer Kette
@@ -3187,6 +3277,9 @@ public static partial class Junctions
                 if (i != p.SnapArm)
                     p.Bend[i] = BendLength(ArmDev(p.Arms[i], Out(p.NodeOf[i]), bestRot, p.Anchor));
 
+        // gerade Kette Rücken an Rücken: die Bundesstraße an beiden Enden in einem langen Bogen anschließen
+        if (p.Def == B2BT) p.Bend[0] = MathF.Max(p.Bend[0], B2BBend);
+        if (p.Def == B2BS) p.Bend[1] = MathF.Max(p.Bend[1], B2BBend);
         // Passt ein Arm im Winkel gar nicht zum Prefab (z. B. spitz einmündende Rampe an einem
         // T-Prefab), müsste die Straße auf bis zu 110 m in einem Bogen zum Prefab-Knoten umgelegt
         // werden – bei kurzen Straßen fast ganz, weit neben ihrer OSM-Lage (Rampe an der B 85: 45 m).
@@ -3512,10 +3605,18 @@ public static partial class Junctions
         pf.ViewDistance = 1400;
         // Universal-Einmündung: Ränder "curb wide" an allen Armen (im Editor als bester Kompromiss gewählt);
         // die Bordstein-Modelle heißen je nach Armbreite …1m bzw. …3m (corner0..2 in der Prefab-Definition)
-        if ((p.Def == UNTL || p.Def == UNTR || p.Def == T21L || p.Def == T21R) && pf.PrefabNodes is { } pn)
+        if (p.Def == B2BS && pf.PrefabNodes is { Length: >= 2 } ps)
+        {
+            // kurze Einmündung: eigener Rand an der Seite der Einmündung, gegenüber "curb wide"
+            (ps[0].Model, ps[0].Look, ps[0].Variant) = ("un_ciesh", "asph_new_05", "default");
+            (ps[1].Model, ps[1].Look, ps[1].Variant) = ("ungcw3m", "01a", "default");
+        }
+        if (p.Def == B2BX && pf.PrefabNodes is { Length: >= 2 } px)
+            for (int k = 0; k < 2; k++) (px[k].Model, px[k].Look, px[k].Variant) = ("ungcw3m", "01a", "default");
+        if ((p.Def == UNTL || p.Def == UNTR || p.Def == T21L || p.Def == T21R || p.Def == B2BT) && pf.PrefabNodes is { } pn)
             for (int k = 0; k < Math.Min(pn.Length, 3); k++)
             {
-                bool wide = p.Def == UNTR || p.Def == T21R ? k == 1 : k == 0;
+                bool wide = p.Def == UNTR || p.Def == T21R || p.Def == B2BT ? k == 1 : k == 0;
                 // Arm mit Gehweg (OSM sidewalk=*): Rand als Gehweg weiterführen, sonst "curb wide"
                 int arm = Array.IndexOf(p.NodeOf, (ushort)k);
                 bool walk = arm >= 0 && p.Arms[arm].Road is var ar && ar.Runs.Count > 0
