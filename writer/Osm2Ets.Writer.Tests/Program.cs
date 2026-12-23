@@ -3918,6 +3918,24 @@ static void NarrowArms()
         Check(p.Def == (small ? Junctions.XMINIM : Junctions.XR1), $"Sichtstück {len} m: Prefab {p.Def.Prefab.Unit}");
         Check((cfg.Resolve(roads.Single(r => r.Id == "s").Runs[0]).RoadType == "ger4") == small, $"Sichtstück {len} m: Breite");
     }
+    // Gabelung dreier Zufahrten, zwei biegen gleich dahinter ab: über 40 m liegt kein Paar gegenüber, auf den ersten Metern schon
+    foreach (bool drive in new[] { true, false })
+    {
+        long n = drive ? -8_000_000_000_001 : 77; EndInfo At() => new() { Kind = "node", OsmNode = n };
+        List<RoadEntry> fork = [R("driveway1", "service", "visible", At(), N(11), [0, 0, 0], [-10, 0, 0], [-14, 0, -60]), R("driveway2", "service", "visible", At(), N(12), [0, 0, 0], [10, 0, 0], [14, 0, -60]), R("driveway3", "service", "visible", At(), N(13), [0, 0, 0], [0, 0, -60])];
+        foreach (var r in fork) r.Runs[0].FieldArm = true;
+        var said = new List<string>();
+        Check(Junctions.Find(fork, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, said) is [{ Arms.Length: 3 } f] && f.Def == Junctions.TMM, $"Gabelung an Knoten {n} ohne Prefab {string.Join("|", said)}");
+    }
+    // zwei Zufahrten 8 m versetzt gegenüber: die zweite wird vierter Arm der ersten Einmündung; auf derselben Seite nicht
+    foreach (int z in new[] { -50, 50 })
+    {
+        List<RoadEntry> roads = [R("w", "residential", "core", N(1), N(2), [-300, 0, 0], [300, 0, 0])];
+        var two = new IntermediateFile { Driveways = [new DrivewayEntry { OsmWay = 3, Points = [[8, 0], [-40, z * 0.7]] }, new DrivewayEntry { OsmWay = 4, Points = [[0, 0], [0, 50]] }] };   // die schräge zuerst: allein zu spitz
+        Driveways.Join(two, roads, cfg.Resolve, (_, _) => 0f);
+        var ps = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []);
+        Check(z < 0 ? ps is [{ Arms.Length: 4 } x] && x.Def == Junctions.XMINIM && Driveways.Merged == 1 : ps is [{ Arms.Length: 3 }], $"zweite Zufahrt nach z {z}: {string.Join(", ", ps.Select(p => p.Def.Prefab.Unit))}, {Driveways.Merged}");
+    }
     // Landstraße, Schotterweg und gegenüber Service-Weg (ger4): schmale Seitenarme, asphaltierter Feldweg (ger3): breite; dessen Gelände beginnt am Modellrand (5 m, 1 m hinter Width/2)
     foreach (var (way, def) in new[] { ("service", Junctions.XMINIM), ("track", Junctions.XDIRT) })
     {

@@ -2275,13 +2275,14 @@ public static partial class Junctions
                     if (rk > bestRank || rk == bestRank && d < bestDot) { bestDot = d; best = (i, j); bestRank = rk; }
                 }
             // Drei schmale Straßen (kleines Prefab): Zeigen die ersten Meter klar ein anderes gegenüberliegendes Paar als die Richtung
-            // über 40 m (Straßen, die gleich hinter der Einmündung abbiegen), gelten sie
-            if (UseSmallAway && !near && node > 0 && arms.Length == 3 && best.A >= 0 && list.All(e => roadTypeAt(e.R, e.AtStart) == "ger4" && !RunAt(e.R, e.AtStart).Oneway))
+            // über 40 m (Straßen, die gleich hinter der Einmündung abbiegen), gelten sie; an Gabelungen von Zufahrten nur, wenn es sonst
+            // kein gegenüberliegendes Paar gäbe
+            if (UseSmallAway && !near && (node > 0 || bestDot > -MathF.Cos(60 * MathF.PI / 180)) && arms.Length == 3 && best.A >= 0 && list.All(e => roadTypeAt(e.R, e.AtStart) == "ger4" && !RunAt(e.R, e.AtStart).Oneway))
             {
                 var dir = list.Select(e => Vector2.Normalize(PointAlong(e.R, e.AtStart, SmallArm) - PointAlong(e.R, e.AtStart, 0))).ToArray();
                 float D((int A, int B) q) => Vector2.Dot(dir[q.A], dir[q.B]);
                 var pair = new[] { (A: 0, B: 1), (A: 0, B: 2), (A: 1, B: 2) }.MinBy(D);
-                if (pair != best && D(pair) < D(best) - 0.15f)
+                if (pair != best && D(pair) < D(best) - 0.15f || bestDot > -MathF.Cos(60 * MathF.PI / 180) && D(pair) <= -MathF.Cos(60 * MathF.PI / 180))
                 {
                     (best, bestDot) = (pair, D(pair)); SmallNodes.Add(node);
                     arms = arms.Select((a, i) => a with { Away = dir[i] }).ToArray();

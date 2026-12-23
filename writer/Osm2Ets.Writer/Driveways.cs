@@ -579,7 +579,8 @@ internal static class Driveways
         {
             double L = Len(r); bool st = s <= L - s;
             if ((st ? s : L - s) > MergeMax || (st ? r.Start : r.End) is not { Kind: "node", OsmNode: long n }) return false;
-            var arms = roads.SelectMany(o => new[] { (R: o, S: true), (R: o, S: false) }).Where(o => (o.S ? o.R.Start : o.R.End) is { Kind: "node" } i && i.OsmNode == n).ToList();
+            // auch eine Einmündung, die selbst erst durch eine Zufahrt entstanden ist (die steht noch nicht in roads)
+            var arms = roads.Concat(own).SelectMany(o => new[] { (R: o, S: true), (R: o, S: false) }).Where(o => (o.S ? o.R.Start : o.R.End) is { Kind: "node" } i && i.OsmNode == n).ToList();
             if (arms.Count != 3 || arms.Any(a => a.R.Closed || !Usable(a.S ? a.R.Runs[0] : a.R.Runs[^1]))) return false;
             var u = Dir(r, st, 10);
             var side = arms.Where(a => a.R != r).OrderBy(a => MathF.Abs(Vector2.Dot(Dir(a.R, a.S, 10), u))).First();
@@ -615,7 +616,7 @@ internal static class Driveways
                 SetEnd(e, atStart, c3, n);
                 // Straße gegenüber nur ein Sichtstück (Wohn- oder Nebenstraße ohne Spurangabe): ebenso schmal, dann passt die
                 // kleine Kreuzung – samt ihrer Fortsetzung auf denselben OSM-Wegen, sonst wechselte die Breite am nächsten Knoten
-                if (CanNarrow(side.R))
+                if (!Is(side.R) && CanNarrow(side.R))
                 {
                     var ways = side.R.Runs.SelectMany(x => x.OsmWays).ToHashSet();
                     foreach (var o in roads.Where(o => o == side.R || CanNarrow(o) && o.Runs.Any(x => x.OsmWays.Any(ways.Contains))).ToList())
@@ -631,12 +632,14 @@ internal static class Driveways
         }
         static bool Near(BuildingEntry b, Vector2 q) => NearHouse(b, q);
 
+        // erst alle mit eigener Einmündung, dann die übrigen: Die Kreuzung gegenüber entsteht oft selbst erst durch eine Zufahrt
+        foreach (bool second in new[] { false, true })
         foreach (var e in own.ToList())
             foreach (bool st in new[] { true, false })
-                if ((st ? e.Start : e.End)?.Kind == "trimmed" && Target(e, st, false) is { } t)
+                if ((st ? e.Start : e.End)?.Kind == "trimmed" && !done.Contains((e, st)) && Target(e, st, false) is { } t)
                 {
                     Say($"{e.Id} an {t.R.Id} bei {t.S:0.0} von {Len(t.R):0.0} m");
-                    if (Attach(e, st, t.R, t.S, roads)) { Joined++; joinedNow.Add(e); }
+                    if (!second) { if (Attach(e, st, t.R, t.S, roads)) { Joined++; joinedNow.Add(e); } }
                     else if (ToNeighbour(e, st, t.R, t.S)) { Merged++; joinedNow.Add(e); }
                     else if (Target(e, !st, true) is not null && Len(e) > 2 * ArmRoom)
                     {
