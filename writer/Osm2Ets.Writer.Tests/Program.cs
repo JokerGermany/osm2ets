@@ -290,6 +290,10 @@ static void TrafficSignalSwitchesSemaphoresOn()
     try
     {
         var at = (Vector3 c) => new AreaEntry { Kind = "traffic_signals", Points = [[c.X, c.Z + 3]] };
+        // Fußgängerampel neben der Einmündung: allein keine Kreuzungsampel, ab zwei schon
+        AreaEntry Walk(int n) { var a = at(pf.Nodes[n].Position); a.Kind = TrafficSignals.Pedestrian; return a; }
+        Check(TrafficSignals.Apply(map, [Walk(0)]).Set == 0 && !ItemFlags.Get(pf, ItemFlags.PrefabSemaphores), "Fußgängerampel regelt die Kreuzung");
+        Check(TrafficSignals.Apply(map, [Walk(0), Walk(1)]).Set == 1, "Haltlinien mit Überweg zählen nicht");
         var (set, missing) = TrafficSignals.Apply(map, [at(pf.Nodes[0].Position), at(bare.Nodes[0].Position)]);
         Check(set == 1 && missing.Count == 1, $"gesetzt {set}, gemeldet {missing.Count} (erwartet 1/1)");
         Check(pf.SemaphoreProfile.ToString() == "cr_t1x1t", $"Profil {pf.SemaphoreProfile}");

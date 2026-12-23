@@ -86,3 +86,14 @@ def test_destination_sign_relations(tmp_path, profile):
     assert e["heading"][1] < -0.9                               # nach Norden
     d = {x["way"]: x for x in s["destinations"]}
     assert d[1005]["leaving"] == {"to": ["Cweiler"], "colour": ["yellow"]}
+
+
+def test_pedestrian_light_is_not_a_junction_light(tmp_path):
+    """highway=traffic_signals mit crossing=* regelt den Überweg, ohne die Kreuzung."""
+    from osm2ets.osmread import read_stations
+    p = tmp_path / "a.osm"
+    p.write_text('<osm version="0.6">'
+                 '<node id="1" lat="50" lon="11"><tag k="highway" v="traffic_signals"/></node>'
+                 '<node id="2" lat="50" lon="11.1"><tag k="highway" v="traffic_signals"/><tag k="crossing" v="traffic_signals"/></node>'
+                 '<node id="3" lat="50" lon="11.2"><tag k="highway" v="traffic_signals"/><tag k="crossing" v="no"/></node></osm>', encoding="utf-8")
+    assert {s: k for s, k, _ in read_stations(str(p))} == {"n1": "traffic_signals", "n2": "pedestrian_signals", "n3": "traffic_signals"}

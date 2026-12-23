@@ -651,6 +651,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   und das Prefab-Flag „Ampeln“ (kDOP-Bit 19). Ohne dieses Flag stellt das Spiel trotz Profil keine Ampeln
   auf; der Editor setzt es, wenn man dort ein Profil wählt (TruckLib 0.5.1 kennt es nicht, ab 0.5.3 heißt
   es `Prefab.Semaphores`; `OSM2ETS_SIGNAL_NO_FLAG=1`: ohne Flag, nur zum Vergleich).
+  Trägt der Knoten auch `crossing=*`, ist es eine Fußgängerampel: Eine allein regelt die Einmündung daneben nicht, erst zwei an
+  derselben Kreuzung (`pedestrian_signals` im Zwischenformat). Eine Ampel am Überweg selbst setzt der Writer nicht.
   Prefabs ohne Ampelplätze in der `.ppd` (z. B. Kreuzung mit Abbiegespuren auf beiden Straßen)
   werden gemeldet.
 - Land: Alle Knoten von Straßen und Prefabs tragen das Land des Profils (Vorder- und Rückseite), Knoten

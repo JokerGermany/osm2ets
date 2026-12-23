@@ -201,7 +201,8 @@ def read_stations(path: str) -> list[tuple[str, str, list[int]]]:
             # Parkplatz (Fläche): der Writer setzt bei ausreichender Größe einen Lkw-Parkplatz-Auslöser
             kind = "parking_hgv" if t.get("hgv") in ("yes", "designated") else "parking"
         if kind is None and o.is_node() and t.get("highway") == "traffic_signals":
-            kind = "traffic_signals"
+            # Fußgängerampel, deren Knoten zugleich als Ampel der Straße getaggt ist: Sie regelt den Überweg, nicht die Einmündung daneben
+            kind = "traffic_signals" if t.get("crossing", "no") == "no" else "pedestrian_signals"
         # Zebrastreifen (der Writer setzt am Kreuzungs-Prefab den Zusatzteil _crosswalk)
         if kind is None and o.is_node() and (t.get("crossing:markings") == "zebra" or t.get("crossing") == "zebra"
                                              or t.get("crossing_ref") == "zebra"):

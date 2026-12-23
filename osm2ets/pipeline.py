@@ -949,7 +949,8 @@ def _areas(input_path: str, projector, scale_h: float, bbox) -> list[dict]:
 def _stations(input_path: str, projector, scale_h: float, bbox) -> list[dict]:
     """Tankstellen und Rastanlagen als Umriss [x, z] (Art fuel/services/rest_area); ein Knoten wird
     zum Quadrat von 10 m. Der Writer setzt dort Tankstellen-Prefabs. Ampeln (traffic_signals) als
-    ein Punkt: Der Writer regelt Kreuzungen daneben mit Ampeln."""
+    ein Punkt: Der Writer regelt Kreuzungen daneben mit Ampeln; Fußgängerampeln (pedestrian_signals) nur,
+    wenn mehrere an derselben Kreuzung stehen."""
     raw = read_stations(input_path)
     if not raw:
         return []
@@ -965,7 +966,7 @@ def _stations(input_path: str, projector, scale_h: float, bbox) -> list[dict]:
         pts = [[round(float(x), 2), round(float(-y), 2)] for x, y in xy]
         if kind in ("parking", "parking_hgv") and len(pts) == 1:   # Parkplatz nur als Fläche
             continue
-        if len(pts) == 1 and kind not in ("traffic_signals", "zebra_crossing", "marked_crossing"):   # Ampel bleibt ein Punkt
+        if len(pts) == 1 and kind not in ("traffic_signals", "pedestrian_signals", "zebra_crossing", "marked_crossing"):   # Ampel bleibt ein Punkt
             (x, z), = pts
             pts = [[x - 5, z - 5], [x + 5, z - 5], [x + 5, z + 5], [x - 5, z + 5], [x - 5, z - 5]]
         out.append({"osm_way": int(sid[1:]) if sid[0] == "w" else -int(sid[1:]), "kind": kind, "points": pts})

@@ -32,6 +32,10 @@ internal static class TrafficSignals
     /// <summary>So weit (m) außerhalb der Knoten eines Prefabs zählt eine Ampel noch zu ihm (Haltlinie).</summary>
     public const float Reach = 12f;
 
+    /// <summary>Art eines Ampelknotens mit crossing=* (Fußgängerampel). Einer allein neben einer Einmündung regelt nur den Überweg; ab zwei
+    /// an derselben Kreuzung sind es die Haltlinien ihrer Arme, die OSM samt Überweg an einem Knoten führt.</summary>
+    public const string Pedestrian = "pedestrian_signals";
+
     public static (int Set, List<string> Missing) Apply(Map map, List<AreaEntry> signals)
     {
         var missing = new List<string>();
@@ -44,7 +48,7 @@ internal static class TrafficSignals
                 float r = p.Nodes.Max(n => Vector2.Distance(c, new Vector2(n.Position.X, n.Position.Z)));
                 return (P: p, C: c, R: r);
             }).ToList();
-        var hit = new HashSet<Prefab>();
+        var hit = new HashSet<Prefab>(); var walk = new Dictionary<Prefab, int>();
         foreach (var s in signals)
         {
             if (s.Points.Count == 0) continue;
@@ -55,7 +59,9 @@ internal static class TrafficSignals
                 float d = Vector2.Distance(q, c);
                 if (d <= r + Reach && (best is null || d < best.Value.D)) best = (p, d);
             }
-            if (best is { } b) hit.Add(b.P);
+            if (best is not { } b) continue;
+            if (s.Kind != Pedestrian) hit.Add(b.P);
+            else if ((walk[b.P] = walk.GetValueOrDefault(b.P) + 1) >= 2) hit.Add(b.P);
         }
         int set = 0;
         foreach (var p in hit)

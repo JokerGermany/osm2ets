@@ -640,7 +640,9 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   `OSM2ETS_NO_SIGNALS=1`: off) and the prefab flag "semaphores" (kDOP bit 19). Without this flag the game
   places no traffic lights despite the profile; the editor sets it when a profile is chosen there (TruckLib
   0.5.1 does not know it, from 0.5.3 on it is `Prefab.Semaphores`; `OSM2ETS_SIGNAL_NO_FLAG=1`: no flag, for
-  comparison only). Prefabs without traffic-light slots in their `.ppd` (e.g. the cross
+  comparison only). If the node also has `crossing=*`, it is a pedestrian light: a single one does not control the junction beside it,
+  only two at the same junction do (`pedestrian_signals` in the intermediate format). The writer places no lights at the crossing itself.
+  Prefabs without traffic-light slots in their `.ppd` (e.g. the cross
   with turn lanes on both roads) are reported.
 - Country: all nodes of roads and prefabs carry the profile's country (forward and backward side), nodes
   of terrain, buildings and service items do not (the editor saves it the same way); one node of every
