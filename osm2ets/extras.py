@@ -638,9 +638,10 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
       mindestens ``bend_gap`` (Echtmeter) als Abstand – der Writer führt den Weg dort in größerem Bogen.
 
     - Mit ``in_sight`` ((lon, lat) → sichtbar?, siehe sight.py): Wo so ein Stück mitten auf einer Straße
-      (nicht auf einem Fuß-/Radweg) enden würde, geht es weiter, solange man es von der Strecke aus
+      oder einem Fuß-/Radweg enden würde, geht es weiter, solange man es von der Strecke aus
       sieht – das Vierfache von ``sight_m`` am Stück höchstens, verdeckte Lücken bis ``gap_m`` eingeschlossen, an Knoten
-      geradeaus, sonst in alle Abzweige. Steile Abschnitte bleiben offen.
+      geradeaus, sonst in alle Abzweige; ein Fuß-/Radweg nur geradeaus in einen anderen, eine Straße nie in ihn.
+      Steile Abschnitte bleiben offen.
 
     - Mit ``through_m``: Bleiben an einem Knoten nur eine befestigte Straße und ein Schotterweg
       und führt einer von beiden dort geradeaus weiter, kommen die ersten ``through_m`` davon dazu.
@@ -928,19 +929,23 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                 cache[key] = bool(in_sight(*lonlat(ei, s)))
             return cache[key]
 
-        def roadlike(ei):
+        def foot(ei):
+            return net.edges[ei].highway in FOOT_ONLY
+
+        def open_air(ei):
             e = net.edges[ei]
-            return usable(e) and e.highway not in FOOT_ONLY and not is_tunnel(e.way.tags) and geo(ei) is not None
+            return usable(e) and not is_tunnel(e.way.tags) and geo(ei) is not None
 
         def onward(ei, forward):
-            """Weiterführende Kanten am Ende von ei: die geradeste bis 45°, sonst alle."""
+            """Weiterführende Kanten derselben Art (Straße bzw. Fuß-/Radweg) am Ende von ei: die geradeste bis 45°,
+            sonst bei Straßen alle."""
             ids, pts, _ = geo(ei)
             node, p, q = (ids[-1], pts[-2], pts[-1]) if forward else (ids[0], pts[1], pts[0])
             if node in sel_nodes:
                 return []
             h0, out = heading(p, q), []
             for ej, end in net.adjacency.get(node, ()):
-                if ej == ei or not roadlike(ej):
+                if ej == ei or not open_air(ej) or foot(ej) != foot(ei):
                     continue
                 f = geo(ej)[1]
                 h1 = heading(f[0], f[1]) if end == 0 else heading(f[-1], f[-2])
@@ -948,7 +953,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             out.sort()
             if any(ej in cover for _, ej, _ in out):
                 return []                       # dort geht schon ein Stück weiter
-            return [o[1:] for o in (out[:1] if out and out[0][0] <= math.radians(45) else out)]
+            return [o[1:] for o in (out[:1] if out and out[0][0] <= math.radians(45) else [] if foot(ei) else out)]
 
         SIGHT_STEP, SIGHT_HIDE, SIGHT_PATH = 5.0, 10.0, 4.0   # Länge höchstens das Vierfache der Sichtweite
 
@@ -965,7 +970,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
 
         todo = []
         for ei, ivs in list(cover.items()):
-            if not roadlike(ei):
+            if not open_air(ei):
                 continue
             length = geo(ei)[2][-1]
             for a, b in _merge(ivs, gap_m):

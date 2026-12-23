@@ -368,10 +368,11 @@ In addition, in every level (`extras` and `industry` in the profile):
      Fuhrmannshöhe next to the Bindlacher Berg ramp, only 1.3 m higher, went missing). Whole edges stay
      even when short: they connect two nodes (e.g. 6 m of track between a bridge end and a
      junction).
-   - Open ends (except of foot and cycle ways) continue as long as they can be seen from a drivable road of the level
+   - Open ends continue as long as they can be seen from a drivable road of the level
      (`extras.visible_sight_m`, default 300 m sight distance, 0 = off): line of sight from 2.5 m above the road, blocked
      by terrain, OSM buildings and forest. Hidden gaps up to 40 m are bridged; at nodes it goes straight on, otherwise
-     into all branches, at most four times the sight distance. Where the terrain is too steep the end stays open. Needs
+     into all branches, at most four times the sight distance. Foot and cycle ways only go
+     straight on into another foot or cycle way and end at other nodes. Where the terrain is too steep the end stays open. Needs
      a terrain model.
    - If only a paved road and a gravel track branching off remain at a node, 60 m of the road going straight on are added
      (`extras.visible_through_m`, 0 = off), so that the writer can build a junction instead of the road bending into the track.
@@ -713,7 +714,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - Roads moved sideways next to a motorway or ramp keep their ends at prefabs; the shift fades out over 25 m there (`OSM2ETS_PUSH_PREFABENDS=0`: as
   before). An S-bend of 14° or more left at a prefab becomes a curve of up to 45 m (off: `OSM2ETS_NO_ENDCURVES=1`). Where a road between two
   close prefabs (up to 70 m) bends by more than 60°, one curve runs from prefab to prefab (off: `OSM2ETS_NO_PLAINSMOOTH=1`).
-  Ways only move to the other side of a road if it is less tight there.
+  Ways only move to the other side of a road if it is less tight there and at least a
+  quarter of the stretch beside the road is tight (not because of a single narrow spot).
 - Two junctions less than 9 m apart with at most four arms in total become one (off: `OSM2ETS_NO_COLLAPSE=1`).
 - Pieces steeper than 12 % (tracks and paths 16 %) spread their height over up to 250 m of road before them: at most 10 % (15 %), between fixed
   ends as flat as possible. Prefabs keep their height, bridges do not sink (off: `OSM2ETS_NO_GRADES=1`).

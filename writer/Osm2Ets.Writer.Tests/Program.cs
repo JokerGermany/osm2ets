@@ -4802,6 +4802,9 @@ static void PushStaysOnItsSide()
     // nur eine Fahrbahn, dahinter auf ganzer Länge ein Weg: die andere Seite ist frei
     var one = Push(Line("a", "secondary", 0, -100, 100), Line("c", "service", -16, -100, 100));
     Check(one.Min() > 8, $"Weg nicht auf die freie Seite gewechselt (z ab {one.Min():0.0})");
+    // nur eine kurze Engstelle: der Weg bleibt auf seiner Seite
+    var spot = Push(Line("a", "secondary", 0, -100, 100), Line("c", "service", -16, -10, 10));
+    Check(spot.Max() < -8, $"Weg wegen einer Engstelle auf der anderen Seite (z bis {spot.Max():0.0})");
 }
 
 static void PavedMeetsGravel()

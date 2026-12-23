@@ -18,6 +18,8 @@ public static class MinorPush
     public const float MaxPush = 12f;     // mehr nicht (sonst eher falsche Zuordnung)
     public const float Taper = 40f;
     public static float Sample = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_PUSH_SAMPLE"), System.Globalization.CultureInfo.InvariantCulture, out var sp) ? sp : 8f; // Punktabstand der Nebenstraßen beim Prüfen (m)
+    /// <summary>Seitenwechsel nur, wenn so viel vom Weg neben der Straße (Anteil der Punkte) eingeengt ist.</summary>
+    public const float FlipShare = 0.25f;
     public const float MaxPushFlip = 20f; // auf die andere Seite einer Straße (Spalt zwischen zwei Rampen)       // Ein-/Auslauf der Verschiebung entlang der Straße (m)
     public static float MaxDz = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_PUSH_MAXDZ"), System.Globalization.CultureInfo.InvariantCulture, out var md) ? md : 6f;        // nur bei Höhenunterschied darunter (OSM2ETS_PUSH_MAXDZ)
     public const float Slope = 1.5f;      // Böschung zwischen den Rändern: so viele m Breite je m Höhe
@@ -116,7 +118,9 @@ public static class MinorPush
             {
                 foreach (var (id, c) in conflict)
                     // nie über ein Gleis hinweg auf dessen andere Seite (der Weg kreuzte es sonst)
-                    if (c > 0 && sideSum.TryGetValue(id, out var sv0) && sv0 != 0 && !(id is RoadEntry rr && MapWriter.IsRail(rr)))
+                    // und nicht wegen einer Engstelle auf einem langen Weg: der läge sonst auf ganzer Länge auf der falschen Seite
+                    // und kreuzte die Straße an beiden Enden
+                    if (c > 0 && sideSum.TryGetValue(id, out var sv0) && sv0 != 0 && c >= FlipShare * MathF.Abs(sv0) && !(id is RoadEntry rr && MapWriter.IsRail(rr)))
                     { sideSum[id] = -sv0; flipped.Add(id); }
                 if (flipped.Count == 0) continue;
                 before = conflict; conflict = [];

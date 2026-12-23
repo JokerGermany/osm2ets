@@ -372,10 +372,11 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      ihn der Writer in größerem Bogen (sonst fehlten 40 m der Fuhrmannshöhe neben der Rampe am
      Bindlacher Berg, nur 1,3 m höher). Ganze Kanten bleiben auch, wenn sie kurz sind: Sie
      verbinden zwei Knoten (z. B. 6 m Feldweg zwischen Brückenende und Einmündung).
-   - Offene Enden (außer an Fuß- und Radwegen) gehen weiter, solange man sie von einer befahrbaren Straße der Stufe
+   - Offene Enden gehen weiter, solange man sie von einer befahrbaren Straße der Stufe
      aus sieht (`extras.visible_sight_m`, Vorgabe 300 m Sichtweite, 0 = aus): Sichtlinie von 2,5 m über der Fahrbahn,
      verdeckt durch Gelände, OSM-Gebäude und Wald. Verdeckte Lücken bis 40 m zählen mit, an Knoten geht es geradeaus,
-     sonst in alle Abzweige, höchstens viermal die Sichtweite. An zu steilen Stellen bleibt das Ende offen. Nur mit
+     sonst in alle Abzweige, höchstens viermal die Sichtweite. Fuß- und Radwege gehen nur geradeaus
+     in einen anderen Fuß- oder Radweg weiter, an anderen Knoten enden sie. An zu steilen Stellen bleibt das Ende offen. Nur mit
      Geländemodell.
    - Bleiben an einem Knoten nur eine befestigte Straße und ein seitlich abzweigender Schotterweg übrig, kommen 60 m der
      geradeaus weiterführenden Straße dazu (`extras.visible_through_m`, 0 = aus). So kann der Writer eine Einmündung bauen,
@@ -729,7 +730,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
 - Straßen, die neben einer Autobahn oder Rampe zur Seite rücken, behalten ihre Enden an Prefabs; die Verschiebung läuft dort auf 25 m aus
   (`OSM2ETS_PUSH_PREFABENDS=0`: wie früher). Bleibt am Prefab ein S-Knick ab 14°, wird er ein Bogen bis 45 m Länge (aus: `OSM2ETS_NO_ENDCURVES=1`).
   Knickt eine Straße zwischen zwei nahen Prefabs (bis 70 m) über 60° ab, liegt dort ein Bogen von Prefab zu Prefab (aus: `OSM2ETS_NO_PLAINSMOOTH=1`).
-  Wege weichen auf die andere Seite einer Straße nur aus, wenn es dort weniger eng ist.
+  Wege weichen auf die andere Seite einer Straße nur aus, wenn es dort weniger eng ist und mindestens ein
+  Viertel der Strecke daneben eingeengt ist (nicht wegen einer einzelnen Engstelle).
 - Zwei Kreuzungen mit weniger als 9 m Abstand und zusammen höchstens vier Armen werden eine (aus: `OSM2ETS_NO_COLLAPSE=1`).
 - Stücke über 12 % Steigung (Feld- und Fußwege 16 %) verteilen ihre Höhe auf bis zu 250 m Strecke davor: höchstens 10 % (15 %), zwischen festen
   Enden so flach, wie es geht. Prefabs bleiben auf ihrer Höhe, Brücken sinken nicht (aus: `OSM2ETS_NO_GRADES=1`).

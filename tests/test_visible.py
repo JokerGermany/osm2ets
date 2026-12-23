@@ -214,7 +214,7 @@ def test_line_of_sight_buildings_terrain_and_forest():
 
 def test_visible_piece_goes_on_while_in_sight(profile):
     """Abzweig an einer Straße der Stufe: ohne Sichtprüfung 60 m, mit ihr bis hinter den letzten sichtbaren Punkt –
-    über den nächsten Knoten hinweg; ein Fußweg bleibt bei 60 m."""
+    über den nächsten Knoten hinweg; ein Fußweg ebenso, aber nur geradeaus und nicht in die Straße."""
     from osm2ets.extras import local_xy, visible_roads
     from osm2ets.network import Network
     from osm2ets.osmread import Way
@@ -223,14 +223,16 @@ def test_visible_piece_goes_on_while_in_sight(profile):
     def way(i, nodes, hw):
         return Way(id=i, nodes=array("q", nodes), tags={"highway": hw})
 
-    loc = {1: _pt(-300, 0), 2: _pt(0, 0), 3: _pt(300, 0), 4: _pt(0, 100), 5: _pt(0, 500), 6: _pt(200, 0), 7: _pt(200, 400)}
+    loc = {1: _pt(-300, 0), 2: _pt(0, 0), 3: _pt(300, 0), 4: _pt(0, 100), 5: _pt(0, 500), 6: _pt(200, 0), 7: _pt(200, 400),
+           8: _pt(100, 0), 9: _pt(100, 120), 10: _pt(20, 120), 11: _pt(180, 120), 12: _pt(100, 240)}
+    side = []
 
     def run(**kw):
-        net = Network([way(1, [1, 2, 6, 3], "secondary"), way(2, [2, 4], "track"), way(3, [4, 5], "track"), way(4, [6, 7], "footway")], profile)
+        net = Network([way(1, [1, 2, 6, 3], "secondary"), way(2, [2, 4], "track"), way(3, [4, 5], "track"), way(4, [6, 7], "footway")] + side, profile)
         for e in net.edges:
             if e.way.id == 1:
                 e.role = "core"
-        st = visible_roads(net, local_xy(loc), loc, frozenset({"track", "footway"}), 0.0, 60.0, **kw)
+        st = visible_roads(net, local_xy(loc), loc, frozenset({"track", "footway", "path"}), 0.0, 60.0, **kw)
         ll = {**loc, **st["locations"]}
         top = {}
         for e in [e for e in net.edges if e.role == "visible"] + st["partial"]:
@@ -241,7 +243,12 @@ def test_visible_piece_goes_on_while_in_sight(profile):
     plain = run()
     assert 55 < plain["track"] < 70 and 55 < plain["footway"] < 70
     seen = run(in_sight=lambda lon, lat: (lat - LAT) / DY < 250, sight_m=300.0)
-    assert 250 < seen["track"] < 270 and 55 < seen["footway"] < 70
+    assert 250 < seen["track"] < 270 and 250 < seen["footway"] < 270
+    # Fußweg endet an einem Knoten mit Quer-Fußweg und geradeaus einem Feldweg: dort ist Schluss
+    side[:] = [way(5, [8, 9], "path"), way(6, [9, 10], "path"), way(7, [9, 11], "path"), way(8, [9, 12], "track")]
+    stop = run(in_sight=lambda lon, lat: (lat - LAT) / DY < 250, sight_m=300.0)
+    assert 115 < stop["path"] < 125
+    side.clear()
     # 30 m verdeckt um den Knoten bei 100 m: dahinter geht es weiter, bei 60 m Verdecktem nicht
     dip = run(in_sight=lambda lon, lat: not 80 < (lat - LAT) / DY < 110 and (lat - LAT) / DY < 250, sight_m=300.0)
     assert 250 < dip["track"] < 270
