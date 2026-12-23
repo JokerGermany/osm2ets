@@ -466,11 +466,23 @@ static void ForestWallsAlongRoadThroughForest()
 static void TreeRowAsCurve()
 {
     // Kurvenkette in einem Bogen um ein Hindernis: Stücke kürzen nicht darüber ab
-    var arc = Enumerable.Range(0, 19).Select(i => new Vector2(20 * MathF.Cos(i * MathF.PI / 18), 20 * MathF.Sin(i * MathF.PI / 18))).ToList();
-    bool Clear(Vector2 a, Vector2 b) => Enumerable.Range(0, 21).All(i => Vector2.Lerp(a, b, i / 20f).Length() > 18);
+    var arc = Enumerable.Range(0, 19).Select(i => new Vector2(40 * MathF.Cos(i * MathF.PI / 18), 40 * MathF.Sin(i * MathF.PI / 18))).ToList();
+    bool Clear(Vector2 a, Vector2 b) => Enumerable.Range(0, 21).All(i => Vector2.Lerp(a, b, i / 20f).Length() > 39);
     var ma = new Map(); int plain = Forests.Chain(ma, arc, Forests.Undergrowth, "a", null); var mb = new Map(); int kept = Forests.Chain(mb, arc, Forests.Undergrowth, "b", null, Clear);
     static bool All(Map m, Func<Vector2, Vector2, bool> f) => m.MapItems.Values.OfType<Curve>().All(c => f(new(c.Node.Position.X, c.Node.Position.Z), new(c.ForwardNode.Position.X, c.ForwardNode.Position.Z)));
-    Check(!All(ma, Clear) && All(mb, Clear) && kept > plain && kept < 18, $"Bogen: {plain} bzw. {kept} Stücke");
+    Check(!All(ma, Clear) && All(mb, Clear) && kept >= plain && kept < 18, $"Bogen: {plain} bzw. {kept} Stücke");
+    // Knick in einer langen Reihe: Auch der Bogen nach den Knotenrichtungen bleibt an der Reihe
+    var bend = Enumerable.Range(0, 11).Select(i => new Vector2(5 * i, 0)).Concat(Enumerable.Range(1, 10).Select(i => new Vector2(50 + 2.5f * i, 4.33f * i))).ToList();
+    var mc = new Map(); Forests.Chain(mc, bend, Forests.Undergrowth, "c", null);
+    foreach (var c in mc.MapItems.Values.OfType<Curve>())
+        for (int i = 0; i <= 20; i++)
+        {
+            float t = i / 20f, t2 = t * t, t3 = t2 * t; Vector3 pa = c.Node.Position, pb = c.ForwardNode.Position; float len = Vector3.Distance(pa, pb);
+            Vector3 F(INode n) => Vector3.Transform(-Vector3.UnitZ, n.Rotation) * len;
+            var q = (2 * t3 - 3 * t2 + 1) * pa + (t3 - 2 * t2 + t) * F(c.Node) + (3 * t2 - 2 * t3) * pb + (t3 - t2) * F(c.ForwardNode);
+            var w = new Vector2(q.X, q.Z) - new Vector2(50, 0); float off = MathF.Min(w.X <= 0 ? MathF.Abs(w.Y) : w.Length(), Vector2.Dot(w, new(0.5f, 0.866f)) >= 0 ? MathF.Abs(w.X * 0.866f - w.Y * 0.5f) : w.Length());
+            Check(off < Forests.MaxBulge + 0.1f, $"Knick: Bogen {off:0.0} m neben der Reihe bei {q}");
+        }
     // Laubbaum-Reihe quer über die Autobahn: eine Reihe Buchen, an der Fahrbahn unterbrochen
     var input = Sample();
     input.TreeRows.Add(new TreeRowEntry { Osm = "w3", Leaf = "broadleaved", Points = [[900, 1700], [1100, 1700]] });

@@ -387,11 +387,11 @@ public static class Forests
                 if (jump) part.Add(p);
             }
         }
-        // Gerade zwischen zwei Punkten frei von Fahrbahnen, Gebäuden usw.?
+        // Gerade von a bis b (samt b) frei von Fahrbahnen, Gebäuden usw.?
         bool Free(Vector2 a, Vector2 b)
         {
             int m = (int)(Vector2.Distance(a, b) / 2) + 1;
-            for (int i = 1; i < m; i++) if (ix.Blocked(Vector2.Lerp(a, b, i / (float)m))) return false;
+            for (int i = 1; i <= m; i++) if (ix.Blocked(Vector2.Lerp(a, b, i / (float)m))) return false;
             return true;
         }
 
@@ -659,6 +659,17 @@ public static class Forests
             idx.Add(best);
             start = best;
         }
+        // Das Spiel legt die Pflanzen auf den Bogen, den die Knotenrichtungen vorgeben, nicht auf die Gerade: Neben einem Knick baucht
+        // ein langes Stück mehrere Meter aus. Solche Stücke in der Mitte teilen, bis der Bogen nahe an der Reihe und frei von Fahrbahnen ist
+        for (bool again = true; again;)
+        {
+            again = false;
+            for (int k = 0; k + 1 < idx.Count; k++)
+            {
+                if (idx[k + 1] - idx[k] < 2 || !Bulges(run, idx, k, free)) continue;
+                idx.Insert(k + 1, (idx[k] + idx[k + 1]) / 2); again = true;
+            }
+        }
         Vector3 P(int i) => new(run[i].X, h[i], run[i].Y);
         var first = Curve.Add(map, P(idx[0]), P(idx[1]), kind.Model);
         Setup(first, kind, seed, 0);
@@ -669,6 +680,31 @@ public static class Forests
             cur.Subcurves[0].Seed = Hash(seed + "/" + k);
         }
         return idx.Count - 1;
+    }
+
+    /// <summary>So weit (m) darf der Bogen eines Kurvenstücks von den Punkten der Reihe abweichen.</summary>
+    public const float MaxBulge = 3f;
+    /// <summary>Weicht der Bogen des Stücks k (Hermite wie im Spiel; Knotenrichtung = Mittel der beiden Stücke) zu weit ab oder in eine Fahrbahn?</summary>
+    static bool Bulges(List<Vector2> run, List<int> idx, int k, Func<Vector2, Vector2, bool>? free)
+    {
+        Vector2 Dir(int i) => Vector2.Normalize(run[idx[i + 1]] - run[idx[i]]);
+        Vector2 a = run[idx[k]], b = run[idx[k + 1]], d = Dir(k);
+        var u = k == 0 ? d : Vector2.Normalize(Dir(k - 1) + d); var v = k + 2 == idx.Count ? d : Vector2.Normalize(d + Dir(k + 1));
+        float len = Vector2.Distance(a, b); var prev = a; int steps = Math.Max(16, (int)(len / 2));
+        for (int i = 1; i < steps; i++)
+        {
+            float t = i / (float)steps, t2 = t * t, t3 = t2 * t, best = float.MaxValue;
+            var p = (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * len * u + (3 * t2 - 2 * t3) * b + (t3 - t2) * len * v;
+            if (free is not null && !free(prev, p)) return true;
+            prev = p;
+            for (int j = idx[k]; j < idx[k + 1]; j++)
+            {
+                var ab = run[j + 1] - run[j]; float s = Math.Clamp(Vector2.Dot(p - run[j], ab) / MathF.Max(ab.LengthSquared(), 1e-6f), 0, 1);
+                best = MathF.Min(best, Vector2.Distance(p, run[j] + ab * s));
+            }
+            if (best > MaxBulge) return true;
+        }
+        return false;
     }
 
     static void Setup(Curve c, Kind kind, string seed, int k)
