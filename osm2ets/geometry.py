@@ -119,6 +119,29 @@ def parse_speed_dir(tags: dict):
     return tuple(out)
 
 
+def parse_maxheight(value) -> Optional[float]:
+    """OSM maxheight → Meter; None bei fehlend/ungültig/none/default.
+    Erlaubt: "3.8", "3,8", "3.8 m", "12'6\"" (Fuß/Zoll)."""
+    if not value:
+        return None
+    v = str(value).strip().lower().split(";")[0]
+    if v in ("none", "default", "below_default", "no_sign", "no_indications", "unsigned"):
+        return None
+    m = re.fullmatch(r"(\d+)\s*'\s*(?:(\d+)\s*\"?)?", v)
+    if m:
+        return round(int(m.group(1)) * 0.3048 + int(m.group(2) or 0) * 0.0254, 2)
+    m = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*(m)?", v)
+    if m:
+        h = float(m.group(1).replace(",", "."))
+        return h if 1.5 <= h <= 10 else None
+    return None
+
+
+def way_maxheight(tags: dict) -> Optional[float]:
+    """Durchfahrtshöhe laut OSM (maxheight, sonst maxheight:physical) in Metern; None ohne brauchbare Angabe."""
+    return parse_maxheight(tags.get("maxheight") or tags.get("maxheight:physical"))
+
+
 def run_key(part, role: str) -> tuple:
     """Attribute, nach denen ein Straßenstück im Writer unterschieden wird."""
     tags = part.edge.way.tags
@@ -162,12 +185,13 @@ def run_key(part, role: str) -> tuple:
         # Oberfläche nur bei Feldwegen (asphaltierte Feldwege baut der Writer anders); sonst None, damit
         # andere Straßen nicht an Oberflächenwechseln geteilt werden
         tags.get("surface") if part.edge.highway == "track" else None,
+        way_maxheight(tags),
     )
 
 
 RUN_FIELDS = ("highway", "role", "oneway", "lanes", "bridge", "tunnel", "layer", "ref", "maxspeed", "service",
               "access", "shoulder", "width", "lanes_forward", "lanes_backward", "sidewalk",
-              "speed_forward", "speed_backward", "surface")
+              "speed_forward", "speed_backward", "surface", "maxheight")
 
 
 def _lane_count(raw):

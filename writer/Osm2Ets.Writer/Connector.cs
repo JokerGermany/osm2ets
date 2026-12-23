@@ -22,6 +22,8 @@ public static class Connector
     /// <summary>Malus eines Wechsels Asphalt ↔ Schotter; größer als jeder Knick, bis zu dem verbunden wird. Aus: OSM2ETS_NO_KEEP_SURFACE=1.</summary>
     public const double SurfaceMix = 60;
     public static bool KeepSurface = Environment.GetEnvironmentVariable("OSM2ETS_NO_KEEP_SURFACE") != "1";
+    /// <summary>Malus eines Wechsels Straße ↔ Fuß-/Radweg, ebenso größer als jeder Knick.</summary>
+    public const double FootMix = 60;
     static RunEntry RunOf((RoadEntry Road, bool AtStart) e) => e.AtStart ? e.Road.Runs[0] : e.Road.Runs[^1];
 
     /// <summary>Paare aus <see cref="Aligned"/> (für einen zweiten Versuch mit anderem Prefab-Ursprung).</summary>
@@ -72,6 +74,9 @@ public static class Connector
                 // Asphalt läuft in Asphalt weiter, Schotter in Schotter – auch wenn der andere Belag gerader liegt: Sonst ging die
                 // Landstraße ohne Übergang in den Feldweg über, und die befestigte Straße zweigte daneben ab
                 if (KeepSurface && Junctions.IsDirtTrack(RunOf(a)) != Junctions.IsDirtTrack(RunOf(b))) score += SurfaceMix;
+                // Eine Straße geht in eine Straße über, auch wenn ein Fußweg 2° gerader liegt: Sonst begann der Fußweg mitten auf
+                // der Fahrbahn, und die andere Straße endete als Abzweig davor
+                if (Overlaps.IsFoot(RunOf(a)) != Overlaps.IsFoot(RunOf(b))) score += FootMix;
                 candidates.Add((score, a, b));
             }
         }

@@ -390,6 +390,8 @@ public sealed class RunEntry
     public string? Service { get; set; }
     /// <summary>OSM surface=* (nur bei highway=track ausgegeben), sonst null.</summary>
     public string? Surface { get; set; }
+    /// <summary>Durchfahrtshöhe laut OSM maxheight=* (m), sonst null.</summary>
+    public double? Maxheight { get; set; }
     /// <summary>Kfz-Zugang gesperrt: "private" oder "no" (nur in L5 enthalten), sonst null.</summary>
     public string? Access { get; set; }
     /// <summary>OSM shoulder=* (yes, both, left, right, no), sonst null.</summary>

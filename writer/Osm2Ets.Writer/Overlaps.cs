@@ -33,7 +33,7 @@ public static class Overlaps
     public const float FootPiece = 3f, FootTouch = 0.5f;
     public static int FootEnds;
     public static bool FootToEdge = Environment.GetEnvironmentVariable("OSM2ETS_FOOT_EDGE") != "0";
-    private static bool IsFoot(RunEntry x) => x.Highway is "footway" or "path" or "cycleway" or "bridleway" or "pedestrian";
+    internal static bool IsFoot(RunEntry x) => x.Highway is "footway" or "path" or "cycleway" or "bridleway" or "pedestrian";
     public const float MaxTrim = 60f;          // m, weiter wird ein Abzweig nicht gekürzt
 
     public sealed record Violation(string A, string B, Vector3 At, float Overlap, float HeightDiff, string Kind);

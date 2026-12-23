@@ -231,6 +231,7 @@
   // sidewalk: Körper, sobald ein Rand der Straße in sidewalk_edges steht. 143 = shared_simple_sidewalk_3m (Grundspiel),
   // Maße nur aus dem Namen geschlossen, NICHT gemessen; der Gehweg reicht bis 8,25 m. Ein fehlender zweiter Gehweg
   // wird auf der Brücke ergänzt (angenommen: Modell symmetrisch).
+  // depth: Unterkante unter der Fahrbahn (Vorgabe 1,58 m), daraus die Durchfahrtshöhe unter der Brücke.
   // half_width: weiteste Ausdehnung ab der Linie; kreuzt eine Straße schräg darunter, wird die
   // Brücke so weit verlängert, dass sie an allen vier Ecken 3 m Platz bis zu den Widerlagern hat.
   // Ob diese Modelle zum Grundspiel gehören, ist ungeprüft (Token-Präfix dlc_no_); Ersatz aus dem
@@ -251,7 +252,7 @@
     // pillar: dlc_no_262 = Pillar box 01 lowbase, Kopf 1,60 m unter dem Knoten, Lager bis 1,27 m darunter; height so, dass die
     // Lager 6 cm im Körper stecken. In der SCS-Karte bis rund 12 m Höhe, darüber dlc_no_90 (box 01).
     "ger4": {
-      "railing": "dlc_balt_38", "side": "left", "offset": 0, "half_width": 2.7, "drop": 0.47,
+      "railing": "dlc_balt_38", "side": "left", "offset": 0, "half_width": 2.7, "depth": 1.46, "drop": 0.47,
       "rail": { "model": "blkw_1", "offset": 2.53 },
       "pillar": { "model": "dlc_no_262", "tall": "dlc_no_90", "max_height": 12, "height": -0.13, "top": 1.6, "width": 5.4, "depth": 1.4, "clear": 1, "max_span": 40 }
     },

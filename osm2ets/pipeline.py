@@ -14,7 +14,7 @@ import numpy as np
 
 from . import __version__
 from .config import Profile, validate_geometry
-from .elevation import align_partner_points, apply_elevation, dem_label, open_dem
+from .elevation import UNDERPASS_MAX_TUNNEL_M, align_partner_points, apply_elevation, dem_label, open_dem
 from .geometry import NO_NODE, Projector, build_runs, chain_pieces, clip_piece, densify, finalize_piece
 from .network import Network, build_chains
 from .osmread import Way, read_areas, read_car_parks, read_node_locations, read_rest_areas, read_stations, read_ways
@@ -970,7 +970,7 @@ def _road_dict(p) -> dict:
 
 
 # Unterführungen, die OSM als Tunnel der unteren Straße erfasst
-IMPLICIT_MAX_TUNNEL_M = 80.0    # längere Tunnel liegen unter einem Berg – keine Unterführung
+IMPLICIT_MAX_TUNNEL_M = UNDERPASS_MAX_TUNNEL_M    # längere Tunnel liegen unter einem Berg – keine Unterführung
 IMPLICIT_MAX_CLEAR_M = 15.0
 IMPLICIT_HALF_M = 4.0           # halbe Breite der unteren Straße (etwa)
 IMPLICIT_SHOULDER_M = 1.5       # flach neben ihr (wie Underpasses.Shoulder im Writer)

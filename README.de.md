@@ -133,8 +133,8 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
   mehrere Stücke, ebenso Brücken über 200 m. Dass das Spiel an den Stückgrenzen dann kein Widerlager setzt, ist aus der SCS-Karte
   geschlossen (dort laufen dieselben Körper über bis zu 14 Stücke und 1,3 km), im Spiel ungeprüft.
   Ohne Körper: Brücken, die ein Anschluss-Prefab überdeckt (siehe unten).
-  Der Überbau ist 1,6 m dick; bei 5,8–6,0 m Höhenunterschied der Fahrbahnen bleiben darunter
-  4,2–4,4 m. Die Widerlager stehen immer quer zur Brücke – ein Railing folgt der Straße und lässt
+  Der Überbau ist 1,6 m dick (`depth`), darunter bleiben mindestens 4,5 m oder `maxheight` (siehe Höhen, Schritt 5).
+  Die Widerlager stehen immer quer zur Brücke – ein Railing folgt der Straße und lässt
   sich nicht schräg stellen. Kreuzt die untere Straße schräg, rückt sie zu den Brückenkanten hin
   seitlich (halbe Körperbreite · cot α, `half_width`); der Writer verlängert die Brücke dann an den
   Enden (je Ende höchstens 15 m, davor bzw. dahinter bleiben mindestens 8 m Damm), bis die untere
@@ -181,7 +181,8 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
 - Kreuzungen ohne Prefab: Straßenstück zwischen zwei Kreuzungen zu kurz oder Winkel mehr als
   40° von T/X entfernt. Dort läuft ein Straßenpaar durch, die übrigen enden mit ihrer Stirnseite an seinem Fahrbahnrand (ab 60° mit
   deren Mitte, flacher mit der näheren Ecke; `OSM2ETS_ROAD_EDGE=0`: wie früher um ihre halbe Breite davor). Asphalt läuft dabei in Asphalt
-  weiter, auch wenn ein Schotterweg gerader liegt (`OSM2ETS_NO_KEEP_SURFACE=1`: nur nach dem Winkel).
+  weiter, auch wenn ein Schotterweg gerader liegt (`OSM2ETS_NO_KEEP_SURFACE=1`: nur nach dem Winkel), ebenso eine Straße in eine Straße
+  und nicht in einen Fuß- oder Radweg.
 - Knotenhäufungen an Autobahndreiecken werden noch nicht als Ganzes behandelt.
 - **Überlagerungsprüfung:** Nur eine Brücke oder ein Tunnel darf eine andere Fahrbahn überlagern.
   Der Writer meldet jeden Verstoß (`<input>.overlaps.geojson`). Stücke derselben Straße, die entlang
@@ -489,26 +490,32 @@ Berechnet auf einem gemeinsamen Graphen aller Straßen; an einem OSM-Knoten habe
    Die Anhebung fällt mit höchstens `max_ramp_grade` (5 %) ab. Brücken über eine Straße des
    Netzes werden nur so weit angehoben, wie Schritt 5 es verlangt.
 4. Jedes Bauwerk wird als Ganzes zwischen Widerlagern bzw. Portalen interpoliert.
-5. Höhenfreie Kreuzungen brauchen `maxheight` (aus OSM, zuerst untere Straße, dann Brücke)
-   + 1,2 m Bauwerk, sonst 6,0 m (mit Geländemodell 0,2 m Reserve für die danach angewandten
-   Steigungsgrenzen). Ein Tunnel unten wird abgesenkt; eine untergeordnete Straße
-   unter einer Autobahn/Kraftfahrstraße wird **abgesenkt** (die Autobahn bleibt auf Geländehöhe,
-   wie in Wirklichkeit, z. B. B 85 unter A 70); sonst wird die obere Straße angehoben. Nach den
-   Steigungsgrenzen wird der Lichtraum noch einmal geprüft und an der Kreuzung nachgebessert;
-   Kreuzungspunkte bewegen sich dabei nur vom anderen Weg weg.
-   Liegt unten eine Autobahn, Bundesstraße (primary/trunk) oder deren Rampe und steht kein
-   `maxheight` in OSM, gelten mindestens 4,5 m lichte Höhe unter dem Bauwerk (1,6 m) – und zwar
-   über die ganze Überdeckung: Die untere Fahrbahn wird mit beiden Rändern unter der ganzen
-   Bauwerksbreite abgetastet, mit den echten Höhenverläufen beider Straßen (bei schräger Kreuzung
-   steigt die eine unter der fallenden anderen an). Dazu je 2 m mehr Breite für den Versatz der
-   Fahrbahnachsen im Writer und 0,3 m Reserve.
+5. Durchfahrtshöhe: Unter jeder Brücke sind mindestens **4,5 m** frei. Trägt die untere Straße in OSM `maxheight` (oder
+   `maxheight:physical`), gilt dieser Wert; `default` und Ähnliches zählt als keine Angabe.
+   - Gemessen wird ab der Unterkante des Bauwerks (1,6 m unter der Fahrbahn) und über die ganze Überdeckung: untere Fahrbahn
+     mit beiden Rändern unter der ganzen Bauwerksbreite, mit den echten Höhenverläufen beider Straßen. Ein Weg, der gleich
+     hinter der Brücke ansteigt, hatte sonst in der Mitte 4,4 m und am Rand 2,8 m. Dazu 2 m mehr Breite je Straße für den
+     Versatz der Fahrbahnachsen im Writer und 0,3 m Reserve, mit Geländemodell beim Anheben und Absenken noch 0,2 m für die
+     danach angewandten Steigungsgrenzen.
+   - Ein kurzer Tunnel (bis 80 m) unter einer Straße der Karte ist dieselbe Unterführung. Eine Kreuzung gleich vor seinem Portal
+     geht mit ihrer waagerechten Fläche mit hinunter.
+   - Fuß- und Radwege unter einer Brücke (dort fährt niemand durch), längere Tunnel und Kreuzungen ohne Bauwerk brauchen nur
+     6,0 m zwischen den Fahrbahnen, an der Achse gemessen.
+   - Ein Tunnel unten wird abgesenkt, ebenso eine untergeordnete Straße unter einer Autobahn/Kraftfahrstraße (die Autobahn
+     bleibt auf Geländehöhe, wie in Wirklichkeit, z. B. B 85 unter A 70); sonst wird die obere Straße angehoben. Nach den
+     Steigungsgrenzen wird noch einmal geprüft und an der Kreuzung nachgebessert; Kreuzungspunkte bewegen sich dabei nur vom
+     anderen Weg weg.
+   - Der Writer misst zum Schluss nach (`Headroom.cs`): Er rechnet beide Straßen als die Kurve, die das Spiel durch ihre Punkte
+     legt, und senkt die untere wieder, wo ein Kreuzungs-Prefab, ein Bogen oder ein verteiltes Steilstück sie angehoben hat.
+     Was wegen einer Kreuzung oder eines Straßenendes unter der Brücke nicht geht, meldet er als Warnung mit Ort und Höhe
+     (aus: `OSM2ETS_NO_HEADROOM=1`).
 
 Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 
 ## Zwischenformat (`osm2ets/intermediate`, Version 1)
 
 - `roads[]`: `points` (Spielkoordinaten), `runs` (Attributabschnitte: `highway`, `role`,
-  `oneway`, `lanes`, `bridge`, `tunnel`, `layer`, `ref`, `maxspeed`, `osm_ways`),
+  `oneway`, `lanes`, `bridge`, `tunnel`, `layer`, `ref`, `maxspeed`, `maxheight` in m, `osm_ways`),
   `start`/`end` (OSM-Knoten oder `cut` am Rand). Gleise: `highway` = `railway`, `role` = `rail`,
   `lanes` = Gleiszahl.
 - `buildings[]`: `osm` (z. B. `w123`, `r45`), `building`, `kind`, `landuse`, `center` [x, z],

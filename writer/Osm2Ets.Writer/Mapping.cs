@@ -326,6 +326,8 @@ public sealed class BridgeBodyType
     /// eine schräg unterquerende Straße an den Brückenkanten seitlich wandert. Fehlt sie: Modellrand
     /// der Straße + 1,5 m.</summary>
     public float? HalfWidth { get; set; }
+    /// <summary>Unterkante des Körpers unter der Fahrbahn (m), für die Durchfahrtshöhe (<see cref="Headroom"/>).</summary>
+    public float Depth { get; set; } = 1.58f;
     /// <summary>Straßenrand (Token), der die Lücke zwischen Fahrbahn und Brüstung schließt – nur auf der Brücke, nur an
     /// Seiten ohne eigenen Rand und nur für die Straßentypen in <see cref="EdgeTypes"/>.</summary>
     public string? Edge { get; set; }
@@ -368,6 +370,7 @@ public sealed class BridgeBodyType
         }
         if (Railing.Length > 0) StyleSpec.CheckToken(Railing, $"{name}.railing", errors);
         if (HalfWidth is < 0 or > 40) errors.Add($"{name}.half_width: 0–40 erwartet");
+        if (Depth is < 0 or > 10) errors.Add($"{name}.depth: 0–10 erwartet");
         if (Drop is < 0 or > 5) errors.Add($"{name}.drop: 0–5 erwartet");
         if (Rail is { } r)
         {

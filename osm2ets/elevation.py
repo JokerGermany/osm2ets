@@ -30,7 +30,7 @@ from typing import Optional
 
 import numpy as np
 
-from .geometry import NO_NODE, Piece, Projector
+from .geometry import NO_NODE, Piece, Projector, way_maxheight
 from .network import is_bridge, is_tunnel, parse_layer
 
 log = logging.getLogger(__name__)
@@ -443,45 +443,32 @@ SAG_MAX_RAISE_M = 3.0
 # Reserve beim Anheben an Kreuzungen: mit Geländemodell verschieben Steigungsgrenzen und Hülle
 # danach die Höhen um einige Zentimeter (ohne pauschales Anheben fehlte sonst bis 0,11 m Lichtraum)
 CLEARANCE_MARGIN_M = 0.2
-# Lichte Höhe über Autobahnen und Bundesstraßen ohne maxheight-Angabe (Issue #1): mindestens
-# 4,5 m unter der Bauwerksunterkante (Bauwerk 1,6 m), und zwar über die ganze Breite der unteren Fahrbahn –
-# die obere Straße steigt oder fällt auf diesem Stück (bis 0,5 m weniger als an der Achse)
-MAJOR_MIN_CLEARANCE_M = 4.5
+# Durchfahrtshöhe unter jeder Brücke ohne maxheight-Angabe: mindestens 4,5 m unter der Bauwerksunterkante (Bauwerk 1,6 m),
+# und zwar über die ganze Breite der unteren Fahrbahn unter dem ganzen Bauwerk – beide Straßen steigen oder fallen auf diesem
+# Stück (ein Feldweg unter der A 70 stieg gleich hinter der Achse wieder an: 4,4 m in der Mitte, 3,0 m am Rand)
+MIN_HEADROOM_M = 4.5
+# Kurze Tunnel der unteren Straße sind Unterführungen: Die Pipeline macht die Straße darüber zur Brücke (pipeline.implicit_bridges),
+# also gilt dort dieselbe Durchfahrtshöhe. Längere liegen unter einem Berg
+UNDERPASS_MAX_TUNNEL_M = 80.0
 # Umsetzung im Writer: Einbahn-Fahrbahnen liegen dort bis rund 2 m seitlich versetzt (Fahrbahnmitte statt
 # OSM-Linie), Bögen werden Hermite-Kurven. An der Rampe unter der A 9 bei Bayreuth-Nord wanderte der
 # Kreuzungspunkt so 6 m die steigende Rampe hinauf – im Spiel 0,4 m weniger Lichtraum als berechnet.
 # Daher die Breiten um den Versatz vergrößert und eine kleine Reserve für die Kurven.
-MAJOR_LATERAL_SHIFT_M = 2.0
-MAJOR_GEOMETRY_RESERVE_M = 0.3
+LATERAL_SHIFT_M = 2.0
+GEOMETRY_RESERVE_M = 0.3
 MAJOR_LOWER = {"motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", RAIL}
 # halbe Breite je Straßenklasse (Spielmeter, Modellrand; Autobahn: ger16 −9…8 m; Gleis: eingleisig
 # etwa ±2,5 m, geschätzt wie in mapping.jsonc)
 HALF_WIDTH_M = {"motorway": 9.0, "trunk": 8.0, "primary": 5.0, "motorway_link": 5.0,
                 "trunk_link": 5.0, "primary_link": 4.0, "secondary": 4.0, "tertiary": 4.0, RAIL: 2.5}
-
-
-def parse_maxheight(value) -> Optional[float]:
-    """OSM maxheight → Meter; None bei fehlend/ungültig/none/default.
-    Erlaubt: "3.8", "3,8", "3.8 m", "12'6\"" (Fuß/Zoll)."""
-    if not value:
-        return None
-    v = str(value).strip().lower().split(";")[0]
-    if v in ("none", "default", "below_default", "no_sign", "no_indications", "unsigned"):
-        return None
-    import re
-    m = re.fullmatch(r"(\d+)\s*'\s*(?:(\d+)\s*\"?)?", v)
-    if m:
-        return round(int(m.group(1)) * 0.3048 + int(m.group(2) or 0) * 0.0254, 2)
-    m = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*(m)?", v)
-    if m:
-        h = float(m.group(1).replace(",", "."))
-        return h if 1.5 <= h <= 10 else None
-    return None
+# halbe Breite des Brückenkörpers ohne Versatz, wo er breiter ist als die Fahrbahn (bridge_bodies in mapping.jsonc des Writers)
+DECK_HALF_M = {"motorway": 9.0, "trunk": 9.0, "motorway_link": 6.9, "trunk_link": 6.9}
+DECK_HALF_DEFAULT_M = 6.6
 
 
 def _maxheight(piece: Piece, seg: int) -> Optional[float]:
     tags = piece.chain.parts[piece.dense.seg_part[seg]].edge.way.tags
-    return parse_maxheight(tags.get("maxheight") or tags.get("maxheight:physical"))
+    return way_maxheight(tags)
 
 
 def _seg_dir_slope(piece: Piece, seg: int):
@@ -507,7 +494,7 @@ def _profile_at(piece: Piece, off: int, canon, z, seg: int, t: float, ds: float)
     return xy[i] + tt * (xy[i + 1] - xy[i]), float(h0 + tt * (h1 - h0)), d, i
 
 
-def _major_worst(pieces, offsets, canon, z, up, low):
+def _worst_gap(pieces, offsets, canon, z, up, low):
     """Ungünstigste Stelle der Überdeckung: obere Straße (Stück, Segment, t) über unterer. Tastet die
     untere Fahrbahn (Mitte und beide Ränder) unter dem ganzen Bauwerk ab und misst mit den echten
     Höhenverläufen beider Straßen. Rückgabe (Höhenabstand der Achsen dort, Segment oben, Segment unten).
@@ -517,8 +504,8 @@ def _major_worst(pieces, offsets, canon, z, up, low):
     an, im Spiel blieben am Bauwerksrand 3,3 m."""
     (lu, su, tu), (ll, sl, tl) = up, low
     pu, pl = pieces[lu], pieces[ll]
-    hw_up = HALF_WIDTH_M.get(_highway(pu, su), 4.0) + MAJOR_LATERAL_SHIFT_M
-    hw_low = HALF_WIDTH_M.get(_highway(pl, sl), 4.0) + MAJOR_LATERAL_SHIFT_M
+    hw_up = DECK_HALF_M.get(_highway(pu, su), DECK_HALF_DEFAULT_M) + LATERAL_SHIFT_M
+    hw_low = HALF_WIDTH_M.get(_highway(pl, sl), 4.0) + LATERAL_SHIFT_M
     c, _, du, _ = _profile_at(pu, offsets[lu], canon, z, su, tu, 0.0)
     _, _, dl, _ = _profile_at(pl, offsets[ll], canon, z, sl, tl, 0.0)
     sin = max(abs(float(du[0] * dl[1] - du[1] * dl[0])), 0.3)
@@ -1207,6 +1194,8 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
     eoff = np.cumsum([0] + [len(p.dense.xy) - 1 for p in pieces])
     crossed = {int(eoff[la] + sa) for la, sa, _, _, _, _ in crossings} | \
               {int(eoff[lb] + sb) for _, _, _, lb, sb, _ in crossings}
+    # nur unter einer Straße der Karte: Tunnel unter Gebäuden bleiben, wie sie sind
+    underpass = {e for st in tunnels if st.length <= UNDERPASS_MAX_TUNNEL_M and any(e in crossed for e in st.edges) for e in st.edges}
     blanket_skipped = 0
     for st in bridges:
         if all(major_edge[e] for e in st.edges):
@@ -1258,10 +1247,9 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
                 up, low, h_up, h_low, f_low = (b0, b1), (a0, a1), hb, ha, fa
             if sides is not None:
                 sides.append((up, low))
-            # eingetragene Durchfahrtshöhe (untere Straße, sonst Brücke) + Bauwerksdicke
+            # eingetragene Durchfahrtshöhe der unteren Straße + Bauwerksdicke (maxheight an der Brücke selbst gilt für den
+            # Verkehr auf ihr)
             mh = _maxheight(pieces[la], sa) if ra < rb else _maxheight(pieces[lb], sb)
-            if mh is None:
-                mh = _maxheight(pieces[lb], sb) if ra < rb else _maxheight(pieces[la], sa)
             need = (mh + DECK_THICKNESS_M if mh is not None else clearance) + extra
             if mh is not None:
                 mh_crossings.add(k)
@@ -1273,11 +1261,13 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
             lower = f_low[1] or (hw_up in MAJOR and hw_low not in MAJOR) \
                 or (hw_up == RAIL and hw_low not in MAJOR and hw_low != RAIL)
             target = low if lower else up
-            if mh is None and hw_low in MAJOR_LOWER:
-                # Autobahn/Bundesstraße unten: 4,5 m über die ganze Überdeckung (Issue #1)
+            f_up, e_low = (fa, eoff[lb] + sb) if ra >= rb else (fb, eoff[la] + sa)
+            if (f_up[0] or int(e_low) in underpass) and hw_low not in FOOT_WAYS or mh is None and hw_low in MAJOR_LOWER:
+                # unter jeder Brücke: Durchfahrtshöhe (maxheight, sonst 4,5 m) über die ganze Überdeckung. Nicht für Fuß- und
+                # Radwege: Dort fährt niemand durch, es bleibt bei der Höhe in der Mitte
                 upk, lowk = ((la, sa, t), (lb, sb, u)) if ra >= rb else ((lb, sb, u), (la, sa, t))
-                gap, iu, il = _major_worst(pieces, offsets, canon, z, upk, lowk)
-                d2 = MAJOR_MIN_CLEARANCE_M + DECK_THICKNESS_M + MAJOR_GEOMETRY_RESERVE_M + extra - gap
+                gap, iu, il = _worst_gap(pieces, offsets, canon, z, upk, lowk)
+                d2 = (MIN_HEADROOM_M if mh is None else mh) + DECK_THICKNESS_M + GEOMETRY_RESERVE_M + extra - gap
                 if d2 > deficit:
                     deficit = d2
                     lk, ik = (lowk[0], il) if lower else (upk[0], iu)
@@ -1332,6 +1322,14 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
         for e, f in enumerate(flags_l):
             if f[0] or f[1]:
                 fixed[ea[e]] = fixed[eb[e]] = True
+        # Unterführungen (kurze Tunnel) dürfen sinken, nicht steigen: Liegt eine Kreuzung gleich vor dem Portal, gehört es zu
+        # ihrer waagrechten Fläche und zieht sie mit hinunter
+        dug = np.zeros(total, bool)
+        for e in underpass:
+            dug[ea[e]] = dug[eb[e]] = True
+        for e, f in enumerate(flags_l):
+            if f[0] or f[1] and e not in underpass:
+                dug[ea[e]] = dug[eb[e]] = False
         # Überlagerungsregel: Fahrbahnen, die sich in der Draufsicht überdecken, müssen
         # gleich hoch liegen – außer eine davon ist Brücke/Tunnel (oder wurde an einer
         # höhenfreien Kreuzung angehoben). Dafür kurze Hilfskanten zwischen den Punkten.
@@ -1346,7 +1344,7 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
             if not foot:
                 adj_road.setdefault(a, []).append((b, w))
                 adj_road.setdefault(b, []).append((a, w))
-        ties += junction_plateaus(pieces, offsets, canon, adj_road, {v: len(n) for v, n in adj_road.items()}, ~fixed, sloped=lane_ends)
+        ties += junction_plateaus(pieces, offsets, canon, adj_road, {v: len(n) for v, n in adj_road.items()}, ~fixed | dug, sloped=lane_ends)
         # alle Kanten samt Bindungen; eine Bindung bewegt die unwichtigere der beiden Straßen
         ta, tb = np.array([t[0] for t in ties], np.int64), np.array([t[1] for t in ties], np.int64)
         all_a, all_b = np.concatenate([ea, ta]), np.concatenate([eb, tb])
@@ -1358,8 +1356,8 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
         # anheben darf sie sie, damit kurze Brücken nicht steiler sind als ihre Rampen.
         # Ebenso an Kreuzungen angehobene Strecken (nicht absenken) und abgesenkte (nicht
         # wieder anheben) – sonst glättete die Hülle den Lichtraum zum Teil wieder weg.
-        up_only = fixed | (lift > 0.05)
-        down_only = ~up_only & (sink > 0.05)
+        up_only = fixed & ~dug | (lift > 0.05)
+        down_only = ~up_only & (dug | (sink > 0.05))
         z = settle_grades(z, all_a, all_b, all_len * all_grade, ranks[1], vrank, up_only, down_only)
         clamp_grade(z, all_a, all_b, all_len, all_grade, iterations=800, ranks=ranks)
         overlap_stats = (len(ties), before, sum(1 for a, b, _ in ties if abs(z[a] - z[b]) > 0.3))

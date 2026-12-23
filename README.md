@@ -128,8 +128,8 @@ Findings from editor tests that shaped this (useful if you work on it):
   base-game models of the same size: `92`, `128`, `13`. Straight bridges become one road item;
   bridges with a crest or curve and bridges over 200 m stay several items. That the game puts no abutments at
   the item joints is inferred from the SCS map (there the same bodies span up to 14 items and 1.3 km), not checked in
-  game. Without a body: bridges covered by an interchange prefab (see below). The deck is 1.6 m deep; with 5.8–6.0 m between the road surfaces
-  4.2–4.4 m remain below. The abutments are always square to the bridge – a railing follows the
+  game. Without a body: bridges covered by an interchange prefab (see below). The deck is 1.6 m deep (`depth`); at
+  least 4.5 m or `maxheight` remain below (see heights, step 5). The abutments are always square to the bridge – a railing follows the
   road and cannot be skewed. Where the lower road crosses at an angle, it shifts sideways towards
   the bridge edges (half the body width · cot α, `half_width`); the writer then lengthens the
   bridge at its ends (at most 15 m per end, keeping at least 8 m of embankment before/after) until
@@ -176,7 +176,8 @@ Findings from editor tests that shaped this (useful if you work on it):
 - Junctions without a prefab: road piece between two junctions too short, or angle more
   than 40° off T/X. There one pair of roads runs through, the others end with their end face at its carriageway edge (from 60° with
   its middle, flatter with the nearer corner; `OSM2ETS_ROAD_EDGE=0`: half their width before it, as in the past). Asphalt continues into
-  asphalt there even if a gravel track lies straighter (`OSM2ETS_NO_KEEP_SURFACE=1`: by angle only).
+  asphalt there even if a gravel track lies straighter (`OSM2ETS_NO_KEEP_SURFACE=1`: by angle only), and a road continues into a road, not into
+  a foot or cycle way.
 - Node clusters at motorway triangles are not yet handled as a whole.
 - **Overlap check:** only a bridge or tunnel may overlap another road surface. The writer
   reports every violation (`<input>.overlaps.geojson`). Pieces of the same road that lie closer
@@ -482,25 +483,31 @@ Computed on a shared graph of all roads; at an OSM node all roads have the same 
    lift falls off at no more than `max_ramp_grade` (5 %). Bridges over a road of the network
    are only raised as far as step 5 requires.
 4. Each structure is interpolated as a whole between its abutments or portals.
-5. Grade-separated crossings need `maxheight` (from OSM, lower road first, then the bridge)
-   + 1.2 m deck, otherwise 6.0 m (with a terrain model 0.2 m reserve for the grade limits
-   applied afterwards). A tunnel below is lowered; a minor road under a
-   motorway/trunk road is **lowered** (the motorway stays on the terrain, as in reality,
-   e.g. B 85 under A 70); otherwise the upper road is raised. After the grade limits the
-   clearance is checked again and any shortfall corrected at the crossing; crossing points then
-   only move away from the other road.
-   If the lower road is a motorway, trunk or primary road (or a ramp of one) and OSM has no
-   `maxheight`, at least 4.5 m clear height under the structure (1.6 m) apply over the whole
-   overlap: the lower carriageway is sampled with both edges under the full structure width,
-   using the actual height profiles of both roads (on an oblique crossing one rises under the
-   other falling). Widths get 2 m extra for the axis offset in the writer, plus 0.3 m reserve.
+5. Headroom: under every bridge at least **4.5 m** are clear. If the lower road has `maxheight` (or `maxheight:physical`) in
+   OSM, that value applies; `default` and the like count as no value.
+   - Measured from the bottom of the structure (1.6 m below the carriageway) and over the whole overlap: the lower carriageway
+     with both edges under the full structure width, using the actual height profiles of both roads. A way rising right behind
+     the bridge otherwise had 4.4 m in the middle and 2.8 m at the edge. Each road gets 2 m more width for the axis offset in
+     the writer, plus 0.3 m reserve; with a terrain model another 0.2 m when raising or lowering, for the grade limits applied
+     afterwards.
+   - A short tunnel (up to 80 m) below a road of the map is the same underpass. A junction right in front of its portal goes
+     down with it, including its level area.
+   - Foot and cycle ways under a bridge (nobody drives through), longer tunnels and crossings without a structure only need
+     6.0 m between the carriageways, measured at the axis.
+   - A tunnel below is lowered, and so is a minor road under a motorway/trunk road (the motorway stays on the terrain, as in
+     reality, e.g. B 85 under A 70); otherwise the upper road is raised. After the grade limits it is checked again and any
+     shortfall corrected at the crossing; crossing points then only move away from the other road.
+   - The writer measures again at the end (`Headroom.cs`): it computes both roads as the curve the game draws through their
+     points and lowers the lower one where a junction prefab, a curve or a spread steep piece had raised it. What cannot be
+     lowered because of a junction or road end under the bridge is reported as a warning with place and height
+     (off: `OSM2ETS_NO_HEADROOM=1`).
 
 This is an approximation from OSM tags, not a survey.
 
 ## Intermediate format (`osm2ets/intermediate`, version 1)
 
 - `roads[]`: `points` (game coordinates), `runs` (attribute runs: `highway`, `role`,
-  `oneway`, `lanes`, `bridge`, `tunnel`, `layer`, `ref`, `maxspeed`, `osm_ways`),
+  `oneway`, `lanes`, `bridge`, `tunnel`, `layer`, `ref`, `maxspeed`, `maxheight` in m, `osm_ways`),
   `start`/`end` (OSM node or `cut` at the boundary). Tracks: `highway` = `railway`, `role` =
   `rail`, `lanes` = number of tracks.
 - `buildings[]`: `osm` (e.g. `w123`, `r45`), `building`, `kind`, `landuse`, `center` [x, z],

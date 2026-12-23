@@ -106,7 +106,7 @@ def test_viaduct_junction_follows_deck(tmp_path, profile):
 
 
 def test_parse_maxheight():
-    from osm2ets.elevation import parse_maxheight
+    from osm2ets.geometry import parse_maxheight
     assert parse_maxheight("3.8") == 3.8
     assert parse_maxheight("4,2 m") == 4.2
     assert parse_maxheight("12'6\"") == 3.81
@@ -271,22 +271,92 @@ def test_major_worst_oblique_grades():
     # Kreuzungspunkt beider Achsen
     m = np.column_stack([[-5, 80], [60, 40]]); t, u = np.linalg.solve(m, [30, 60])
     z0 = np.array([10.0, 10.0, 0.0, 0.0])
-    gap0, _, _ = el._major_worst([up, low], [0, 2], canon, z0, (0, 0, t), (1, 0, u))
+    gap0, _, _ = el._worst_gap([up, low], [0, 2], canon, z0, (0, 0, t), (1, 0, u))
     assert gap0 == pytest.approx(10.0)
     z = np.array([10.0, 7.6, 0.0, 3.6])                     # oben fallend, unten steigend
-    gap, _, _ = el._major_worst([up, low], [0, 2], canon, z, (0, 0, t), (1, 0, u))
+    gap, _, _ = el._worst_gap([up, low], [0, 2], canon, z, (0, 0, t), (1, 0, u))
     hu = 10.0 - 2.4 * t; hl = 3.6 * u
     # Fläche fein abgetastet (Breiten samt Versatz im Writer): kleinster Abstand der Fahrbahnen
     du = np.array([-5, 80.]) / np.hypot(5, 80); dl = np.array([-60, -40.]) / np.hypot(60, 40)
     nu = np.array([-du[1], du[0]]); nl = np.array([-dl[1], dl[0]])
     c = np.array([0, -40.]) + t * np.array([-5, 80.])
     gu, gl = -2.4 / np.hypot(5, 80), 3.6 / np.hypot(60, 40)
-    hwu = el.HALF_WIDTH_M["motorway"] + el.MAJOR_LATERAL_SHIFT_M
-    hwl = el.HALF_WIDTH_M["motorway_link"] + el.MAJOR_LATERAL_SHIFT_M
+    hwu = el.DECK_HALF_M["motorway"] + el.LATERAL_SHIFT_M
+    hwl = el.HALF_WIDTH_M["motorway_link"] + el.LATERAL_SHIFT_M
     ref = min((hu + gu * float((x * dl + y * nl) @ du)) - (hl + gl * x)
               for x in np.linspace(-40, 40, 801) for y in (-hwl, 0, hwl) if abs(float((x * dl + y * nl) @ nu)) <= hwu)
     assert gap == pytest.approx(ref, abs=0.05)
     assert gap < hu - hl - 0.3
+
+
+def _headroom(tmp_path, profile, name, low, up=None, lows=None):
+    """Autobahn (y = 0) über einem Weg (x = 0), der in einer Mulde liegt und gleich hinter der Autobahn mit 12 % ansteigt.
+    Rückgabe: Modell, kleinste lichte Höhe unter dem 1,58 m dicken Bauwerk (9,4 m beiderseits der Achse)."""
+    rasterio = pytest.importorskip("rasterio")
+    from rasterio.transform import from_origin
+
+    pr = Projector(profile.crs, profile.origin_lonlat)
+    center = pr.forward(np.array([11.5]), np.array([LAT]))[0] + np.array(pr.origin)
+    n, cell = 1000, 2.0
+    x0, y1 = center[0] - 1000, center[1] + 1000
+    xs, ys = np.meshgrid(x0 + (np.arange(n) + 0.5) * cell - center[0], y1 - (np.arange(n) + 0.5) * cell - center[1])
+    ground = 100 + 0.12 * np.clip(ys, 0, 100) + np.where((np.abs(ys) < 25) & (np.abs(xs) > 25), 6.0 - 0.12 * np.clip(ys, 0, 100), 0)
+    dem = tmp_path / "damm.tif"
+    if not dem.exists():
+        with rasterio.open(dem, "w", driver="GTiff", width=n, height=n, count=1, dtype="float32",
+                           crs=profile.crs, transform=from_origin(x0, y1, cell, cell)) as ds:
+            ds.write(ground.astype("float32"), 1)
+            ds.update_tags(OSM2ETS_DEM_KIND="dtm")
+    nodes = {1: _pt(-900, 0), 2: _pt(-20, 0), 3: _pt(20, 0), 4: _pt(900, 0),
+             11: _pt(0, -400), 12: _pt(0, -15), 13: _pt(0, 15), 14: _pt(0, 400)}
+    mw = {"highway": "motorway", "oneway": "yes", "ref": "A 1"}
+    ways = [(1, [1, 2], mw), (2, [2, 3], {**mw, **({"bridge": "yes", "layer": "1"} if up is None else up)}), (3, [3, 4], mw),
+            (4, [11, 12], low), (5, [12, 13], {**low, **(lows or {})}), (6, [13, 14], low)]
+    model = build(str(write_osm(tmp_path / name, nodes, ways)), profile, "L5", dem_path=str(dem))
+    rel = pr.forward(np.array([11.5]), np.array([LAT]))[0]
+
+    def height(motorway, s):
+        pts = np.array([p for r in model["roads"] if (r["runs"][0]["highway"] == "motorway") == motorway for p in r["points"]])
+        along = pts[:, 0] - rel[0] if motorway else -pts[:, 2] - rel[1]
+        order = np.argsort(along)
+        return np.interp(s, along[order], pts[order, 1])
+
+    return model, float((height(True, 0.0) - 1.58 - height(False, np.linspace(-9.4, 9.4, 39))).min())
+
+
+def test_headroom_under_every_bridge(tmp_path, profile):
+    """Ohne maxheight sind unter jeder Brücke mindestens 4,5 m frei, unter dem ganzen Bauwerk und nicht nur an der Achse; mit
+    maxheight dessen Wert. Ein kurzer Tunnel unter einer Straße ohne bridge=* ist dieselbe Unterführung."""
+    for k, tags in enumerate(({"highway": "track"}, {"highway": "unclassified"}, {"highway": "tertiary", "maxheight": "default"})):
+        assert _headroom(tmp_path, profile, f"o{k}.osm", tags)[1] >= 4.5, tags
+    model, clear = _headroom(tmp_path, profile, "m.osm", {"highway": "unclassified"}, lows={"maxheight": "3.8"})
+    assert 3.8 <= clear < 4.45
+    assert {run["maxheight"] for r in model["roads"] for run in r["runs"]} == {None, 3.8}
+    # maxheight an der Brücke gilt für den Verkehr auf ihr
+    assert _headroom(tmp_path, profile, "b.osm", {"highway": "track"}, up={"bridge": "yes", "layer": "1", "maxheight": "3.5"})[1] >= 4.5
+    model, clear = _headroom(tmp_path, profile, "t.osm", {"highway": "track"}, up={}, lows={"tunnel": "yes", "layer": "-1"})
+    assert clear >= 4.5 and model["stats"]["elevation"]["implicit_bridges"] == 1
+
+
+def test_underpass_next_to_a_junction(tmp_path, profile):
+    """Kreuzung gleich vor dem Tunnelportal: Sie bekommt ihre waagrechte Fläche auf der Höhe des Portals (der Writer setzt dort
+    ein waagrechtes Prefab), statt über einer Rampe von wenigen Metern zu liegen."""
+    nodes = {1: _pt(-600, 0), 2: _pt(600, 0), 11: _pt(0, -400), 12: _pt(0, -14), 13: _pt(0, 14), 14: _pt(0, 24), 15: _pt(0, 400), 16: _pt(400, 24)}
+    ways = [(1, [1, 2], {"highway": "motorway", "oneway": "yes", "ref": "A 1"}), (2, [11, 12], {"highway": "track"}),
+            (3, [12, 13], {"highway": "track", "tunnel": "yes", "layer": "-1"}), (4, [13, 14, 15], {"highway": "track"}),
+            (5, [14, 16], {"highway": "track"})]
+    rasterio = pytest.importorskip("rasterio")
+    from rasterio.transform import from_origin
+    pr = Projector(profile.crs, profile.origin_lonlat)
+    center = pr.forward(np.array([11.5]), np.array([LAT]))[0] + np.array(pr.origin)
+    with rasterio.open(tmp_path / "f.tif", "w", driver="GTiff", width=400, height=400, count=1, dtype="float32",
+                       crs=profile.crs, transform=from_origin(center[0] - 1000, center[1] + 1000, 5, 5)) as ds:
+        ds.write(np.full((400, 400), 100, "float32"), 1)
+        ds.update_tags(OSM2ETS_DEM_KIND="dtm")
+    model = build(str(write_osm(tmp_path / "j.osm", nodes, ways)), profile, "L5", dem_path=str(tmp_path / "f.tif"))
+    j = next(j for j in model["junctions"] if j["osm_node"] == 14)
+    top = np.mean([p[1] for r in model["roads"] if r["runs"][0]["highway"] == "motorway" for p in r["points"]])
+    assert j["position"][1] <= top - 4.5 - 1.6 + 0.1, "Kreuzung liegt höher als die Durchfahrt"
 
 
 def test_steep_track_does_not_pull_the_motorway_down():

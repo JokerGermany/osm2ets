@@ -327,8 +327,13 @@ public static class MapWriter
                 if (np is null)
                 {
                     // zu kurz für einen Bogen: wie bisher Punkte bis L+2 m entfernen, Kopf in L m
-                    double acc = 0; int k = 1;
-                    for (; k < pts.Count; k++) { acc += Vector3.Distance(ToVector(pts[k - 1]), ToVector(pts[k])); if (acc > L + 2) break; }
+                    int Behind() { double acc = 0; int q = 1; for (; q < pts.Count; q++) { acc += Vector3.Distance(ToVector(pts[q - 1]), ToVector(pts[q])); if (acc > L + 2) break; } return q; }
+                    int k = Behind();
+                    if (k >= pts.Count - 1)
+                    {
+                        // gerade Straße ohne Zwischenpunkte bis zur nächsten Kreuzung: unterteilen, sonst entfiele der Übergang
+                        SubdivideLinear(ar, L); pts = st ? ar.Points : Enumerable.Reverse(ar.Points).ToList(); k = Behind();
+                    }
                     if (k >= pts.Count - 1) continue;
                     np = [new double[] { head.X, p0.Y, head.Z }];
                     np.AddRange(pts.Skip(k));
@@ -474,6 +479,7 @@ public static class MapWriter
         if (Overlaps.LoweredRoads > 0) warnings.Add($"Info: {Overlaps.LoweredRoads} Straßen am Abzweig zur Autobahn auf Autobahnhöhe gesenkt (Höhenmodell verschmiert die Böschung)");
         // Brückenkörper (Railing mit Widerlagern) für Paare paralleler Autobahnbrücken über Straßen:
         // nach dem Auseinanderrücken (Abstand der Linien), Brücke des Trägers als ein Stück
+        var decks = new List<Headroom.Deck>();
         {
             var bodies = mapping.BridgeBody is { } bb0 ? BridgeBodies.Plan(valid, bb0, warnings) : [];
             // alle übrigen Brücken: Körper je Straßentyp (Brücke als ein Stück)
@@ -482,6 +488,9 @@ public static class MapWriter
                 ? BridgeBodies.PlanSingle(valid, mapping.Resolve, mapping.BodyFor, covered,
                                           mapping.BridgeBody?.MaxLength ?? 200f, warnings, PrefabLowerRoads(placed).Concat(JunctionLowerRoads(junctionPlans, prefabs)).ToList())
                 : [];
+            decks.AddRange(singles.Select(s => new Headroom.Deck(s.Road, s.Run, s.Type.HalfWidth ?? 6.6f, s.Type.Depth)));
+            foreach (var (road, run) in bodies.SelectMany(b => new[] { (b.Road, b.Run), (valid.First(r => r.Id == b.Partner), b.PartnerRun) }))
+                if (run is not null) decks.Add(new(road, run, 10f, 1.58f));
             var segRun = new Dictionary<RoadEntry, int[]>();
             foreach (var r in bodies.Select(x => x.Road).Concat(singles.Select(x => x.Road)).Distinct())
             {
@@ -515,7 +524,15 @@ public static class MapWriter
         // noch einmal: Brücken als ein Stück heben ihre Enden, Enden an der Autobahn wurden gesenkt
         foreach (var (ie, ist) in Overlaps.InsideEnds)
             if (ie.Points.Count >= 2) { levels.Add(ToVector(ie.Points[ist ? 0 : ^1])); levels.Add(ToVector(ie.Points[ist ? 1 : ^2])); }
+        // Durchfahrtshöhe unter den Brücken – vor dem Ausgleich der Steigungen (senkt die Strecke davor mit) und noch einmal danach
+        Headroom.Result Lower() => Headroom.Apply(valid, decks, (r, i) => TerrainClearance.Edges(styles[r][Math.Min(i, styles[r].Length - 1)]),
+            (r, i) => styles[r] = [.. styles[r][..(i + 1)], styles[r][i], .. styles[r][(i + 1)..]]);
+        var room = Lower();
         var late = RoadGrades.Apply(valid, levels, attached: true);
+        if (Lower() is var again && room.Roads + again.Roads > 0)
+            warnings.Add($"Info: {Math.Max(room.Roads, again.Roads)} Straßen unter Brücken für die Durchfahrtshöhe gesenkt, höchstens {MathF.Max(room.Most, again.Most):0.0} m");
+        if (again.Low.Count > 0)
+            warnings.Add($"Warnung: Durchfahrtshöhe unter {again.Low.Count} Brücken zu klein (Kreuzung oder Straßenende darunter): {string.Join(", ", again.Low.Select(x => $"({x.At.X:0},{x.At.Z:0}) {x.Clear:0.0} statt {x.Want:0.0} m"))}");
         grades = new(grades.Pieces + late.Pieces, grades.Points + late.Points, MathF.Max(grades.Most, late.Most), late.Left);
         if (grades.Points > 0) warnings.Add($"Info: {grades.Pieces} steile Straßenstücke (über {RoadGrades.Trigger:P0}) flacher gelegt, {grades.Points} Punkte bis {grades.Most:0.0} m verschoben" + (grades.Left > 0 ? $"; {grades.Left} bleiben steil" : ""));
         // An Anschluss-Prefabs kein Straßengelände auf den ersten 30 m: die Geländestreifen von

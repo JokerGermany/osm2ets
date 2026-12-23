@@ -135,6 +135,7 @@ var tests = new List<(string Name, Action Body)>
     ("Steilstück an waagrechtem Prefab: Höhe auf die Strecke davor verteilt; Brücke sinkt nicht, Stufe an ihrem Ende weg", SteepPieces),
     ("Straßenende am Prefab: Versatz als Bogen statt S-Knick; Kurven aus OSM bleiben", EndKinks),
     ("Nebenstraße neben der Autobahn wegschieben: Enden an Prefabs bleiben liegen", PushKeepsPrefabEnds),
+    ("Durchfahrtshöhe: Straße unter einer Brücke gesenkt, Enden an Prefabs bleiben; maxheight, Fußweg, zu kurze Straße", HeadroomUnderBridges),
     ("Fuß-/Radwege liegen unter der Straße: Ende am Rand, Querung geteilt, Straßenende auf dem Weg", FootWaysUnderRoads),
     ("Fußweg neben einer Straße: wechselt nur auf die andere Seite, wo dort mehr Platz ist", PushStaysOnItsSide),
     ("Asphalt trifft auf zwei Schotterwege: Ende wird Schotter für Gabelung und Übergang, kurze Zufahrt bleibt", PavedMeetsGravel),
@@ -145,6 +146,7 @@ var tests = new List<(string Name, Action Body)>
     ("Scharfer Knick dicht zwischen zwei Prefabs: ein Bogen in deren Richtungen; sanfter Knick und Abzweig bleiben", BendBetweenPrefabs),
     ("Kurze Auffahrt: ein Bogen neben die Fahrbahn, Einmündung im Beschleunigungsstreifen stromab", ShortRamp),
     ("Asphalt läuft in Asphalt weiter, auch wenn ein Schotterweg gerader liegt", KeepSurface),
+    ("Straße läuft in Straße weiter, auch wenn ein Fußweg gerader liegt", RoadGoesIntoRoad),
     ("Schotterweg neben der Straße her oder zwei auf einer Seite: Abzweig rückt weiter, quer hinaus, in Bögen auf die Linie", BranchesMoved),
     ("Schotterweg an einem asphaltierten Feldweg dicht vor der Landstraße: Einmündung weiter hinten", DirtSideMoved),
     ("Ein befestigter und zwei Schotterwege, zu kurz für Gabelung und Übergang: kleine befestigte Einmündung", PavedTee),
@@ -4783,6 +4785,39 @@ static void PushKeepsPrefabEnds()
     Check(r.Points[6][2] > 13 && r.Points.Zip(r.Points.Skip(1), (p, q) => Math.Abs(q[2] - p[2])).Max() < 2, $"Mitte bei {r.Points[6][2]:0.0}, größter Sprung {r.Points.Zip(r.Points.Skip(1), (p, q) => Math.Abs(q[2] - p[2])).Max():0.0}");
 }
 
+static void HeadroomUnderBridges()
+{
+    RoadEntry Way(string id, string hw, params double[][] p) => MakeRoad(id, p, new RunEntry { From = 0, To = p.Length - 1, Highway = hw });
+    // Autobahnbrücke entlang x bei z = 0, 10 m hoch, Körper 9,4 m breit und 1,58 m dick; darunter ein Bogen zwischen zwei Prefabs,
+    // 4,6 m hoch: frei 3,82 m
+    var bridge = Way("b", "motorway", [-60, 10, 0], [-20, 10, 0], [20, 10, 0], [60, 10, 0]);
+    bridge.Runs = [new() { From = 0, To = 1, Highway = "motorway" }, new() { From = 1, To = 2, Highway = "motorway", Bridge = true }, new() { From = 2, To = 3, Highway = "motorway" }];
+    RoadEntry Lower(string hw, double half, double? max = null)
+    {
+        var r = Way("l", hw, [0, 4.6, -half], [1, 4.6, half / 2], [0, 4.6, half]); r.Runs[0].Maxheight = max;
+        r.Start = r.End = new EndInfo { Kind = "prefab" }; return r;
+    }
+    (Headroom.Result Res, int New, RoadEntry R) Run(RoadEntry low, params RoadEntry[] more)
+    {
+        int added = 0;
+        var res = Headroom.Apply([bridge, low, .. more], [new(bridge, bridge.Runs[1], 9.4f, 1.58f)], (_, _) => (4, 4), (r, _) => { if (r == low) added++; });
+        return (res, added, low);
+    }
+    var (got, n, r) = Run(Lower("unclassified", 40));
+    Check(got is { Roads: 1, Low.Count: 0 } && n > 0 && r.Points.Count == 3 + n && r.Runs[^1].To == r.Points.Count - 1, $"{got.Roads} gesenkt, {n} Punkte neu, {got.Low.Count} zu niedrig");
+    Check(r.Points.Where(p => Math.Abs(p[2]) < 10).All(p => 10 - 1.58 - p[1] >= 4.5) && r.Points[0][1] == 4.6 && r.Points[^1][1] == 4.6, "nicht tief genug oder Enden bewegt");
+    Check(got.Most < 1.5, $"{got.Most:0.0} m gesenkt");
+    Check(Run(r).Res.Roads == 0, "zweiter Lauf senkt noch einmal");
+    // maxheight 3,5 ist eingehalten, durch den Fußweg fährt niemand
+    Check(Run(Lower("unclassified", 40, 3.5)).Res is { Roads: 0, Low.Count: 0 } && Run(Lower("path", 40)).Res is { Roads: 0, Low.Count: 0 }, "maxheight oder Fußweg gesenkt");
+    // Straße liegt mit beiden Enden unter der Brücke: nur gemeldet
+    Check(Run(Lower("unclassified", 8)).Res.Low is [var low] && low.Clear < 4 && low.Want == 4.5f, "zu niedrige Durchfahrt nicht gemeldet");
+    // ein Feldweg, der ohne Prefab am Rand der gesenkten Straße endet, geht mit
+    var side = Way("s", "track", [-40, 5, 45], [-20, 4.6, 30], [-3.6, 4.6, 17]);
+    Run(Lower("unclassified", 40), side);
+    Check(side.Points[^1][1] is < 4.4 and > 3.5 && side.Points[0][1] == 5 && side.Points[1][1] == 4.6, $"Feldweg endet auf {side.Points[^1][1]:0.00}");
+}
+
 static void FootWaysUnderRoads()
 {
     RoadEntry Way(string id, string hw, params double[][] p) => MakeRoad(id, p, new RunEntry { From = 0, To = p.Length - 1, Highway = hw });
@@ -4989,6 +5024,25 @@ static RoadEntry FromNode(string id, long node, bool rev, string highway, string
 }
 static List<Vector2> Flat2(RoadEntry r, bool rev = false) { var l = r.Points.Select(q => new Vector2((float)q[0], (float)q[2])).ToList(); if (rev) l.Reverse(); return l; }
 static float Corner(List<Vector2> p) => p.Zip(p.Skip(1), p.Skip(2)).Max(t => MathF.Acos(Math.Clamp(Vector2.Dot(Vector2.Normalize(t.Second - t.First), Vector2.Normalize(t.Third - t.Second)), -1, 1))) * 180 / MathF.PI;
+
+static void RoadGoesIntoRoad()
+{
+    // Straße von Westen, sie knickt 18° ab; der Fußweg liegt genau gegenüber
+    foreach (string way in new[] { "path", "footway", "cycleway" })
+    {
+        RoadEntry Way(string id, string hw, double x, double z)
+        {
+            var r = MakeRoad(id, [[0, 0, 0], [x, 0, z]], new RunEntry { From = 0, To = 1, Highway = hw });
+            r.Start = new EndInfo { Kind = "node", OsmNode = 7 }; r.End = new EndInfo { Kind = "cut" }; return r;
+        }
+        var a = Way("a", "unclassified", -50, 0); var b = Way("b", "unclassified", 50, 16); var p = Way("p", way, 50, 0);
+        var (pairs, _) = Connector.Plan([a, p, b]);
+        Check(pairs is [var one] && new[] { one.From.Id, one.To.Id }.Order().SequenceEqual(["a", "b"]), $"{way}: verbunden {string.Join(", ", pairs.Select(x => x.From.Id + ">" + x.To.Id))}");
+        // ohne andere Straße geht es im Fußweg weiter wie bisher
+        a = Way("a", "unclassified", -50, 0); p = Way("p", way, 50, 0);
+        Check(Connector.Plan([a, p]).Pairs.Count == 1, $"{way}: Straßenende nicht verbunden");
+    }
+}
 
 static void KeepSurface()
 {
