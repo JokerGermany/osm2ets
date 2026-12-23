@@ -502,6 +502,66 @@ def bend_room(gap, dh, minor_rank, major_rank, cos_angle, bend_gap: float = BEND
 SAME_WAY_GAP_M = 100.0
 
 
+#: So lang (Echtmeter) ist eine Zufahrt höchstens, die als Verbindung zählt
+DRIVEWAY_LINK_M = 90.0
+
+
+def driveway_links(ways: list, edges: list, loc: dict, profile, max_m: float = DRIVEWAY_LINK_M) -> list:
+    """Zufahrten (highway=service, service=driveway), über die ein Service-Weg der Karte erst an eine Straße kommt.
+
+    Zufahrten sind im Netz ausgeschlossen (der Writer zeichnet sie nur, soweit man sie sieht). Oft heißt aber nur das erste
+    Stück zwischen Straße und Parkplatz oder Hof so, dahinter geht es als gewöhnlicher Service-Weg weiter: Der endete dann
+    offen ein paar Meter vor der Straße, und was daran hängt, war nicht erreichbar. Solche Stücke werden gewöhnliche
+    Service-Wege: beide Enden auf Straßen der Karte, an mindestens einem hört dort ein Service- oder Feldweg auf.
+    Rückgabe: Kanten mit Rolle (befahrbar, wenn beide Seiten es sind, sonst Sichtstück)."""
+    from .network import ROLE_CONNECTOR, ROLE_RAIL, ROLE_VISIBLE, Network, is_bridge, is_tunnel
+    from .osmread import Way
+    roads = [e for e in edges if e.highway not in FOOT_ONLY and e.role != ROLE_RAIL]
+    used, touch, stop = {e.way.id for e in edges}, {}, {}
+    for e in roads:
+        for n in e.node_ids():
+            touch.setdefault(n, []).append(e)
+        for n in (e.u, e.v):
+            stop.setdefault(n, []).append(e)
+    xy = local_xy(loc)
+    found, roles = [], {}
+    for w in ways:
+        a, b = w.nodes[0], w.nodes[-1]
+        if (w.tags.get("service") != "driveway" or w.id in used or a == b or a not in touch or b not in touch
+                or is_bridge(w.tags) or is_tunnel(w.tags) or any(n not in xy for n in w.nodes)):
+            continue
+        if any(e.highway in ("motorway", "motorway_link", "trunk", "trunk_link") for n in (a, b) for e in touch[n]):
+            continue
+        if not any(len(touch[n]) == 1 and len(stop.get(n, ())) == 1 and touch[n][0].highway in ("service", "track") for n in (a, b)):
+            continue
+        if sum(math.dist(xy[p], xy[q]) for p, q in zip(w.nodes, w.nodes[1:])) > max_m:
+            continue
+        drivable = all(any(e.role != ROLE_VISIBLE for e in touch[n]) for n in (a, b))
+        roles[w.id] = ROLE_CONNECTOR if drivable else ROLE_VISIBLE
+        found.append(Way(id=w.id, nodes=w.nodes, tags={k: v for k, v in w.tags.items() if k != "service"}))
+    if not found:
+        return []
+    res = Network(found, profile).edges
+    for e in res:
+        e.role = roles[e.way.id]
+    return res
+
+
+def split_edges(edges: list, nodes: set, keep: list = ()) -> list:
+    """Kanten an diesen Knoten teilen, damit dort eine Einmündung entsteht (keep bleibt ganz); neu durchnummeriert."""
+    from dataclasses import replace
+    whole = {id(e) for e in keep}
+    out = []
+    for e in edges:
+        cuts = [] if id(e) in whole else [i for i in range(e.i0 + 1, e.i1) if e.way.nodes[i] in nodes]
+        b = [e.i0] + cuts + [e.i1]
+        out.extend([e] if not cuts else [replace(e, i0=b[k], i1=b[k + 1]) for k in range(len(b) - 1)])
+    top = max(x.idx for x in out) + 1 if out else 0
+    for k, e in enumerate(out):
+        e.idx = k + top
+    return out
+
+
 def close_end_gaps(net, ends: dict, goal_nodes: set, xy: dict, gap_m: float = 40.0) -> int:
     """Angeschnittene Straßenenden (``extend_ends``), deren Rest bis zum nächsten Knoten höchstens ``gap_m``
     (Echtmeter) lang ist, ganz aufnehmen, wenn an diesem Knoten ein anderes Stück der Karte endet (etwa ein

@@ -202,12 +202,13 @@ def run_key(part, role: str) -> tuple:
         way_maxheight(tags),
         parse_markings(tags, part.edge.highway),
         "no" if tags.get("overtaking") == "no" else None,
+        True if tags.get("junction") in ("roundabout", "circular") else None,
     )
 
 
 RUN_FIELDS = ("highway", "role", "oneway", "lanes", "bridge", "tunnel", "layer", "ref", "maxspeed", "service",
               "access", "shoulder", "width", "lanes_forward", "lanes_backward", "sidewalk",
-              "speed_forward", "speed_backward", "surface", "maxheight", "markings", "overtaking")
+              "speed_forward", "speed_backward", "surface", "maxheight", "markings", "overtaking", "roundabout")
 
 
 def _lane_count(raw):

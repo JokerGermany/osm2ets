@@ -45,3 +45,8 @@ def test_parse_sidewalk():
     assert parse_sidewalk({"sidewalk": "separate"}) is None   # eigener Weg in OSM: eigenes Gehweg-Objekt
     assert parse_sidewalk({"sidewalk": "no"}) is None
     assert parse_sidewalk({}) is None
+
+
+def test_roundabout_is_marked():
+    assert _run(_part({"junction": "roundabout"}))["roundabout"] is True
+    assert _run(_part({}))["roundabout"] is None

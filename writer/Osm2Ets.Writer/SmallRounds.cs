@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+using System.Numerics;
+
+namespace Osm2Ets.Writer;
+
+/// <summary>
+/// Kleine Kreisverkehre mit drei Straßen. Mit einem Radius von 7 bis 13 m passt kein Prefab auf die einzelnen Einmündungen des Rings
+/// (jede braucht mehr Platz, als bis zur nächsten bleibt): Der Ring lag als enge Schleife ohne Anschluss da, die Straßen endeten davor.
+/// Dafür gibt es bei SCS einen fertigen Kreisverkehr mit 22 m Durchmesser. Der Ring wird durch einen Knoten in seiner Mitte ersetzt, an dem
+/// die Straßen zusammenlaufen; dort sitzt das Prefab. Feld- und Fußwege und Zufahrten enden am Rand.
+/// Größere Kreisverkehre behalten ihren Ring (<see cref="OneWayForks"/>). Aus: OSM2ETS_NO_SMALL_ROUNDS=1.
+/// </summary>
+public static class SmallRounds
+{
+    public static bool Enabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_SMALL_ROUNDS") != "1";
+    /// <summary>Drei Arme (0 und 2 gegenüber, 1 quer), je 18,6 m ab der Mitte.</summary>
+    public static readonly Junctions.Def Tee = new(new("un_14099", "/prefab2/round_temp/un/un_round_1-1_t_1-1_22m.ppd", "default", "asph_new_05"), [0, 2], [1]);
+    /// <summary>Radius (m) der Mittellinie des Rings, größte Abweichung (m) von einem Kreis.</summary>
+    public const float MinRadius = 7, MaxRadius = 13, Round = 1.5f;
+    /// <summary>Größte Abweichung (Grad) eines Arms von seiner Richtung im Prefab.</summary>
+    public const float MaxDeg = 35;
+    /// <summary>Außenrand (m ab der Mitte) des Prefabs: bis dorthin reichen die übrigen Wege.</summary>
+    public const float Rim = 11.5f;
+
+    public static readonly HashSet<long> Nodes = [];
+    /// <summary>Wege, die am Rand enden (Ende am früheren Ring).</summary>
+    public static readonly List<(RoadEntry R, bool AtStart)> Rest = [];
+
+    static Vector2 P(double[] p) => new((float)p[0], (float)p[2]);
+    static RunEntry Run((RoadEntry R, bool AtStart) e) => e.AtStart ? e.R.Runs[0] : e.R.Runs[^1];
+    static float Between(Vector2 a, Vector2 b) => MathF.Acos(Math.Clamp(Vector2.Dot(a, b), -1, 1)) * 180 / MathF.PI;
+
+    /// <summary>Ringe ersetzen; vor dem Lösen der Feldwege und vor <see cref="Junctions.Find"/>.</summary>
+    public static int Prepare(List<RoadEntry> roads)
+    {
+        Nodes.Clear(); Rest.Clear();
+        if (!Enabled) return 0;
+        var ring = roads.Where(r => r.Points.Count >= 2 && r.Runs.All(x => x.Roundabout == true)).ToList();
+        int n = 0;
+        while (ring.Count > 0)
+        {
+            // zusammenhängende Stücke eines Rings
+            var part = new List<RoadEntry> { ring[0] }; ring.RemoveAt(0);
+            var ids = new HashSet<long>();
+            void Ids(RoadEntry r) { foreach (var e in new[] { r.Start, r.End }) if (e is { Kind: "node", OsmNode: long id }) ids.Add(id); }
+            Ids(part[0]);
+            for (bool more = true; more;)
+            {
+                more = false;
+                foreach (var r in ring.Where(r => r.Start?.OsmNode is long a && ids.Contains(a) || r.End?.OsmNode is long b && ids.Contains(b)).ToList()) { part.Add(r); ring.Remove(r); Ids(r); more = true; }
+            }
+            // Kreis durch die Punkte: Mittel über gleich lange Schritte
+            var pts = new List<(Vector2 P, float W)>(); double y = 0;
+            foreach (var r in part)
+                for (int i = 1; i < r.Points.Count; i++) { var a = P(r.Points[i - 1]); var b = P(r.Points[i]); pts.Add(((a + b) / 2, Vector2.Distance(a, b))); y += r.Points[i][1] * Vector2.Distance(a, b); }
+            float len = pts.Sum(q => q.W); if (len < 1) continue;
+            var c = pts.Aggregate(Vector2.Zero, (s, q) => s + q.P * q.W) / len; y /= len;
+            var all = part.SelectMany(r => r.Points).Select(P).ToList();
+            float rad = all.Average(q => Vector2.Distance(q, c));
+            if (rad is < MinRadius or > MaxRadius || all.Any(q => MathF.Abs(Vector2.Distance(q, c) - rad) > Round) || len < 1.7f * MathF.PI * rad) continue;
+            // Straßen daran: drei in beide Richtungen, zwei davon gegenüber
+            var ends = roads.Where(r => !part.Contains(r) && r.Points.Count >= 2).SelectMany(r => new[] { (R: r, AtStart: true), (R: r, AtStart: false) })
+                .Where(e => (e.AtStart ? e.R.Start : e.R.End) is { Kind: "node", OsmNode: long id } && ids.Contains(id)).ToList();
+            bool Street((RoadEntry R, bool AtStart) e) => !Run(e).Oneway && !e.R.Closed && !Junctions.IsMinorWay(Run(e)) && Run(e).Highway != "service" && Interchanges.ArcLengthOf(e.R) > 20;
+            var arms = ends.Where(Street).ToList();
+            if (arms.Count != 3 || arms.Select(a => a.R).Distinct().Count() != 3) continue;
+            var dir = arms.Select(e => Vector2.Normalize(P(e.R.Points[e.AtStart ? 0 : ^1]) - c)).ToArray();
+            int side = Enumerable.Range(0, 3).MaxBy(i => Between(dir[(i + 1) % 3], dir[(i + 2) % 3]));
+            var main = dir[(side + 1) % 3] - dir[(side + 2) % 3];
+            if (main.LengthSquared() < 1 || Between(dir[(side + 1) % 3], dir[(side + 2) % 3]) < 180 - 2 * MaxDeg || MathF.Abs(90 - Between(dir[side], Vector2.Normalize(main))) > MaxDeg) continue;
+            long node = arms[side].AtStart ? arms[side].R.Start!.OsmNode!.Value : arms[side].R.End!.OsmNode!.Value;
+            foreach (var e in arms)
+            {
+                var q = new[] { c.X, y, c.Y }; var info = new EndInfo { Kind = "node", OsmNode = node };
+                if (e.AtStart) { e.R.Points.Insert(0, q); foreach (var (x, i) in e.R.Runs.Select((x, i) => (x, i))) { if (i > 0) x.From++; x.To++; } e.R.Start = info; }
+                else { e.R.Points.Add(q); e.R.Runs[^1].To++; e.R.End = info; }
+                e.R.LengthM = Interchanges.ArcLengthOf(e.R);
+            }
+            foreach (var e in ends.Where(e => !arms.Contains(e)))
+            {
+                float need = Rim - Vector2.Distance(P(e.R.Points[e.AtStart ? 0 : ^1]), c);
+                if (need > 0.2f && Interchanges.ArcLengthOf(e.R) > need + 2) Overlaps.CutEnd(e.R, e.AtStart, need);
+                var info = new EndInfo { Kind = "trimmed", OsmNode = node };
+                if (e.AtStart) e.R.Start = info; else e.R.End = info;
+                Rest.Add(e);
+            }
+            foreach (var r in part) roads.Remove(r);
+            Nodes.Add(node); n++;
+        }
+        return n;
+    }
+
+    /// <summary>Kreisverkehr-Prefab an einem solchen Knoten, sonst null.</summary>
+    public static Junctions.Plan? PlanAt(long node, List<(RoadEntry R, bool AtStart)> list)
+    {
+        if (!Nodes.Contains(node) || list.Count != 3) return null;
+        var v = list.Select(e => Junctions.AwayWithin(e.R, e.AtStart, 20)).ToArray();
+        int side = Enumerable.Range(0, 3).MaxBy(i => Between(v[(i + 1) % 3], v[(i + 2) % 3]));
+        Junctions.Arm A(int i) => new(list[i].R, v[i]);
+        var p = list[side].AtStart ? list[side].R.Points[0] : list[side].R.Points[^1];
+        return new() { OsmNode = node, Anchor = MapWriter.ToVector(p), Def = Tee, Arms = [A((side + 1) % 3), A((side + 2) % 3), A(side)] };
+    }
+}

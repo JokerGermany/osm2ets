@@ -404,7 +404,8 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      Stücke 15 m davor (keine ebenerdige Einmündung). Im Spiel: Straßentyp wie sonst, aber nicht
      auf Karte/Navi, Navi meidet; KI-Verkehr wie sonst (`visible` in `mapping.jsonc`).
    - Grundstückszufahrten (`service=driveway`) höchstens 150 m neben einer befahrbaren Straße der Stufe
-     (`extras.visible_driveway_m`, 0 = aus) stehen als eigene Liste `driveways[]` im Zwischenformat, nicht im
+     (`extras.visible_driveway_m`, 0 = aus; Zufahrten bis 90 m, über die ein Service-Weg der Karte erst an eine Straße kommt, werden
+     gewöhnliche Straßen) stehen als eigene Liste `driveways[]` im Zwischenformat, nicht im
      Straßennetz. Der Writer baut nur die Teile, die man von
      einer befahrbaren Straße aus sieht (Auge 2,5 m über der Fahrbahn; Gelände, Häuser und Wald verdecken), als
      schmalen Weg ohne Verkehr, nicht auf Karte und Navi; bei unbefestigter `surface` als Schotterweg. Sie reichen
@@ -534,7 +535,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 
 - `roads[]`: `points` (Spielkoordinaten), `runs` (Attributabschnitte: `highway`, `role`,
   `oneway`, `lanes`, `bridge`, `tunnel`, `layer`, `ref`, `maxspeed`, `maxheight` in m, `markings` = Fahrbahnmarkierung ja/nein oder
-  null, `overtaking` = `no` oder null, `osm_ways`),
+  null, `overtaking` = `no` oder null, `roundabout` = true oder null, `osm_ways`),
   `start`/`end` (OSM-Knoten oder `cut` am Rand). Gleise: `highway` = `railway`, `role` = `rail`,
   `lanes` = Gleiszahl.
 - `buildings[]`: `osm` (z. B. `w123`, `r45`), `building`, `kind`, `landuse`, `center` [x, z],
@@ -603,7 +604,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   (einspurige Einbahnstraßen: `ger_road_1_one_way_joint_short(_mirrored)`, passend zu
   „ger road 1 one way“; `OSM2ETS_FORK_2LANE=1`: die zweispurigen `ger_1lane_road_joint_short_*`
   von bis v246, an denen der KI-Verkehr scheitert).
-  Feld- und Fußwege an einer Kreuzung aus mindestens drei befahrbaren Straßen (keine Sichtstücke)
+  Feld- und Fußwege an einer Kreuzung aus mindestens drei Straßen
   werden vom Knoten gelöst und am Fahrbahnrand gekürzt, damit das Prefab gesetzt werden kann; liegt
   das Prefab danach woanders, werden auf das Prefab zulaufende Wege bis an dessen Fahrbahnrand
   verlängert, andere enden 2 m vor einem anderen gelösten Weg (Platz für dessen Straßengelände).
@@ -788,6 +789,21 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
 - Liegen zwei Kreuzungen höchstens 36 m auseinander und ist die Verbindung eine Wohn- oder Nebenstraße, die nur Sichtstück ist, werden die Straßen dieser Art
   dort schmal gebaut (`ger4`), jede bis zu ihrer nächsten Kreuzung: Für zwei breite Kreuzungen reichte der Platz nicht.
 - Zwei Kreuzungen mit weniger als 9 m Abstand und zusammen höchstens vier Armen werden eine (aus: `OSM2ETS_NO_COLLAPSE=1`).
+- Laufen an einem Knoten drei Einbahnstraßen zusammen (Ein- und Ausfahrten großer Kreisverkehre, Bypässe, Rampen einer Bundesstraße), wählt der Writer nach
+  Spurzahl und Winkel ein Gabel-Prefab; der Ring bleibt rund, Nachbarstraßen weichen ihm aus (aus: `OSM2ETS_NO_ONEWAY_FORKS=1`). Der Kreisverkehr kommt
+  als `roundabout` je Lauf aus der Pipeline.
+- Ein Kreisverkehr mit 7–13 m Radius und genau drei Straßen wird das Prefab `un_14099` (aus: `OSM2ETS_NO_SMALL_ROUNDS=1`).
+- Zwei Fahrbahnen einer klassifizierten Straße, höchstens 9,5 m auseinander und mit Kreuzungen dazwischen, werden eine vierspurige Straße (`ger29`) mit
+  Teilung `ch_4201a`, Übergang `2i03b` und Einmündungen `un_1409t` (aus: `OSM2ETS_NO_TWINMERGE=1`).
+- Zwei Kreuzungen dicht hintereinander: Die mit der wichtigeren Straße steht zuerst, die andere dreht und schiebt sich, bis der Bogen dazwischen weit
+  genug ist (aus: `OSM2ETS_NO_PAIRFIT=1`). Hinter Kreuzungen gibt die Straße auf bis zu 70 m wie ein Band nach, damit kein enger S-Bogen entsteht;
+  Häusern und Nachbarstraßen kommt sie dabei nicht näher (aus: `OSM2ETS_NO_RELAX=1`).
+- Zwei schmale Zufahrten auf derselben Seite eines Knotens werden eine, oder die zweite zweigt dahinter ab, oder sie endet daneben am Fahrbahnrand.
+  Abgeschnittene Straßenreste unter 15 m werden auf 18 m verlängert, wenn Platz ist. Spitz einlaufende freie Rechtsabbieger enden am Fahrbahnrand
+  (alles aus: `OSM2ETS_NO_SAMESIDE=1`).
+- Stoßen zwei Straßen an einer Ecke aneinander, werden sie eine (aus: `OSM2ETS_NO_CORNERJOIN=1`). Fuß- und Feldwege werden auch von Kreuzungen gelöst,
+  deren Straßen nur in Sichtweite liegen (aus: `OSM2ETS_NO_VISIBLEDETACH=1`).
+- Haben beide Richtungen der durchgehenden Straße vor der Kreuzung eine Abbiegespur, die Seitenstraßen aber nicht, kommt `14bv0`.
 - Gabelt sich eine schmale, befestigte Zufahrt weniger als 9 m neben ihrem Weg in zwei Äste nach links und rechts (Runde um einen Teich), münden
   beide Äste einzeln, je 10 m neben der alten Einmündung. Zusammengefasst lägen zwei der vier Arme auf derselben Seite, dafür gibt es
   kein Prefab (aus: `OSM2ETS_NO_FORK_SPREAD=1`).
@@ -807,7 +823,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   schmalen Straßen (`ger4`) `mod_ger_42` mit dem Übergang `ch_4202a`, sonst `at_2i02y`. Liegen beide Stellen so dicht
   beieinander, dass kein Straßenstück dazwischen passt, hängen die Prefabs direkt aneinander; die Gabelung rückt dafür höchstens
   8 m. Die Wege biegen dahinter eng (Radius möglichst ab 8 m) auf ihre OSM-Linie ein. Läge eine Gabelung dabei mit mehr als
-  30 m² zusätzlich in einem Gewässer, entfällt sie. Zweigt der dritte Weg flacher als 45° ab, rückt die Gabelung ihm bis 45 m
+  55 m² zusätzlich in einem Gewässer, entfällt sie. Zweigt der dritte Weg flacher als 45° ab, rückt die Gabelung ihm bis 45 m
   entgegen, bis ihr Seitenarm quer auf ihn trifft (aus: `OSM2ETS_NO_FORK_MOVE=1`). Straßen, die an ihrem Anfangsknoten wieder
   enden, werden dafür in der Mitte geteilt. An jedem Asphalt-Arm, hinter dem gleich Schotter beginnt, sitzt ein Übergang (`2y01o` bzw. `ch_4202a`), auch wo der
   Weg an einer Hauswand entlangführt (das Haus rückt dann ein Stück zur Seite). Mündet ein
@@ -1507,7 +1523,7 @@ Straßen), Karte 62 MB. `OSM2ETS_FILL_ALL=1` füllt wieder alles und löscht nic
 ## Nächste Ausbaustufen
 
 1. Restliche Geländelücken schließen (Zwickel, Prefab-Ränder), Einschnittsböschungen neben abgesenkten Straßen.
-2. Restliche Kreuzungen: Y-Prefabs, Kreisverkehre; Bahnübergänge (z. B. `ger rail1 x r1 y v01`,
+2. Restliche Kreuzungen: Y-Prefabs; Bahnübergänge (z. B. `ger rail1 x r1 y v01`,
    `ger rail2 x road1 narrow 01`) und Weichen, Oberleitungen, Anschlussgleise.
 3. 3-spurige Anschlussstellen, Rampen links, Autobahnkreuze.
 4. Brückenmodelle, Geländematerial/Bewuchs aus OSM-Landnutzung, höher aufgelöstes DGM1;

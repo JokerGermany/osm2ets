@@ -48,6 +48,7 @@ public static class MinorPush
                 && Vector2.Distance(p, new Vector2((float)q[0], (float)q[2])) < dist) return true;
         return false;
     }
+    static float DistTo(Vector2 p, Vector2 a, Vector2 b) { var d = b - a; float l = d.LengthSquared(); return Vector2.Distance(p, l < 1e-6f ? a : a + d * Math.Clamp(Vector2.Dot(p - a, d) / l, 0, 1)); }
     private static bool IsMinor(RoadEntry r) => r.Runs.All(Junctions.IsMinorWay);
 
     private static bool IsMain(RoadEntry r) => r.Runs.Any(x => x.Highway is "motorway" or "trunk");
@@ -113,6 +114,14 @@ public static class MinorPush
             bool walk = tracks && r.Runs.All(x => x.Service == "sidewalk");
             gap = walk ? 0 : tracks ? TrackGap : Gap;
             var mine = nodeOf(r);
+            // ein abgeschnittenes Ende liegt auf einer großen Straße (gesperrte Zufahrt): Sie ist angeschlossen und wird später bis zum Rand
+            // gekürzt; hier von ihr weggeschoben, bekam eine Verbindung zwischen zwei Rampen zwei Schlenker nach verschiedenen Seiten
+            var onto = new HashSet<RoadEntry>();
+            if (!links && !tracks)
+                foreach (var (e, q, hw) in new[] { (r.Start, P(r.Points[0]), style(r.Runs[0]).HalfWidth), (r.End, P(r.Points[^1]), style(r.Runs[^1]).HalfWidth) })
+                    if (e?.Kind == "cut" && grid.TryGetValue(((int)MathF.Floor(q.X / cell), (int)MathF.Floor(q.Y / cell)), out var close))
+                        foreach (var o in close.Select(k => obs[k]))
+                            if (o.R is not null && DistTo(q, o.A, o.B) < o.Hw + hw) onto.Add(o.R);
             int n = r.Points.Count;
             var push = new Vector2[n];
             bool any = false;
@@ -163,7 +172,7 @@ public static class MinorPush
                     // Straße beginnt, auf ganzer Länge über deren Fahrbahn, z. B. neben einem Drive-in)
                     if (!links && o.R is not null && nodeOf(o.R).Overlaps(mine)
                         && (!tracks || NearSharedEnd(r, o.R, p, ConnectedFree))) continue;
-                    if (o.R is not null && armsOf.TryGetValue(o.R, out var arms) && arms.Contains(r)) continue;
+                    if (o.R is not null && (onto.Contains(o.R) || armsOf.TryGetValue(o.R, out var arms) && arms.Contains(r))) continue;
                     float dz = MathF.Abs(o.Y - (float)r.Points[i][1]);
                     if (dz > MaxDz) continue;
                     var ab = o.B - o.A; float l2 = ab.LengthSquared(); if (l2 < 1e-6f) continue;
@@ -195,7 +204,7 @@ public static class MinorPush
                     foreach (var k in cand)
                     {
                         var o = obs[k];
-                        if (((object?)o.R ?? k).Equals(bestId) || (!links && o.R is not null && nodeOf(o.R).Overlaps(mine))) continue;
+                        if (((object?)o.R ?? k).Equals(bestId) || (!links && o.R is not null && (onto.Contains(o.R) || nodeOf(o.R).Overlaps(mine)))) continue;
                         float dz = MathF.Abs(o.Y - (float)r.Points[i][1]);
                         if (dz > MaxDz) continue;
                         var ab = o.B - o.A; float l2 = ab.LengthSquared(); if (l2 < 1e-6f) continue;

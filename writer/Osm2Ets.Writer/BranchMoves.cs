@@ -87,7 +87,7 @@ public static partial class Junctions
             var u = Vector2.Normalize(back + fwd); var n = new Vector2(-u.Y, u.X);
             if (Vector2.Dot(n, PointAlong(t.R, t.AtStart, MathF.Max(x, 12)) - p) < 0) n = -n;   // Seite des Wegs
             var a = p + n * arm;
-            for (float r = 5; r <= rMax; r += 1)
+            for (float r = 5; r <= rMax; r += 0.5f)
             {
                 float cost = (beside ? MathF.Max(0, r - x) : r) + 0.25f * x;
                 if (best is { } bb && cost >= bb.Cost) break;            // schon ohne die Bögen teurer
@@ -244,7 +244,7 @@ public static partial class Junctions
         {
             // wo der Platz für den Bogen nicht reicht, so eng wie im Prefab selbst
             bool Move(float radius, out long t) => MoveBranch(roads, l[trunk], l[branch], PavedArm, PavedArm + MinTail, BranchMax, Rest(l[trunk]), Rest(l[branch]) - PavedArm, out t, beside: true, radius: radius);
-            if (!Move(PavedRadius, out long tee) && !Move(BranchRadius, out tee)) return false;
+            if (!Move(PavedRadius, out long tee) && !Move(BranchRadius, out tee)) return Straighten(roads, node, l, trunk, branch);
             EaseNodes.Add(tee); JoinAt(roads, node);
             return true;
         }

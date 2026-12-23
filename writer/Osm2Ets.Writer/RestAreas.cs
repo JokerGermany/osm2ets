@@ -49,7 +49,7 @@ public static class RestAreas
     /// <summary>So viel Rampe muss vor bzw. hinter dem Übergang bleiben (m).</summary>
     public const float MinRamp = 40f;
 
-    public static bool IsFork(Junctions.Def d) => d == SplitL || d == SplitR || d == JoinR || d == JoinL;
+    public static bool IsFork(Junctions.Def d) => d == SplitL || d == SplitR || d == JoinR || d == JoinL || OneWayForks.Is(d);
     public static bool IsTrans(Junctions.Def d) => d == Off || d == On;
     public static bool IsTee(Junctions.Def d) => d == TeeR || d == TeeL;
     public static bool Is(Junctions.Def d) => IsFork(d) || IsTrans(d) || IsTee(d);
@@ -211,7 +211,7 @@ public static class RestAreas
     {
         if (!IsFork(d)) return (pos[d.Through[0]] + pos[d.Through[1]]) / 2;
         var s = pos[d.Through[0]]; var m = pos[d.Through[1]] - s; m.Y = 0;
-        return s + Vector3.Normalize(m) * StemArm;
+        return s + Vector3.Normalize(m) * (OneWayForks.KindOf(d)?.Stem ?? StemArm);
     }
 
     /// <summary>Steilste Prefab-Ebene längs und quer zur Fahrgasse (Anteil); quer in der Originalkarte bis 8 %, aber so dicht hintereinander
@@ -283,6 +283,7 @@ public static class RestAreas
         var stemDir = -p.Arms[0].Away;                                   // vom Stamm in die Gabel
         float rot0 = Ang(p.Arms[0].Away) - Ang(A.Out[0]);
         (float Rot, Vector2 Stem, float Cost) best = (rot0, a0, float.MaxValue);
+        float along = OneWayForks.KindOf(p.Def) is { Length: > 20 } ? OneWayForks.LongAlong : Along;
         void Search(float rc, float sc, float qc, float dr, float ds, float dq, int m, ref (float R, float S, float Q) at)
         {
             for (int ir = -m; ir <= m; ir++)
@@ -291,7 +292,7 @@ public static class RestAreas
                 if (MathF.Abs(rot - rot0) > Turn * MathF.PI / 180 + 1e-4f) continue;
                 for (int ia = -m; ia <= m; ia++)
                 {
-                    float s = sc + ia * ds; if (MathF.Abs(s) > Along) continue;
+                    float s = sc + ia * ds; if (MathF.Abs(s) > along + 1e-3f) continue;
                     for (int iq = -m; iq <= m; iq++)
                     {
                         float q = qc + iq * dq; if (MathF.Abs(q) > Aside) continue;
@@ -309,7 +310,8 @@ public static class RestAreas
             }
         }
         var x = (R: rot0, S: 0f, Q: 0f);
-        Search(rot0, 0, 0, 2.5f * MathF.PI / 180, 1.2f, 0.3f, 10, ref x);
+        Search(rot0, 0, 0, 2.5f * MathF.PI / 180, along / 10, 0.3f, 10, ref x);
+        if (along > Along) Search(x.R, x.S, x.Q, 1.25f * MathF.PI / 180, along / 50, 0.2f, 5, ref x);
         Search(x.R, x.S, x.Q, 0.5f * MathF.PI / 180, 0.3f, 0.1f, 5, ref x);
         if (Environment.GetEnvironmentVariable("OSM2ETS_IPROBE") is not null)
             Console.Error.WriteLine($"RESTFIT {p.OsmNode} {p.Def.Prefab.Unit}{(B is null ? "" : " mit " + B.Plan.OsmNode)} gedreht {(x.R - rot0) * 180 / MathF.PI:0.0}° längs {x.S:0.0} quer {x.Q:0.0} Fehler {best.Cost:0.00}");
@@ -322,7 +324,8 @@ public static class RestAreas
     {
         public readonly Junctions.Plan Plan;
         public readonly Vector2[] At, Out;
-        readonly List<Vector2>[] lines; readonly float[] need, arcs; readonly (Vector2 At, Vector2 Dir)?[] link; readonly bool tee;
+        readonly List<(Vector2 A, Vector2 B, (float Left, float Right) E)> beside = []; readonly (float Left, float Right)[]? edge;
+        readonly List<Vector2>[] lines; readonly float[] need, arcs; readonly (Vector2 At, Vector2 Dir)?[] link; readonly bool tee; readonly float side = 1;
 
         public Site(Junctions.Plan p, Interchanges.PpdSource src)
         {
@@ -330,8 +333,23 @@ public static class RestAreas
             var local = Junctions.LocalNodes(p.Def, src); var outw = Junctions.LocalOut(p.Def, src);
             var nodeOf = p.ForceNodes!; int n = p.Arms.Length;
             var c = Center(p.Def, local);
+            if (OneWayForks.KindOf(p.Def) is { } kind)
+                side = kind.Length > 20 ? SideWeight : p.Arms.Count(a => RunAt((a.Road, Junctions.StartsAt(a.Road, p.Anchor))).Roundabout == true) == 2 ? OneWayForks.RingSide : 1;
             At = nodeOf.Select(k => new Vector2(local[k].X - c.X, local[k].Z - c.Z)).ToArray(); Out = nodeOf.Select(k => outw[k]).ToArray();
             lines = new List<Vector2>[n]; need = new float[n]; arcs = new float[n]; link = new (Vector2, Vector2)?[n];
+            if (OneWayForks.Is(p.Def))
+            {
+                // die Gegenrichtung und andere Einbahnstraßen daneben: kein Arm soll auf ihrer Fahrbahn landen
+                edge = [.. p.Arms.Select(a => RunAt((a.Road, Junctions.StartsAt(a.Road, p.Anchor)))).Select((x, i) => OneWayForks.Edges(x) is var e && Junctions.StartsAt(p.Arms[i].Road, p.Anchor) ? e : (e.Right, e.Left))];
+                var a0 = new Vector2(p.Anchor.X, p.Anchor.Z); var arms = p.Arms.Select(a => a.Road).ToHashSet();
+                foreach (var r in Junctions.AllRoads.Where(r => !arms.Contains(r) && r.Points.Count > 1 && r.Runs.All(x => x.Oneway) && !Overlaps.IsFoot(r.Runs[0])))
+                    for (int k = 0; k + 1 < r.Points.Count; k++)
+                    {
+                        Vector2 a = new((float)r.Points[k][0], (float)r.Points[k][2]), b = new((float)r.Points[k + 1][0], (float)r.Points[k + 1][2]);
+                        var d = b - a; float l2 = d.LengthSquared(); if (l2 < 1e-4f) continue;
+                        if (Vector2.Distance(a0, a + d * Math.Clamp(Vector2.Dot(a0 - a, d) / l2, 0, 1)) < OneWayForks.BesideReach) beside.Add((a, b, OneWayForks.Edges(r.Runs.FirstOrDefault(x => x.From <= k && k < x.To) ?? r.Runs[^1])));
+                    }
+            }
             for (int i = 0; i < n; i++)
             {
                 var r = p.Arms[i].Road; bool st = Junctions.StartsAt(r, p.Anchor);
@@ -341,15 +359,15 @@ public static class RestAreas
                 {
                     // hinter einem Übergang geht es auf der Rampe weiter
                     if (Transitions.TryGetValue(id, out var tr)) { var o = tr.Before == r ? tr.After : tr.Before; l.AddRange(Line(o, o.Start?.OsmNode == id).Skip(1)); need[i] = 2 * TransHalf; }
-                    else if (Junctions.PendingNodes.Contains(id)) need[i] = Tees.Contains(id) ? TeeArm : ForkArm;
+                    else if (Junctions.PendingNodes.Contains(id)) need[i] = Tees.Contains(id) ? TeeArm : Plans.TryGetValue(id, out var np) ? ArmLength(np, r, src) : ForkArm;
                 }
-                else if (Interchanges.ArcLengthOf(r) < LinkMax && Junctions.PlacedEnds.TryGetValue(r, out var q) && q.Plan != p && q.Plan.NodePos.Length > 0 && Is(q.Plan.Def))
+                else if (Interchanges.ArcLengthOf(r) < (OneWayForks.Is(p.Def) ? OneWayForks.LinkMax : LinkMax) && Junctions.PlacedEnds.TryGetValue(r, out var q) && q.Plan != p && q.Plan.NodePos.Length > 0 && Is(q.Plan.Def))
                 {
                     int k = q.Plan.NodeOf[q.Arm]; var at = q.Plan.NodePos[k]; var dr = q.Plan.Inward[k];
                     link[i] = (new(at.X, at.Z), Vector2.Normalize(new Vector2(dr.X, dr.Z)));
                 }
-                need[i] += MinLink;
-                l.Insert(0, l[0] - AlongDir(l, 0, 3) * Along * 1.5f);
+                need[i] += MinLink + (OneWayForks.Is(p.Def) ? 1 : 0);        // etwas mehr, als Prepare verlangt: das lange rückt sonst genau bis an die Grenze
+                l.Insert(0, l[0] - AlongDir(l, 0, 3) * (OneWayForks.KindOf(p.Def) is { Length: > 20 } ? OneWayForks.LongAlong : Along) * 1.5f);
                 lines[i] = l; for (int k = 1; k < l.Count; k++) arcs[i] += Vector2.Distance(l[k - 1], l[k]);
             }
         }
@@ -364,7 +382,8 @@ public static class RestAreas
 
         float Arm(int i, Vector2 w, Vector2 o)
         {
-            if (link[i] is { } k)
+            bool ow = OneWayForks.Is(Plan.Def);
+            if (link[i] is { } k && !ow)
             {
                 // Bogen zwischen den beiden Prefabs: Richtungsänderung je Meter, LinkRadius zählt 1
                 var ch = k.At - w; float len = MathF.Max(ch.Length(), 0.3f);
@@ -372,9 +391,12 @@ public static class RestAreas
                 return bend * bend + (room > 0 ? 4 * room * room : 0);
             }
             var (arc, dist) = Nearest(lines[i], w);
-            float an = Turned(o, AlongDir(lines[i], arc, DirReach / 2)) * AngleArm, rm = need[i] - (arcs[i] - arc);
-            float weight = tee && i == 2 ? SideWeight : 1;                  // Zufahrt: folgt mit einem Bogen
-            return weight * (dist * dist + an * an) + (rm > 0 ? 4 * rm * rm : 0);
+            float an = Turned(o, AlongDir(lines[i], arc, DirReach / 2)) * AngleArm * (ow && i == 0 ? OneWayForks.StemTurn : 1), rm = need[i] - (arcs[i] - arc);
+            float weight = tee && i == 2 ? SideWeight : i == 2 ? side : 1;                  // Zufahrt: folgt mit einem Bogen
+            float tight = ow && link[i] is { } n ? LinkRadius * Relax.Tightest(w, o, n.At, n.Dir) : 0;       // … und nach der Enge des Bogens bis zum Nachbarn
+            float over = 0;
+            if (edge is not null) foreach (var (a, b, e) in beside) over = MathF.Max(over, OneWayForks.ClearGap - Relax.Gap(w, o, edge[i], a, b, e));
+            return weight * (dist * dist + an * an) + (rm > 0 ? 4 * rm * rm : 0) + tight * tight * OneWayForks.LinkWeight + 4 * over * over;
         }
     }
 
@@ -382,14 +404,24 @@ public static class RestAreas
     public static readonly Dictionary<long, Junctions.Plan> Plans = [];
     public static readonly HashSet<RoadEntry> Direct = [];
     /// <summary>Vor dem Setzen: Nachbarn merken, die direkt aneinander anschließen müssen.</summary>
-    public static void SetPlans(IEnumerable<Junctions.Plan> plans)
+    public static void SetPlans(IEnumerable<Junctions.Plan> plans, Interchanges.PpdSource src)
     {
         Plans.Clear(); Direct.Clear();
         foreach (var p in plans) if (IsFork(p.Def)) Plans[p.OsmNode] = p;
         foreach (var p in Plans.Values)
             foreach (var a in p.Arms)
                 if (a.Road.Start?.OsmNode is long s && a.Road.End?.OsmNode is long e && s != e && Plans.ContainsKey(s) && Plans.ContainsKey(e)
-                    && Interchanges.ArcLengthOf(a.Road) < 2 * ForkArm + MinLink) Direct.Add(a.Road);
+                    && Interchanges.ArcLengthOf(a.Road) < ArmLength(Plans[s], a.Road, src) + ArmLength(Plans[e], a.Road, src) + MinLink) Direct.Add(a.Road);
+    }
+
+    /// <summary>So weit (m) reicht die geplante Gabel auf dieser Straße.</summary>
+    private static float ArmLength(Junctions.Plan p, RoadEntry r, Interchanges.PpdSource src)
+    {
+        if (OneWayForks.KindOf(p.Def) is not { } k) return ForkArm;
+        int i = Array.FindIndex(p.Arms, a => a.Road == r);
+        if (i <= 0) return k.Stem;
+        var local = Junctions.LocalNodes(p.Def, src); var c = Center(p.Def, local); var q = local[p.ForceNodes![i]];
+        return Vector2.Distance(new(c.X, c.Z), new(q.X, q.Z));
     }
 
     private static Vector2 Rot(Vector2 v, float a) { float c = MathF.Cos(a), s = MathF.Sin(a); return new(v.X * c - v.Y * s, v.X * s + v.Y * c); }

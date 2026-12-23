@@ -109,6 +109,7 @@ public static class Overlaps
         return d.LengthSquared() > 1e-8f ? Vector2.Normalize(new Vector2(-d.Y, d.X)) : Vector2.Zero;
     }
 
+    static readonly bool CornerDebug = Environment.GetEnvironmentVariable("OSM2ETS_CORNERDBG") == "1";
     public static int TrimBranches(List<RoadEntry> roads, List<(RoadEntry From, RoadEntry To)> pairs,
                                    Func<RunEntry, float> halfWidth, List<string> warnings)
     {
@@ -149,6 +150,11 @@ public static class Overlaps
         foreach (var (node, ends) in byNode)
         {
             if (ends.Count < 2) continue;
+            if (CornerDebug && ends.Any(e => !connected.Contains((e.R, e.AtStart))) && ends.Count(e => !IsFoot(e.AtStart ? e.R.Runs[0] : e.R.Runs[^1])) == 2)
+            {
+                var c = P(ends[0].AtStart ? ends[0].R.Points[0] : ends[0].R.Points[^1]);
+                Console.Error.WriteLine($"CORNER {node} ({c.X:0},{c.Y:0}) " + string.Join(" ", ends.Select(e => $"{e.R.Id}{(e.AtStart ? "^" : "$")}{(connected.Contains((e.R, e.AtStart)) ? "+" : "")} {(e.AtStart ? e.R.Runs[0] : e.R.Runs[^1]).Highway} {ArcLength(e.R):0}m {(e.AtStart ? e.R.End : e.R.Start)?.Kind}")));
+            }
             // Rang: Kern vor Anschluss, dann breiter vor schmaler; Abzweige = nicht durchgehend verbundene Enden
             foreach (var br in ends.Where(e => !connected.Contains((e.R, e.AtStart))))
             {

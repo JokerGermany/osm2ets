@@ -17,7 +17,7 @@ public static class PrefabFootprint
     public static int Unfitted;
 
     public static void Register(Prefab pf, PrefabDescriptor ppd) => Ppd[pf] = ppd;
-    public static void Reset() { Ppd.Clear(); Areas.Clear(); Tilted.Clear(); Unfitted = 0; }
+    public static void Reset() { Ppd.Clear(); Areas.Clear(); Tilted.Clear(); Flush.Clear(); Unfitted = 0; }
 
     /// <summary>
     /// Flächen-Prefabs ohne Fahrspuren in der .ppd (Firmen-Depots): Umriss in der Welt. Ihr Inneres zählt
@@ -111,7 +111,7 @@ public static class PrefabFootprint
         foreach (var (pf, ppd) in Ppd.ToList())
         {
             if (!map.MapItems.ContainsKey(pf.Uid)) continue;
-            float drop = Interchanges.ShoulderOf(pf.Model) <= 0 && !Tilted.ContainsKey(pf) ? JunctionDrop : 0f;
+            float drop = Interchanges.ShoulderOf(pf.Model) <= 0 && !Flush.Contains(pf) ? JunctionDrop : 0f;
             if (!Fit(pf, ppd, out var rot, out var tr)) continue;
             var pts = LanesOf(pf, ppd, 0f, Interchanges.ShoulderOf(pf.Model) > 0 ? KitShoulder : 0f);
             if (pts is null) continue;
@@ -170,7 +170,7 @@ public static class PrefabFootprint
             // dazu tiefer: die Modellfläche fällt zu den Rändern und Ecken hin ab (Quergefälle), mit
             // nur 0,18 m Abstand zur Knotenebene kam die Erde in Innenecken durch (mod_ger_67, x 1768, z −2540)
             float drop = 0f;
-            if (side <= 0 && Tilted.ContainsKey(pf)) side = MathF.Min(NarrowSide, JunctionSide);
+            if (side <= 0 && Flush.Contains(pf)) side = MathF.Min(NarrowSide, JunctionSide);
             else if (side <= 0) { side = Junctions.IsNarrowPart(pf) ? MathF.Min(NarrowSide, JunctionSide) : JunctionSide; drop = JunctionDrop; }
             var pts = LanesOf(pf, ppd, sides ? side : 0f, !sides && Interchanges.ShoulderOf(pf.Model) > 0 ? KitShoulder : 0f);
             if (pts is null) continue;
@@ -232,9 +232,11 @@ public static class PrefabFootprint
     }
 
     public static int PitchFixed;
-    /// <summary>Prefabs der Rastplätze mit dem Gefälle ihrer Ebene (auch quer). Ihre Modelle sind bis zum Rand ganz eben und haben keine
-    /// Böschung: das Gelände schließt bündig an (<see cref="RestParking"/>), statt wie unter anderen Kreuzungen tiefer zu liegen.</summary>
+    /// <summary>Prefabs der Rastplätze und mehrspuriger Einbahnstraßen mit dem Gefälle ihrer Ebene (auch quer).</summary>
     public static readonly Dictionary<Prefab, Vector2> Tilted = [];
+    /// <summary>Prefabs der Rastplätze: ihre Modelle sind bis zum Rand ganz eben und haben keine Böschung – das Gelände schließt bündig an
+    /// (<see cref="RestParking"/>), statt wie unter anderen Kreuzungen tiefer zu liegen.</summary>
+    public static readonly HashSet<Prefab> Flush = [];
 
     /// <summary>
     /// Knotendrehungen aller Prefabs: Gierung bleibt, Neigung = Gefälle der Prefab-Ebene in

@@ -17,7 +17,11 @@ public static class ParallelClearance
 {
     public static bool Enabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_PARALLEL") != "1";
     public const float Gap = 5f, MaxAngleDeg = 30f, MaxDy = 3f, Fade = 20f, MaxShift = 15f;
+    /// <summary>Grünstreifen neben einem Kreisverkehr mindestens (m).</summary>
+    public const float RingGap = 2f;
 
+    /// <summary>Ein Kreisverkehr bleibt immer rund: die anderen Straßen weichen ihm aus.</summary>
+    static int Rank(RunEntry x) => x.Roundabout == true ? 10 : Rank(x.Highway);
     static int Rank(string hw) => hw switch
     {
         "motorway" or "trunk" => 9,
@@ -38,16 +42,17 @@ public static class ParallelClearance
     /// engen Stelle klingt die Verschiebung über <see cref="Fade"/> m Bogenlänge linear aus, ebenso zu den
     /// Straßenenden hin (Kreuzungen, Prefabs). Liegen auf beiden Seiten zu nahe Straßen, bleibt der Punkt.
     /// Rückgabe: (verschobene Straßen, eingeklemmte Meter).</summary>
-    public static (int Moved, double Squeezed) Bend(List<RoadEntry> roads, Func<RunEntry, float> halfWidth)
+    /// <param name="edges">Linker und rechter Modellrand neben der Straßenlinie (m); neben einem Kreisverkehr zählen sie statt der breiteren Seite.</param>
+    public static (int Moved, double Squeezed) Bend(List<RoadEntry> roads, Func<RunEntry, float> halfWidth, Func<RunEntry, (float Left, float Right)>? edges = null)
     {
         if (!Enabled) return (0, 0);
-        var segs = new List<(RoadEntry R, Vector2 A, Vector2 B, float Y, float Half, int Rank)>();
+        var segs = new List<(RoadEntry R, Vector2 A, Vector2 B, float Y, float Half, int Rank, RunEntry Run)>();
         foreach (var r in roads)
             foreach (var run in r.Runs)
             {
                 if (run.Bridge || run.Tunnel) continue;
                 for (int k = run.From; k < run.To; k++)
-                    segs.Add((r, P(r.Points[k]), P(r.Points[k + 1]), (float)r.Points[k][1], halfWidth(run), Rank(run.Highway)));
+                    segs.Add((r, P(r.Points[k]), P(r.Points[k + 1]), (float)r.Points[k][1], halfWidth(run), Rank(run), run));
             }
         const float cell = 50f;
         var grid = new Dictionary<(int, int), List<int>>();
@@ -61,7 +66,7 @@ public static class ParallelClearance
         float cosMax = MathF.Cos(MaxAngleDeg * MathF.PI / 180);
         int moved = 0; double squeezed = 0;
         // Ziel für Punkt p (Richtung dir, Hälfte half, Klasse rank, Höhe y); null = frei, NaN = eingeklemmt
-        Vector2? Target(RoadEntry r, Vector2 p, Vector2 dir, float half, int rank, float y)
+        Vector2? Target(RoadEntry r, Vector2 p, Vector2 dir, float half, int rank, float y, RunEntry run)
         {
             if (!grid.TryGetValue(((int)MathF.Floor(p.X / cell), (int)MathF.Floor(p.Y / cell)), out var cand)) return null;
             Vector2? best = null; float bestNeed = 0; Vector2 side = Vector2.Zero; bool both = false;
@@ -76,7 +81,15 @@ public static class ParallelClearance
                 if (t < 0 || t > 1) continue;
                 var q = o.A + ab * t;
                 float d = Vector2.Distance(p, q), want = half + o.Half + Gap;
+                if (edges is not null && o.Run.Roundabout == true)
+                {
+                    // dicht am Kreisverkehr vorbei: mit den Rändern, die einander zugewandt sind, sonst holte die Straße zu weit aus
+                    static float Side(Vector2 u, Vector2 v) => u.X * v.Y - u.Y * v.X;      // > 0: v rechts von u
+                    var (ol, or) = edges(o.Run); var (rl, rr) = edges(run);
+                    want = (Side(ab, p - q) > 0 ? or : ol) + (Side(dir, q - p) > 0 ? rr : rl) + RingGap;
+                }
                 if (d >= want || d < 0.05f) continue;
+                if (OneWayForks.Together(r, o.R, p)) continue;        // laufen an der Gabel auseinander
                 var away = (p - q) / d;
                 if (side != Vector2.Zero && Vector2.Dot(side, away) < 0) both = true;
                 side = away;
@@ -107,7 +120,7 @@ public static class ParallelClearance
             foreach (int j in cand)
             {
                 var o = segs[j];
-                if (o.R == r || o.Rank <= Rank(run.Highway)) continue;
+                if (o.R == r || o.Rank <= Rank(run)) continue;
                 var ab = o.B - o.A; float l2 = ab.LengthSquared();
                 if (l2 < 1e-4f) continue;
                 var q = o.A + ab * Math.Clamp(Vector2.Dot(p - o.A, ab) / l2, 0, 1);
@@ -152,7 +165,7 @@ public static class ParallelClearance
                 var run = r.Runs.FirstOrDefault(x => oldOf[i] >= x.From && oldOf[i] < x.To) ?? r.Runs[^1];
                 var d0 = P(pts[Math.Min(i + 1, n - 1)]) - P(pts[Math.Max(i - 1, 0)]);
                 if (d0.LengthSquared() < 1e-6f) continue;
-                var tg = Target(r, P(pts[i]), Vector2.Normalize(d0), halfWidth(run), Rank(run.Highway), (float)pts[i][1]);
+                var tg = Target(r, P(pts[i]), Vector2.Normalize(d0), halfWidth(run), Rank(run), (float)pts[i][1], run);
                 if (tg is { } v && float.IsNaN(v.X)) { squeezed += i > 0 ? arc[i] - arc[i - 1] : 0; continue; }
                 if (tg is { } w) { raw[i] = w - P(pts[i]); any = true; }
             }

@@ -263,7 +263,7 @@ public static class RestParking
     /// keine Böschung, und das gewöhnliche Füllgelände läge dort bis 0,6 m tiefer.</summary>
     static void LevelForks(Map map)
     {
-        foreach (var (pf, pts) in PrefabFootprint.Beside(map, ForkHalf, PrefabFootprint.Tilted.ContainsKey))
+        foreach (var (pf, pts) in PrefabFootprint.Beside(map, ForkHalf, PrefabFootprint.Flush.Contains))
         {
             var (y, g, o) = PrefabFootprint.Plane(pf); var hull = Hull(pts);
             forkFlats.Add(new(hull, p => y + Vector2.Dot(g, p - o) - Sink + TerrainFill.FillDrop, ForkSoft));
