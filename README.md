@@ -609,7 +609,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   exists as `city_str.germany` etc.).
 - Dead-end barriers at the junction where a road leads nowhere: open ends (OSM continues on ways
   outside the level) and networks that, also via visible-only stubs and further junctions, reach
-  neither a motorway nor a fuel station. When a whole junction lies in such a network, the barrier
+  neither a motorway (unless closed at the end of the map) nor a fuel station. When a whole junction lies in such a network, the barrier
   stands in front of it instead of at its arms (`OSM2ETS_DEAD_END_NO_NETWORK=1`: open ends only; `OSM2ETS_NO_DEAD_ENDS=1`:
   no barriers). Footways, cycleways and bridleways do not count as a way out. A company junction
   in the middle of a road only counts as a destination for the side in front of it: if the road behind it leads nowhere,

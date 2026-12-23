@@ -51,6 +51,9 @@ internal static class MapEnds
     public static readonly List<Closure> Closures = [];
     /// <summary>Straßenstücke und Prefabs, zu denen man mit den Sperren nicht mehr kommt.</summary>
     static readonly List<IMapItem> behind = [];
+    /// <summary>Dasselbe für <see cref="DeadEnds"/>: Diese Straßen und Prefabs sind kein Ausweg aus einer Sackgasse.</summary>
+    public static readonly HashSet<RoadEntry> GoneRoads = [];
+    public static readonly HashSet<Prefab> GonePrefabs = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Nimmt von der Karte, wohin man nicht mehr kommt; KI-Verkehr fährt weiter. Erst nach den Städten: Ein Ort neben der gesperrten
     /// Autobahn bleibt Stadt (seine Firmen und Garagen brauchen sie). Rückgabe: Anzahl.</summary>
@@ -248,7 +251,7 @@ internal static class MapEnds
                                               List<MotorwayExitEntry>? exits = null, List<string>? warnings = null)
     {
         var placed = new List<DeadEnds.Placed>();
-        Closures.Clear(); behind.Clear();
+        Closures.Clear(); behind.Clear(); GoneRoads.Clear(); GonePrefabs.Clear();
         if (!Enabled || !roads.Any(Major)) return placed;
         var net = new Net(map, roads, first, last);
 
@@ -477,6 +480,7 @@ internal static class MapEnds
         foreach (var (r, v) in net.Of.Concat(net.Place))
         {
             if (!gone.Contains(net.Find(v))) continue;
+            GoneRoads.Add(r);
             Road? it = first[r];
             for (int k = 0; k < 5000 && it is not null; k++)
             {
@@ -488,7 +492,9 @@ internal static class MapEnds
         foreach (var p in net.Prefabs)
         {
             var at = Enumerable.Range(0, p.Nodes.Count).SelectMany(k => new[] { net.Find(net.In[(p, k)]), net.Find(net.Out[(p, k)]) }).ToList();
-            if (at.Any(gone.Contains) && !at.Any(after.Contains) && (p.ShowInUiMap || p.Secret)) behind.Add(p);
+            if (!at.Any(gone.Contains) || at.Any(after.Contains)) continue;
+            GonePrefabs.Add(p);
+            if (p.ShowInUiMap || p.Secret) behind.Add(p);
         }
 
         // ---- Meldung

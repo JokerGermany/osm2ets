@@ -620,7 +620,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   `city_str.germany` usw. vorhanden).
 - Sperrbaken („dead end“) an der Kreuzung, an der eine Straße ins Nichts abzweigt: offene Enden
   (in OSM geht es auf Wegen außerhalb der Stufe weiter) und Netze, die – auch über Sichtstücke und
-  weitere Kreuzungen – weder eine Autobahn noch eine Tankstelle erreichen. Liegt eine Kreuzung ganz
+  weitere Kreuzungen – weder eine (nicht am Kartenende gesperrte) Autobahn noch eine Tankstelle erreichen. Liegt eine Kreuzung ganz
   in so einem Netz, steht die Sperre vor ihr statt an ihren Armen (`OSM2ETS_DEAD_END_NO_NETWORK=1`:
   nur offene Enden; `OSM2ETS_NO_DEAD_ENDS=1`: keine Sperren). Fuß-, Rad- und Reitwege zählen dabei
   nicht als Ausweg. Eine Firmen-Einmündung mitten in einer Straße ist nur für die Seite davor ein

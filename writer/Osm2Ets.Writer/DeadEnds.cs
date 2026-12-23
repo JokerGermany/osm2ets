@@ -418,6 +418,8 @@ internal static class DeadEnds
             (bool Escape, HashSet<Prefab> Inner) Explore(Prefab? pf, RoadEntry? e0, long? near, Prefab? q0, HashSet<RoadEntry>? visOut = null, INode? armNode = null)
             {
                 bool escape = false; int seen = 0;
+                // gesperrte Autobahn samt Rastplätzen (MapEnds): kein Ausweg, außer die Kreuzung liegt selbst dort
+                bool closed = (pf is null || !MapEnds.GonePrefabs.Contains(pf)) && (e0 is null || !MapEnds.GoneRoads.Contains(e0));
                 var inner = new HashSet<Prefab>();
                 var vis = new HashSet<RoadEntry>(); var st2 = new Stack<RoadEntry>();
                 var pst = new Stack<Prefab>();
@@ -428,7 +430,7 @@ internal static class DeadEnds
                     if (pst.Count > 0)
                     {
                         var q = pst.Pop();
-                        if (ReferenceEquals(q, pf) || !inner.Add(q)) continue;
+                        if (ReferenceEquals(q, pf) || closed && MapEnds.GonePrefabs.Contains(q) || !inner.Add(q)) continue;
                         if (Destinations.Contains(q.Model.ToString())) { escape = true; break; }   // Tankstelle: Ziel
                         // Firmen-Depot oder Garage: Ziel – keine Sperre vor der Zufahrt (v343: Sperre vor Stokes Unterbrücklein)
                         if (q.SlaveItems.Any(si => si is Company or Garage)) { escape = true; break; }
@@ -441,6 +443,7 @@ internal static class DeadEnds
                     // Fuß-/Rad-/Reitwege sind für Lkw kein Ausweg (v347: Hofweg an der Stokes-Zufahrt galt über
                     // den Fußweg daneben als erreichbar, die Sperre landete auf der Anliegerstraße)
                     if (r != e0 && r.Runs.All(x => x.Highway is "footway" or "path" or "cycleway" or "bridleway" or "pedestrian" or "steps")) continue;
+                    if (closed && MapEnds.GoneRoads.Contains(r)) continue;
                     if (!vis.Add(r)) continue;
                     if (++seen > 300 || r.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link"))
                     {

@@ -5072,6 +5072,14 @@ static void MapEndOtherSides()
     Check(r2 == "auffahrt up, gabel w1", r2);
     var c2 = MapEnds.Closures.Single(c => c.Kind == "auffahrt"); float side = -300 - TerrainClearance.Edges(s2.Styles[s2.Roads.Single(r => r.Id == "local")][0]).R;
     Check(c2.A.X < side + 0.01f && c2.B.X < side + 0.01f && c2.A.X > -330 && Vector3.Distance(c2.A, c2.B) is > 7 and < 12, $"Sperre {c2.A}→{c2.B}, Rand der Landstraße {side}");
+    // Feldweg, der nur an der gesperrten Fahrbahn endet: Sackgasse; ist sie nicht gesperrt, ist sie ein Ausweg
+    foreach (bool on in new[] { true, false })
+    {
+        var s5 = MapEndScene(more: ("byway", "track", 9, 7, [(440, 15), (440, -200), (-600, -200), (-600, 0)]));
+        MapEnds.Enabled = on; try { Run(s5); } finally { MapEnds.Enabled = true; }
+        var d5 = DeadEnds.Apply(s5.Map, s5.Roads, s5.Styles, s5.First, s5.Last).Where(x => x.Road == "byway").ToList();
+        Check(d5.Count == (on ? 1 : 0) && d5.All(x => x.X > 400), $"Nebenweg: {d5.Count} Sperren, Autobahn gesperrt: {on}");
+    }
     // ohne Runde gibt es keine letzte Ausfahrt
     var w3 = new List<string>(); string r3 = Run(MapEndScene(turn: false), w3); Check(r3 == "" && w3.Single().Contains("keine Runde"), r3 + string.Join(" | ", w3));
     // eine Firma hinter der Ausfahrt ohne Rückweg: Ausfahrt bleibt offen
