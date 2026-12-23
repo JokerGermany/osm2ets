@@ -3773,6 +3773,16 @@ static void NarrowArms()
         Check(p.Def == (small ? Junctions.XMINIM : Junctions.XR1), $"Sichtstück {len} m: Prefab {p.Def.Prefab.Unit}");
         Check((cfg.Resolve(roads.Single(r => r.Id == "s").Runs[0]).RoadType == "ger4") == small, $"Sichtstück {len} m: Breite");
     }
+    // Landstraße, Schotterweg und gegenüber Service-Weg (ger4): schmale Seitenarme, asphaltierter Feldweg (ger3): breite; dessen Gelände beginnt am Modellrand (5 m, 1 m hinter Width/2)
+    foreach (var (way, def) in new[] { ("service", Junctions.XMINIM), ("track", Junctions.XDIRT) })
+    {
+        var t = Build(100)[..2]; t.Add(R("n", "track", "visible", N(2), N(4), [0, 0, 0], [0, 0, -100])); t.Add(R("s", way, "visible", N(2), N(5), [0, 0, 0], [0, 0, 100]));
+        t[2].Runs[0].Surface = "gravel"; t[3].Runs[0].Surface = "asphalt"; Junctions.PrepareFieldTees(t, []); Junctions.DirtThroughTees(t);
+        var w = new List<string>(); var p = Junctions.Find(t, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, w).SingleOrDefault(q => q.OsmNode == 2);
+        Check(p is not null, $"{way}: {string.Join(" | ", w)}"); if (p is null) continue;
+        Check(p.Def == def, $"{way}: Prefab {p.Def.Prefab.Unit}");
+        if (way == "track") Check(cfg.Resolve(t[3].Runs[0]) is { RoadType: "ger3", Width: 8 } && Junctions.WideArm(def, 0), "Breite des asphaltierten Feldwegs");
+    }
     // der Übergang breit → schmal gehört an Landstraßen-Arme, nicht an die schmalen Seitenarme
     Check(Junctions.WideArm(Junctions.XR1, 0) && Junctions.WideArm(Junctions.TR1, 1) && !Junctions.WideArm(Junctions.XMINIM, 0)
           && Junctions.WideArm(Junctions.XMINIM, 1) && !Junctions.WideArm(Junctions.TMM, 1), "breite Arme falsch erkannt");

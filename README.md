@@ -670,6 +670,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   the small crossing `mod_ger_46` is placed with the transition `ch_4202a` to the gravel; the paved pair is the through road.
   Where three gravel tracks meet a paved track or service road, narrow roads (`ger4`) get `ger_14006`, others `mod_ger_46`,
   whose wide arm matches the paved track (`ger3`) without a step in width; plus three transitions to the gravel.
+- Main road with a gravel track and a paved way opposite: `mod_ger_46` (narrow side arms) if that way is narrow (`ger4`); a paved track
+  (`ger3`, model 10 m wide) gets `mod_ger_44`, whose side arms are equally wide.
 - Where a road changes between asphalt and gravel without a junction, a transition is placed: `2y01o` (10 m) on `ger1`/`ger3`,
   `ch_4202a` (5 m) on `ger4`. It follows the road; behind a bend only the gravel track makes up for the angle. No transition
   less than 20 m from a bridge or where the gravel curve would run into a neighbouring road (`OSM2ETS_NO_SURFACE_TRANS=1` = off).

@@ -2153,7 +2153,7 @@ public static partial class Junctions
             if (def == XR1 && UseDirtCross && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B)
                     .All(i => runs[i].Highway is "service" or "track" || list[i].R.Id.StartsWith("depot"))) def = XDIRT;
             bool Minim(int i) => roadTypeAt(list[i].R, list[i].AtStart) is "ger4" or "ger5";   // minim, einspurige Einbahn (Drive-in)
-            if (UseMinim && def == XDIRT && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B).All(i => Minim(i) || runs[i].Highway == "track"))
+            if (UseMinim && def == XDIRT && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B).All(i => Minim(i) || IsDirtTrack(runs[i])))   // asphaltierter Feldweg (ger3): XDIRT, dessen Seitenarme passen in der Breite
                 def = Minim(best.A) && Minim(best.B) ? XMM : XMINIM;
             else if (UseMinim && def == XR1 && Enumerable.Range(0, 4).All(Minim)) def = XMM;
             else if (UseMinim && def == XR1 && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B).All(Minim)) def = XMINIM;
@@ -2415,7 +2415,7 @@ public static partial class Junctions
     public const float MinimTransLength = 20f;
     public static bool UseMinimTrans = Environment.GetEnvironmentVariable("OSM2ETS_NO_MINIM_TRANS") != "1";
     /// <summary>Ist der Arm am Prefab-Knoten <paramref name="node"/> so breit wie eine Landstraße?</summary>
-    public static bool WideArm(Def d, ushort node) => RestAreas.IsTee(d) && node == d.Side[0] || d == TR1 || d == XR1 || d == TENTER
+    public static bool WideArm(Def d, ushort node) => RestAreas.IsTee(d) && node == d.Side[0] || d == TR1 || d == XR1 || d == XDIRT || d == TENTER
         || (d == TMINIM || d == XMINIM || FieldT is not null && d == FieldT) && d.Through.Contains(node)
         || (d == UNTL || d == UNTR || d == T21L || d == T21R) && d.Side.Contains(node);
     public const float CrossTransMinimLength = 5f;
