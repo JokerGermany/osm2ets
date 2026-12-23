@@ -732,6 +732,9 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Knickt eine Straße zwischen zwei nahen Prefabs (bis 70 m) über 60° ab, liegt dort ein Bogen von Prefab zu Prefab (aus: `OSM2ETS_NO_PLAINSMOOTH=1`).
   Wege weichen auf die andere Seite einer Straße nur aus, wenn es dort weniger eng ist und mindestens ein
   Viertel der Strecke daneben eingeengt ist (nicht wegen einer einzelnen Engstelle).
+- Fuß- und Radwege liegen unter der Straße, nie darauf: Wo einer mitten auf ihr endet oder sie quert, ist er zwischen den Rändern unterbrochen;
+  seine Enden reichen 0,5 m weit und 12 cm tiefer unter den Fahrbahnrand. Endet die Straße selbst auf dem Weg, läuft er durch und ist nur dort
+  abgesenkt. Das gilt auch für eigene Gehwege an Einmündungen ohne Prefab (aus: `OSM2ETS_FOOT_EDGE=0`).
 - Zwei Kreuzungen mit weniger als 9 m Abstand und zusammen höchstens vier Armen werden eine (aus: `OSM2ETS_NO_COLLAPSE=1`).
 - Stücke über 12 % Steigung (Feld- und Fußwege 16 %) verteilen ihre Höhe auf bis zu 250 m Strecke davor: höchstens 10 % (15 %), zwischen festen
   Enden so flach, wie es geht. Prefabs bleiben auf ihrer Höhe, Brücken sinken nicht (aus: `OSM2ETS_NO_GRADES=1`).

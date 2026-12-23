@@ -135,6 +135,7 @@ var tests = new List<(string Name, Action Body)>
     ("Steilstück an waagrechtem Prefab: Höhe auf die Strecke davor verteilt; Brücke sinkt nicht, Stufe an ihrem Ende weg", SteepPieces),
     ("Straßenende am Prefab: Versatz als Bogen statt S-Knick; Kurven aus OSM bleiben", EndKinks),
     ("Nebenstraße neben der Autobahn wegschieben: Enden an Prefabs bleiben liegen", PushKeepsPrefabEnds),
+    ("Fuß-/Radwege liegen unter der Straße: Ende am Rand, Querung geteilt, Straßenende auf dem Weg", FootWaysUnderRoads),
     ("Fußweg neben einer Straße: wechselt nur auf die andere Seite, wo dort mehr Platz ist", PushStaysOnItsSide),
     ("Asphalt trifft auf zwei Schotterwege: Ende wird Schotter für Gabelung und Übergang, kurze Zufahrt bleibt", PavedMeetsGravel),
     ("Unterführung: Gelände bleibt unter der durchhängenden Fahrbahn der Brücke", TerrainBelowSaggingDeck),
@@ -4780,6 +4781,33 @@ static void PushKeepsPrefabEnds()
     MinorPush.Apply([mw, r], run => run.Highway == "motorway" ? (8f, 0f) : (5f, 0f), [], []);
     Check(r.Points[0][2] == 12 && r.Points[^1][2] == 12, $"Enden verschoben: {r.Points[0][2]:0.0}/{r.Points[^1][2]:0.0}");
     Check(r.Points[6][2] > 13 && r.Points.Zip(r.Points.Skip(1), (p, q) => Math.Abs(q[2] - p[2])).Max() < 2, $"Mitte bei {r.Points[6][2]:0.0}, größter Sprung {r.Points.Zip(r.Points.Skip(1), (p, q) => Math.Abs(q[2] - p[2])).Max():0.0}");
+}
+
+static void FootWaysUnderRoads()
+{
+    RoadEntry Way(string id, string hw, params double[][] p) => MakeRoad(id, p, new RunEntry { From = 0, To = p.Length - 1, Highway = hw });
+    float Half(RunEntry x) => x.Highway == "path" ? 1.5f : 2.25f;
+    double[][] Along(double x, double y, double from, double to) => Enumerable.Range(0, 9).Select(i => new double[] { x, y, from + (to - from) * i / 8 }).ToArray();
+    Overlaps.CenterOf = _ => 0f;
+    // Straße entlang x bei z = 0, Höhe 5; der Weg endet auf ihrer Mitte, 10 cm höher
+    var road = Way("r", "track", [-50, 5, 0], [0, 5, 0], [50, 5, 0]);
+    var roads = new List<RoadEntry> { road, Way("e", "path", Along(0, 5.1, -40, 0)) };
+    Check(Overlaps.FootUnderRoads(roads, [], Half) == 1 && roads.Count == 2, "Ende auf der Straße nicht gefunden");
+    var end = roads[1].Points[^1];
+    Check(Math.Abs(end[2] + 2.25 - Overlaps.FootReach) < 0.15 && Math.Abs(end[1] - 5 + Overlaps.FootDrop) < 0.01, $"Ende bei z {end[2]:0.00}, Höhe {end[1]:0.00}");
+    Check(Overlaps.FootUnderRoads(roads, [], Half) == 0, "zweiter Lauf kürzt noch einmal");
+    // Weg quert die Straße: zwei Stücke, die Verbindung am hinteren Ende geht mit
+    var cross = Way("c", "path", Along(10, 5, -40, 40)); var next = Way("n", "path", [10, 5, 40], [10, 5, 60]);
+    roads = [road, cross, next]; var pairs = new List<(RoadEntry, RoadEntry)> { (cross, next) };
+    Check(Overlaps.FootUnderRoads(roads, pairs, Half) == 1 && roads.Count == 4, $"{roads.Count} Wege nach der Querung");
+    Check(roads[1].Points.Max(p => p[2]) < -1.5 && roads[2].Points.Min(p => p[2]) > 1.5 && pairs is [var pr] && pr.Item1 == roads[2] && pr.Item2 == next, "Querung falsch geteilt");
+    // Brücke 6 m darüber und ein Weg, der die Straße geradeaus fortsetzt: unverändert
+    roads = [road, Way("b", "path", Along(10, 11, -40, 40)), Way("f", "path", [50, 5, 0], [90, 5, 0])];
+    Check(Overlaps.FootUnderRoads(roads, [], Half) == 0 && roads.Count == 3, "Weg über der Straße oder in ihrer Fortsetzung verändert");
+    // Straße endet auf dem Weg: er läuft durch, dort abgesenkt
+    roads = [Way("s", "track", [-50, 5, 0], [0.5, 5, 0]), Way("d", "path", Along(0, 5, -40, 40))];
+    Check(Overlaps.FootUnderRoads(roads, [], Half) == 1 && roads.Count == 2, "Weg am Straßenende geteilt");
+    Check(roads[1].Points.Where(p => Math.Abs(p[2]) < 1.5).All(p => Math.Abs(p[1] - 5 + Overlaps.FootDrop) < 0.01) && roads[1].Points[0][1] == 5, "Weg am Straßenende nicht abgesenkt");
 }
 
 static void PushStaysOnItsSide()

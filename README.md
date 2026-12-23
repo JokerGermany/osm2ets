@@ -716,6 +716,9 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   close prefabs (up to 70 m) bends by more than 60°, one curve runs from prefab to prefab (off: `OSM2ETS_NO_PLAINSMOOTH=1`).
   Ways only move to the other side of a road if it is less tight there and at least a
   quarter of the stretch beside the road is tight (not because of a single narrow spot).
+- Foot and cycle ways lie below the road, never on it: where one ends in the middle of a road or crosses it, it is interrupted between the edges;
+  its ends reach 0.5 m under the edge and 12 cm lower. If the road itself ends on the way, the way runs through and is only lowered there.
+  This also holds for separate sidewalks at junctions without a prefab (off: `OSM2ETS_FOOT_EDGE=0`).
 - Two junctions less than 9 m apart with at most four arms in total become one (off: `OSM2ETS_NO_COLLAPSE=1`).
 - Pieces steeper than 12 % (tracks and paths 16 %) spread their height over up to 250 m of road before them: at most 10 % (15 %), between fixed
   ends as flat as possible. Prefabs keep their height, bridges do not sink (off: `OSM2ETS_NO_GRADES=1`).

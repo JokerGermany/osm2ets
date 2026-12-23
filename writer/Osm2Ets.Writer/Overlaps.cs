@@ -22,8 +22,15 @@ public static class Overlaps
 {
     public const float Tolerance = 0.3f;      // m, Berührung an Fahrbahnrändern ist erlaubt
     public const float MinClearance = 4.5f;   // m, Höhenabstand bei Brücke/Tunnel
-    /// <summary>So weit (m) ragt ein Fußweg am Ende über den Fahrbahnrand.</summary>
-    public const float FootReach = 0.2f;
+    /// <summary>So weit (m) reicht ein Fußweg am Ende unter den Fahrbahnrand.</summary>
+    public const float FootReach = 0.5f;
+    /// <summary>So weit (m) ragt die Stirnseite eines Abzweigs ohne Prefab über den Fahrbahnrand.</summary>
+    public const float FaceReach = 0.2f;
+    /// <summary>So viel (m) tiefer als die Straße endet er: Seine Oberfläche liegt über seinem Knoten, im Editor schien er noch durch
+    /// den Feldweg, wo der Knoten 9 cm tiefer lag (am Bild abgeschätzt, Modell nicht vermessen).</summary>
+    public const float FootDrop = 0.12f;
+    /// <summary>Kürzere Reste (m) zwischen zwei Straßen entfallen; kürzere Berührungen bleiben.</summary>
+    public const float FootPiece = 3f, FootTouch = 0.5f;
     public static int FootEnds;
     public static bool FootToEdge = Environment.GetEnvironmentVariable("OSM2ETS_FOOT_EDGE") != "0";
     private static bool IsFoot(RunEntry x) => x.Highway is "footway" or "path" or "cycleway" or "bridleway" or "pedestrian";
@@ -99,7 +106,7 @@ public static class Overlaps
                 // Knoten erreichbar – nicht frei kürzen (sonst Lücke, nicht befahrbar), sondern bis knapp in
                 // den Modellrand der anderen Fahrbahn führen und auf deren Höhe bringen
                 bool noPrefab = NoPrefabNodes.Contains(node);
-                // Fuß-/Radweg an einer Straße: bis an den Fahrbahnrand führen (knapp darüber) statt um die eigene
+                // Fuß-/Radweg an einer Straße: bis an den Fahrbahnrand führen (knapp darunter) statt um die eigene
                 // halbe Breite davor zu enden – sonst bleibt ein Streifen Gelände zwischen Weg und Straße
                 if (!noPrefab && FootToEdge && IsFoot(run) && others.Where(o => !IsFoot(o.Runs[0])).ToList() is { Count: > 0 } streets)
                 {
@@ -110,7 +117,7 @@ public static class Overlaps
                         CutEnd(br.R, br.AtStart, need);
                         var main = streets.MinBy(o => DistToRoad(o, P(br.AtStart ? br.R.Points[0] : br.R.Points[^1])))!;
                         SquareEndReach(br.R, br.AtStart, main, halfWidth);
-                        LiftEnd(br.R, br.AtStart, streets, perpendicular: false);
+                        LiftEnd(br.R, br.AtStart, streets, perpendicular: false, lift: -FootDrop);
                         var cutF = new EndInfo { Kind = "trimmed", OsmNode = node };
                         if (br.AtStart) br.R.Start = cutF; else br.R.End = cutF;
                         FootEnds++;
@@ -164,6 +171,164 @@ public static class Overlaps
             }
         }
         return trimmed;
+    }
+
+    /// <summary>Liegt p zwischen den Rändern von o, mindestens <paramref name="inside"/> m vom Rand? Ohne Rundung an den Enden
+    /// (ein Weg, der die Straße geradeaus fortsetzt, liegt nicht auf ihr).</summary>
+    private static bool OnRoad(Vector3 p, RoadEntry o, Func<RunEntry, float> halfWidth, float inside)
+    {
+        var q = new Vector2(p.X, p.Z);
+        for (int i = 0; i + 1 < o.Points.Count; i++)
+        {
+            Vector2 a = P(o.Points[i]), b = P(o.Points[i + 1]), ab = b - a; float l2 = ab.LengthSquared(); if (l2 < 1e-6f) continue;
+            var run = o.Runs.FirstOrDefault(x => x.From <= i && i < x.To) ?? o.Runs[^1];
+            var sh = Right(a, b) * CenterOf(run); float reach = halfWidth(run) - inside;
+            float t = Vector2.Dot(q - a - sh, ab) / l2;
+            if (t < 0 && i == 0 || t > 1 && i + 2 == o.Points.Count) continue;
+            t = Math.Clamp(t, 0, 1);
+            if (Vector2.Distance(q, a + sh + ab * t) >= reach) continue;
+            if (MathF.Abs((float)(o.Points[i][1] + t * (o.Points[i + 1][1] - o.Points[i][1])) - p.Y) < 3f) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Liegt ein Ende von <paramref name="o"/> auf dem Weg oder höchstens 1 m dahinter?</summary>
+    private static bool EndsOn(RoadEntry o, RoadEntry way, Func<RunEntry, float> halfWidth) =>
+        new[] { o.Points[0], o.Points[^1] }.Any(e => OnRoad(MapWriter.ToVector(e), way, halfWidth, -1));
+
+    /// <summary>Senkt den Weg von a bis b (Laufmeter) unter die Straßen <paramref name="on"/>, beiderseits über 10 m auslaufend.</summary>
+    private static void Dip(RoadEntry r, float a, float b, List<RoadEntry> on)
+    {
+        const float taper = 10f;
+        foreach (float at in new[] { a - taper, a, b, b + taper })
+        {
+            double s = 0;
+            for (int i = 0; i + 1 < r.Points.Count; i++)
+            {
+                double l = Dist(r.Points[i], r.Points[i + 1]);
+                if (at > s + 1.5 && at < s + l - 1.5)      // sonst liegt schon ein Punkt nah genug
+                {
+                    double t = (at - s) / l; var (p, q) = (r.Points[i], r.Points[i + 1]);
+                    r.Points.Insert(i + 1, [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]), p[2] + t * (q[2] - p[2])]);
+                    foreach (var x in r.Runs) { if (x.From > i) x.From++; if (x.To > i) x.To++; }
+                    break;
+                }
+                s += l;
+            }
+        }
+        // nötige Senkung in der Stelle (die größte), daneben auslaufend
+        float drop = 0, arc = 0; var pos = new float[r.Points.Count];
+        for (int i = 0; i < pos.Length; i++)
+        {
+            if (i > 0) arc += Vector2.Distance(P(r.Points[i - 1]), P(r.Points[i]));
+            pos[i] = arc;
+            if (arc < a - 1.5f || arc > b + 1.5f) continue;
+            foreach (var o in on) drop = MathF.Max(drop, (float)r.Points[i][1] - RoadHeight(o, P(r.Points[i])) + FootDrop);
+        }
+        for (int i = 0; i < pos.Length; i++)
+        {
+            float away = MathF.Max(0, MathF.Max(a - 1.5f - pos[i], pos[i] - b - 1.5f));
+            r.Points[i][1] -= drop * MathF.Max(0, 1 - away / taper);
+        }
+    }
+
+    private static float RoadHeight(RoadEntry o, Vector2 p)
+    {
+        float best = float.MaxValue, y = 0;
+        for (int i = 0; i + 1 < o.Points.Count; i++)
+        {
+            Vector2 a = P(o.Points[i]), ab = P(o.Points[i + 1]) - a; float l2 = ab.LengthSquared(); if (l2 < 1e-6f) continue;
+            float t = Math.Clamp(Vector2.Dot(p - a, ab) / l2, 0, 1), d = Vector2.Distance(p, a + ab * t);
+            if (d < best) { best = d; y = (float)(o.Points[i][1] + t * (o.Points[i + 1][1] - o.Points[i][1])); }
+        }
+        return y;
+    }
+
+    /// <summary>Fuß- und Radwege liegen nie auf einer Straße: Wo einer auf ihr endet oder sie quert (in OSM ein Punkt mitten in der Straße,
+    /// kein Straßenende), wird er zwischen den Rändern herausgeschnitten; die Enden reichen <see cref="FootReach"/> m und
+    /// <see cref="FootDrop"/> m tiefer unter den Rand. Sonst schienen er und sein Geländestreifen durch die Fahrbahn.</summary>
+    /// <returns>Zahl der Stellen.</returns>
+    public static int FootUnderRoads(List<RoadEntry> roads, List<(RoadEntry From, RoadEntry To)> pairs, Func<RunEntry, float> halfWidth)
+    {
+        if (!FootToEdge) return 0;
+        const float step = 0.1f;
+        int places = 0;
+        var streets = roads.Where(o => !o.Runs.All(IsFoot) && !MapWriter.IsRail(o)).Select(o => (R: o,
+            Lo: new Vector2((float)o.Points.Min(p => p[0]) - 12, (float)o.Points.Min(p => p[2]) - 12), Hi: new Vector2((float)o.Points.Max(p => p[0]) + 12, (float)o.Points.Max(p => p[2]) + 12))).ToList();
+        foreach (var r in roads.Where(x => !x.Closed && x.Points.Count >= 2 && x.Runs.All(IsFoot)).ToList())
+        {
+            Vector2 lo = new((float)r.Points.Min(p => p[0]), (float)r.Points.Min(p => p[2])), hi = new((float)r.Points.Max(p => p[0]), (float)r.Points.Max(p => p[2]));
+            var near = streets.Where(o => o.Lo.X < hi.X && o.Hi.X > lo.X && o.Lo.Y < hi.Y && o.Hi.Y > lo.Y
+                                          && !pairs.Any(p => p.From == r && p.To == o.R || p.From == o.R && p.To == r)).Select(o => o.R).ToList();
+            if (near.Count == 0) continue;
+            float len = ArcLength(r), s0 = 0;
+            var spans = new List<(float A, float B, HashSet<RoadEntry> On)>();
+            for (int i = 0; i + 1 < r.Points.Count; i++)
+            {
+                var a = MapWriter.ToVector(r.Points[i]); var b = MapWriter.ToVector(r.Points[i + 1]);
+                float sl = Vector2.Distance(P(r.Points[i]), P(r.Points[i + 1]));
+                var run = r.Runs.FirstOrDefault(x => x.From <= i && i < x.To) ?? r.Runs[^1];
+                for (float t = 0; t < sl && !run.Bridge && !run.Tunnel; t += step)
+                {
+                    var p = Vector3.Lerp(a, b, t / sl);
+                    foreach (var o in near.Where(o => OnRoad(p, o, halfWidth, FootReach)))
+                    {
+                        float s = s0 + t;
+                        // zwei Straßen mit weniger als einem Reststück dazwischen: eine Stelle
+                        if (spans.Count > 0 && s - spans[^1].B < FootPiece) { spans[^1].On.Add(o); spans[^1] = (spans[^1].A, s, spans[^1].On); }
+                        else spans.Add((s, s, [o]));
+                    }
+                }
+                s0 += sl;
+            }
+            // Enden, die schon am Fahrbahnrand liegen, und kurze Berührungen bleiben
+            spans.RemoveAll(x => x.B - x.A < FootTouch || x.A < FootPiece && r.Start?.Kind == "trimmed" || x.B > len - FootPiece && r.End?.Kind == "trimmed");
+            places += spans.Count;
+            // Endet die Straße selbst auf dem Weg, läuft er durch und taucht nur unter ihr Ende (herausgeschnitten bliebe hinter ihr eine Lücke)
+            foreach (var x in spans.Where(x => x.A > FootPiece && x.B < len - FootPiece && x.On.All(o => EndsOn(o, r, halfWidth))).ToList())
+            {
+                Dip(r, x.A - 2, x.B + 2, x.On.ToList());   // samt halber Wegbreite an schrägen Rändern
+                spans.Remove(x);
+            }
+            if (spans.Count == 0) continue;
+            var keep = new List<(float A, float B, List<RoadEntry>? At, List<RoadEntry>? To)>();
+            float from = 0; List<RoadEntry>? prev = null;
+            foreach (var x in spans)
+            {
+                if (x.A - from >= FootPiece) keep.Add((from, x.A, prev, x.On.ToList()));
+                from = x.B; prev = x.On.ToList();
+            }
+            if (len - from >= FootPiece) keep.Add((from, len, prev, null));
+            var pieces = keep.Select((k, n) =>
+            {
+                var e = new RoadEntry
+                {
+                    Id = n == 0 ? r.Id : $"{r.Id}u{n}", Chain = r.Chain, Piece = r.Piece, Role = r.Role, Start = r.Start, End = r.End,
+                    Points = r.Points.Select(p => (double[])p.Clone()).ToList(), Runs = r.Runs.Select(x => x.Span(x.From, x.To)).ToList(),
+                };
+                foreach (var (atStart, cut, on) in new[] { (true, k.A, k.At), (false, len - k.B, k.To) })
+                {
+                    if (on is null) continue;
+                    CutEnd(e, atStart, cut);
+                    var main = on.MinBy(o => DistToRoad(o, P(atStart ? e.Points[0] : e.Points[^1])))!;
+                    SquareEndReach(e, atStart, main, halfWidth);
+                    LiftEnd(e, atStart, on, perpendicular: false, lift: -FootDrop);
+                    if (atStart) e.Start = new EndInfo { Kind = "trimmed" }; else e.End = new EndInfo { Kind = "trimmed" };
+                }
+                e.LengthM = ArcLength(e);
+                return e;
+            }).ToList();
+            // Verbindungen zu anderen Wegen an den Enden, die geblieben sind
+            var first = keep.Count > 0 && keep[0].At is null ? pieces[0] : null; var last = keep.Count > 0 && keep[^1].To is null ? pieces[^1] : null;
+            for (int i = pairs.Count - 1; i >= 0; i--)
+            {
+                var (f, t) = pairs[i]; if (f != r && t != r) continue;
+                f = f == r ? last! : f; t = t == r ? first! : t;
+                if (f is null || t is null) pairs.RemoveAt(i); else pairs[i] = (f, t);
+            }
+            int at = roads.IndexOf(r); roads.RemoveAt(at); roads.InsertRange(at, pieces);
+        }
+        return places;
     }
 
     /// <summary>Vor der Planung der Kreuzungen: gesperrte bzw. abgeschnittene Stichwege, die frei auf einer
@@ -780,7 +945,7 @@ public static class Overlaps
             {
                 var c = Vector2.Lerp(a, b, t / len) + n * shift; var tg = NearestDir(o, c);
                 bool steep = MathF.Abs(Vector2.Dot(tg, n)) >= FaceSteep;          // n steht quer zum Abzweig
-                if (!Touches(c, Tolerance - FootReach, o, halfWidth) && (steep || !Touches(c + n * hw, Tolerance, o, halfWidth) && !Touches(c - n * hw, Tolerance, o, halfWidth))) return touched ? acc + t : 0;
+                if (!Touches(c, Tolerance - FaceReach, o, halfWidth) && (steep || !Touches(c + n * hw, Tolerance, o, halfWidth) && !Touches(c - n * hw, Tolerance, o, halfWidth))) return touched ? acc + t : 0;
                 touched = true;
             }
             acc += len;

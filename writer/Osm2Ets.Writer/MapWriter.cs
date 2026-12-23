@@ -434,6 +434,8 @@ public static class MapWriter
         Overlaps.FootEnds = 0;
         int branchesTrimmed = Overlaps.TrimBranches(valid, pairs, run => mapping.Resolve(run).Width / 2, warnings);
         if (Overlaps.FootEnds > 0) warnings.Add($"Info: {Overlaps.FootEnds} Fußwegenden bis an den Fahrbahnrand geführt");
+        if (Overlaps.FootUnderRoads(valid, pairs, run => mapping.Resolve(run).Width / 2) is > 0 and var under)
+            warnings.Add($"Info: Fuß-/Radwege an {under} Stellen unter der Fahrbahn unterbrochen");
 
         // lange Abschnitte teilen, damit die Geländebreite nicht über hunderte Meter
         // an der engsten Stelle hängt
