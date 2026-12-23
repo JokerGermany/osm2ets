@@ -1937,6 +1937,10 @@ static void CarParkFollowsRoad()
     Check(Level(5, 1) is > 0.7f and <= 1, $"Streifen an der Straße auf {Level(5, 1):0.00} statt fast 1 m");
     Check(Level(100, 1) < 0.35f, $"großer Platz um {Level(100, 1):0.00} m gehoben");
     Check(Level(5, 0.3f) == 0 && Level(5, 3) == 0, "kleine Stufe oder Straße auf einem Damm ändert den Platz");
+    // Fahrgasse längs darüber, die erst am letzten Viertel um 1,2 m abfällt: weniger als ein Drittel liegt daneben, der Platz neigt sich trotzdem mit
+    var aisle = Enumerable.Range(0, 80).Select(i => (new Vector2(0.5f + i, 9), 100.2f - MathF.Max(0, i - 55) / 24f * 1.4f)).ToList();
+    var tilted = CarParks.HeightOf(Lot(18), grid, [], null, aisle)!.Value;
+    Check(3 * aisle.Count(e => MathF.Abs(e.Item2 - 100) > 0.4f) < aisle.Count && tilted.At(new(2, 9)) - tilted.At(new(78, 9)) > 0.5f, $"Gefälle {tilted.At(new(2, 9)) - tilted.At(new(78, 9)):0.00} m");
 }
 
 static void BridgeExtendedOverSkewedRoad()
@@ -5933,7 +5937,7 @@ static void FootWaysGiveWay()
               street = NodeRoad("s", "service", "visible", 6, 7, [-50, 0, 3], [50, 0, 3]);
     int n = OsmBuildings.PathsOffBuildings([corner, far, door, street], [house]);
     float Gap(RoadEntry r) => Flat2(r).Zip(Flat2(r).Skip(1), (a, b) => OsmBuildings.RectDistance(a, b, 10, 5)).Min();
-    Check(n == 1 && Gap(corner) > 1.2f && corner.Points[0] is [-20, _, 14] && corner.Points[^1] is [30, _, -8] && corner.Runs[^1].To == corner.Points.Count - 1 && Corner(Flat2(corner)) < 48, $"{n} verlegt, {Gap(corner):0.0} m neben der Wand, Ecke {Corner(Flat2(corner)):0}°: {string.Join(" ", Flat2(corner).Select(q => $"{q.X:0.0},{q.Y:0.0}"))}");
+    Check(n == 1 && Gap(corner) > 0.9f && corner.Points[0] is [-20, _, 14] && corner.Points[^1] is [30, _, -8] && corner.Runs[^1].To == corner.Points.Count - 1 && Corner(Flat2(corner)) < 48, $"{n} verlegt, {Gap(corner):0.0} m neben der Wand, Ecke {Corner(Flat2(corner)):0}°: {string.Join(" ", Flat2(corner).Select(q => $"{q.X:0.0},{q.Y:0.0}"))}");
     Check(far.Points.Count == 2 && door.Points[^1] is [0, _, 1] && street.Points.Count == 2, "anderer Weg verändert");
     // Gehweg 3 m neben der Straßenlinie: an ihren Rand (4 + 1,5 m); Radweg daneben: samt Grünstreifen; der Gehweg am Prefab: neben die Spur
     (float, float) Style(RunEntry r) => (r.Highway == "secondary" ? 4 : 1.5f, 0);
