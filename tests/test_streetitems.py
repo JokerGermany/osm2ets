@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Objekte an der Straße (streetitems): Bushaltestellen, Laternen, Briefkästen, Container, Hydranten, Notrufsäulen; Abbiegepfeile."""
+from osm2ets.pipeline import build
+from osm2ets.streetitems import bearing, kind_of, turn_lanes, way_turns
+
+from .conftest import NODES, WAYS, write_osm
+
+
+def test_kinds():
+    assert kind_of({"highway": "bus_stop"}) == "bus_stop" and kind_of({"highway": "street_lamp"}) == "street_lamp"
+    assert kind_of({"amenity": "post_box"}) == "post_box" and kind_of({"emergency": "phone"}) == "emergency_phone"
+    assert kind_of({"amenity": "recycling", "recycling_type": "container"}) == "recycling"
+    assert kind_of({"amenity": "recycling", "recycling_type": "centre"}) is None        # Wertstoffhof
+    # Unterflurhydranten sieht man nicht
+    assert kind_of({"emergency": "fire_hydrant", "fire_hydrant:type": "pillar"}) == "hydrant" == kind_of({"emergency": "fire_hydrant"})
+    assert kind_of({"emergency": "fire_hydrant", "fire_hydrant:type": "underground"}) is None
+    assert kind_of({"highway": "crossing"}) is None and kind_of({}) is None
+
+
+def test_bearing():
+    assert bearing("135") == 135 and bearing("-90") == 270 and bearing("SE") == 135 and bearing("n") == 0
+    assert bearing("forward") is None and bearing(None) is None and bearing("nan") is None
+
+
+def test_turn_lanes():
+    assert turn_lanes("left|through;right") == [["left"], ["through", "right"]]
+    assert turn_lanes("none|none|merge_to_left") == [[], [], ["merge_left"]]
+    assert turn_lanes("|slight_right;right") == [[], ["right"]]
+    assert turn_lanes("none|none") is None and turn_lanes("reverse") is None and turn_lanes(None) is None
+    # Einbahnstraße gegen die Wegrichtung
+    assert way_turns({"turn:lanes": "through|right"}) == {"forward": [["through"], ["right"]]}
+    assert way_turns({"turn:lanes": "through", "oneway": "-1"}) == {"backward": [["through"]]}
+    assert way_turns({"turn:lanes:forward": "left|through", "turn:lanes:backward": "none"}) == {"forward": [["left"], ["through"]]}
+
+
+def test_entries(tmp_path, profile):
+    lon, lat = NODES[2][:2]
+    nodes = {**NODES, 900: (lon, lat + 0.001, {"highway": "bus_stop", "shelter": "yes"}),
+             901: (lon + 0.01, lat, {"highway": "bus_stop", "direction": "90"}), 902: (lon + 0.0101, lat, {"amenity": "shelter", "shelter_type": "public_transport"}),
+             903: (lon, lat + 0.002, {"amenity": "recycling", "recycling:glass": "yes", "recycling:clothes": "no", "recycling:paper": "yes"}),
+             904: (lon, lat + 0.003, {"amenity": "shelter", "shelter_type": "picnic_shelter"})}
+    # Laterne auf dem Weg; Containerplatz als Fläche
+    lamp = WAYS[0][1][1]
+    nodes[lamp] = (*NODES[lamp][:2], {"highway": "street_lamp"})
+    nodes |= {910: (lon + 0.02, lat), 911: (lon + 0.0202, lat), 912: (lon + 0.0202, lat + 0.0002), 913: (lon + 0.02, lat + 0.0002)}
+    ways = [(i, r, {**t, "turn:lanes": "through|right"} if i == 1001 else t) for i, r, t in WAYS] + [(1900, [910, 911, 912, 913, 910], {"amenity": "recycling"})]
+    m = build(str(write_osm(tmp_path / "i.osm", nodes, ways)), profile, "L3")
+    e = {x["osm"]: x for x in m["street_items"]}
+    assert set(e) == {"n900", "n901", "n903", f"n{lamp}", "w1900"} and m["stats"]["street_items"]["by_kind"] == {"bus_stop": 2, "recycling": 2, "street_lamp": 1}
+    assert e["n900"]["shelter"] and e["n900"]["shelter_position"] is None
+    # eigenes Wartehäuschen 7 m weiter östlich
+    s = e["n901"]
+    assert s["shelter"] and s["bearing"] == 90 and 6 < s["shelter_position"][0] - s["position"][0] < 8 and abs(s["shelter_position"][1] - s["position"][1]) < 1
+    assert e["n903"]["materials"] == ["glass", "paper"]
+    # die Fläche an ihrer Mitte
+    assert e["w1900"]["position"][0] > e["n901"]["position"][0] and e["w1900"]["kind"] == "recycling"
+    t = {x["way"]: x for x in m["turn_arrows"]}
+    assert set(t) == {1001} and t[1001]["forward"] == [["through"], ["right"]] and len(t[1001]["points"]) == len(dict((i, r) for i, r, _ in WAYS)[1001])

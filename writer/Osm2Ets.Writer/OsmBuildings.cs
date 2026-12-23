@@ -76,12 +76,13 @@ internal static class OsmBuildings
     public const float VarietyCost = 0.15f;  // so viel schlechter darf ein Modell zur Abwechslung sein
     /// <summary>Abstand (m) eines Fußwegs (Achse) von der Gebäudewand: Modell etwas größer als OSM + halbe Wegbreite.</summary>
     public const float PathWallGap = 1.8f;
-    /// <summary>Fuß-, Rad- und Reitwege, die in OSM über ein Gebäude laufen oder an der Wand kleben, neben die Wand legen
-    /// (quer zur Längsseite, auf die nähere Seite): das Gebäude hat Vorrang. Wegenden im Gebäude (Eingang) bleiben.</summary>
+    /// <summary>Fuß-, Rad- und Reitwege, die über ein Gebäude laufen oder an der Wand kleben, neben die Wand legen: das Gebäude hat Vorrang.
+    /// Das ganze Stück im Gebäude rückt quer zu seiner Richtung auf die Seite mit dem kürzeren Weg hinaus. Wegenden im Gebäude (Eingang)
+    /// bleiben. Gibt die Zahl der Stücke zurück.</summary>
     public static int PathsOffBuildings(List<RoadEntry> roads, List<BuildingEntry> buildings)
     {
         if (Environment.GetEnvironmentVariable("OSM2ETS_NO_PATH_WALLS") == "1") return 0;
-        var paths = roads.Where(r => r.Runs.All(x => x.Highway is "footway" or "path" or "cycleway" or "bridleway" or "pedestrian")).ToList();
+        var paths = roads.Where(r => r.Runs.Any(Overlaps.IsFoot)).Select(r => (R: r, Lo: new Vector2((float)r.Points.Min(p => p[0]), (float)r.Points.Min(p => p[2])), Hi: new Vector2((float)r.Points.Max(p => p[0]), (float)r.Points.Max(p => p[2])))).ToList();
         if (paths.Count == 0) return 0;
         int moved = 0;
         foreach (var b in buildings)
@@ -90,24 +91,67 @@ internal static class OsmBuildings
             var c = new Vector2((float)b.Center[0], (float)b.Center[1]);
             float ang = (float)(b.Angle * Math.PI / 180);
             var u = new Vector2(MathF.Cos(ang), MathF.Sin(ang)); var n = new Vector2(-u.Y, u.X);
-            float hl = (float)b.Length / 2, hw = (float)b.Width / 2, R = MathF.Sqrt(hl * hl + hw * hw) + PathWallGap;
-            foreach (var r in paths)
+            float hl = (float)b.Length / 2 + PathWallGap, hw = (float)b.Width / 2 + PathWallGap, reach = MathF.Sqrt(hl * hl + hw * hw);
+            Vector2 Own(double[] p) { var d = new Vector2((float)p[0], (float)p[2]) - c; return new(Vector2.Dot(d, u), Vector2.Dot(d, n)); }
+            foreach (var (r, lo, hi) in paths)
+            {
+                if (lo.X > c.X + reach || hi.X < c.X - reach || lo.Y > c.Y + reach || hi.Y < c.Y - reach) continue;
+                bool Foot(int seg) => seg >= 0 && seg < r.Points.Count - 1 && (r.Runs.FirstOrDefault(x => x.From <= seg && seg < x.To) ?? r.Runs[^1]) is { Bridge: false, Tunnel: false } x && Overlaps.IsFoot(x);
+                // dichte Punkte, wo der Weg durch das Rechteck läuft: Er schneidet oft nur eine Ecke
+                for (int i = 0; i + 1 < r.Points.Count; i++)
+                {
+                    if (!Foot(i) || !Clips(Own(r.Points[i]), Own(r.Points[i + 1]), hl, hw)) continue;
+                    var (p, q) = (r.Points[i], r.Points[i + 1]); int parts = (int)MathF.Ceiling(Vector2.Distance(Own(p), Own(q)) / PathStep);
+                    if (parts < 2) continue;
+                    r.Points.InsertRange(i + 1, Enumerable.Range(1, parts - 1).Select(k => new double[] { p[0] + (q[0] - p[0]) * k / parts, p[1] + (q[1] - p[1]) * k / parts, p[2] + (q[2] - p[2]) * k / parts }));
+                    foreach (var x in r.Runs) { if (x.From > i) x.From += parts - 1; if (x.To > i) x.To += parts - 1; }
+                    i += parts - 1;
+                }
+                bool In(int i) { var v = Own(r.Points[i]); return MathF.Abs(v.X) < hl - 0.01f && MathF.Abs(v.Y) < hw - 0.01f; }
                 for (int i = 1; i < r.Points.Count - 1; i++)
                 {
-                    var p = new Vector2((float)r.Points[i][0], (float)r.Points[i][2]);
-                    if (Vector2.DistanceSquared(p, c) > R * R) continue;
-                    var d = p - c; float x = Vector2.Dot(d, u), y = Vector2.Dot(d, n);
-                    if (MathF.Abs(x) > hl + PathWallGap || MathF.Abs(y) > hw + PathWallGap) continue;
-                    // an die nähere Längs- oder Stirnseite
-                    float outY = hw + PathWallGap - MathF.Abs(y), outX = hl + PathWallGap - MathF.Abs(x);
-                    var q = outY <= outX ? c + u * x + n * (MathF.Sign(y == 0 ? 1 : y) * (hw + PathWallGap))
-                                         : c + u * (MathF.Sign(x == 0 ? 1 : x) * (hl + PathWallGap)) + n * y;
-                    r.Points[i][0] = q.X; r.Points[i][2] = q.Y;
-                    moved++;
+                    if (!In(i)) continue;
+                    int e = i; while (e + 1 < r.Points.Count && In(e + 1)) e++;
+                    int first = In(i - 1) ? i - 1 : i;
+                    // Anfang oder Ende im Gebäude (Eingang) oder ein Stück, das kein Fußweg ist: bleibt
+                    if (first == 0 && In(0) || e == r.Points.Count - 1 || !Enumerable.Range(i - 1, e - i + 2).All(Foot)) { i = e; continue; }
+                    Vector2 from = Own(r.Points[i - 1]), to = Own(r.Points[e + 1]), t = to - from;
+                    if (t.LengthSquared() < 0.01f) { i = e; continue; }
+                    var m = Vector2.Normalize(new Vector2(-t.Y, t.X));
+                    // Weg (m) aus dem Rechteck hinaus in Richtung d
+                    float Out(Vector2 v, Vector2 d) => MathF.Min(MathF.Abs(d.X) < 1e-4f ? float.MaxValue : (MathF.CopySign(hl, d.X) - v.X) / d.X, MathF.Abs(d.Y) < 1e-4f ? float.MaxValue : (MathF.CopySign(hw, d.Y) - v.Y) / d.Y);
+                    var part = Enumerable.Range(i, e - i + 1).ToList();
+                    if (part.Max(k => Out(Own(r.Points[k]), -m)) < part.Max(k => Out(Own(r.Points[k]), m))) m = -m;
+                    // so weit in Richtung m, dass der Punkt gap m von der Wand entfernt ist (um die Hausecke rund)
+                    void Push(int k, float gap)
+                    {
+                        var v = Own(r.Points[k]); float Wall(float s) => RectDistance(v + m * s, v + m * s, hl - PathWallGap, hw - PathWallGap);
+                        if (Wall(0) >= gap - 0.01f) return;
+                        float lo = 0, hi = Out(v, m) + PathRound + 1; for (int q = 0; q < 20; q++) { float half = (lo + hi) / 2; if (Wall(half) < gap) lo = half; else hi = half; }
+                        v += m * hi; var w = c + u * v.X + n * v.Y;
+                        r.Points[k][0] = w.X; r.Points[k][2] = w.Y;
+                    }
+                    // erst etwas weiter weg, dann die Knicke auf die Punkte daneben verteilen, ohne wieder an die Wand zu geraten
+                    foreach (int k in part) Push(k, PathWallGap + PathRound);
+                    int k0 = i, k1 = e;
+                    while (k0 > i - 3 && k0 > 1 && Foot(k0 - 2)) k0--;
+                    while (k1 < e + 3 && k1 < r.Points.Count - 2 && Foot(k1 + 1)) k1++;
+                    for (int round = 0; round < 4; round++)
+                        for (int k = k0; k <= k1; k++)
+                        {
+                            foreach (int x in new[] { 0, 2 }) r.Points[k][x] = r.Points[k][x] / 2 + (r.Points[k - 1][x] + r.Points[k + 1][x]) / 4;
+                            Push(k, PathWallGap);
+                        }
+                    moved++; i = e;
                 }
+            }
         }
         return moved;
     }
+    /// <summary>Punktabstand (m) eines Fußwegs, der um ein Gebäude herumgelegt wird.</summary>
+    const float PathStep = 3f;
+    /// <summary>So viel (m) weiter holt er vor dem Glätten aus.</summary>
+    const float PathRound = 1.2f;
     /// <summary>Größte Verschiebung (m) eines Gebäudes, das sonst auf einer Fahrbahn läge; bis <see cref="NearShift"/> m wird es
     /// verschoben, bevor es an der Seite zur Straße gekürzt wird (höchstens auf <see cref="CutKeep"/> seiner Fläche, dann mit einem
     /// Modell, das dazu passt): Das OSM-Rechteck eines Gebäudes mit Winkel oder Innenhof reicht oft über eine Straße.

@@ -21,8 +21,9 @@ public static partial class Junctions
     public const float BranchClear = 8f;
     /// <summary>Radius (m) der Bögen, in denen der Weg auf seine Linie zurückkehrt; etwas über <see cref="GravelRadius"/>.</summary>
     public const float BranchRadius = 9f;
-    /// <summary>So viele Meter mehr neuen Weg ist ein Bogen von 57° (1 rad) weniger wert.</summary>
-    public const float BranchTurn = 12f;
+    /// <summary>So viele Meter mehr neuen Weg ist ein Bogen von 57° (1 rad) weniger wert; für einen Weg, der ohnehin neben der Straße herlief,
+    /// mehr: Er kommt erst weit hinter der neuen Einmündung auf seine Linie, auf dem Weg dorthin fällt jeder Schlenker auf.</summary>
+    public const float BranchTurn = 12f, BranchTurnBeside = 22f;
     /// <summary>Zahl der verlegten Einmündungen: neben der Straße herlaufend, zweiter Weg auf derselben Seite, zu wenig Platz.</summary>
     public static int BranchesParallel, BranchesHung, BranchesRoom;
     /// <summary>Knoten, deren befestigte Arme dicht hinter dem Prefab enge Bögen haben können (<see cref="EaseArms"/>).</summary>
@@ -51,11 +52,12 @@ public static partial class Junctions
     /// <summary>
     /// Weg <paramref name="t"/> zweigt nicht mehr am gemeinsamen Knoten von <paramref name="m"/> ab, sondern <paramref name="from"/>
     /// bis <paramref name="to"/> m weiter: <paramref name="arm"/> m quer zur Straße hinaus (dort sitzt das Prefab), dann in Bögen mit
-    /// <see cref="BranchRadius"/> zurück auf die alte Linie. Gewählt wird die Lage, bei der wenig vom Weg neu verläuft und er wenig hin und her biegt.
+    /// <paramref name="radius"/> zurück auf die alte Linie. Gewählt wird die Lage, bei der wenig vom Weg neu verläuft und er wenig hin und her biegt.
     /// Dahinter bleiben <paramref name="mRest"/> m der Straße und <paramref name="tRest"/> m des Wegs. false, wenn nichts passt;
-    /// sonst ist <paramref name="m"/> geteilt, <paramref name="node"/> der neue Knoten.
+    /// sonst ist <paramref name="m"/> geteilt, <paramref name="node"/> der neue Knoten. Läuft der Weg erst neben der Straße her
+    /// (<paramref name="beside"/>), zählt das Stück bis zur neuen Einmündung nicht als neu: Dort übernimmt ihn die Straße.
     /// </summary>
-    static bool MoveBranch(List<RoadEntry> roads, (RoadEntry R, bool AtStart) m, (RoadEntry R, bool AtStart) t, float arm, float from, float to, float mRest, float tRest, out long node)
+    static bool MoveBranch(List<RoadEntry> roads, (RoadEntry R, bool AtStart) m, (RoadEntry R, bool AtStart) t, float arm, float from, float to, float mRest, float tRest, out long node, bool beside = false, float radius = BranchRadius)
     {
         node = 0;
         if (!UseBranchMoves || m.R == t.R || m.R.Closed || t.R.Closed) return false;
@@ -87,12 +89,12 @@ public static partial class Junctions
             var a = p + n * arm;
             for (float r = 5; r <= rMax; r += 1)
             {
-                float cost = r + 0.25f * x;
+                float cost = (beside ? MathF.Max(0, r - x) : r) + 0.25f * x;
                 if (best is { } bb && cost >= bb.Cost) break;            // schon ohne die Bögen teurer
                 var q = PointAlong(t.R, t.AtStart, r); var d = PointAlong(t.R, t.AtStart, r + 5) - PointAlong(t.R, t.AtStart, MathF.Max(0, r - 1));
                 if (Vector2.Distance(a, q) < 6 || d.LengthSquared() < 1) continue;
-                if (ArcLine(a, n, q, Vector2.Normalize(d), BranchRadius) is not var (pts, turns)) { why[1]++; continue; }
-                cost += BranchTurn * turns;
+                if (ArcLine(a, n, q, Vector2.Normalize(d), radius) is not var (pts, turns)) { why[1]++; continue; }
+                cost += (beside ? BranchTurnBeside : BranchTurn) * turns;
                 if (best is { } b2 && cost >= b2.Cost) continue;
                 if (pts.Skip(1).Any(v => own.Any(s => SegDist(v, s.A, s.B) < MathF.Min(BranchClear, arm - 1)))) { why[2]++; continue; }
                 bool hit = false;
@@ -106,6 +108,7 @@ public static partial class Junctions
                 }
                 if (hit) { why[3]++; continue; }
                 best = (cost, x, r, [p, .. pts]);
+                if (BranchDebug) Console.Error.WriteLine($"BRANCH   x {x:0} neu {r:0} Bögen {turns * 180 / MathF.PI:0}° Kosten {cost:0}");
             }
         }
         if (BranchDebug) Console.Error.WriteLine($"BRANCH   {(best is { } z ? $"x {z.X:0}, neu {z.R:0} m" : "nichts passt")}: Straße krumm {why[0]}, zu eng {why[1]}, zu nah an der Straße {why[2]}, anderer Weg im Weg {why[3]}");
@@ -210,6 +213,55 @@ public static partial class Junctions
         });
     }
 
+    /// <summary>
+    /// Zwei Schotterwege laufen von einem Knoten aus fast nebeneinander her (unter <see cref="FlatFork"/>), und <see cref="Steepen"/> hat keine
+    /// Lage gefunden, weil der dritte Weg nicht gegenüberliegt, befestigt ist oder der abzweigende gleich endet. Die Gabelung rückt den Weg
+    /// entlang, der den dritten geradeaus fortsetzt; am alten Knoten bleibt eine durchgehende Straße. Ebenso, wo drei schmale befestigte
+    /// Straßen (<see cref="Small"/>) so zusammenlaufen: Dort bleibt die Straße durchgehend, nicht der Service-Weg.
+    /// </summary>
+    static bool MoveFlatFork(List<RoadEntry> roads, long node, List<(RoadEntry R, bool AtStart)> l)
+    {
+        if (!UseBranchMoves || l.Count != 3 || !Usable(l)) return false;
+        var d = l.Select(e => AwayWithin(e.R, e.AtStart, SmallAway)).ToArray();
+        var (i, j) = new[] { (A: 0, B: 1), (A: 0, B: 2), (A: 1, B: 2) }.MaxBy(q => Vector2.Dot(d[q.A], d[q.B]));
+        int k = 3 - i - j;
+        bool paved = l.All(e => Small(RunAt(e.R, e.AtStart)));
+        if (Vector2.Dot(d[i], d[j]) < MathF.Cos(FlatFork * MathF.PI / 180) || !paved && new[] { i, j }.Any(q => !IsDirtTrack(RunAt(l[q].R, l[q].AtStart)))) return false;
+        var third = RunAt(l[k].R, l[k].AtStart);
+        if (!IsDirtTrack(third) && !Paved(third)) return false;
+        int trunk = Vector2.Dot(d[i], d[k]) <= Vector2.Dot(d[j], d[k]) ? i : j;
+        if (paved && l.Count(e => RunAt(e.R, e.AtStart).Highway == "service") == 1 && third.Highway != "service") trunk = RunAt(l[i].R, l[i].AtStart).Highway == "service" ? j : i;
+        int branch = i + j - trunk;
+        // hinter der Gabelung Platz für ein Prefab am anderen Ende (an befestigten Straßen mit Übergang), an einem offenen Ende genügt ein
+        // kurzes Stück; davor der Arm und, wenn der dritte Weg befestigt ist, der Übergang
+        float Rest((RoadEntry R, bool AtStart) e)
+        {
+            if ((e.AtStart ? e.R.End : e.R.Start) is not { Kind: "node", OsmNode: long far }) return MinTail;
+            var at = roads.Where(o => o != e.R).SelectMany(o => new[] { (R: o, S: true), (R: o, S: false) }).Where(o => (o.S ? o.R.Start : o.R.End) is { Kind: "node" } x && x.OsmNode == far).ToList();
+            return at.Count == 0 ? MinTail : paved ? 2 * PavedArm + MinTail : GravelArm + MinTail + (at.Any(o => !IsDirtTrack(RunAt(o.R, o.S))) ? SmallArmLength : GravelArm);
+        }
+        if (paved)
+        {
+            // wo der Platz für den Bogen nicht reicht, so eng wie im Prefab selbst
+            bool Move(float radius, out long t) => MoveBranch(roads, l[trunk], l[branch], PavedArm, PavedArm + MinTail, BranchMax, Rest(l[trunk]), Rest(l[branch]) - PavedArm, out t, beside: true, radius: radius);
+            if (!Move(PavedRadius, out long tee) && !Move(BranchRadius, out tee)) return false;
+            EaseNodes.Add(tee); JoinAt(roads, node);
+            return true;
+        }
+        // vor der nächsten Einmündung möglichst noch ein Stück Weg, auf dem er Höhe und Richtung ausgleicht
+        bool Fork(float more) => MoveBranch(roads, l[trunk], l[branch], GravelArm, GravelArm + MinTail + (IsDirtTrack(third) ? 0 : FieldTransLength), BranchMax, Rest(l[trunk]) + more, Rest(l[branch]), out _, beside: true);
+        if (!Fork(ForkLead) && !Fork(0)) return false;
+        JoinAt(roads, node);
+        return true;
+    }
+
+    /// <summary>So viel Weg (m) soll zwischen einer weitergerückten Gabelung und der nächsten Kreuzung mehr bleiben, als die Prefabs brauchen.</summary>
+    public const float ForkLead = 12f;
+    /// <summary>Arm (m) der kleinen Einmündung (<see cref="TMM"/>), Radius (m) der Bögen dahinter.</summary>
+    public const float PavedArm = 9f, PavedRadius = 12f;
+    /// <summary>Schmal gebaute befestigte Straße (ger4)?</summary>
+    static bool Small(RunEntry x) => x.Narrow || x is { Highway: "service", Oneway: false, Service: null or "driveway" or "alley" } && !(x.Width > 5.5);
+
     /// <summary>Drei oder vier verschiedene Straßen, am Knoten ohne Einbahn, Brücke und Tunnel?</summary>
     static bool Usable(List<(RoadEntry R, bool AtStart)> l) => l.Select(e => e.R).Distinct().Count() == l.Count
         && l.All(e => !e.R.Closed && RunAt(e.R, e.AtStart) is { Oneway: false, Bridge: false, Tunnel: false });
@@ -224,12 +276,22 @@ public static partial class Junctions
 
     /// <summary>
     /// Feldweg, der so flach (unter 15°) abzweigt, dass er neben der Landstraße herläuft: Einmündung an der Seite, neben der er
-    /// läuft, weiterrücken. Am alten Knoten bleibt die Straße übrig.
+    /// läuft, weiterrücken. Am alten Knoten bleibt die Straße übrig. Ebenso der vierte Weg einer Einmündung, der flacher als
+    /// <see cref="FlatFork"/> neben einem ihrer Arme abgeht: Ohne ihn passt dort wieder ein Prefab.
     /// </summary>
     static int MoveParallel(List<RoadEntry> roads) => !UseBranchMoves || FieldT is null ? 0 : MoveAll(roads, (node, l) =>
     {
-        if (l.Count != 3 || !Usable(l)) return false;
+        if (l.Count is not (3 or 4) || !Usable(l)) return false;
         var tr = l.Where(e => IsDirtTrack(RunAt(e.R, e.AtStart))).ToList(); var m = l.Where(e => PlainRoad(RunAt(e.R, e.AtStart))).ToList();
+        if (l.Count == 4)
+        {
+            if (tr.Count != 1 || m.Count != 3) return false;
+            var dir = AwayWithin(tr[0].R, tr[0].AtStart, SmallAway); var by = m.MaxBy(e => Vector2.Dot(dir, AwayWithin(e.R, e.AtStart, SmallAway)));
+            if (Vector2.Dot(dir, AwayWithin(by.R, by.AtStart, SmallAway)) < MathF.Cos(FlatFork * MathF.PI / 180)
+                || !MoveBranch(roads, by, tr[0], FieldArmLength, 2 * (float)FieldPairArm + MinTail, BranchMax, 25, 2 * GravelArm, out long off, beside: true)) return false;
+            NearTees.Add(off); EaseNodes.Add(off);
+            return true;
+        }
         if (tr.Count != 1 || m.Count != 2) return false;
         Vector2 a = Away(m[0].R, m[0].AtStart), b = Away(m[1].R, m[1].AtStart), d = AwayWithin(tr[0].R, tr[0].AtStart, FlatBend);
         if (Vector2.Dot(a, b) > -0.7f || MathF.Max(Vector2.Dot(d, a), Vector2.Dot(d, b)) < MathF.Cos(15 * MathF.PI / 180)) return false;

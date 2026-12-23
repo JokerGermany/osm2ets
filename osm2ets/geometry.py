@@ -142,6 +142,20 @@ def way_maxheight(tags: dict) -> Optional[float]:
     return parse_maxheight(tags.get("maxheight") or tags.get("maxheight:physical"))
 
 
+MARKED_CLASSES = frozenset(f"{c}{link}" for c in ("motorway", "trunk", "primary", "secondary", "tertiary") for link in ("", "_link"))
+
+
+def parse_markings(tags: dict, highway: str) -> Optional[bool]:
+    """Hat die Straße Fahrbahnmarkierungen? lane_markings=yes/no, sonst nach lanes (mehrere Fahrstreifen zählt OSM nur, wo sie markiert
+    sind) und Klasse: Wohn-, Gemeinde- und Service-Straßen ohne Angabe haben keine. None für Wege und Gleise."""
+    if highway == "railway" or highway in ("path", "footway", "cycleway", "bridleway", "pedestrian", "steps", "track"):
+        return None
+    v = tags.get("lane_markings")
+    if v in ("yes", "no"):
+        return v == "yes"
+    return (parse_lanes(tags) or 0) >= 2 or highway in MARKED_CLASSES
+
+
 def run_key(part, role: str) -> tuple:
     """Attribute, nach denen ein Straßenstück im Writer unterschieden wird."""
     tags = part.edge.way.tags
@@ -186,12 +200,14 @@ def run_key(part, role: str) -> tuple:
         # andere Straßen nicht an Oberflächenwechseln geteilt werden
         tags.get("surface") if part.edge.highway == "track" else None,
         way_maxheight(tags),
+        parse_markings(tags, part.edge.highway),
+        "no" if tags.get("overtaking") == "no" else None,
     )
 
 
 RUN_FIELDS = ("highway", "role", "oneway", "lanes", "bridge", "tunnel", "layer", "ref", "maxspeed", "service",
               "access", "shoulder", "width", "lanes_forward", "lanes_backward", "sidewalk",
-              "speed_forward", "speed_backward", "surface", "maxheight")
+              "speed_forward", "speed_backward", "surface", "maxheight", "markings", "overtaking")
 
 
 def _lane_count(raw):

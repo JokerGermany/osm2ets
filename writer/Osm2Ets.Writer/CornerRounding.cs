@@ -28,9 +28,45 @@ public static class CornerRounding
         return corners;
     }
 
+    /// <summary>Aus: OSM2ETS_NO_CORNERS=1.</summary>
+    public static bool UseCorners = Environment.GetEnvironmentVariable("OSM2ETS_NO_CORNERS") != "1";
+    /// <summary>Radius (m) an Ecken der übrigen Straßen: befahrbare und Sichtstücke.</summary>
+    public const float RadiusDriven = 14f, RadiusSight = 10f;
+    /// <summary>So weit (m) neben der Verbindung seiner Nachbarn liegt ein Eckpunkt mindestens: Das Spiel legt die Kurve durch die Punkte in
+    /// Richtung dieser Verbindung, und das lange Stück daneben schwänge um ein Siebtel davon nach außen.</summary>
+    public const float CornerHeight = 10f;
+
+    /// <summary>
+    /// Scharfe Ecken zwischen langen Geraden an allen übrigen Straßen (Service-Weg um ein Gebäude, Feldweg um ein Feld): Ohne Punkte daneben
+    /// schwingt die Straße im Spiel vor und hinter der Ecke bis zu 13 m neben ihre Linie. Ein enger Bogen hält sie darauf. Punkte, an denen
+    /// eine andere Straße hängt, bleiben.
+    /// </summary>
+    public static int Corners(List<RoadEntry> roads)
+    {
+        if (!UseCorners) return 0;
+        static (int, int) Key(double[] p) => ((int)Math.Round(p[0] * 2), (int)Math.Round(p[2] * 2));
+        var used = new Dictionary<(int, int), int>();
+        foreach (var r in roads) foreach (var k in r.Points.Select(Key).Distinct()) used[k] = used.GetValueOrDefault(k) + 1;
+        int corners = 0;
+        foreach (var r in roads)
+        {
+            if (r.Points.Count < 3 || r.Runs.Count == 0 || MapWriter.IsRail(r) || r.Runs.Any(x => x.Highway is "motorway" or "trunk" or "motorway_link" or "trunk_link")) continue;
+            var pts = r.Points;
+            bool Sharp(int i)
+            {
+                Vector2 a = P(pts[i - 1]), b = P(pts[i]), c = P(pts[i + 1]), ac = c - a; float l = ac.Length();
+                return used[Key(pts[i])] == 1 && l > 0.1f && MathF.Abs((b.X - a.X) * ac.Y - (b.Y - a.Y) * ac.X) / l > CornerHeight;
+            }
+            corners += Round(r, r.Role == MappingConfig.VisibleRole ? RadiusSight : RadiusDriven, 4, Sharp, 150);
+        }
+        return corners;
+    }
+
     /// <summary>Ecken einer Linie runden: gewünschter Radius <paramref name="R"/>, höchstens knapp die halbe Nachbarstrecke
     /// als Tangente, Punkte etwa alle <paramref name="step"/> m.</summary>
-    public static int Round(RoadEntry r, float R, float step)
+    /// <param name="which">Nur diese Punkte, auch wo ein neuer Abschnitt beginnt (nicht an Brücken und Tunneln).</param>
+    /// <param name="maxTurn">Schärfere Ecken (Grad) bleiben.</param>
+    public static int Round(RoadEntry r, float R, float step, Func<int, bool>? which = null, float maxTurn = 90)
     {
         int corners = 0;
         var pts = r.Points;
@@ -42,17 +78,17 @@ public static class CornerRounding
         {
             // Laufgrenzen (Brücken, Spurwechsel, Kreuzungspunkte) und Brücken/Tunnel unverändert
             var run = r.Runs.FirstOrDefault(x => x.From <= i && i < x.To) ?? r.Runs[^1];
-            if (fixedIdx.Contains(i) || run.Bridge || run.Tunnel)
+            if (fixedIdx.Contains(i) && (which is null || r.Runs.Any(x => x.To == i && (x.Bridge || x.Tunnel))) || run.Bridge || run.Tunnel)
             { map[i] = outPts.Count; outPts.Add(pts[i]); continue; }
             var a = P(pts[i - 1]); var b = P(pts[i]); var c = P(pts[i + 1]);
             float l1 = Vector2.Distance(a, b), l2 = Vector2.Distance(b, c);
             if (l1 < 1e-3f || l2 < 1e-3f) { map[i] = outPts.Count; outPts.Add(pts[i]); continue; }
             var u1 = (b - a) / l1; var u2 = (c - b) / l2;
             float th = MathF.Acos(Math.Clamp(Vector2.Dot(u1, u2), -1, 1));
-            if (th * 180 / MathF.PI < MinTurnDeg || th > MathF.PI / 2)
+            if (th * 180 / MathF.PI < MinTurnDeg || th > maxTurn * MathF.PI / 180 || which?.Invoke(i) == false)
             { map[i] = outPts.Count; outPts.Add(pts[i]); continue; }
             // Tangentenlänge: Wunschradius, höchstens knapp die halbe Nachbarstrecke
-            float t = MathF.Min(R * MathF.Tan(th / 2), 0.45f * MathF.Min(l1, l2));
+            float t = MathF.Min(R * MathF.Min(MathF.Tan(th / 2), 1.5f), 0.45f * MathF.Min(l1, l2));
             if (t < 2f) { map[i] = outPts.Count; outPts.Add(pts[i]); continue; }
             var p0 = b - u1 * t; var p2 = b + u2 * t;
             double y0 = pts[i][1] + (pts[i - 1][1] - pts[i][1]) * t / l1;

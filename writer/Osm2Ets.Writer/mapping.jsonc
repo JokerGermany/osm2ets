@@ -226,8 +226,7 @@
   // edge: Asphaltrand (1,0 m) zwischen Fahrbahn und Brüstung für die Straßentypen in edge_types. Gemessen: ger1 bis
   // 5,25 m, ger3 bis 5,0 m ab der Linie, Brüstung von dlc_no_6 ab rund 6,1 m – ohne Rand sah man dazwischen hindurch.
   // surface: Fuß- und Radwege (3 m) bekommen auf der Brücke eine Asphaltfläche ohne Markierung und Verkehr, damit man
-  // neben dem Weg nicht durch das Modell sieht; ein schmaleres Brückenmodell ist nicht bekannt. Dicht neben einer
-  // anderen Brücke bleibt der Weg ohne Körper.
+  // neben dem Weg nicht durch das Modell sieht. Dicht neben einer anderen Brücke bleibt der Weg ohne Körper.
   // sidewalk: Körper, sobald ein Rand der Straße in sidewalk_edges steht. 143 = shared_simple_sidewalk_3m (Grundspiel),
   // Maße nur aus dem Namen geschlossen, NICHT gemessen; der Gehweg reicht bis 8,25 m. Ein fehlender zweiter Gehweg
   // wird auf der Brücke ergänzt (angenommen: Modell symmetrisch).
@@ -256,9 +255,16 @@
       "rail": { "model": "blkw_1", "offset": 2.53 },
       "pillar": { "model": "dlc_no_262", "tall": "dlc_no_90", "max_height": 12, "height": -0.13, "top": 1.6, "width": 5.4, "depth": 1.4, "clear": 1, "max_span": 40 }
     },
+    // Fuß- und Radwege: derselbe schmale Körper (5,2 m) mit Geländer, die Fläche der schmalen Straße füllt ihn. Bis v498 lagen sie auf
+    // einer 13 m breiten Straßenbrücke mit Fahrbahnrändern.
+    "un11_sw": {
+      "railing": "dlc_balt_38", "side": "left", "offset": 0, "half_width": 2.7, "depth": 1.46, "drop": 0.47,
+      "rail": { "model": "blkw_1", "offset": 2.53 },
+      "pillar": { "model": "dlc_no_262", "tall": "dlc_no_90", "max_height": 12, "height": -0.13, "top": 1.6, "width": 5.4, "depth": 1.4, "clear": 1, "max_span": 40 },
+      "surface": { "un11_sw": { "road_type": "ger4", "width": 4.5, "look": "ger_1", "variant": "no_lanes" } }
+    },
     "*": { "railing": "dlc_no_6", "side": "right", "offset": 0, "max_width": 11, "half_width": 6.6, "pillar_at": [0],
            "edge": "ger_sh_as_15", "edge_types": ["ger1", "ger3"],
-           "surface": { "un11_sw": { "road_type": "ger3", "width": 10 } },
            "sidewalk_edges": ["ger_sw_3m_a"],
            "sidewalk": { "railing": "143", "side": "right", "offset": 0, "half_width": 8.8, "pillar_at": [0],
                          "edge": "ger_sw_3m_a", "edge_types": ["ger1", "ger3"] } }
@@ -281,9 +287,50 @@
   // Sperrfläche (lane_offsets 2,25 m → Spuren 4,5 m neben der Mittellinie, wie Knoten 2 des Prefabs).
   // Gelände, Navi usw. wie nach der Regel des Stücks. Breite wie 2+1 angenommen, nicht vermessen.
   "hatched": { "road_type": "ger26", "width": 14.25 },
-  // Sichtstück (Wohn-/Nebenstraße) gegenüber einer Grundstückszufahrt: schmal wie sie, damit statt der großen
-  // Kreuzung mod_ger_63 die kleine mod_ger_46 passt (Seitenarme "minim"). ger4 hat keine Spuren für KI-Verkehr.
-  "narrow": { "road_type": "ger4", "width": 4.5, "ai_vehicles": false },
+  // Wohn- und Nebenstraßen, die nur Sichtstück sind und in OSM weder zwei Fahrstreifen noch eine Markierung haben (Driveways.NarrowMinor):
+  // schmal, 5 m statt der 10 m von ger1. Damit passen auch die kleinen Kreuzungen (Arme von 8 bis 10 m statt 18 m) zwischen die Häuser.
+  // ger4 hat keine Spuren für KI-Verkehr.
+  "narrow": { "road_type": "ger4", "width": 4.5, "ai_vehicles": false, "right": { "look": "ger_1", "variant": "no_lanes" } },
+  // Fahrbahnmarkierung = Variante der Straßenvorlage, wo die Regel oben keine nennt: none ohne Markierung (OSM lane_markings=no; ohne Angabe
+  // Wohn-, Gemeinde- und Service-Straßen ohne lanes=2), no_overtaking mit overtaking=no (durchgezogene Mittellinie), urban in Ortschaften
+  // (Mittellinie ohne Randlinien), rural sonst, approach auf den letzten Metern vor einer Kreuzung (Warnlinie). Varianten und Teile aus den .pmd
+  // gelesen; auf den deutschen Straßen der SCS-Karte: broken_de 115 km, no_lanes 107, single_de 95, warn_de 24, city_de 10.
+  // Ohne Variante nimmt das Spiel die erste, single_de: überall durchgezogene Mittellinie.
+  "markings": {
+    "ger1": { "none": "no_lanes", "urban": "city_de", "rural": "broken_de", "no_overtaking": "single_de", "approach": "warn_de" },
+    "ger24": { "none": "no_lines", "urban": "city_de" },
+    "ger25": { "none": "no_lines", "urban": "city_de" },
+    "ger26": { "none": "no_lines", "urban": "city_de" },
+    "ger29": { "none": "no_lines", "urban": "city_de", "both_sides": true }
+  },
+  // Richtungspfeile auf der Fahrbahn nach OSM turn:lanes: Modelle arrow_*_ger, 2443-mal in den deutschen Sektoren der SCS-Karte. Der Pfeil zum
+  // Einordnen zeigt nach links (dort im rechten Fahrstreifen, der endet), nach rechts ist er gespiegelt („-“ davor).
+  // ahead/oncoming: Mitten der Fahrstreifen (m rechts der Straßenlinie) in Richtung der Straße bzw. dagegen, je aus Sicht der Fahrer von links;
+  // jeder Fahrstreifen ist 4,5 m breit (road_look: lanes_left/right). An den Pfeilen der SCS-Karte nachgemessen (ger1, ger9).
+  "turn_arrows": {
+    "models": { "through": "mod_ger_2", "left_through": "mod_ger_3", "right_through": "mod_ger_4", "left": "mod_ger_5", "right": "mod_ger_6",
+                "merge_left": "mod_ger_7", "merge_right": "-mod_ger_7" },
+    "ahead": { "ger1": [2.25], "ger9": [-2.25, 2.25], "ger24": [2.25], "ger25": [2.25, 6.75], "ger29": [2.25, 6.75] },
+    "oncoming": { "ger1": [-2.25], "ger24": [-2.25, -6.75], "ger25": [-2.25], "ger29": [-2.25, -6.75] }
+  },
+  // Objekte an der Straße aus OSM (highway=bus_stop, highway=street_lamp, amenity=post_box, amenity=recycling, emergency=fire_hydrant,
+  // emergency=phone). turn: Drehung gegen die Richtung zur Straße, gemessen an den deutschen Sektoren der SCS-Karte: Laternen (3107-mal lamp_01_ger)
+  // und Haltestellenschild 90°, Wartehäuschen 0°, Notrufsäule 180° (22-mal das orange Schweizer Modell), Hydrant 180°. clearance: Abstand vom Rand
+  // der Fahrbahn, den es mindestens hat (Laternen und Schilder dort 0,2–1,2 m, Wartehäuschen rund 3 m).
+  // Briefkasten: ein deutscher fehlt im Spiel, die französischen sind auch gelb. Hydrant: nur Überflurhydranten (roter französischer, auch in
+  // Deutschland 12-mal gesetzt); Unterflurhydranten sieht man nicht. recycling = Glascontainer, die Tonnen stehen je Wertstoff daneben.
+  "street_items": {
+    "bus_stop": { "sign": "ch_37002", "turn": 90, "clearance": 0.8 },
+    "bus_shelter": { "model": "de_12004", "look": "adv1", "turn": 0, "clearance": 2.8 },
+    "street_lamp": { "sign": "mod_ger_1", "turn": 90, "clearance": 0.8 },
+    "post_box": { "sign": "dlc_fr_6", "turn": 180, "clearance": 1.2, "view_distance": 150 },
+    "recycling": { "model": "at_2t002", "turn": 180, "clearance": 1.5, "view_distance": 200 },
+    "recycling_paper": { "sign": "at_2t002", "look": "blue", "turn": 180, "clearance": 1.2, "view_distance": 200 },
+    "recycling_cans": { "sign": "at_2t002", "look": "yellow", "turn": 180, "clearance": 1.2, "view_distance": 200 },
+    "recycling_other": { "sign": "at_2t004", "turn": 180, "clearance": 1.2, "view_distance": 200 },
+    "hydrant": { "sign": "dlc_fr_168", "turn": 180, "clearance": 0.8, "view_distance": 200 },
+    "emergency_phone": { "model": "ch_01002", "turn": 180, "clearance": 1.2 }
+  },
   // Tempolimits nach OSM maxspeed / maxspeed:forward|backward: Schilder mit Verkehrsregel (sign.sii,
   // traffic_rule.limit_NN bzw. limit_end) – das Spiel setzt Tempolimits über solche Schilder. Deutsche
   // Modelle mit Pfosten (signs/de); 110 gibt es nicht. "end" = „no limits de“ (Zeichen 282).

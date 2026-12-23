@@ -46,6 +46,10 @@ public sealed class IntermediateFile
     public List<RestAreaEntry> RestAreas { get; set; } = [];
     /// <summary>Beschilderung: Vorfahrt achten/Stopp, Ausfahrten, Wegweiser (<see cref="Signage"/>).</summary>
     public SignsEntry Signs { get; set; } = new();
+    /// <summary>Bushaltestellen, Laternen, Briefkästen, Wertstoffcontainer, Hydranten, Notrufsäulen (<see cref="Osm2Ets.Writer.StreetItems"/>).</summary>
+    public List<StreetItemEntry> StreetItems { get; set; } = [];
+    /// <summary>Abbiegepfeile der Fahrstreifen (<see cref="Osm2Ets.Writer.TurnArrows"/>).</summary>
+    public List<TurnEntry> TurnArrows { get; set; } = [];
     /// <summary>Grundstückszufahrten nahe der Strecke (gebaut wird, was man sieht: <see cref="Osm2Ets.Writer.Driveways"/>).</summary>
     public List<DrivewayEntry> Driveways { get; set; } = [];
 
@@ -376,8 +380,8 @@ public sealed class RunEntry
     /// <summary>Vom Writer gesetzt: Stück mit Sperrfläche in der Mitte (Arm gegenüber der Abbiegespur einer
     /// Einmündung). Die Zuordnung "hatched" ersetzt dann den Straßentyp; Rolle und übrige Regeln bleiben.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool Hatched { get; set; }
-    /// <summary>Vom Writer gesetzt: kurzes Sichtstück an einer Kreuzung mit einer Zufahrt gegenüber, schmal gebaut, damit eine
-    /// kleine Kreuzung passt (Zuordnung "narrow").</summary>
+    /// <summary>Vom Writer gesetzt: schmal gebautes Sichtstück (Zuordnung "narrow") – Wohn- und Nebenstraßen ohne Markierung
+    /// (<see cref="Driveways.NarrowMinor"/>) und Straßen an Kreuzungen, an denen nur eine kleine passt.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool Narrow { get; set; }
     /// <summary>Hilfsverweis beim Aufteilen (nicht gespeichert).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public object? Tag { get; set; }
@@ -392,6 +396,10 @@ public sealed class RunEntry
     public string? Surface { get; set; }
     /// <summary>Durchfahrtshöhe laut OSM maxheight=* (m), sonst null.</summary>
     public double? Maxheight { get; set; }
+    /// <summary>Fahrbahnmarkierungen nach OSM lane_markings=*, sonst nach lanes und Klasse; null = unbekannt oder keine Straße.</summary>
+    public bool? Markings { get; set; }
+    /// <summary>OSM overtaking=no: "no", sonst null.</summary>
+    public string? Overtaking { get; set; }
     /// <summary>Kfz-Zugang gesperrt: "private" oder "no" (nur in L5 enthalten), sonst null.</summary>
     public string? Access { get; set; }
     /// <summary>OSM shoulder=* (yes, both, left, right, no), sonst null.</summary>

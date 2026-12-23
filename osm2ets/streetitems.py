@@ -1,0 +1,154 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Kleine Objekte an der Straße aus OSM: Bushaltestellen, Straßenlaternen, Briefkästen, Wertstoffcontainer, Hydranten und
+Notrufsäulen. Dazu die Fahrstreifen mit Abbiegepfeilen (turn:lanes).
+
+Hier werden nur Lage und Angaben gelesen; Modell, Drehung und Abstand zur Fahrbahn wählt der Writer."""
+from __future__ import annotations
+
+import math
+import re
+
+import numpy as np
+import osmium
+
+#: (Schlüssel, Wert) → Art
+KINDS = {("highway", "bus_stop"): "bus_stop", ("highway", "street_lamp"): "street_lamp", ("amenity", "post_box"): "post_box",
+         ("amenity", "recycling"): "recycling", ("emergency", "fire_hydrant"): "hydrant", ("emergency", "phone"): "emergency_phone"}
+#: Wartehäuschen (amenity=shelter, shelter_type=public_transport) gehören zur nächsten Haltestelle bis so weit (m)
+SHELTER_REACH_M = 30.0
+_CARDINAL = {n: i * 22.5 for i, n in enumerate(("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW",
+                                                "NNW"))}
+#: Richtungen eines Fahrstreifens in turn:lanes, die einen Pfeil bekommen; alles andere (none, reverse …) nicht
+TURNS = {"through": "through", "left": "left", "slight_left": "left", "sharp_left": "left", "right": "right", "slight_right": "right",
+         "sharp_right": "right", "merge_to_left": "merge_left", "merge_to_right": "merge_right"}
+
+
+def kind_of(tags) -> str | None:
+    """Art des Objekts oder None. Wertstoffhöfe (recycling_type=centre) sind keine Container am Straßenrand, Unterflurhydranten
+    (fire_hydrant:type=underground) sieht man nicht."""
+    kind = next((v for (k, w), v in KINDS.items() if tags.get(k) == w), None)
+    if kind == "recycling" and tags.get("recycling_type") == "centre":
+        return None
+    if kind == "hydrant" and tags.get("fire_hydrant:type") in ("underground", "wall", "pipe", "pond"):
+        return None
+    return kind
+
+
+def bearing(raw) -> float | None:
+    """direction=* als Grad im Uhrzeigersinn ab Nord: „135“, „SE“; sonst None (auch forward/backward)."""
+    s = str(raw or "").strip()
+    if s.upper() in _CARDINAL:
+        return _CARDINAL[s.upper()]
+    try:
+        v = float(s)
+    except ValueError:
+        return None
+    return v % 360 if math.isfinite(v) else None
+
+
+def turn_lanes(raw) -> list[list[str]] | None:
+    """turn:lanes „left|through;right“ → je Fahrstreifen von links [["left"], ["through", "right"]]; None, wenn kein Fahrstreifen einen
+    Pfeil hat."""
+    lanes = []
+    for part in str(raw or "").split("|"):
+        turns: list[str] = []
+        for t in part.split(";"):
+            v = TURNS.get(t.strip())
+            if v and v not in turns:
+                turns.append(v)
+        lanes.append(turns)
+    return lanes if any(lanes) else None
+
+
+def way_turns(tags) -> dict:
+    """Abbiegepfeile eines Wegs je Fahrtrichtung bezogen auf die Wegrichtung: {"forward": [[…], …], "backward": …}."""
+    plain = "backward" if tags.get("oneway") in ("-1", "reverse") else "forward"
+    out = {}
+    for key, side in (("turn:lanes", plain), ("turn:lanes:forward", "forward"), ("turn:lanes:backward", "backward")):
+        lanes = turn_lanes(tags.get(key))
+        if lanes:
+            out[side] = lanes
+    return out
+
+
+def _center(ring) -> tuple[float, float]:
+    """Schwerpunkt der Eckpunkte (lon, lat) einer kleinen Fläche."""
+    pts = ring[:-1] if len(ring) > 1 and ring[0] == ring[-1] else ring
+    return sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+
+
+def street_item_entries(input_path: str, profile, projector) -> tuple[list, dict]:
+    """[{osm, kind, position [x, z], bearing, …}] in Spielkoordinaten (z = Süden).
+
+    bearing: direction=* in Grad ab Nord oder null. Bushaltestellen: shelter (Wartehäuschen vorhanden) und shelter_position (Lage [x, z],
+    wenn es ein eigenes Objekt ist, sonst null); Container: materials (Wertstoffe aus recycling:*=yes)."""
+    found: dict[str, tuple] = {}
+    shelters: list[tuple] = []
+    for o in osmium.FileProcessor(input_path, osmium.osm.NODE | osmium.osm.WAY).with_locations():
+        t = o.tags
+        kind = kind_of(t) if len(t) else None
+        shelter = t.get("amenity") == "shelter" and t.get("shelter_type") == "public_transport"
+        if kind is None and not shelter:
+            continue
+        if o.is_node():
+            if not o.location.valid():
+                continue
+            at = (o.location.lon, o.location.lat)
+        else:
+            pts = [(nd.lon, nd.lat) for nd in o.nodes if nd.location.valid()]
+            if len(pts) < 3:
+                continue
+            at = _center(pts)
+        if shelter:
+            shelters.append(at)
+            continue
+        found[f"{'n' if o.is_node() else 'w'}{o.id}"] = (kind, at, dict(t))
+    s = profile.scale_h
+
+    def game(pts):
+        if not pts:
+            return np.zeros((0, 2))
+        xy = projector.forward(np.array([p[0] for p in pts], float), np.array([p[1] for p in pts], float)) / s
+        return np.column_stack([xy[:, 0], -xy[:, 1]])
+
+    keys = sorted(found, key=lambda k: (found[k][0], k))
+    pos = game([found[k][1] for k in keys])
+    huts = game(shelters)
+    # jedes Wartehäuschen gehört zur nächsten Haltestelle
+    stops = [i for i, k in enumerate(keys) if found[k][0] == "bus_stop"]
+    hut_of: dict[int, list] = {}
+    for h in huts:
+        best = min(stops, key=lambda i: math.dist(pos[i], h), default=None)
+        if best is not None and math.dist(pos[best], h) * s <= SHELTER_REACH_M:
+            hut_of.setdefault(best, []).append(h)
+    out = []
+    for i, k in enumerate(keys):
+        kind, _, t = found[k]
+        e = {"osm": k, "kind": kind, "position": [round(float(pos[i][0]), 2), round(float(pos[i][1]), 2)], "bearing": bearing(t.get("direction"))}
+        if kind == "bus_stop":
+            near = min(hut_of.get(i, []), key=lambda h: math.dist(pos[i], h), default=None)
+            e["shelter"] = near is not None or t.get("shelter") == "yes"
+            e["shelter_position"] = [round(float(near[0]), 2), round(float(near[1]), 2)] if near is not None else None
+        elif kind == "recycling":
+            e["materials"] = sorted(re.sub(r"^recycling:", "", x) for x, v in t.items() if x.startswith("recycling:") and v == "yes")
+        out.append(e)
+    by_kind: dict[str, int] = {}
+    for e in out:
+        by_kind[e["kind"]] = by_kind.get(e["kind"], 0) + 1
+    return out, {"read": len(out), "by_kind": by_kind}
+
+
+def turn_entries(input_path: str, profile, projector, road_ways) -> list[dict]:
+    """[{way, points [[x, z], …], forward, backward}] – Abbiegepfeile der OSM-Wege der Karte (``way_turns``), je Fahrtrichtung die
+    Fahrstreifen von links; points: die Linie des Wegs in Wegrichtung (für Lage und Richtung auf der Straße)."""
+    road_ways = set(road_ways)
+    out = []
+    for w in osmium.FileProcessor(input_path, osmium.osm.NODE | osmium.osm.WAY).with_locations():
+        if not w.is_way() or w.id not in road_ways or not (d := way_turns(w.tags)):
+            continue
+        pts = [(nd.lon, nd.lat) for nd in w.nodes if nd.location.valid()]
+        if len(pts) < 2:
+            continue
+        xy = projector.forward(np.array([p[0] for p in pts], float), np.array([p[1] for p in pts], float)) / profile.scale_h
+        out.append({"way": w.id, "points": [[round(float(x), 2), round(float(-y), 2)] for x, y in xy], **d})
+    return sorted(out, key=lambda e: e["way"])

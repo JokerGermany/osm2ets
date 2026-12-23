@@ -23,6 +23,8 @@ import heapq
 import logging
 import math
 
+from .network import FOOT_ONLY
+
 log = logging.getLogger(__name__)
 
 
@@ -609,16 +611,14 @@ def is_sidewalk_way(tags) -> bool:
     return tags.get("highway") in ("footway", "cycleway", "path") and any(tags.get(k) == "sidewalk" for k in SIDEWALK_KEYS)
 
 
-FOOT_ONLY = frozenset({"footway", "path", "cycleway", "bridleway", "pedestrian", "steps"})
-
-
 def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, near_m: float,
                   extra_edges=(), blocked=frozenset(), tol_m: float = 5.0, gap_m: float = 40.0,
                   min_m: float = 30.0, keep_off_m: float = 15.0, height=None, slope: float = 0.67,
                   tol_h: float = 1.0, id_start: int = -2_000_000_000, role: str | None = None,
                   cut_nodes=frozenset(), cut_m: float = 0.0, label: str = "Sichtstücke",
                   bend_gap: float = BEND_GAP, in_sight=None, sight_m: float = 0.0, through_m: float = 0.0,
-                  link_m: float = 0.0, join_m: float = 0.0, stretch_m: float = 0.0, rests=None, near_only=frozenset()) -> dict:
+                  link_m: float = 0.0, join_m: float = 0.0, stretch_m: float = 0.0, rests=None, near_only=frozenset(),
+                  twins=None) -> dict:
     """5. Straßen, die man von der Strecke aus sieht oder die unmittelbar daneben liegen.
 
     Straßen, die nicht zur Auswahl gehören (Klasse in ``classes``), werden mit aufgenommen:
@@ -656,7 +656,8 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
       und führt einer von beiden dort geradeaus weiter, kommen die ersten ``through_m`` davon dazu.
 
     - Mit ``link_m``: Lücken im Netz bis zu dieser Länge – vom Ende eines aufgenommenen Stücks bis zum nächsten
-      Knoten mit einer aufgenommenen Straße, oder eine ganze Kante zwischen zwei solchen Knoten.
+      Knoten mit einer aufgenommenen Straße, oder eine ganze Kante zwischen zwei solchen Knoten. Einer der Knoten darf auch das
+      Ende eines aufgenommenen Fußwegs sein, der dort sonst aufhört (``twins``: dessen eigener Knoten → OSM-Knoten).
 
     An Knoten einer Autobahn-/Kraftfahrstraßenfahrbahn (z. B. Betriebszufahrten) enden die
     Stücke ``keep_off_m`` davor – ebenerdige Einmündungen in die Fahrbahn gibt es im Spiel nicht.
@@ -706,6 +707,10 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             seg = (a, b, pa, pb, st, half, rank)
             for c in _cells(pa, pb, cell):
                 grid.setdefault(c, []).append(seg)
+
+    def real(n):
+        """OSM-Knoten; Fußwege haben an Feldwegen eigene Knoten an derselben Stelle (``twins``: eigener → OSM-Knoten)."""
+        return (twins or {}).get(n, n)
 
     def usable(e) -> bool:
         # gemappte Gehwege einer Straße (footway=sidewalk u. ä.) sind dabei: der Writer baut sie als eigenen
@@ -1089,21 +1094,25 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
     # Feldwegs bis zur Landstraße). Sonst hörte die Straße dicht vor der nächsten auf, und die Einmündung fehlte.
     stats["links"] = 0
     if link_m > 0:
-        def shown_nodes(roads_only: bool) -> set:
-            out: set = set()
+        def shown_nodes(foot: bool) -> dict:
+            """Knoten, an denen gezeigte Fußwege bzw. Straßen enden: wie viele."""
+            out: dict = {}
             for ei, ivs in cover.items():
-                if roads_only and net.edges[ei].highway in FOOT_ONLY:
+                if (net.edges[ei].highway in FOOT_ONLY) != foot:
                     continue
                 ids, _, cum = geo(ei)
                 m = _merge(ivs, gap_m)
                 if min(a for a, _ in m) <= tol_m:
-                    out.add(ids[0])
+                    out[real(ids[0])] = out.get(real(ids[0]), 0) + 1
                 if max(b for _, b in m) >= cum[-1] - tol_m:
-                    out.add(ids[-1])
+                    out[real(ids[-1])] = out.get(real(ids[-1]), 0) + 1
             return out
 
-        # eine Straße braucht dort eine andere Straße (sonst bliebe ein Stummel bis zum Fußweg), ein Fußweg irgendeine
-        at_road, at_any = shown_nodes(True), shown_nodes(False)
+        # ein Fußweg braucht dort irgendeinen Weg, eine Straße eine andere Straße (sonst bliebe ein Stummel bis zum Fußweg) – oder
+        # einen Fußweg, der dort aufhört: Dann ist sie seine Fortsetzung bis zur nächsten Straße
+        roads_at, foot_at = shown_nodes(False), shown_nodes(True)
+        at_any = set(roads_at) | set(foot_at)
+        at_road = set(roads_at) | {n for n, k in foot_at.items() if k == 1}
         for e in net.edges:
             if not (usable(e) or e.idx in remain and e.idx in cover) or is_tunnel(e.way.tags) or geo(e.idx) is None:
                 continue
@@ -1138,6 +1147,23 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                     m, total = _merge(cover[ej], gap_m), geo(ej)[2][-1]
                     if m[0][0] <= tol_m if end == 0 else m[-1][1] >= total - tol_m:
                         return True
+            return False
+
+        def goes_on(ei, forward):
+            """Führt am Ende der Kante schon eine gezeigte Straße geradeaus (bis 45°) weiter? Eine abzweigende Einfahrt zählt nicht:
+            Mit ihr allein wäre der Knoten eine Kurve in die Einfahrt statt einer Einmündung."""
+            ids, pts, _ = geo(ei)
+            node = ids[-1] if forward else ids[0]
+            h0 = heading(pts[-2], pts[-1]) if forward else heading(pts[1], pts[0])
+            for ej, end in net.adjacency.get(node, ()):
+                if ej == ei or ej not in cover or net.edges[ej].highway in FOOT_ONLY or geo(ej) is None:
+                    continue
+                _, f, total = geo(ej)
+                m = _merge(cover[ej], gap_m)
+                h1 = heading(f[0], f[1]) if end == 0 else heading(f[-1], f[-2])
+                if (m[0][0] <= tol_m if end == 0 else m[-1][1] >= total[-1] - tol_m) \
+                        and abs((h1 - h0 + math.pi) % (2 * math.pi) - math.pi) <= math.radians(45):
+                    return True
             return False
 
         def bridge_gap(ei, s, forward):
@@ -1175,18 +1201,25 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                 seen_e.add(ei)
                 s = 0.0 if forward else geo(ei)[2][-1]
 
-        for ei in sorted(cover):
-            if not road(net.edges[ei]):
-                continue
-            ids, _, cum = geo(ei)
-            for a, b in _merge(cover[ei], gap_m):
-                for s, forward in ((a, False), (b, True)):
-                    at_node = s >= cum[-1] - tol_m if forward else s <= tol_m
-                    if at_node and sum(ej in cover for ej, _ in net.adjacency.get(ids[-1] if forward else ids[0], ())) > 1:
-                        continue                        # dort geht es schon weiter
-                    for ej, x, y in bridge_gap(ei, s, forward) or ():
-                        add(ej, x, y, False)
-                        stats["joined_m"] += y - x
+        # wiederholen, bis nichts mehr dazukommt: Eine geschlossene Lücke kann das Ziel der nächsten sein (die Querstraße hinter den Häusern)
+        more = True
+        while more:
+            more = False
+            for ei in sorted(cover):
+                if not road(net.edges[ei]):
+                    continue
+                ids, _, cum = geo(ei)
+                for a, b in _merge(cover[ei], gap_m):
+                    for s, forward in ((a, False), (b, True)):
+                        at_node = s >= cum[-1] - tol_m if forward else s <= tol_m
+                        if at_node and goes_on(ei, forward):
+                            continue
+                        for ej, x, y in bridge_gap(ei, s, forward) or ():
+                            if any(p <= x + 0.01 and q >= y - 0.01 for p, q in _merge(cover.get(ej, []), 0.0)):
+                                continue                # schon dabei
+                            add(ej, x, y, False)
+                            stats["joined_m"] += y - x
+                            more = True
         stats["joined_m"] = round(stats["joined_m"])
 
     # --- Einmündungen: Bleiben an einem Knoten nur eine Straße und ein abzweigender Schotterweg übrig, fehlt die Einmündung
@@ -1330,13 +1363,17 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
     for _ in range(3):
         use: dict[int, int] = {}
         use_road: dict[int, int] = {}           # ohne Fuß- und Radwege: Eine Straße, die nur zu einem führt, ist auch ein Stummel
+        use_foot: dict[int, int] = {}
         for i in range(len(pieces)):
             if keep[i]:
                 for n in ends(i):
                     if n is not None:
                         use[n] = use.get(n, 0) + 1
-                        if not foot[i]:
-                            use_road[n] = use_road.get(n, 0) + 1
+                        which = use_foot if foot[i] else use_road
+                        which[real(n)] = which.get(real(n), 0) + 1
+        for n, k in use_foot.items():           # … außer er hört dort auf: Dann führt sie ihn bis zur nächsten Straße weiter
+            if k == 1:
+                use_road[n] = use_road.get(n, 0) + 1
         changed = False
         for i, (ei, a, b, _) in enumerate(pieces):
             if not keep[i] or entry[i] or b - a >= min_m or any(x < b and y > a for x, y in anchors.get(ei, [])):

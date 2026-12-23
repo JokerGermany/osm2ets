@@ -355,7 +355,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
                                       height=height, extra_edges=end_parts, bend_gap=BEND_GAP * profile.scale_h,
                                       in_sight=seen, sight_m=sight_m, through_m=ext["visible_through_m"] * profile.scale_h,
                                       link_m=ext["visible_link_m"] * profile.scale_h, join_m=ext["visible_join_m"] * profile.scale_h,
-                                      stretch_m=ext["visible_stretch_m"] * profile.scale_h, rests=rests, near_only=near_only,
+                                      stretch_m=ext["visible_stretch_m"] * profile.scale_h, rests=rests, near_only=near_only, twins=sw_detach,
                                       blocked=frozenset(ends_stats["partial_src"]) if ends_stats else frozenset())
             if ends_stats and ends_stats["partial"]:
                 from .extras import close_end_gaps
@@ -599,8 +599,12 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     rest_areas = _rest_areas(input_path, projector, profile.scale_h, bbox)
     stats["rest_areas"] = len(rest_areas)
     from .signs import sign_entries
-    signs, stats["signs"] = sign_entries(input_path, profile, projector,
-                                         {w for r in roads for run in r["runs"] for w in run["osm_ways"]})
+    map_ways = {w for r in roads for run in r["runs"] for w in run["osm_ways"]}
+    signs, stats["signs"] = sign_entries(input_path, profile, projector, map_ways)
+    from .streetitems import street_item_entries, turn_entries
+    street_items, stats["street_items"] = street_item_entries(input_path, profile, projector)
+    turn_arrows = turn_entries(input_path, profile, projector, map_ways)
+    stats["turn_arrows"] = len(turn_arrows)
     driveways = _driveways(input_path, projector, profile.scale_h, roads,
                            float((profile.extras or {}).get("visible_driveway_m", 0)))
     stats["driveways"] = len(driveways)
@@ -665,6 +669,8 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         "car_parks": car_parks,
         "rest_areas": rest_areas,
         "signs": signs,
+        "street_items": street_items,
+        "turn_arrows": turn_arrows,
         "driveways": driveways,
         "sidewalks": sidewalks,
         "stats": stats,

@@ -30,6 +30,8 @@ ROLE_CONNECTOR = "connector"
 # Straße einer höheren Stufe, die eine Straße der Stufe höhenfrei kreuzt oder unmittelbar
 # daneben liegt – nur das Stück, das man von dort aus sieht (extras.visible_roads)
 ROLE_VISIBLE = "visible"
+#: Klassen für Fußgänger, Radfahrer und Reiter
+FOOT_ONLY = frozenset({"footway", "path", "cycleway", "bridleway", "pedestrian", "steps"})
 # Gleis nahe der Strecke (rail.rail_sections) – eigenes Netz, ohne Verbindung zu den Straßen
 ROLE_RAIL = "rail"
 _ROLE_RANK = {ROLE_CORE: 0, ROLE_LINK: 1, ROLE_CONNECTOR: 2, ROLE_VISIBLE: 3, ROLE_RAIL: 4}
@@ -292,12 +294,19 @@ def _sight_border(adj_entries, edges) -> bool:
     return (edges[e1].role == ROLE_VISIBLE) != (edges[e2].role == ROLE_VISIBLE)
 
 
+def _foot_border(adj_entries, edges) -> bool:
+    """True, wenn an einem Knoten eine Straße in einen Fuß- oder Radweg übergeht."""
+    (e1, _), (e2, _) = adj_entries
+    return (edges[e1].highway in FOOT_ONLY) != (edges[e2].highway in FOOT_ONLY)
+
+
 def build_chains(selected: list[Edge]) -> list[Chain]:
     """Fasst die ausgewählten Kanten zu durchgehenden Ketten zusammen.
 
     Ketten brechen an Kreuzungen und Enden (in der Auswahl) sowie dort, wo
     Einbahnrichtungen gegeneinander laufen, und wo eine befahrbare Straße als Sichtstück weitergeht
-    (die Rolle gilt so für die ganze Kette: Garage und Depots suchen befahrbare Straßen). Ketten mit Einbahnanteil werden
+    (die Rolle gilt so für die ganze Kette: Garage und Depots suchen befahrbare Straßen). Ebenso, wo eine Straße in einen Fußweg
+    übergeht: Der Writer baut beide verschieden, und ein Weg, der am Straßenende abbiegt, zöge sie sonst mit. Ketten mit Einbahnanteil werden
     so ausgerichtet, dass die Fahrtrichtung der Kettenrichtung entspricht.
     """
     sadj: dict[int, list[tuple[int, int]]] = defaultdict(list)
@@ -307,7 +316,8 @@ def build_chains(selected: list[Edge]) -> list[Chain]:
         sadj[e.v].append((e.idx, 1))
 
     breaks = {n for n, entries in sadj.items()
-              if len(entries) != 2 or _local_conflict(entries, by_idx) or _sight_border(entries, by_idx)}
+              if len(entries) != 2 or _local_conflict(entries, by_idx) or _sight_border(entries, by_idx)
+              or _foot_border(entries, by_idx)}
 
     for _attempt in range(50):
         chains, new_breaks = _assemble(selected, sadj, by_idx, breaks)

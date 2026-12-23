@@ -38,6 +38,7 @@ v1–v46 (see commits).
 | Bridge bodies (deck, abutments, parapets) for all bridges: SCS bridge models per road type | implemented, not yet checked in game |
 | Visible pieces: roads of higher levels under/over bridges and right next to the route | implemented, not yet checked in game |
 | Railways: tracks near the route with AI trains (no level crossings, switches, overhead wires) | implemented, not yet checked in game |
+| Lane markings and turn arrows from OSM; bus stops, street lamps, post boxes, containers, hydrants, emergency phones | implemented, not yet checked in game |
 | Buildings: OSM `building=*` near the route as SCS models (base game, German models preferred) | implemented, not yet checked in game |
 | Forests as tree walls (edges up to 300 m from the route, roads through forests), tree rows | implemented, not yet checked in game |
 | Single trees (`natural=tree`) and apple trees in orchards as base-game tree models | implemented, not yet checked in game |
@@ -120,8 +121,8 @@ Findings from editor tests that shaped this (useful if you work on it):
   left with offset 0; `ger2` → `dlc_no_14` (`shared_hw_exit`) on the right; `ger4` → `dlc_balt_38` (`balt_road_1_minim_deep_01`, as in the SCS map) on the left; all others up to 11 m
   wide → `dlc_no_6` (`shared_simple`, also used by the SCS editor tutorial for its bridge). There the asphalt edge
   `ger_sh_as_15` (`edge`, 1 m) closes the gap between carriageway and parapet for `ger1` and `ger3`. Roads with a sidewalk
-  get `143` (`shared_simple_sidewalk_3m`, `sidewalk`; dimensions only inferred from the name). Foot and cycle paths
-  cross the bridge on a 10 m wide asphalt surface without traffic (`surface`, `ger3`), so that no gap remains beside
+  get `143` (`shared_simple_sidewalk_3m`, `sidewalk`; dimensions only inferred from the name). Foot and cycle paths (`un11_sw`)
+  use the same narrow bridge as `ger4`, with a 4.5 m wide asphalt surface without markings and traffic (`surface`), so that no gap remains beside
   the path; close beside another bridge they get no body. Side and
   offset are derived from the model dimensions (the parapets then lie 1.2–1.4 m outside the model
   edge), not checked in game. Whether the `dlc_no_` models belong to the base game is unverified;
@@ -141,7 +142,7 @@ Findings from editor tests that shaped this (useful if you work on it):
   get two side by side; where a track runs lengthwise below, only the one beside it. Models, position and spacing as in the SCS map: there
   bridges below 45 m have practically no pillars, from 60 m on about half of them do. The foot of `dlc_no_90` reaches 49 m down there; whether
   it meets the ground everywhere below the Lanzendorf viaduct (up to 50 m) is unverified.
-- Narrow bridges (`ger4`, `BridgeDecks.cs`): the parapet of the body `dlc_balt_38` is 0.65 m high, a railing would stand
+- Narrow bridges (`ger4` and foot ways, `BridgeDecks.cs`): the parapet of the body `dlc_balt_38` is 0.65 m high, a railing would stand
   half inside it. The body therefore sits on a road item of its own, without traffic and hidden on the map, 0.47 m below
   the carriageway (`drop`); the carriageway only carries the railing `blkw_1` on both sides
   (`railing_bridge_01_mk_blkw`, `rail`; the SCS map uses it only in the West Balkans, whether it exists without that DLC
@@ -177,7 +178,8 @@ Findings from editor tests that shaped this (useful if you work on it):
   than 40° off T/X. There one pair of roads runs through, the others end with their end face at its carriageway edge (from 60° with
   its middle, flatter with the nearer corner; `OSM2ETS_ROAD_EDGE=0`: half their width before it, as in the past). Asphalt continues into
   asphalt there even if a gravel track lies straighter (`OSM2ETS_NO_KEEP_SURFACE=1`: by angle only), and a road continues into a road, not into
-  a foot or cycle way.
+  a foot or cycle way. A road that branches off there at less than 40° runs out underneath the other carriageway (5 cm lower) instead of ending
+  in front of it, cut off at an angle (off: `OSM2ETS_NO_FLAT_MERGE=1`).
 - Node clusters at motorway triangles are not yet handled as a whole.
 - **Overlap check:** only a bridge or tunnel may overlap another road surface. The writer
   reports every violation (`<input>.overlaps.geojson`). Pieces of the same road that lie closer
@@ -388,8 +390,10 @@ In addition, in every level (`extras` and `industry` in the profile):
      The same where only two roads of the same kind remain that bend by more than 60° there, and where three meet of which no two lie opposite each other.
    - Hidden gaps of a road up to 150 m are included (`extras.visible_join_m`, 0 = off; not for tracks and foot ways): if it disappears behind houses
      and a shown piece or a shown road follows, it runs through, straight on at nodes. That way the junction at the other end has all its arms.
+     An access road branching off does not count as the continuation, and a closed gap can be the target of the next one.
    - Gaps in the network up to 50 m are closed (`extras.visible_link_m`, 0 = off): a piece that ends that close to a node
-     which already has a road continues to it, e.g. the last 10 m of an asphalt track up to the main road.
+     which already has a road continues to it, e.g. the last 10 m of an asphalt track up to the main road. The same holds where exactly one foot
+     or cycle way ends at the node: the short piece of track carries it on to the next way.
    - Classes: everything L5 shows (`extras.visible_highway`). At motorway carriageways the pieces
      end 15 m before (no at-grade junction). In the game: road type as usual, but not on the
      map/GPS, GPS avoids; AI traffic as usual (`visible` in `mapping.jsonc`).
@@ -409,6 +413,10 @@ In addition, in every level (`extras` and `industry` in the profile):
      junction arm and is at least 35 m long, the 20 m transition `ch_4203b` goes in between
      (`OSM2ETS_NO_MINIM_TRANS=1` disables it). This also applies to the side arm of T junctions into 2+1 roads if the
      service road is at least 70 m long; shorter ones and car park entrances are built as wide as the arm.
+   - Residential and minor roads (`residential`, `living_street`, `unclassified`, `road`) that are only visible pieces and have neither two lanes nor
+     lane markings nor more than 5.5 m `width` in OSM are built narrow (`narrow`: `ger4`, 5 m without markings) instead of 10 m wide. That way the
+     small junctions (`mod_ger_42`, `ger_14006`) fit where two nodes lie close together or houses stand beside them. Decided per OSM way; next to
+     company areas they stay wide (off: `OSM2ETS_NO_NARROW_MINOR=1`).
 
 6. **Railways** (role `rail`, in every level): like the visible pieces, only sections that can be
    seen from the route – at most 300 m next to a road of the level (core and ramps, not access
@@ -443,8 +451,8 @@ L5 adds all ways. Ways without truck traffic get their own flags in the game
 |---|---|---|
 | `track` (farm/forest track) | `blke27` "blke road 1 dirt minim tmpl", look 2_blke/no_lanes (as in the SCS map in Germany) | secret road, GPS avoids, no AI traffic |
 | `track`, paved (`surface` asphalt/concrete/paved) | `ger4` (just under 5 m), wider ones (`lanes` > 1, `width` > 5 m) `ger3` (10 m); one-way `ger5` | as above, one-way with AI traffic |
-| `path`, `footway`, `cycleway`, `bridleway`, `pedestrian` | `ger4` "ger road 1 minim" | not on map/GPS, GPS avoids, no AI traffic |
-| `service` = `parking_aisle`, `driveway`, `drive-through`, `emergency_access` | `ger4` | as footways |
+| `path`, `footway`, `cycleway`, `bridleway`, `pedestrian` | `un11_sw` "un sidewalk road" (3 m) | not on map/GPS, GPS avoids, no AI traffic |
+| `service` = `parking_aisle`, `driveway`, `drive-through`, `emergency_access` | `ger4` "ger road 1 minim" | as footways |
 | other `service` ways | `ger4`, wider ones (`lanes` > 1, `width` > 5 m, short rest area access) `ger1` | as roads |
 | anything with `access=private`/`no` (no motor vehicle exception), e.g. company premises | usual type | secret road (on the map once driven), not in GPS, no AI traffic (`restricted`) |
 
@@ -517,7 +525,8 @@ This is an approximation from OSM tags, not a survey.
 ## Intermediate format (`osm2ets/intermediate`, version 1)
 
 - `roads[]`: `points` (game coordinates), `runs` (attribute runs: `highway`, `role`,
-  `oneway`, `lanes`, `bridge`, `tunnel`, `layer`, `ref`, `maxspeed`, `maxheight` in m, `osm_ways`),
+  `oneway`, `lanes`, `bridge`, `tunnel`, `layer`, `ref`, `maxspeed`, `maxheight` in m, `markings` = lane markings yes/no or null,
+  `overtaking` = `no` or null, `osm_ways`),
   `start`/`end` (OSM node or `cut` at the boundary). Tracks: `highway` = `railway`, `role` =
   `rail`, `lanes` = number of tracks.
 - `buildings[]`: `osm` (e.g. `w123`, `r45`), `building`, `kind`, `landuse`, `center` [x, z],
@@ -540,6 +549,10 @@ This is an approximation from OSM tags, not a survey.
   direction or null, `ways`), `motorway_exits[]` (ramps branching off: `osm`, `ref[]`, `name[]`, `position`, `arriving`/`leaving` = OSM ways),
   `destinations[]` (`way`, `start`, `end`, `forward`/`backward`/`leaving` with `to`, `ref`, `colour`, `symbol`, `lanes[]`), `distance_signs[]`
   and `sign_posts[]` – see Signs at junctions and exits.
+- `street_items[]`: roadside objects with `osm`, `kind`, `position` [x, z], `bearing` (OSM `direction` in degrees or null), `shelter` and
+  `shelter_position` for bus stops, `materials` for containers – see Roadside objects.
+- `turn_arrows[]`: OSM ways of the map with `turn:lanes`: `way`, `points` [x, z], `forward`/`backward` (the directions of each lane, from the
+  left) – see Lane markings.
 - `driveways[]`: driveways near the route with `osm_way`, `points` [x, z], `surface` – see Visible pieces.
 - `junctions[]`: nodes with all adjoining road ends and their directions.
 - `qa.low_clearance_crossings`: grade-separated crossings with < 4.5 m clearance.
@@ -712,8 +725,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   `ger4`: `mod_ger_45`) is placed with the transition `2y01o` to the track. If the road running through is
   narrow as well, `mod_ger_42` with `ch_4202a` is used. Track pieces without `surface` up to 60 m that
   turn into a road and meet a paved one at the other end count as part of that road.
-  Where two paved ways go straight on and two tracks or service ways branch off to the sides, at least one of them gravel,
-  the small crossing `mod_ger_46` is placed with the transition `ch_4202a` to the gravel; the paved pair is the through road.
+  Where two paved ways go straight on and two tracks, service or narrow ways branch off to the sides, at least one of them gravel,
+  the small crossing `mod_ger_46` (all narrow: `ger_14006`) is placed with the transition `ch_4202a` to the gravel; the paved pair is the through road.
   Where three gravel tracks meet a paved track or service road, narrow roads (`ger4`) get `ger_14006`, others `mod_ger_46`,
   whose wide arm matches the paved track (`ger3`) without a step in width; plus three transitions to the gravel.
 - Main road with a gravel track and a paved way opposite: `mod_ger_46` (narrow side arms) if that way is narrow (`ger4`); a wide paved track
@@ -730,7 +743,10 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - Gravel tracks whose branch gets no prefab at its OSM position move up to 60 m along the road: there the track leads out squarely and returns to
   its line in curves of 9 m radius. This applies to tracks that branch off at less than 15° and run beside the country road, and to tracks on a
   paved track or service road if the next junction is less than 16 m away or they branch off too flat. If two gravel tracks branch off
-  on the same side, the flatter one is attached to the steeper one with a fork (off: `OSM2ETS_NO_BRANCH_MOVE=1`).
+  on the same side, the flatter one is attached to the steeper one with a fork (off: `OSM2ETS_NO_BRANCH_MOVE=1`). In the same way a fork
+  moves on whose two ways part at less than 40°: of three gravel tracks and of three narrow paved roads (there in curves of 12 m radius, 9 m if
+  need be), and a track that lies that flat beside an arm of a junction as its fourth way.
+- Where four gravel tracks meet, the gravel crossing `ch_2y01k` is placed.
 - At moved and small junctions, paved arms that turn tighter than 16 m radius right behind the prefab are laid in a wider curve over up to 45 m,
   at most 4 m off their line. At a bend of the road a track moves so far that the curve fits and the piece up to the next junction gets
   at most 13 % steep (off: `OSM2ETS_NO_EASE=1`).
@@ -746,7 +762,11 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   continues, it turns square to it over the last metres and only reaches under its edge, the way runs through unchanged (off: `OSM2ETS_NO_FOOT_TEES=1`; stubs
   under 30 m stay, there the way is lowered). The interruption also holds for separate sidewalks at junctions without a prefab (off: `OSM2ETS_FOOT_EDGE=0`).
 - If a foot or cycle way crosses a side road less than 40 m before its junction, the side road stays one piece there: otherwise the arm would be
-  too short for the junction prefab. Across the surface of a junction a way runs underneath it (12 cm lower).
+  too short for the junction prefab. Across the surface of a junction a way runs underneath it (12 cm lower), also a sidewalk that crosses an arm.
+  Where a way runs beside the road it keeps clear of the lanes beside a junction as well; a sidewalk only moves to the road edge, at most 5 m.
+  A way that stops up to 8 m short of a carriageway (the road of the map lies beside its line, or the way gave way to it) goes on until it is
+  under its edge.
+- Foot and cycle ways that would run through a house on the map lead around it on the shorter side in one piece (1.8 m from the wall).
 - A road with a free end beside a carriageway that lies 0.5 to 4.5 m higher or lower stops far enough away for a slope of 1 : 1.5
   in between, at most 40 m (off: `OSM2ETS_NO_STEP_ENDS=1`).
 - If two junctions are at most 36 m apart and the link is a residential or minor road that is only a visible piece, the roads of that kind there are built narrow
@@ -758,7 +778,10 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - Pieces steeper than 12 % (tracks and paths 16 %) spread their height over up to 250 m of road before them: at most 10 % (15 %), between fixed
   ends as flat as possible. Prefabs keep their height, bridges do not sink (off: `OSM2ETS_NO_GRADES=1`).
 - Junctions of three narrow roads (`ger4`) follow the first 10 m of their arms if a different pair is opposite there than over 40 m
-  (off: `OSM2ETS_NO_SMALL_AWAY=1`).
+  (off: `OSM2ETS_NO_SMALL_AWAY=1`). A driveway branches off the road there, even if it goes straight on close to a corner of the road.
+- Sharp corners between long straights (a service road around a building) become tight curves of 10 m radius, 14 m on drivable roads. The game puts a
+  curve through the points; without points beside the corner the road swung up to 13 m off its line, sometimes into a house (off:
+  `OSM2ETS_NO_CORNERS=1`).
 - Additional parts (`_midlines`, `_giveroad`, `_parking` …) are left out at junctions where only tracks and service roads meet
   (at least one track), unless OSM has a crossing with `crossing:markings` (other than `no`) there.
 - Where three gravel tracks meet, the fork `dlc_blke_173` ("blke road dirt t junction", look 2_balt) is placed. Where a gravel
@@ -768,7 +791,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   from 8 m if possible) back onto their OSM line. A fork that would put more than 30 m² extra into water is left out. Where the
   third track branches off at less than 45°, the fork moves up to 45 m towards it until its side arm meets it squarely
   (off: `OSM2ETS_NO_FORK_MOVE=1`). Roads that end at their own start node are split in the middle for this. Every paved arm with gravel right behind it gets a
-  transition (`2y01o` or `ch_4202a`). A wide paved track (`ger3`) joining from the side gets `mod_ger_47` instead of `mod_ger_67`.
+  transition (`2y01o` or `ch_4202a`), also where the track runs along the wall of a house (which then moves aside a little). A wide paved track (`ger3`) joining from the side gets `mod_ger_47` instead of `mod_ger_67`.
   `OSM2ETS_NO_GRAVEL_T=1` disables this.
 - Tracks (`highway=track`, two-way, from 35 m, before a gravel fork from 15 m) at a through country road (two opposite ordinary arms, each from
   15 m, branch steeper than 40 degrees): as in the SCS map (Germany) the T prefab `at_2i02y` "at r1 x r1 t minim
@@ -1226,6 +1249,44 @@ Signs stand on the finished terrain (`Ground.cs`): they follow the ground from 1
 below they stand 1.2 m lower than the carriageway) and stay at carriageway height on higher slopes. Spots are preferred where the ground differs by at most 0.6 m (off: `OSM2ETS_NO_SIGN_GROUND=1`) and lies
 at least 0.35 m below the lower edge of a board, underneath and up to 5 m in front of it. If the search range has none, the slope is lowered
 there (off: `OSM2ETS_NO_SIGN_NICHES=1`). The space beside carriageways is checked on the curve as built (`RoadBands.cs`).
+
+## Lane markings
+
+**Lines:** The road templates have one variant per marking; without one the game takes the first, for `ger1` a solid centre line everywhere. `markings` in
+`mapping.jsonc` picks it from OSM and the location (`Markings.cs`):
+
+| Case | `ger1` |
+|---|---|
+| `lane_markings=no`; if not tagged, residential, minor and service roads without `lanes` ≥ 2 | `no_lanes`: no markings |
+| `overtaking=no` | `single_de`: solid centre line |
+| in towns (inside or up to 20 m beside residential, commercial and industrial areas) | `city_de`: centre line without edge lines |
+| outside towns | `broken_de`: broken centre line, edge lines |
+| outside towns over roughly the last 45 m before a junction | `warn_de`: warning line |
+
+Templates with more lanes (`ger24`, `ger25`, `ger26`, `ger29`) only know "in towns" and "none". Motorways and ramps stay as they are. These are the
+variants that the German roads of the SCS map carry as well.
+
+**Turn arrows** (`TurnArrows.cs`) from `turn:lanes` (also `:forward`, `:backward`): before every arm of a junction prefab that carries such a way, the first one
+6 m before it, at most three in a row at 22 m intervals, in the middle of the lane (`turn_arrows` in `mapping.jsonc`, checked against the arrows of the SCS
+map). Only where the road of the map has as many lanes in that direction as the OSM way; the log counts the other arms. Off: `OSM2ETS_NO_TURN_ARROWS=1`.
+
+## Roadside objects
+
+`StreetItems.cs` places small objects from OSM that stand at most 60 m beside a road of the map (`street_items` in `mapping.jsonc`):
+
+| OSM | Model |
+|---|---|
+| `highway=bus_stop` | bus stop sign; with `shelter=yes` or a separate `amenity=shelter` (`shelter_type=public_transport`, up to 30 m) a shelter |
+| `highway=street_lamp` | German street lamp `lamp_01_ger` |
+| `amenity=post_box` | yellow post box; the game has no German one, it is the French one |
+| `amenity=recycling` | one container per material (`recycling:*=yes`) side by side: glass in the large container, the rest in bins; a glass container if nothing is tagged. No recycling centres |
+| `emergency=fire_hydrant` | pillar hydrant; `underground`, `wall`, `pipe` and `pond` are left out, there is nothing to see or no matching model |
+| `emergency=phone` | orange emergency phone |
+
+They stand where they are in OSM and, as in the German sectors of the SCS map, face the nearest road or the oncoming drivers; `direction` takes precedence. The
+roads of the map are often wider than in reality: what would stand on the carriageway moves to its edge, at most 9 m, also beside junctions. If there is no
+room (house, company depot) it is left out. The log counts what was placed and left out; `OSM2ETS_ITEMDBG=1` lists every object. Off:
+`OSM2ETS_NO_STREET_ITEMS=1`.
 
 ## Signs at junctions and exits
 

@@ -145,3 +145,13 @@ def test_mixed_oneway_through_twoway_breaks(profile):
         dirs = {p.direction for p in c.parts if p.direction}
         assert dirs <= {1}
     assert sum(len(c.parts) for c in chains) == 3
+
+
+def test_chain_breaks_where_a_road_becomes_a_path(profile):
+    """Straße 1–2, am Ende als Fußweg weiter 2–3 und als Radweg 3–4: zwei Ketten, die Straße für sich."""
+    ways = [Way(id=1, nodes=array("q", [1, 2]), tags={"highway": "residential"}), Way(id=2, nodes=array("q", [2, 3]), tags={"highway": "path"}),
+            Way(id=3, nodes=array("q", [3, 4]), tags={"highway": "cycleway"})]
+    net = Network(ways, profile)
+    for e in net.edges:
+        e.role = "visible"
+    assert sorted(sorted(p.edge.way.id for p in c.parts) for c in build_chains(net.edges)) == [[1], [2, 3]]
