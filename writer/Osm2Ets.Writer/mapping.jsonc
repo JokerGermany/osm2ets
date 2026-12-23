@@ -265,7 +265,10 @@
       "railing": "dlc_balt_38", "side": "left", "offset": 0, "half_width": 2.7, "depth": 1.46, "drop": 0.47,
       "rail": { "model": "blkw_1", "offset": 2.53 },
       "pillar": { "model": "dlc_no_262", "tall": "dlc_no_90", "max_height": 12, "height": -0.13, "top": 1.6, "width": 5.4, "depth": 1.4, "clear": 1, "max_span": 40 },
-      "surface": { "un11_sw": { "road_type": "ger4", "width": 4.5, "look": "ger_1", "variant": "no_lanes" } }
+      "surface": { "un11_sw": { "road_type": "ger4", "width": 4.5, "look": "ger_1", "variant": "no_lanes" } },
+      // open: bis max_length ohne Straße darunter (Bach, Graben) oder dicht neben einer anderen Brücke läuft der Weg unverändert
+      // durch, mit Geländer am Rand, ohne Körper (der 5,2 m breite passt nicht zum 3-m-Weg)
+      "open": { "rail": "blkw_1", "offset": 1.5, "max_length": 30 }
     },
     "*": { "railing": "dlc_no_6", "side": "right", "offset": 0, "max_width": 11, "half_width": 6.6, "pillar_at": [0],
            "edge": "ger_sh_as_15", "edge_types": ["ger1", "ger3"],

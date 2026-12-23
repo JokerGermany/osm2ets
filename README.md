@@ -123,7 +123,8 @@ Findings from editor tests that shaped this (useful if you work on it):
   `ger_sh_as_15` (`edge`, 1 m) closes the gap between carriageway and parapet for `ger1` and `ger3`. Roads with a sidewalk
   get `143` (`shared_simple_sidewalk_3m`, `sidewalk`; dimensions only inferred from the name). Foot and cycle paths (`un11_sw`)
   use the same narrow bridge as `ger4`, with a 4.5 m wide asphalt surface without markings and traffic (`surface`), so that no gap remains beside
-  the path; close beside another bridge they get no body. Side and
+  the path. If no road passes under a bridge of up to 30 m (just a brook or ditch), or close beside another bridge, the path runs on
+  unchanged, without a body, with railings at its edge (`open`). Side and
   offset are derived from the model dimensions (the parapets then lie 1.2–1.4 m outside the model
   edge), not checked in game. Whether the `dlc_no_` models belong to the base game is unverified;
   base-game models of the same size: `92`, `128`, `13`. Straight bridges become one road item;

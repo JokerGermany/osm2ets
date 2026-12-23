@@ -551,15 +551,16 @@ public static class MapWriter
             var bodies = mapping.BridgeBody is { } bb0 ? BridgeBodies.Plan(valid, bb0, warnings) : [];
             // alle übrigen Brücken: Körper je Straßentyp (Brücke als ein Stück)
             var covered = new HashSet<RunEntry>(bodies.SelectMany(b => new[] { b.Run, b.PartnerRun }).OfType<RunEntry>());
+            var open = new List<(RoadEntry Road, RunEntry Run, BridgeOpen Open)>();
             var singles = mapping.BridgeBodies is { Count: > 0 }
                 ? BridgeBodies.PlanSingle(valid, mapping.Resolve, mapping.BodyFor, covered,
-                                          mapping.BridgeBody?.MaxLength ?? 200f, warnings, PrefabLowerRoads(placed).Concat(JunctionLowerRoads(junctionPlans, prefabs)).ToList())
+                                          mapping.BridgeBody?.MaxLength ?? 200f, warnings, PrefabLowerRoads(placed).Concat(JunctionLowerRoads(junctionPlans, prefabs)).ToList(), open)
                 : [];
             decks.AddRange(singles.Select(s => new Headroom.Deck(s.Road, s.Run, s.Type.HalfWidth ?? 6.6f, s.Type.Depth)));
             foreach (var (road, run) in bodies.SelectMany(b => new[] { (b.Road, b.Run), (valid.First(r => r.Id == b.Partner), b.PartnerRun) }))
                 if (run is not null) decks.Add(new(road, run, 10f, 1.58f));
             var segRun = new Dictionary<RoadEntry, int[]>();
-            foreach (var r in bodies.Select(x => x.Road).Concat(singles.Select(x => x.Road)).Distinct())
+            foreach (var r in bodies.Select(x => x.Road).Concat(singles.Select(x => x.Road)).Concat(open.Select(x => x.Road)).Distinct())
             {
                 Validate(r, out var pts2, out var ros2);
                 styles[r] = Enumerable.Range(0, pts2.Count - 1).Select(i => mapping.Resolve(r.Runs[ros2[i]])).ToArray();
@@ -581,6 +582,11 @@ public static class MapWriter
                         Deck = s.Type.Drop > 0 || s.Type.Pillar is not null ? s.Type : null,
                         Body = s.Type.Railing, BodyOffset = s.Type.Offset, BodyRight = s.Type.Side == "right", BodyParapet = s.Type.Parapet,
                     };
+            foreach (var s in open)
+                for (int k = 0; k < styles[s.Road].Length; k++)
+                    if (ReferenceEquals(s.Road.Runs[segRun[s.Road][k]], s.Run)) styles[s.Road][k] = s.Open.Apply(styles[s.Road][k]);
+            if (open.Count > 0)
+                warnings.Add($"Info: {open.Count} Fußwegbrücken ohne Körper: Weg läuft durch, nur Geländer (" + string.Join(", ", open.Select(s => $"({s.Road.Points[s.Run.From][0]:0},{s.Road.Points[s.Run.From][2]:0})")) + ")");
             if (bodies.Count > 0)
                 warnings.Add($"Info: Brückenkörper ({mapping.BridgeBody!.Railing}) an {bodies.Count} Brückenpaaren über Straßen: " +
                              string.Join(", ", bodies.Select(b => $"{b.Road.Id}/{b.Partner} {b.Offset:0.0} m")));

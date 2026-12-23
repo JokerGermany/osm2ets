@@ -102,7 +102,8 @@ public static class BridgeBodies
     public static List<Single> PlanSingle(List<RoadEntry> roads, Func<RunEntry, ResolvedStyle> resolve,
                                           Func<ResolvedStyle, BridgeBodyType?> bodyFor, HashSet<RunEntry> covered,
                                           float maxLength, List<string> warnings,
-                                          List<RoadEntry>? extraLower = null)
+                                          List<RoadEntry>? extraLower = null,
+                                          List<(RoadEntry Road, RunEntry Run, BridgeOpen Open)>? open = null)
     {
         var res = new List<Single>();
         int tooLong = 0, extended = 0, jointsMoved = 0, pushedRoads = 0;
@@ -123,7 +124,8 @@ public static class BridgeBodies
                 var style = resolve(run);
                 var type = bodyFor(style);
                 if (type is null) continue;
-                if (type.Surface?.ContainsKey(style.RoadType) == true && BesideBridge(r, run, type, resolve, bodyFor, segs)) { beside++; continue; }
+                if (type.Surface?.ContainsKey(style.RoadType) == true && BesideBridge(r, run, type, resolve, bodyFor, segs)) { beside++; if (type.Open is not null) open?.Add((r, run, type.Open)); continue; }
+                if (type.Open is { } op && open is not null && NothingBelow(r, run, op.MaxLength, segs)) { open.Add((r, run, op)); continue; }
                 var sp = new Span(r, run, MapWriter.ToVector(r.Points[run.From]), MapWriter.ToVector(r.Points[run.To]));
                 if (sp.Len < 3f) continue;
                 bool whole = sp.Len <= maxLength;
@@ -216,6 +218,20 @@ public static class BridgeBodies
             warnings.Add($"Info: {extended} Brücken über schräg oder dicht am Widerlager kreuzende Straßen verlängert, " +
                          $"zusammen {extendedM:0} m, je Ende höchstens {extendedMax:0.0} m");
         return res;
+    }
+
+    /// <summary>Kurze Brücke, unter der keine Straße kreuzt?</summary>
+    private static bool NothingBelow(RoadEntry r, RunEntry run, float maxLength, List<(RoadEntry R, RunEntry Run, Vector3 A, Vector3 B)> segs)
+    {
+        static float Side(Vector3 a, Vector3 b, Vector3 c) => (b.X - a.X) * (c.Z - a.Z) - (b.Z - a.Z) * (c.X - a.X);
+        var pts = r.Points.GetRange(run.From, run.To - run.From + 1).Select(p => MapWriter.ToVector(p)).ToList();
+        float len = 0; for (int i = 0; i < pts.Count - 1; i++) len += Vector3.Distance(pts[i], pts[i + 1]);
+        if (len > maxLength) return false;
+        for (int i = 0; i < pts.Count - 1; i++)
+            foreach (var (o, _, a, b) in segs)
+                if (!ReferenceEquals(o, r) && Side(pts[i], pts[i + 1], a) * Side(pts[i], pts[i + 1], b) <= 0 && Side(a, b, pts[i]) * Side(a, b, pts[i + 1]) <= 0
+                    && MathF.Min(a.Y, b.Y) < MathF.Max(pts[i].Y, pts[i + 1].Y) - 1.5f) return false;
+        return true;
     }
 
     /// <summary>Läuft dicht daneben (Körper überdecken sich) eine andere Brücke etwa in gleicher Richtung und Höhe?</summary>
