@@ -3941,6 +3941,15 @@ static void DirtThroughTee()
 {
     var cfg = MappingConfig.Load(ShippedMapping());
     EndInfo N(long id) => new() { Kind = "node", OsmNode = id };
+    // Service-Weg geht in einen Schotterweg über, ein zweiter zweigt ab: alles schmal; durchgehende Wohnstraße: nur der Seitenarm
+    foreach (var (hw, want, trans) in new[] { ("service", Junctions.TMM, Junctions.CrossTransMinim), ("residential", Junctions.TMINIM, null) })
+    {
+        List<RoadEntry> l = [NodeRoad("a", hw, "visible", 1, 2, [0, 0, 0], [100, 0, 0]), NodeRoad("b", "service", "visible", 1, 3, [0, 0, 0], [0, 0, 100]), NodeRoad("d", "track", "visible", 1, 4, [0, 0, 0], [-100, 0, 0])];
+        Junctions.PrepareFieldTees(l, []); Check(Junctions.DirtThroughTees(l) == 1, $"{hw}: nicht erkannt");
+        var plan = Junctions.Find(l, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []).Single();
+        Check(plan.Def == want && (trans is null || Junctions.GravelTransition(plan.Def, 1)?.T == trans && Junctions.GravelTransition(plan.Def, 2)?.T == trans), $"{hw}: {plan.Def.Prefab.Unit}");
+        Junctions.Reset(); Junctions.PrepareFieldTees([], []); Junctions.DirtThroughTees([]);
+    }
     RunEntry U(int a, int b, string hw, string? surface = null) => new() { From = a, To = b, Highway = hw, Surface = surface, Width = surface == "asphalt" ? 6 : null, Role = "visible" };
     RoadEntry R(string id, EndInfo a, EndInfo b, List<double[]> pts, params RunEntry[] runs) => new() { Id = id, Role = "visible", Start = a, End = b, Points = pts, Runs = [.. runs] };
     // Osten: 22 m track ohne surface, dann Wohnstraße; Westen: Schotterweg; Nordwesten: breiter asphaltierter Feldweg

@@ -2330,7 +2330,12 @@ public static partial class Junctions
                 best = StraightPair(arms.Select(a => a.Away).ToArray()); int pi = runs.FindIndex(x => !IsDirtTrack(x));
                 def = Minim(pi) ? TMM : pi == best.A || pi == best.B ? TMINIM : TENTER;
             }
-            else if (DirtThrough.Contains(node) && list.Count == 3) def = roadTypeAt(list[3 - best.A - best.B].R, list[3 - best.A - best.B].AtStart) is "ger4" ? TMINIM : TENTER;
+            else if (DirtThrough.Contains(node) && list.Count == 3)
+            {
+                // ist auch die befestigte Straße, die der Schotterweg fortsetzt, schmal, sind es alle Arme (sonst eine Fläche in Landstraßenbreite dazwischen)
+                int side = 3 - best.A - best.B, paved = IsDirtTrack(runs[best.A]) ? best.B : best.A;
+                def = !Minim(side) ? TENTER : Minim(paved) ? TMM : TMINIM;
+            }
             else if (gravelFork) def = GravelT;
             else if (list.Count == 3 && !r2 && FieldT is not null && list.Any(e => FieldArmAt(e.R, e.AtStart)))
                 def = DirtSides.Contains(node) && Minim(best.A) && Minim(best.B) ? TMM : FieldT;

@@ -705,7 +705,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   sidewalk `ger_sw_3m_a` as road edge on that side (not on motorways/trunks; `separate`/`no`: none).
   Takes precedence over `shoulder`.
 - Where a gravel track continues a junction straight on and a paved road branches off to the side, `mod_ger_47` (side arm
-  `ger4`: `mod_ger_45`) is placed with the transition `2y01o` to the track. Track pieces without `surface` up to 60 m that
+  `ger4`: `mod_ger_45`) is placed with the transition `2y01o` to the track. If the road running through is
+  narrow as well, `mod_ger_42` with `ch_4202a` is used. Track pieces without `surface` up to 60 m that
   turn into a road and meet a paved one at the other end count as part of that road.
   Where two paved ways go straight on and two tracks or service ways branch off to the sides, at least one of them gravel,
   the small crossing `mod_ger_46` is placed with the transition `ch_4202a` to the gravel; the paved pair is the through road.

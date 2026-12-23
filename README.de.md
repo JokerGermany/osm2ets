@@ -720,7 +720,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   3-m-Gehweg `ger_sw_3m_a` als Straßenrand auf der angegebenen Seite (nicht an Autobahn/Kraftfahrstraße;
   `separate`/`no`: kein Gehweg). Hat Vorrang vor `shoulder`.
 - Führt ein Schotterweg an einer Einmündung geradeaus weiter und geht seitlich eine befestigte Straße ab, kommt
-  `mod_ger_47` (Seitenarm `ger4`: `mod_ger_45`) mit dem Übergang `2y01o` zum Schotterweg. Feldwegstücke ohne `surface` bis
+  `mod_ger_47` (Seitenarm `ger4`: `mod_ger_45`) mit dem Übergang `2y01o` zum Schotterweg.
+  Ist auch die durchgehende Straße schmal, kommt `mod_ger_42` mit `ch_4202a`. Feldwegstücke ohne `surface` bis
   60 m, die in eine Straße übergehen und am anderen Ende auf eine befestigte treffen, zählen als Teil der Straße.
   Kreuzen sich zwei befestigte Wege geradeaus und zwei Feld- oder Service-Wege seitlich, davon mindestens einer Schotter,
   kommt die kleine Kreuzung `mod_ger_46` mit dem Übergang `ch_4202a` zum Schotter; durchgehend ist das befestigte Paar.
