@@ -695,6 +695,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   `ger26` ("ger road 1 plus 1 tmpl") and, after 20 m, the 60 m transition
   `ger fork road 1 x 1 plus 1 tmpl` back to the normal two-lane road. A free right-turn slip
   whose end would lie in that stretch is dropped (no prefab for it; the T handles the turn).
+- `lanes=3` without `lanes:forward/backward`: which direction has two lanes follows from the 2+1 road or the two carriageways straight ahead
+  (`LaneSplit.cs`); without such a neighbour it becomes a 1+1 road.
 - 2+1 ↔ 1+1 transitions (`ger fork road 1 x 2 plus 1 tmpl`, `ger fork road 1 x 1 plus 2 tmpl`)
   and the hatched transition are straight 60 m prefabs; they are tilted to the road's grade
   between their ends (up to 10 %; `OSM2ETS_NO_TRANSPITCH=1` places them level).

@@ -470,7 +470,8 @@ public static partial class Junctions
         if (x.Oneway || IsMinorWay(x)) return 0;
         int f = x.LanesForward ?? 0, b = x.LanesBackward ?? 0;
         if ((f >= 2 && b == 1) || (b >= 2 && f == 1)) return 2;
-        if (x.LanesForward is null or 1 && x.LanesBackward is null or 1 && x.Lanes is null or <= 2) return 1;
+        // lanes=3 ohne Aufteilung je Richtung (auch nach LaneSplit) baut die Zuordnung als Landstraße
+        if (x.LanesForward is null or 1 && x.LanesBackward is null or 1 && x.Lanes is null or <= 2 || x is { Lanes: 3, LanesForward: null, LanesBackward: null }) return 1;
         return 0;
     }
 

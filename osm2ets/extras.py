@@ -1438,6 +1438,8 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
         for i, (ei, a, b, _) in enumerate(pieces):
             if not keep[i] or entry[i] or b - a >= min_m or any(x < b and y > a for x, y in anchors.get(ei, [])):
                 continue
+            if ei in remain and (a in remain[ei][2] or b in remain[ei][2]):
+                continue            # setzt das angeschnittene Ende einer weitergeführten Straße fort: Ohne es fehlte mitten in der Straße ein Stück
             free = [n is None or ((use if foot[i] else use_road).get(n, 0) <= 1 and n not in sel_nodes) for n in ends(i)]
             if any(free) and not all(free):
                 keep[i] = False

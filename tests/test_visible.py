@@ -516,6 +516,24 @@ def test_road_goes_on_behind_its_cut_end(profile):
     assert sum(cut in e.node_ids() for e in st["partial"]) == 1 and st["continued"] == {src}
 
 
+def test_short_rest_behind_a_cut_end_stays(profile):
+    """Von einer weitergeführten Straße bleiben 20 m bis zum nächsten OSM-Weg, dahinter 11 m und dann ein langes Stück: alles gehört
+    dazu, sonst fehlte mitten in der Straße ein Stück."""
+    from osm2ets.extras import extend_ends, local_xy, visible_roads
+
+    loc = {1: _pt(-300, 0), 2: _pt(0, 0), 3: _pt(0, 70), 4: _pt(0, 81), 5: _pt(0, 160)}
+    ways = [(1, [1, 2], {"highway": "secondary"}), (2, [2, 3], {"highway": "tertiary"}), (3, [3, 4], {"highway": "tertiary"}), (4, [4, 5], {"highway": "tertiary"})]
+    classes = frozenset({"tertiary"})
+    net = _net(loc, ways, profile)
+    ends = extend_ends(net, local_xy(loc), loc, classes, 50.0)
+    (part,), (src,) = ends["partial"], ends["partial_src"]
+    ll = {**loc, **ends["locations"]}
+    st = visible_roads(net, local_xy(ll), ll, classes, 0.0, 40.0, rests={src: [(part.node_ids()[-1], 2)]}, extra_edges=[part], blocked=frozenset([src]),
+                       in_sight=lambda lon, lat: True, sight_m=300.0, stretch_m=50.0)
+    shown = _shown(net, st, ll)
+    assert abs(shown[2] - 20) < 1 and abs(shown[3] - 11) < 1 and abs(shown[4] - 79) < 1
+
+
 def test_drivable_road_and_its_visible_rest_share_a_node(tmp_path, profile):
     """Ganzer Lauf mit Geländemodell: Von der Landstraße an der Ausfahrt gehören zur Stufe 50 m, dahinter geht sie als eigenes Stück
     mit der Rolle visible weiter. Beide hängen an einem gemeinsamen Knoten, dort ist kein offenes Ende (sonst Sperrbake und Lücke)."""

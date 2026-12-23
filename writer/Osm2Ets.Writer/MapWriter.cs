@@ -85,6 +85,7 @@ public static class MapWriter
             valid.Add(entry);
         }
         foreach (var e in valid) foreach (var x in e.Runs) x.OsmLanes = x.Lanes;
+        if (LaneSplit.Fill(valid) is > 0 and var split3) warnings.Add($"Info: {split3} dreispurige Abschnitte ohne Angabe je Richtung: Aufteilung aus den anschließenden Straßen (2+1)");
         CarParks.SplitEntries(valid);
         int parkRoads = CarParks.MarkParkRoads(valid, input.CarParks, input.Buildings);
         if (parkRoads > 0) warnings.Add($"Info: {parkRoads} Service-Wege auf Parkplätzen schmal gebaut (Platz für Stellplätze)");
