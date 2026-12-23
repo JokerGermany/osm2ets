@@ -483,6 +483,38 @@ internal static class Driveways
     static bool CanNarrow(RoadEntry r) => r.Role == MappingConfig.VisibleRole && r.Runs.All(x => x is { Oneway: false, Lanes: null, Width: null, Bridge: false, Tunnel: false }
         && x.Highway is "residential" or "living_street" or "service" or "unclassified" or "road");
 
+    /// <summary>Kürzeste Verbindung (m) zweier Kreuzungen mit breiten Seitenarmen (je 18 m).</summary>
+    public const float WideLink = 36f;
+
+    /// <summary>
+    /// Zwei Kreuzungen dicht hintereinander, verbunden durch eine Wohn- oder Nebenstraße, die nur Sichtstück ist: Für breite Kreuzungen
+    /// reicht die Verbindung nicht, eine entfiele. Dann werden die Straßen dieser Art an beiden Knoten schmal gebaut (kleine Kreuzungen,
+    /// Arme von 8 bis 10 m), jede bis zu ihrer nächsten Kreuzung.
+    /// </summary>
+    /// <returns>Zahl der Verbindungen.</returns>
+    public static int NarrowLinks(List<RoadEntry> roads)
+    {
+        var at = new Dictionary<long, List<RoadEntry>>();
+        foreach (var r in roads.Where(r => !Overlaps.IsFoot(r.Runs[0]) && !MapWriter.IsRail(r)))
+            foreach (var e in new[] { r.Start, r.End })
+                if (e is { Kind: "node", OsmNode: long id }) (at.TryGetValue(id, out var l) ? l : at[id] = []).Add(r);
+        static IEnumerable<long> Nodes(RoadEntry r) => new[] { r.Start, r.End }.Where(e => e is { Kind: "node", OsmNode: not null }).Select(e => e!.OsmNode!.Value);
+        int n = 0;
+        foreach (var link in roads.Where(r => !Is(r) && r.Runs[0].Highway != "service" && CanNarrow(r) && Len(r) < WideLink && Nodes(r).Count() == 2 && Nodes(r).All(x => at[x].Count >= 3)).ToList())
+        {
+            var todo = new Queue<RoadEntry>(Nodes(link).SelectMany(x => at[x])); var seen = new HashSet<RoadEntry>();
+            while (todo.TryDequeue(out var r))
+            {
+                if (!CanNarrow(r) || !seen.Add(r)) continue;
+                foreach (var x in r.Runs) x.Narrow = true;
+                if (r.Runs.Count == 1 && Len(r) >= WideLink) { MapWriter.Subdivide(r, PointGap); r.LengthM = Len(r); }     // dichtere Punkte für den engen Anschlussbogen
+                foreach (long x in Nodes(r)) if (at[x].Count == 2) foreach (var o in at[x]) todo.Enqueue(o);
+            }
+            n++;
+        }
+        return n;
+    }
+
     static double Len(RoadEntry r) => Interchanges.ArcLengthOf(r);
 
     static Vector2 Dir(RoadEntry r, bool atStart, float reach)

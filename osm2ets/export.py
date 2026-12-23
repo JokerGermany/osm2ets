@@ -90,6 +90,7 @@ def report_text(model: dict) -> str:
                      f"{vis.get('steep_m', 0) + (vis.get('trim') or {}).get('removed_m', 0)} m wegen zu großer "
                      f"Höhenunterschiede ausgelassen, {vis.get('seen_m', 0)} m nur von weitem zu sehen, {vis.get('sight_m', 0)} m verlängert, weil von der Strecke aus "
                      f"zu sehen, {vis.get('links', 0)} Lücken bis zum nächsten Knoten geschlossen, "
+                     f"{vis.get('joined_m', 0)} m verdeckt zwischen gezeigten Stücken, "
                      f"{vis.get('through', 0)} Straßen für eine Einmündung weitergeführt)")
     if s.get("driveways"):
         lines.append(f"Zufahrten:     {s['driveways']} Grundstückszufahrten nahe der Strecke (gebaut wird, was man sieht)")

@@ -354,7 +354,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
             vis_stats = visible_roads(net2, local_xy(vis_loc), vis_loc, vis_classes, vis_cross, vis_near,
                                       height=height, extra_edges=end_parts, bend_gap=BEND_GAP * profile.scale_h,
                                       in_sight=seen, sight_m=sight_m, through_m=ext["visible_through_m"] * profile.scale_h,
-                                      link_m=ext["visible_link_m"] * profile.scale_h,
+                                      link_m=ext["visible_link_m"] * profile.scale_h, join_m=ext["visible_join_m"] * profile.scale_h,
                                       stretch_m=ext["visible_stretch_m"] * profile.scale_h, rests=rests, near_only=near_only,
                                       blocked=frozenset(ends_stats["partial_src"]) if ends_stats else frozenset())
             if ends_stats and ends_stats["partial"]:
@@ -619,7 +619,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
                         if rail_stats else None)
     stats["visible_roads"] = ({k: v for k, v in vis_stats.items()
                                if k in ("crossings", "ways", "near_ways", "edges", "dropped", "kept_off", "steep_m",
-                                        "trim", "sight_m", "sight_ends", "seen_m", "links", "through")}
+                                        "trim", "sight_m", "sight_ends", "seen_m", "links", "joined_m", "through")}
                                   | {"partial": len(vis_stats["partial"])}) if vis_stats else None
     crossings = crossing_clearances(roads)
     low = [c for c in crossings if c["clearance_m"] < MIN_CLEARANCE_M]

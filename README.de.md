@@ -390,7 +390,10 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
    - Bleiben an einem Knoten nur eine befestigte Straße und ein seitlich abzweigender Schotterweg übrig, kommen 60 m der
      geradeaus weiterführenden Straße dazu (`extras.visible_through_m`, 0 = aus). So kann der Writer eine Einmündung bauen,
      sonst knickte die Straße dort in den Schotterweg ab. Dasselbe, wo nur zwei gleichartige Straßen übrig bleiben, die
-     dort um mehr als 60° umknicken.
+     dort um mehr als 60° umknicken, und wo drei zusammentreffen, von denen keine zwei einander gegenüberliegen.
+   - Verdeckte Lücken einer Straße bis 150 m gehören dazu (`extras.visible_join_m`, 0 = aus; nicht bei Feld- und Fußwegen): Verschwindet sie hinter
+     Häusern und kommt danach wieder ein gezeigtes Stück oder eine gezeigte Straße, läuft sie durch, an Knoten geradeaus. So hat auch die Kreuzung
+     am anderen Ende alle Arme.
    - Lücken im Netz bis 50 m werden geschlossen (`extras.visible_link_m`, 0 = aus): Endet ein Stück so dicht vor einem
      Knoten, an dem schon eine Straße liegt, geht es bis dorthin weiter – etwa die letzten 10 m eines asphaltierten
      Feldwegs bis zur Landstraße.
@@ -763,6 +766,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   das Kreuzungs-Prefab. Über die Fläche einer Kreuzung läuft ein Weg darunter hindurch (12 cm tiefer).
 - Endet eine Straße frei neben einer Fahrbahn, die 0,5 bis 4,5 m höher oder tiefer liegt, hört sie so weit davor auf, dass eine Böschung
   1 : 1,5 dazwischen passt, höchstens 40 m (aus: `OSM2ETS_NO_STEP_ENDS=1`).
+- Liegen zwei Kreuzungen höchstens 36 m auseinander und ist die Verbindung eine Wohn- oder Nebenstraße, die nur Sichtstück ist, werden die Straßen dieser Art
+  dort schmal gebaut (`ger4`), jede bis zu ihrer nächsten Kreuzung: Für zwei breite Kreuzungen reichte der Platz nicht.
 - Zwei Kreuzungen mit weniger als 9 m Abstand und zusammen höchstens vier Armen werden eine (aus: `OSM2ETS_NO_COLLAPSE=1`).
 - Gabelt sich eine schmale, befestigte Zufahrt weniger als 9 m neben ihrem Weg in zwei Äste nach links und rechts (Runde um einen Teich), münden
   beide Äste einzeln, je 10 m neben der alten Einmündung. Zusammengefasst lägen zwei der vier Arme auf derselben Seite, dafür gibt es

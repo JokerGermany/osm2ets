@@ -337,9 +337,10 @@ def test_profile_passes_the_network_settings_on(tmp_path):
     shipped = Path(osm2ets.__file__).parent / "profiles" / "de.yaml"
     own = tmp_path / "own.yaml"
     own.write_text(shipped.read_text(encoding="utf-8").replace("visible_through_m: 60", "visible_through_m: 0")
-                   .replace("visible_link_m: 50", "visible_link_m: 25").replace("visible_stretch_m: 50", "visible_stretch_m: 0"), encoding="utf-8")
+                   .replace("visible_link_m: 50", "visible_link_m: 25").replace("visible_stretch_m: 50", "visible_stretch_m: 0").replace("visible_join_m: 150", "visible_join_m: 0"), encoding="utf-8")
     a, b = load_profile("de").extras, load_profile(str(own)).extras
     assert (a["visible_through_m"], a["visible_link_m"], a["visible_stretch_m"]) == (60, 50, 50)
+    assert (a["visible_join_m"], b["visible_join_m"]) == (150, 0)
     assert (b["visible_through_m"], b["visible_link_m"], b["visible_stretch_m"]) == (0, 25, 0)
 
 
@@ -407,6 +408,46 @@ def test_short_far_pieces_leave_nothing_behind(profile):
     net = _net(loc, ways, profile)
     st = visible_roads(net, local_xy(loc), loc, frozenset({"residential"}), 0.0, 60.0, in_sight=lambda lon, lat: True, sight_m=300.0, stretch_m=50.0)
     assert st["seen_m"] > 50 and _shown(net, st, loc) == {}
+
+
+def test_hidden_part_of_a_road_is_closed(profile):
+    """Dorfstraße, 110 m hinter Häusern verschwunden, über einen Knoten hinweg bis zur gezeigten Querstraße: läuft durch. Zu lange
+    Lücken, Feldwege und Straßen, hinter denen nichts mehr kommt, bleiben offen."""
+    from osm2ets.extras import local_xy, visible_roads
+
+    loc = {1: _pt(-300, 0), 2: _pt(500, 0), 3: _pt(-200, 100), 4: _pt(60, 100), 5: _pt(150, 100), 6: _pt(150, 40), 7: _pt(150, 160), 8: _pt(60, 200)}
+
+    def run(hidden=(40, 145), join=150.0, hw="residential", cross=True):
+        ways = [(1, [1, 2], {"highway": "secondary"}), (2, [3, 4, 5], {"highway": hw}), (4, [4, 8], {"highway": "service"})]
+        if cross:
+            ways.append((3, [6, 5, 7], {"highway": "residential"}))
+        net = _net(loc, ways, profile)
+
+        def seen(lon, lat):
+            x, y = (lon - 11.5) / DX, (lat - LAT) / DY
+            return y < 170 and not (y > 95 and hidden[0] < x < hidden[1] and abs(y - 100) < 3) and not 50 < x < 70
+        return _shown(net, visible_roads(net, local_xy(loc), loc, frozenset({"residential", "service", "track"}), 0.0, 60.0, in_sight=seen, sight_m=300.0,
+                                         stretch_m=50.0, link_m=0.0, join_m=join), loc)
+
+    assert abs(run()[2] - 350) < 2 and 4 not in run()
+    assert run(join=0.0)[2] < 260 and run(join=80.0)[2] < 260 and run(hw="track")[2] < 260 and run(hidden=(40, 160), cross=False)[2] < 260
+    assert abs(run(hidden=(40, 160))[2] - 350) < 2
+
+
+def test_three_roads_without_an_opposite_pair_get_the_through_road(profile):
+    """Landstraße, die hinter einer Kreuzung nicht mehr zu sehen ist, und zwei Seitenstraßen, beide zur selben Seite: Ohne ihre Fortsetzung läge
+    kein Paar gegenüber, 60 m davon kommen dazu."""
+    from osm2ets.extras import local_xy, visible_roads
+
+    loc = {1: _pt(-300, 0), 2: _pt(300, 0), 3: _pt(0, 100), 4: _pt(0, 200), 5: _pt(0, 400), 6: _pt(150, 180)}
+    ways = [(1, [1, 2], {"highway": "secondary"}), (2, [3, 4, 5], {"highway": "tertiary"}), (3, [4, 6], {"highway": "residential"}),
+            (4, [4, 7], {"highway": "residential"})]
+    for x, y, want in ((100, 110, 160), (-150, 200, 100)):             # Seitenstraßen gegenüber: Einmündung geht auch so
+        ll = {**loc, 7: _pt(x, y)}
+        net = _net(ll, ways, profile)
+        st = visible_roads(net, local_xy(ll), ll, frozenset({"tertiary", "residential"}), 0.0, 60.0,
+                           in_sight=lambda lon, lat: (lat - LAT) / DY < 200.5, sight_m=300.0, stretch_m=50.0, through_m=60.0)
+        assert abs(_shown(net, st, ll)[2] - want) < 5
 
 
 def test_no_stub_between_a_road_and_a_footway(profile):

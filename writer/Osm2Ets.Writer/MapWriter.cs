@@ -128,6 +128,7 @@ public static class MapWriter
             if (dt > 0) warnings.Add($"Info: {dt} Einmündungen mit einem Schotterweg geradeaus: {string.Join(", ", Junctions.DirtThrough)}");
             if (Junctions.DirtCrossings.Count > 0) warnings.Add($"Info: {Junctions.DirtCrossings.Count} kleine Kreuzungen und Einmündungen mit Übergängen an den Schotterwegen: {string.Join(", ", Junctions.DirtCrossings)}");
             if (Junctions.BranchesRoom > 0) warnings.Add($"Info: {Junctions.BranchesRoom} Einmündungen von Schotterwegen eine schmale Straße entlang gerückt (dort zu wenig Platz oder zu flach)");
+            if (Driveways.NarrowLinks(valid) is > 0 and var narrowed) warnings.Add($"Info: an {narrowed} kurzen Verbindungen zweier Kreuzungen die Nebenstraßen schmal gebaut (sonst kein Platz für beide)");
             // Grundstückszufahrten mit Kreuzung (Depots stehen fest, Kreuzungen noch nicht)
             Driveways.InNetwork.Clear();
             if (input.TerrainGrid is { Nx: > 1, Nz: > 1 } tge && Driveways.Join(input, valid, mapping.Resolve, (x, z) => tge.HeightAt(x, z)) > 0)
@@ -358,7 +359,8 @@ public static class MapWriter
                 int removed = jFar - (np.Count - (pts.Count - jFar));     // alte Punkte vor jFar minus neue davor
                 if (!st) np.Reverse();
                 ar.Points = np;
-                ar.Runs = ar.Runs.Select(x => st ? x.Span(Math.Max(0, x.From - removed), Math.Max(1, x.To - removed)) : x.Span(x.From, Math.Min(x.To, np.Count - 1))).Where(x => x.To > x.From).ToList();
+                // ein erster Abschnitt, den Übergang und Bogen ganz ersetzen, entfällt
+                ar.Runs = ar.Runs.Where((x, k) => !st || x.To - removed > 0 || k == ar.Runs.Count - 1).Select(x => st ? x.Span(Math.Max(0, x.From - removed), Math.Max(1, x.To - removed)) : x.Span(x.From, Math.Min(x.To, np.Count - 1))).Where(x => x.To > x.From).ToList();
                 if (st) ar.Runs[0] = ar.Runs[0].Span(0, ar.Runs[0].To); else ar.Runs[^1] = ar.Runs[^1].Span(ar.Runs[^1].From, np.Count - 1);
                 ar.LengthM = Interchanges.ArcLengthOf(ar);
                 u = dOut;
@@ -1765,7 +1767,7 @@ public static class MapWriter
         var want = ids.Split(',');
         foreach (var e in roads.Where(e => want.Contains(e.Id)))
             Console.Error.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture,
-                $"RPROBE {stage} {e.Id} {e.Start?.Kind}/{e.End?.Kind} ") + string.Join(" ", e.Points.Select(q => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"({q[0]:0.000},{q[2]:0.000})"))));
+                $"RPROBE {stage} {e.Id} {e.Start?.Kind}/{e.End?.Kind} [{string.Join(" ", e.Runs.Select(x => $"{x.From}-{x.To}"))}] ") + string.Join(" ", e.Points.Select(q => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"({q[0]:0.000},{q[2]:0.000})"))));
     }
 
     internal static string? Validate(RoadEntry entry, out List<Vector3> points, out int[] runOfSegment)

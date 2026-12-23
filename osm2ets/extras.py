@@ -618,7 +618,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                   tol_h: float = 1.0, id_start: int = -2_000_000_000, role: str | None = None,
                   cut_nodes=frozenset(), cut_m: float = 0.0, label: str = "Sichtstücke",
                   bend_gap: float = BEND_GAP, in_sight=None, sight_m: float = 0.0, through_m: float = 0.0,
-                  link_m: float = 0.0, stretch_m: float = 0.0, rests=None, near_only=frozenset()) -> dict:
+                  link_m: float = 0.0, join_m: float = 0.0, stretch_m: float = 0.0, rests=None, near_only=frozenset()) -> dict:
     """5. Straßen, die man von der Strecke aus sieht oder die unmittelbar daneben liegen.
 
     Straßen, die nicht zur Auswahl gehören (Klasse in ``classes``), werden mit aufgenommen:
@@ -1120,6 +1120,75 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                     add(e.idx, a, b, False)
                     stats["links"] += 1
 
+    # --- verdeckte Lücken: Geht eine Straße am offenen Ende eines Stücks weiter und kommt nach höchstens join_m wieder ein gezeigtes
+    # Stück oder ein Knoten, an dem eine gezeigte Straße liegt, gehört das Stück dazwischen dazu – sonst endete sie hinter dem
+    # nächsten Haus, und an ihrer Einmündung fehlte der Arm. An Knoten geht es geradeaus (bis 45°).
+    stats["joined_m"] = 0.0
+    if join_m > 0:
+        def road(e):
+            return usable(e) and e.idx not in remain and e.idx not in near_only and e.highway not in FOOT_ONLY and e.highway != "track" \
+                and not is_tunnel(e.way.tags) and geo(e.idx) is not None
+
+        def at_shown(node):
+            """Endet an dem Knoten eine gezeigte Straße?"""
+            if node in sel_nodes:
+                return True
+            for ej, end in net.adjacency.get(node, ()):
+                if ej in cover and net.edges[ej].highway not in FOOT_ONLY and geo(ej) is not None:
+                    m, total = _merge(cover[ej], gap_m), geo(ej)[2][-1]
+                    if m[0][0] <= tol_m if end == 0 else m[-1][1] >= total - tol_m:
+                        return True
+            return False
+
+        def bridge_gap(ei, s, forward):
+            """Der Straße ab s folgen: die Lücken [(Kante, von, bis)] bis zum nächsten gezeigten Stück oder None."""
+            found, used, seen_e = [], 0.0, {ei}
+            while True:
+                ids, pts, cum = geo(ei)
+                ahead = [iv for iv in _merge(cover.get(ei, []), gap_m) if (iv[0] > s + tol_m if forward else iv[1] < s - tol_m)]
+                goal = (ahead[0][0] if forward else ahead[-1][1]) if ahead else cum[-1] if forward else 0.0
+                used += abs(goal - s)
+                a, b = min(s, goal), max(s, goal)
+                if used > join_m or any(x < b and y > a for x, y in steep.get(ei, [])) \
+                        or any(ids[k] in cut_nodes and a - cut_m <= cum[k] <= b + cut_m for k in range(len(ids))):
+                    return None
+                if b - a > 0:
+                    found.append((ei, a, b))
+                if ahead:
+                    return found
+                node = ids[-1] if forward else ids[0]
+                if at_shown(node):
+                    return found
+                h0 = heading(pts[-2], pts[-1]) if forward else heading(pts[1], pts[0])
+                best = None
+                for ej, end in net.adjacency.get(node, ()):
+                    if ej in seen_e or not road(net.edges[ej]):
+                        continue
+                    f = geo(ej)[1]
+                    h1 = heading(f[0], f[1]) if end == 0 else heading(f[-1], f[-2])
+                    w = abs((h1 - h0 + math.pi) % (2 * math.pi) - math.pi)
+                    if w <= math.radians(45) and (best is None or w < best[0]):
+                        best = (w, ej, end == 0)
+                if best is None:
+                    return None
+                _, ei, forward = best
+                seen_e.add(ei)
+                s = 0.0 if forward else geo(ei)[2][-1]
+
+        for ei in sorted(cover):
+            if not road(net.edges[ei]):
+                continue
+            ids, _, cum = geo(ei)
+            for a, b in _merge(cover[ei], gap_m):
+                for s, forward in ((a, False), (b, True)):
+                    at_node = s >= cum[-1] - tol_m if forward else s <= tol_m
+                    if at_node and sum(ej in cover for ej, _ in net.adjacency.get(ids[-1] if forward else ids[0], ())) > 1:
+                        continue                        # dort geht es schon weiter
+                    for ej, x, y in bridge_gap(ei, s, forward) or ():
+                        add(ej, x, y, False)
+                        stats["joined_m"] += y - x
+        stats["joined_m"] = round(stats["joined_m"])
+
     # --- Einmündungen: Bleiben an einem Knoten nur eine Straße und ein abzweigender Schotterweg übrig, fehlt die Einmündung
     # (Landstraße knickt in einen Schotterweg). Dann ein kurzes Stück der geradeaus weiterführenden Straße dazunehmen.
     stats["through"] = 0
@@ -1133,26 +1202,37 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             if net.edges[ei].highway in FOOT_ONLY:      # bilden keine Einmündung mit
                 continue
             ids, pts, cum = geo(ei)
-            m = _merge(ivs, gap_m)
-            if min(a for a, _ in m) <= tol_m:
+            m = [iv for iv in _merge(ivs, gap_m) if iv[1] - iv[0] >= min(min_m, cum[-1] - tol_m)]    # kürzere Reste entfallen unten
+            if any(a <= tol_m for a, _ in m):
                 shown.setdefault(ids[0], []).append((ei, heading(pts[0], pts[1])))
-            if max(b for _, b in m) >= cum[-1] - tol_m:
+            if any(b >= cum[-1] - tol_m for _, b in m):
                 shown.setdefault(ids[-1], []).append((ei, heading(pts[-1], pts[-2])))
 
         def bend(h0, h1):                   # 0 = geradeaus
             return abs(math.pi - abs((h1 - h0 + math.pi) % (2 * math.pi) - math.pi))
 
+        def over(ei, at_start, dist=40.0):
+            """Richtung über die ersten 40 m, wie sie der Writer für die Arme einer Kreuzung nimmt."""
+            pts = geo(ei)[1] if at_start else geo(ei)[1][::-1]
+            return heading(pts[0], next((p for p in pts[1:] if math.dist(p, pts[0]) > dist), pts[-1]))
+
         for node, sh in shown.items():
-            if node in sel_nodes or len(sh) != 2:
+            if node in sel_nodes or len(sh) not in (2, 3):
                 continue
-            (e1, h1), (e2, h2) = sh
+            if len(sh) == 3:
+                # drei Straßen, von denen keine der anderen gegenüberliegt: Dafür gibt es keine Kreuzung. Führt eine von ihnen in OSM
+                # geradeaus weiter, ist sie die durchgehende
+                far = [over(ei, geo(ei)[0][0] == node) for ei, _ in sh]
+                if any(bend(p, q) < math.radians(60) for p, q in ((far[0], far[1]), (far[0], far[2]), (far[1], far[2]))):
+                    continue
+            (e1, h1), (e2, h2) = sh[:2]
             # zwei gleichartige Straßen: nur, wenn sie dort scharf umknicken (über 60°) – dann sind es zwei Straßen, die an der
             # weiterführenden zusammentreffen, und keine Kurve
-            if e1 == e2 or kind(net.edges[e1]) == kind(net.edges[e2]) and bend(h1, h2) < math.radians(60):
+            if len(sh) == 2 and (e1 == e2 or kind(net.edges[e1]) == kind(net.edges[e2]) and bend(h1, h2) < math.radians(60)):
                 continue
             best = None
             for ej, end in net.adjacency.get(node, ()):
-                if ej in cover or geo(ej) is None or not usable(net.edges[ej]) or is_tunnel(net.edges[ej].way.tags) or net.edges[ej].highway in FOOT_ONLY:
+                if any(ej == ei for ei, _ in sh) or geo(ej) is None or not usable(net.edges[ej]) or is_tunnel(net.edges[ej].way.tags) or net.edges[ej].highway in FOOT_ONLY:
                     continue
                 _, p, cum = geo(ej)
                 if cum[-1] < min_m:             # zu kurz für einen Kreuzungsarm
@@ -1160,7 +1240,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                 hj = heading(p[0], p[1]) if end == 0 else heading(p[-1], p[-2])
                 for ei, h in sh:
                     d = bend(h, hj)
-                    if kind(net.edges[ej]) == kind(net.edges[ei]) and d <= math.radians(45) and d < bend(h1, h2) and (best is None or d < best[0]):
+                    if kind(net.edges[ej]) == kind(net.edges[ei]) and d <= math.radians(45) and (len(sh) == 3 or d < bend(h1, h2)) and (best is None or d < best[0]):
                         best = (d, ej, end == 0, cum[-1])
             if best is not None:
                 _, ej, fwd, length = best

@@ -3927,6 +3927,14 @@ static void NarrowArms()
         var said = new List<string>();
         Check(Junctions.Find(fork, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, said) is [{ Arms.Length: 3 } f] && f.Def == Junctions.TMM, $"Gabelung an Knoten {n} ohne Prefab {string.Join("|", said)}");
     }
+    // zwei Einmündungen, 22 m durch ein Sichtstück verbunden: Nebenstraßen schmal, bis zur nächsten Kreuzung; Landstraße und lange Verbindungen nicht
+    foreach (var (gap, hw, count) in new[] { (22.0, "residential", 1), (60.0, "residential", 0), (22.0, "tertiary", 0) })
+    {
+        List<RoadEntry> t = [NodeRoad("m1", "primary", "visible", 1, 3, [0, 0, 0], [-200, 0, 0]), NodeRoad("m2", "primary", "visible", 1, 4, [0, 0, 0], [200, 0, 0]), NodeRoad("l", hw, "visible", 1, 2, [0, 0, 0], [0, 0, gap]),
+            NodeRoad("s1", "residential", "visible", 2, 5, [0, 0, gap], [-100, 0, gap]), NodeRoad("s1b", "residential", "visible", 5, 6, [-100, 0, gap], [-200, 0, gap]), NodeRoad("s2", "residential", "visible", 2, 7, [0, 0, gap], [100, 0, gap])];
+        int nl = Driveways.NarrowLinks(t);
+        Check(nl == count && string.Join(",", t.Where(r => r.Runs[0].Narrow).Select(r => r.Id)) == (count > 0 ? "l,s1,s1b,s2" : ""), $"{gap} m {hw}: {nl}, {string.Join(",", t.Where(r => r.Runs[0].Narrow).Select(r => r.Id))}");
+    }
     // zwei Zufahrten 8 m versetzt gegenüber: die zweite wird vierter Arm der ersten Einmündung; auf derselben Seite nicht
     foreach (int z in new[] { -50, 50 })
     {

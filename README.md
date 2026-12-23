@@ -385,7 +385,9 @@ In addition, in every level (`extras` and `industry` in the profile):
      the cut point if it lies on the straight line between its neighbours.
    - If only a paved road and a gravel track branching off remain at a node, 60 m of the road going straight on are added
      (`extras.visible_through_m`, 0 = off), so that the writer can build a junction instead of the road bending into the track.
-     The same where only two roads of the same kind remain that bend by more than 60° there.
+     The same where only two roads of the same kind remain that bend by more than 60° there, and where three meet of which no two lie opposite each other.
+   - Hidden gaps of a road up to 150 m are included (`extras.visible_join_m`, 0 = off; not for tracks and foot ways): if it disappears behind houses
+     and a shown piece or a shown road follows, it runs through, straight on at nodes. That way the junction at the other end has all its arms.
    - Gaps in the network up to 50 m are closed (`extras.visible_link_m`, 0 = off): a piece that ends that close to a node
      which already has a road continues to it, e.g. the last 10 m of an asphalt track up to the main road.
    - Classes: everything L5 shows (`extras.visible_highway`). At motorway carriageways the pieces
@@ -747,6 +749,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   too short for the junction prefab. Across the surface of a junction a way runs underneath it (12 cm lower).
 - A road with a free end beside a carriageway that lies 0.5 to 4.5 m higher or lower stops far enough away for a slope of 1 : 1.5
   in between, at most 40 m (off: `OSM2ETS_NO_STEP_ENDS=1`).
+- If two junctions are at most 36 m apart and the link is a residential or minor road that is only a visible piece, the roads of that kind there are built narrow
+  (`ger4`), each up to its next junction: there is no room for two wide junctions.
 - Two junctions less than 9 m apart with at most four arms in total become one (off: `OSM2ETS_NO_COLLAPSE=1`).
 - If a narrow paved access forks less than 9 m from its road into two branches to the left and right (loop around a pond), both
   branches join separately, 10 m to either side of the old junction. Merged into one, two of the four arms would lie on the same side, and there is

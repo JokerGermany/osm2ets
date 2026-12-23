@@ -1174,6 +1174,13 @@ public static partial class Junctions
                     if (a.AtStart == b.AtStart) continue;
                     if (a.AtStart) (a, b) = (b, a);
                 }
+                // das kurze Stück übernimmt die Eigenschaften der Straße dahinter: Sein Abschnitt verschwindet meist ganz im Prefab
+                var (tiny, rest) = Interchanges.ArcLengthOf(a.R) < Interchanges.ArcLengthOf(b.R) ? (a, b) : (b, a);
+                if (Interchanges.ArcLengthOf(tiny.R) < 24 && tiny.R.Runs is [{ Bridge: false, Tunnel: false, Oneway: false } own] && At(rest) is { Bridge: false, Tunnel: false, Oneway: false } next && next.Highway == own.Highway)
+                {
+                    var x = next.Span(own.From, own.To); x.OsmWays = own.OsmWays; x.Role = own.Role;
+                    if (tiny.AtStart != rest.AtStart || x is { LanesForward: null, LanesBackward: null, SpeedForward: null, SpeedBackward: null, Sidewalk: null, Shoulder: null }) tiny.R.Runs = [x];
+                }
                 DropJoint(a.R, JoinPair(roads, a, b));
                 MergeRuns(a.R);
                 (a.R.Id, a.R.Role) = (id, role);
@@ -2109,6 +2116,9 @@ public static partial class Junctions
     public const float MinTail = 6f;
 
     public sealed record Arm(RoadEntry Road, Vector2 Away);
+
+    /// <summary>Kürzester Rest (m) zwischen zwei Prefabs, die sich wegen ihrer Winkel nicht direkt verbinden lassen.</summary>
+    public const float LooseTail = 3f;
 
     /// <summary>Kürzester Rest (m) eines Arms, dessen anderes Ende frei ist (kein Prefab).</summary>
     public const float MinShortTail = 1.5f;
@@ -3852,6 +3862,7 @@ public static partial class Junctions
         var localPos = Interchanges.CalibrateNodes(ppd, unit, Quaternion.Identity);
         var localCenter = PlanCenter(p, localPos, Quaternion.Identity);
         p.SnapArm = -1; p.SnapTrans = null;
+        bool loose = false;             // kurzes Reststück statt direktem Anschluss
         float snapGap = 0, tail = RestAreas.Is(p.Def) ? RestAreas.MinLink : MinTail;
         for (int i = 0; i < p.Arms.Length && p.SnapArm < 0; i++)
         {
@@ -3866,10 +3877,14 @@ public static partial class Junctions
             float gap = trans is null ? 0 : TransitionLength(src, trans);
             var lr = localPos[p.NodeOf[i]] - localCenter; lr.Y = 0;
             if (Interchanges.ArcLengthOf(road) >= lr.Length() + gap + (IsSide50(p.Def) ? MinShortTail : RestAreas.IsTrans(p.Def) || RestAreas.Direct.Contains(road) ? RestAreas.TransSnap : tail)) continue;
-            p.SnapArm = i; p.SnapTo = q; p.SnapTrans = trans; snapGap = gap;
             var qk = q.Plan.NodeOf[q.Arm];
             var qIn = q.Plan.Inward[qk];
-            bestRot = Wrap(MathF.Atan2(qIn.Z, qIn.X) - Ang(Out(p.NodeOf[i])));
+            float turned = Wrap(MathF.Atan2(qIn.Z, qIn.X) - Ang(Out(p.NodeOf[i])));
+            // Nach dem Nachbarn gedreht passten die anderen Arme nicht mehr, so aber schon: ein paar Meter Straße dazwischen lassen
+            bool Fits(float rot) => Enumerable.Range(0, p.Arms.Length).All(k => k == i || ArmDev(p.Arms[k], Out(p.NodeOf[k]), rot, p.Anchor) <= MaxArmDeg);
+            if (trans is null && p.Def.Side.Length > 0 && Interchanges.ArcLengthOf(road) >= lr.Length() + LooseTail && !Fits(turned) && Fits(bestRot)) { loose = true; continue; }
+            p.SnapArm = i; p.SnapTo = q; p.SnapTrans = trans; snapGap = gap;
+            bestRot = turned;
             p.Bend[i] = 0;
         }
         // Tankstelle mit einer Zufahrt, direkt am Kreuzungs-Prefab: Ursprung auf Knoten 1 (ohne Spuren,
@@ -4037,7 +4052,7 @@ public static partial class Junctions
             if (arc < r + tail && OtherEndPending(p.Arms[i].Road, p.Anchor) && arc > r + 1.5f)
             { p.Bend[i] = 0; continue; }   // Nachbar-Prefab schließt dann direkt an
             // kurzer Arm, am anderen Ende kein Prefab: ein kurzes Reststück genügt (ohne Bogen)
-            if (arc < r + tail && arc >= r + MinShortTail && (IsSide50(p.Def) || !EndsAtPrefab(p.Arms[i].Road, p.Anchor)))
+            if (arc < r + tail && arc >= r + MinShortTail && (IsSide50(p.Def) || loose || !EndsAtPrefab(p.Arms[i].Road, p.Anchor)))
             { p.Bend[i] = 0; continue; }
             if (arc < r + tail)
             { reason = $"{p.Arms[i].Road.Id} zu kurz ({arc:0} m, nötig {r + tail:0} m)"; return false; }

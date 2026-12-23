@@ -148,6 +148,9 @@ extras:
   #    Lücken im Netz bis zu dieser Länge schließen: Endet ein Stück so dicht vor einem Knoten, an dem schon eine
   #    Straße liegt, geht es bis dorthin weiter (sonst fehlte die Einmündung). 0 = aus.
   visible_link_m: 50
+  #    Verdeckte Lücken einer Straße schließen: Endet sie hinter einem Haus und kommt nach höchstens so vielen Metern wieder ein
+  #    gezeigtes Stück oder eine gezeigte Straße, gehört die Strecke dazwischen dazu. Nicht für Feld- und Fußwege. 0 = aus.
+  visible_join_m: 150
   #    c) Grundstückszufahrten (highway=service, service=driveway) höchstens so weit neben einer
   #       Straße der Stufe. Eigene Liste "driveways" im Zwischenformat, kein Teil des Straßennetzes:
   #       der Writer baut nur, was man von einer befahrbaren Straße aus wirklich sieht (Sichtlinie
