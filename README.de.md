@@ -494,7 +494,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
   `points` [x, z], `surface`, `access` – siehe Parkplätze auf Firmenflächen.
 - `rest_areas[]`: Rastplätze mit `osm_way`, `name`, `points` [x, z], `parking[]` (`osm_way`, `points`, `hgv`, `capacity`, `capacity_hgv`,
   `surface`) und `furniture[]` (`osm_node`, `kind` = `picnic_table`|`bench`, `position` [x, z]) – siehe Rastplätze.
-- `signs`: Beschilderung aus OSM (Positionen [x, z]): `right_of_way[]` (`highway=give_way|stop`: `osm`, `kind`, `position`, `heading`
+- `signs`: Beschilderung aus OSM (Positionen [x, z]): `priority[]` (`traffic_sign=DE:301`), `right_of_way[]` (`highway=give_way|stop`: `osm`, `kind`, `position`, `heading`
   = Fahrtrichtung oder null, `ways`), `motorway_exits[]` (Abzweige von Rampen: `osm`, `ref[]`, `name[]`, `position`, `arriving`/`leaving` =
   OSM-Wege), `destinations[]` (`way`, `start`, `end`, `forward`/`backward`/`leaving` mit `to`, `ref`, `colour`, `symbol`, `lanes[]`),
   `distance_signs[]` und `sign_posts[]` – siehe Schilder an Kreuzungen und Ausfahrten.
@@ -506,7 +506,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 156 Tests, synthetische Netze
+python3 -m pytest                                   # 157 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
 dotnet run --project writer/Osm2Ets.Writer.Tests    # 135 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # nur Tests mit diesem Text im Namen
@@ -1183,8 +1183,9 @@ Textfelder sind an den deutschen Sektoren der SCS-Karte gemessen; TruckLib schre
 Tafeln). Im Spiel sind sie noch nicht geprüft.
 
 - **Vorfahrt achten/Stopp:** aus `highway=give_way|stop` (`direction=forward|backward`, sonst die Richtung der Einbahnstraße) am Arm der
-  Kreuzung, auf den der Knoten zuführt (bis 30 m), sonst keines. An jeder Zufahrt, die dort Vorfahrt hat, steht dann „Vorfahrt“ (Zeichen 301): innerorts
-  und an Service-Wegen 10 m, außerorts bis 100 m davor, höchstens auf halbem Weg zur vorigen Kreuzung. Mit `"derive": true` unter `signs` in `mapping.jsonc` kommen Schilder nach der Straßenklasse dazu, wo OSM nichts
+  Kreuzung, auf den der Knoten zuführt (bis 30 m), sonst keines. Wer dort Vorfahrt hat, bekommt
+  „Vorfahrtstraße“ (Zeichen 306): innerorts (bis 50 km/h, Wohnstraßen) 10 m vor der Kreuzung, außerorts gleich dahinter. „Vorfahrt“ (Zeichen 301)
+  steht nur, wo OSM `traffic_sign=DE:301` hat; auf dieser Zufahrt entfällt Zeichen 306. Mit `"derive": true` unter `signs` in `mapping.jsonc` kommen Schilder nach der Straßenklasse dazu, wo OSM nichts
   sagt: an Straßen, die in eine höhere ab `tertiary` münden, an Rampen und Einfahrten der Autobahn – außer das Prefab gibt dem Arm Vorfahrt.
 - **Einfahrt verboten** beiderseits am Ende von Einbahnstraßen, **Autobahn/Ende der Autobahn** an Anschlussstellen.
 - **Ausfahrten** (`highway=motorway_junction` und jede andere abzweigende Rampe): Ankündigung mit Nummer und Name 1000 m, an Kreuzen und

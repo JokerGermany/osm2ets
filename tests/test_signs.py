@@ -3,7 +3,7 @@
 import math
 
 from osm2ets.pipeline import build
-from osm2ets.signs import groups, values, way_destinations
+from osm2ets.signs import groups, has_sign, values, way_destinations
 
 from .conftest import NODES, WAYS, write_osm
 
@@ -55,6 +55,20 @@ def test_right_of_way_and_exit(tmp_path, profile):
         [(2, ["12"], ["Testberg"], [1001], [1001, 1003])]
     d = {e["way"]: e for e in s["destinations"]}
     assert set(d) == {1003} and d[1003]["forward"] == {"to": ["Astadt", "Bdorf"], "ref": ["L 1"]}
+
+
+def test_priority_sign_only_from_traffic_sign(tmp_path, profile):
+    assert all(has_sign(v, "301") for v in ("DE:301", "DE:301,1002-10", "DE:274[70];DE:301", "DE:206,301"))
+    assert not any(has_sign(v, "301") for v in (None, "DE:306", "DE:1301", "AT:301", "301", "DE:301.1", "yes"))
+    ramp = [(i, [2, 21, 23, 22] if i == 1003 else [53, 55, 32, 54] if i == 1008 else r, t) for i, r, t in WAYS]
+    m = _signs(tmp_path, profile, ways=ramp, nodes={
+        23: (11.5029, 50.01095, {"traffic_sign": "DE:301"}),
+        55: (11.5029, 50.015, {"traffic_sign": "DE:301", "traffic_sign:direction": "backward"}),
+        91: (11.52, 50.0, {"traffic_sign": "DE:301"}), 92: (11.52, 50.0, {"traffic_sign": "DE:306"})})
+    p = {e["osm"]: e for e in m["signs"]["priority"]}
+    assert set(p) == {23, 55, 91} and not m["signs"]["right_of_way"]
+    assert p[23]["ways"] == [1003] and p[23]["heading"][0] > 0.8 and p[55]["ways"] == [1008] and p[55]["heading"]
+    assert p[91]["ways"] == [] and p[91]["heading"] is None          # neben der Straße
 
 
 def test_destination_sign_relations(tmp_path, profile):

@@ -487,7 +487,7 @@ This is an approximation from OSM tags, not a survey.
   `points` [x, z], `surface`, `access` – see Car parks on company areas.
 - `rest_areas[]`: rest areas with `osm_way`, `name`, `points` [x, z], `parking[]` (`osm_way`, `points`, `hgv`, `capacity`, `capacity_hgv`,
   `surface`) and `furniture[]` (`osm_node`, `kind` = `picnic_table`|`bench`, `position` [x, z]) – see Rest areas.
-- `signs`: signage from OSM (positions [x, z]): `right_of_way[]` (`highway=give_way|stop`: `osm`, `kind`, `position`, `heading` = travel
+- `signs`: signage from OSM (positions [x, z]): `priority[]` (`traffic_sign=DE:301`), `right_of_way[]` (`highway=give_way|stop`: `osm`, `kind`, `position`, `heading` = travel
   direction or null, `ways`), `motorway_exits[]` (ramps branching off: `osm`, `ref[]`, `name[]`, `position`, `arriving`/`leaving` = OSM ways),
   `destinations[]` (`way`, `start`, `end`, `forward`/`backward`/`leaving` with `to`, `ref`, `colour`, `symbol`, `lanes[]`), `distance_signs[]`
   and `sign_posts[]` – see Signs at junctions and exits.
@@ -498,7 +498,7 @@ This is an approximation from OSM tags, not a survey.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 156 tests, synthetic networks
+python3 -m pytest                                   # 157 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
 dotnet run --project writer/Osm2Ets.Writer.Tests    # 135 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # only tests with this text in their (German) name
@@ -1131,8 +1131,9 @@ the text fields were measured in the German sectors of the SCS map; TruckLib wri
 They are not verified in game yet.
 
 - **Give way/stop:** from `highway=give_way|stop` (`direction=forward|backward`, else the direction of the one-way road) on the arm the node leads
-  to (within 30 m), nowhere else. Every approach that has priority there then gets "priority" (sign 301), 10 m before the junction in towns and on
-  service roads, up to 100 m outside, at most half way to the previous junction.
+  to (within 30 m), nowhere else. Traffic with priority there gets
+  "priority road" (sign 306): in towns (up to 50 km/h, residential roads) 10 m before the junction, outside right behind it. "Priority"
+  (sign 301) only stands where OSM has `traffic_sign=DE:301`; that approach then gets no sign 306.
   `"derive": true` under `signs` in `mapping.jsonc` adds signs by road class where OSM says nothing: roads joining a higher one from `tertiary`
   up, ramps and motorway entries – unless the prefab itself gives that arm priority.
 - **No entry** on both sides at the end of one-way roads, **motorway/end of motorway** at interchanges.

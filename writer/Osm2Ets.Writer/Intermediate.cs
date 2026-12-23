@@ -206,6 +206,8 @@ public sealed class RestAreaEntry
 public sealed class SignsEntry
 {
     public List<RightOfWayEntry> RightOfWay { get; set; } = [];
+    /// <summary>„Vorfahrt“ (traffic_sign=DE:301); ohne Wege: Knoten neben der Straße.</summary>
+    public List<RightOfWayEntry> Priority { get; set; } = [];
     public List<MotorwayExitEntry> MotorwayExits { get; set; } = [];
     public List<DestinationEntry> Destinations { get; set; } = [];
     public List<DistanceSignEntry> DistanceSigns { get; set; } = [];

@@ -290,8 +290,10 @@
   // Schilder an Kreuzungen und Ausfahrten (Signage.cs): sign_model wie in den deutschen Sektoren der SCS-Karte. Weglassen
   // oder null = dieses Schild nicht setzen. derive: true = „Vorfahrt achten“ auch nach der Straßenklasse, wo OSM an der
   // Kreuzung weder highway=give_way noch stop hat; false = nur nach OSM. Texttafeln (Ausfahrten, Wegweiser) haben feste Vorlagen (SignBoards.cs).
+  // priority: „Vorfahrt“ (Zeichen 301) nur bei traffic_sign=DE:301, priority_road: „Vorfahrtstraße“ (306) an Kreuzungen, an denen ein
+  // anderer Arm wartet, innerorts davor, außerorts dahinter.
   "signs": {
-    "give_way": "19", "stop": "35", "priority": "de_5", "no_entry": "24",
+    "give_way": "19", "stop": "35", "priority": "de_5", "priority_road": "22", "no_entry": "24",
     "motorway_start": "21", "motorway_end": "20",
     "countdown": ["720", "721", "722"], "gore": "126",
     "derive": false, "clearance": 1.0, "view_distance": 400, "board_view_distance": 950

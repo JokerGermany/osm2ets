@@ -227,6 +227,8 @@ public sealed class SignSpec
     public string? GiveWay { get; set; }
     public string? Stop { get; set; }
     public string? Priority { get; set; }
+    /// <summary>„Vorfahrtstraße“ (306) für die Zufahrten mit Vorfahrt: innerorts vor, außerorts hinter der Kreuzung.</summary>
+    public string? PriorityRoad { get; set; }
     public string? NoEntry { get; set; }
     /// <summary>„Autobahn“ und „Ende der Autobahn“ (Zeichen 330.1/330.2) an Anschlussstellen.</summary>
     public string? MotorwayStart { get; set; }
@@ -245,7 +247,7 @@ public sealed class SignSpec
 
     internal void Validate(string name, List<string> errors)
     {
-        foreach (var (k, v) in new[] { ("give_way", GiveWay), ("stop", Stop), ("priority", Priority), ("no_entry", NoEntry), ("motorway_start", MotorwayStart), ("motorway_end", MotorwayEnd), ("gore", Gore) })
+        foreach (var (k, v) in new[] { ("give_way", GiveWay), ("stop", Stop), ("priority", Priority), ("priority_road", PriorityRoad), ("no_entry", NoEntry), ("motorway_start", MotorwayStart), ("motorway_end", MotorwayEnd), ("gore", Gore) })
             StyleSpec.CheckToken(v, $"{name}.{k}", errors);
         for (int i = 0; i < Countdown.Count; i++) StyleSpec.CheckToken(Countdown[i], $"{name}.countdown[{i}]", errors);
         if (Clearance is < 0 or > 10) errors.Add($"{name}.clearance: 0–10 erwartet");

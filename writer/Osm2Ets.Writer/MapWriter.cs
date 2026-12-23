@@ -1218,7 +1218,7 @@ public static class MapWriter
         {
             var sg = Signage.Apply(map, speedInfo, sgs, input, valid, styles, signGround);
             warnings.Add($"Info: Schilder an Kreuzungen und Ausfahrten: {sg.Total} – Vorfahrt achten {sg.GiveWay}, Stopp {sg.Stop} (davon {sg.FromOsm} aus OSM give_way/stop" +
-                         (sg.OsmOff > 0 ? $", {sg.OsmOff} OSM-Knoten ohne Kreuzung in der Karte" : "") + (sg.PrefabMajor > 0 ? $"; {sg.PrefabMajor} Arme mit Vorfahrt im Prefab ausgelassen" : "") + $"), Vorfahrt {sg.Priority}, " +
+                         (sg.OsmOff > 0 ? $", {sg.OsmOff} OSM-Knoten ohne Kreuzung in der Karte" : "") + (sg.PrefabMajor > 0 ? $"; {sg.PrefabMajor} Arme mit Vorfahrt im Prefab ausgelassen" : "") + $"), Vorfahrtstraße {sg.PriorityRoad}, Vorfahrt {sg.Priority} aus OSM DE:301" + (sg.PriorityOff > 0 ? $" ({sg.PriorityOff} ohne Straße der Karte)" : "") + ", " +
                          $"Einfahrt verboten {sg.NoEntry}, Autobahn {sg.MotorwayStart}, Autobahnende {sg.MotorwayEnd}; {sg.Exits} Gabelungen/Ausfahrten: {sg.Announce} Ankündigungen, {sg.Advance} Vorwegweiser, " +
                          $"{sg.Countdown} Baken, {sg.ExitBoards} Wegweiser, {sg.Gore} „Ausfahrt“, {sg.Forks} Tafelpaare, {sg.Rest} Rastplatz; {sg.Distances} Entfernungstafeln, " +
                          $"{sg.Arrows} Pfeilwegweiser, {sg.Crosses} Wegweiser gegenüber, {sg.CrossAhead} vor der Kreuzung; {sg.NoSpace} ohne Platz");

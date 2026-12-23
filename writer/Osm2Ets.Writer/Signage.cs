@@ -11,7 +11,8 @@ namespace Osm2Ets.Writer;
 /// <list type="bullet">
 /// <item>„Vorfahrt achten“/Stopp (highway=give_way/stop) am Ende des Arms, mit SignSpec.Derive auch nach der Straßenklasse: Straßen, die in eine
 /// höhere (ab tertiary) münden, und Einfahrten der Autobahn – nur an Armen, denen auch das Prefab keine Vorfahrt gibt;
-/// an jeder Zufahrt, die dort Vorfahrt hat, „Vorfahrt“ (Zeichen 301). „Einfahrt verboten“ am falschen Ende von Einbahnstraßen,
+/// für jede Zufahrt, die dort Vorfahrt hat, „Vorfahrtstraße“ (Zeichen 306): innerorts vor der Kreuzung, außerorts dahinter.
+/// „Vorfahrt“ (301) nur, wo OSM traffic_sign=DE:301 hat. „Einfahrt verboten“ am falschen Ende von Einbahnstraßen,
 /// „Autobahn“/„Ende der Autobahn“ an Anschlussstellen.</item>
 /// <item>Ausfahrten (highway=motorway_junction, Rastplätze): Ankündigung 1000 m (Kreuze/Dreiecke auch 2000 m), Vorwegweiser 500 m,
 /// Baken 300/200/100 m, Wegweiser am Beginn des Ausfahrtstreifens, „Ausfahrt“ bzw. Tafelpaar auf der Trenninsel. Entfernungen
@@ -29,18 +30,22 @@ public static class Signage
 
     public sealed class Result
     {
-        public int GiveWay, Stop, FromOsm, OsmOff, Priority, PrefabMajor, NoEntry, MotorwayStart, MotorwayEnd;
+        public int GiveWay, Stop, FromOsm, OsmOff, Priority, PriorityOff, PriorityRoad, PrefabMajor, NoEntry, MotorwayStart, MotorwayEnd;
         public int Exits, Announce, Advance, Countdown, ExitBoards, Gore, Forks, Rest, Distances, Arrows, Crosses, CrossAhead, NoSpace;
         public List<string> Notes = [];
-        public int Total => GiveWay + Stop + Priority + NoEntry + MotorwayStart + MotorwayEnd + Announce + Advance + Countdown + ExitBoards + Gore + Forks + Rest + Distances + Arrows + Crosses + CrossAhead;
+        public int Total => GiveWay + Stop + Priority + PriorityRoad + NoEntry + MotorwayStart + MotorwayEnd + Announce + Advance + Countdown + ExitBoards + Gore + Forks + Rest + Distances + Arrows + Crosses + CrossAhead;
     }
 
     /// <summary>So weit (m) vom Kreuzungsknoten eines Arms darf ein Knoten give_way/stop liegen.</summary>
     public const float RightOfWayReach = 30f, RightOfWayInside = 5f;
     /// <summary>„Autobahn“ hinter bzw. „Ende der Autobahn“ vor der Kreuzung (m; SCS: im Mittel 21 bzw. 56).</summary>
     public const float MotorwayStartAt = 6f, MotorwayEndAt = 30f;
-    /// <summary>„Vorfahrt“ vor der Kreuzung (m): innerorts (bis 50 km/h), auf Service-Wegen, Wohnstraßen und Rampen nah, außerorts weiter weg.</summary>
-    public const float PriorityUrban = 10f, PriorityRural = 100f;
+    /// <summary>„Vorfahrtstraße“ (306) innerorts so weit (m) vor, außerorts so weit hinter der Kreuzung.</summary>
+    public const float PriorityUrban = 10f, PriorityBehind = 8f;
+    /// <summary>„Vorfahrt“ (301) aus OSM: höchstens so weit (m) neben einer Straße; ersetzt Zeichen 306 bis so weit vor der Kreuzung.</summary>
+    public const float MappedRoad = 25f, MappedReach = 200f;
+    /// <summary>Innerorts: höchstens 50 km/h, Wohnstraße oder verkehrsberuhigter Bereich.</summary>
+    static bool Urban(RunEntry r) => r is { SpeedForward: > 0 and <= 50 } or { SpeedBackward: > 0 and <= 50 } or { Highway: "residential" or "living_street" };
     /// <summary>Längster Ausfahrtstreifen (m), von dessen Beginn an Entfernungen zählen.</summary>
     public const float MaxExitLane = 400f;
     /// <summary>Mitte einer 3,8 m breiten Tafel bzw. Mast eines Kragarms oder kleinen Wegweisers außerhalb des Modellrands (m, SCS).</summary>
@@ -406,7 +411,8 @@ public static class Signage
         // Kreuzungen und Einmündungen der Karte
         var junctions = map.MapItems.Values.OfType<Prefab>().Where(p => p.Nodes.Count >= 3).Select(cx.Arms).Where(a => a.Count >= 2).ToList();
         if (SignBoard.Enabled) Exits(cx, input);
-        RightOfWay(cx, input.Signs.RightOfWay, junctions);
+        var mapped = Priority301(cx, input.Signs.Priority);
+        RightOfWay(cx, input.Signs.RightOfWay, junctions, mapped);
         foreach (var arms in junctions) { NoEntry(cx, arms); MotorwayEnds(cx, arms); }
         if (SignBoard.Enabled)
         {
@@ -434,7 +440,7 @@ public static class Signage
         return best == 0 ? null : best >= 10;
     }
 
-    static void RightOfWay(Ctx cx, List<RightOfWayEntry> tagged, List<List<Arm>> junctions)
+    static void RightOfWay(Ctx cx, List<RightOfWayEntry> tagged, List<List<Arm>> junctions, List<(Vector2 P, Vector2 D)> mapped)
     {
         var res = cx.Res; var spec = cx.Spec;
         // Angaben aus OSM: der Arm, der höchstens RightOfWayReach vor seiner Kreuzung über den Knoten führt
@@ -493,21 +499,64 @@ public static class Signage
             if (Debug)
                 Console.Error.WriteLine($"SIGN Vorfahrt {arms[0].Pf.Model} ({arms[0].P.X:0},{arms[0].P.Y:0}): " + string.Join("; ", arms.Select(a =>
                     $"{a.Run.Highway}{(a.Run.Oneway ? a.Leaves ? " →" : " ←" : "")}{(yields.Contains(a) ? " ACHTEN" : "")} {PrefabMajor(a)}")));
-            if (spec.Priority is not { } prio || yields.Count == 0 || main < 1) continue;
+            if (spec.PriorityRoad is not { } road || yields.Count == 0 || main < 1) continue;
             // jede Zufahrt, der das Prefab Vorfahrt gibt, gleich welcher Klasse (sagt es nichts: mindestens so wichtig wie die wartende)
             float minor = yields.Min(a => Rank(a.Run.Highway));
             foreach (var a in arms.Where(a => a.Enters && !yields.Contains(a) && (PrefabMajor(a) ?? Rank(a.Run.Highway) <= minor)))
             {
-                float want = Rank(a.Run.Highway) > 5 || a.Run is { SpeedForward: > 0 and <= 50 } or { SpeedBackward: > 0 and <= 50 } ? PriorityUrban : PriorityRural;
-                var path = cx.Walk(a.Node, a.Pf, want + 20);
-                // höchstens auf halbem Weg zur vorigen Kreuzung; grenzt dort gleich das nächste Prefab an, neben dem gemeinsamen Knoten
-                if (path.Count > 0) want = MathF.Min(want, MathF.Max(PriorityUrban, path[^1].S / 2));
-                if ((cx.Spot(path, want, 4, want + 20, true, spec.Clearance, 0, 3f) ?? cx.Beside(a, spec.Clearance)) is not { } at) { res.NoSpace++; continue; }
-                if (Debug) Console.Error.WriteLine($"SIGN 301 {a.Pf.Model}/{a.Index} {a.Run.Highway} ({at.P.X:0},{at.P.Z:0}), {Vector2.Distance(V2(at.P), a.P):0} m vor dem Knoten");
-                cx.Small(prio, at.P, at.D, false);
-                res.Priority++;
+                // „Vorfahrt“ (301) auf dieser Zufahrt gemappt: das gilt
+                if (mapped.Count > 0 && cx.Walk(a.Node, a.Pf, MappedReach).Any(s => mapped.Any(m => Vector2.Distance(m.P, s.Q) < 12 && Vector2.Dot(m.D, s.D) < -0.7f))) continue;
+                (Vector3 P, Vector2 D, float S)? at; bool urban = Urban(a.Run);
+                if (urban)
+                    // innerorts davor; grenzt dort gleich das nächste Prefab an, neben dem gemeinsamen Knoten
+                    at = cx.Spot(cx.Walk(a.Node, a.Pf, PriorityUrban + 20), PriorityUrban, 4, PriorityUrban + 20, true, spec.Clearance, 0, 3f) ?? cx.Beside(a, spec.Clearance);
+                else
+                {
+                    // außerorts gleich dahinter, rechts an dem Arm, auf dem es geradeaus weitergeht
+                    var exit = arms.Where(x => x.Index != a.Index && x.Leaves && !yields.Contains(x)).OrderByDescending(x => Vector2.Dot(x.Out, a.Travel)).FirstOrDefault();
+                    if (exit is null || Vector2.Dot(exit.Out, a.Travel) < 0) continue;
+                    at = cx.Spot(cx.Walk(exit.Node, exit.Pf, PriorityBehind + 25), PriorityBehind, 3, PriorityBehind + 20, false, spec.Clearance, 0, 1.5f)
+                        ?? cx.Beside(exit with { Out = -exit.Out, Fwd = !exit.Fwd }, spec.Clearance);
+                }
+                if (at is not { } p) { res.NoSpace++; continue; }
+                if (Debug) Console.Error.WriteLine($"SIGN 306 {a.Pf.Model}/{a.Index} {a.Run.Highway} ({p.P.X:0},{p.P.Z:0}) {(urban ? "davor" : "dahinter")}");
+                cx.Small(road, p.P, p.D, true);     // mit Verkehrsregel (major_road)
+                res.PriorityRoad++;
             }
         }
+    }
+
+    /// <summary>„Vorfahrt“ (Zeichen 301) nur, wo OSM traffic_sign=DE:301 hat: rechts neben der nächsten Straße, möglichst auf Höhe des
+    /// Knotens. Richtung aus OSM; sonst die, zu der ein Knoten neben der Straße rechts steht; sonst zur näheren Kreuzung.</summary>
+    static List<(Vector2 P, Vector2 D)> Priority301(Ctx cx, List<RightOfWayEntry> tagged)
+    {
+        var placed = new List<(Vector2, Vector2)>();
+        if (cx.Spec.Priority is not { } model) return placed;
+        foreach (var e in tagged)
+        {
+            var p = V2(e.Position); Vector2? h = e.Heading is { Length: 2 } hh ? V2(hh) : null;
+            (Road R, float D, Vector2 Q, Vector2 T)? best = null;
+            foreach (var (r, i) in cx.Info)
+            {
+                if (Vector2.Distance(V2(r.Node.Position), p) > 600 || SpeedLimits.Excluded(i) || e.Ways.Count > 0 && !i.Run.OsmWays.Any(e.Ways.Contains)) continue;
+                foreach (var s in SpeedLimits.Samples(r, true, 0))
+                    if (Vector2.Distance(V2(s.P), p) is var d && d < MappedRoad && (best is null || d < best.Value.D)) best = (r, d, V2(s.P), s.D);
+            }
+            if (best is not { } b) { cx.Res.PriorityOff++; continue; }
+            float Free(bool f) => cx.Walk(f ? b.R.ForwardNode : b.R.Node, b.R, 500) is { Count: > 0 } w ? w[^1].S : 0;
+            bool fwd = cx.Info[b.R].Run.Oneway || (h is { } v ? Vector2.Dot(b.T, v) >= 0
+                : e.Ways.Count == 0 && b.D > 1 ? Vector2.Dot(Right(b.T), p - b.Q) > 0
+                : Free(true) + Vector2.Distance(b.Q, V2(b.R.ForwardNode.Position)) <= Free(false) + Vector2.Distance(b.Q, V2(b.R.Node.Position)));
+            // das Straßenstück in Fahrtrichtung und 40 m weiter
+            var path = SpeedLimits.Samples(b.R, fwd, 0).Select(x => new Step(x.S, x.P, x.D, b.R, fwd)).ToList();
+            float len = path[^1].S;
+            path.AddRange(cx.Walk(fwd ? b.R.ForwardNode : b.R.Node, b.R, 40).Select(x => x with { S = x.S + len }));
+            float want = path.MinBy(s => Vector2.DistanceSquared(s.Q, p)).S;
+            if (cx.Spot(path, want, want - 30, want + 30, false, cx.Spec.Clearance, 0, 1.5f) is not { } at) { cx.Res.NoSpace++; continue; }
+            if (Debug) Console.Error.WriteLine($"SIGN 301 {e.Osm} ({at.P.X:0},{at.P.Z:0})");
+            cx.Small(model, at.P, at.D, false); cx.Res.Priority++; placed.Add((V2(at.P), at.D));
+        }
+        return placed;
     }
 
     /// <summary>„Einfahrt verboten“ beiderseits am Ende einer Einbahnstraße, in die man von einem anderen Arm falsch einbiegen könnte.</summary>

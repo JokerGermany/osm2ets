@@ -74,6 +74,17 @@ def way_destinations(tags) -> dict:
     return {s: d for s, d in out.items() if any(d.get(k) for k in ("to", "ref", "symbol")) or any(d.get("lanes", []))}
 
 
+def has_sign(raw, number: str) -> bool:
+    """Steht das deutsche Zeichen number in traffic_sign=*? „DE:301“, „DE:301,1002-10“, „DE:206;DE:301“ …"""
+    german = False
+    for p in re.split(r"[;,]", str(raw or "")):
+        country, colon, code = p.strip().rpartition(":")
+        german = country.upper() == "DE" if colon else german
+        if german and re.sub(r"\[.*", "", code).strip() == number:
+            return True
+    return False
+
+
 def _km(raw):
     m = re.match(r"\s*([0-9]+(?:[.,][0-9]+)?)\s*(km)?\s*$", str(raw or ""), re.I)
     return float(m[1].replace(",", ".")) if m else None
@@ -84,6 +95,8 @@ def sign_entries(input_path: str, profile, projector, road_ways) -> tuple[dict, 
 
     right_of_way: [{osm, kind (give_way/stop), position, heading, ways}] – heading: Fahrtrichtung [dx, dz], für die das
         Schild gilt (direction=forward/backward, sonst die Richtung der Einbahnstraße), null = unbekannt;
+    priority: [{osm, kind, position, heading, ways}] – „Vorfahrt“ (traffic_sign=DE:301), Richtung aus traffic_sign:direction
+        oder direction; ways leer = der Knoten steht neben der Straße;
     motorway_exits: [{osm, ref, name, position, arriving, leaving}] – Knoten, an denen eine Rampe (motorway_link) von der
         Autobahn oder einer anderen Rampe abzweigt: arriving/leaving = OSM-Wege, die dort ankommen und weiterführen; ref und
         name (Listen, wenn eine Abfahrt zu mehreren Ausfahrten führt) aus highway=motorway_junction, name sonst destination;
@@ -119,6 +132,7 @@ def sign_entries(input_path: str, profile, projector, road_ways) -> tuple[dict, 
     nodes: dict[int, tuple] = {}
     junctions, posts = {}, []
     row: dict[int, tuple] = {}
+    prio: dict[int, tuple] = {}
     for n in osmium.FileProcessor(input_path, osmium.osm.NODE):
         t = n.tags
         if not n.location.valid():
@@ -131,6 +145,9 @@ def sign_entries(input_path: str, profile, projector, road_ways) -> tuple[dict, 
             row[n.id] = (hw, d if d in ("forward", "backward") else None, n.location.lon, n.location.lat)
         elif hw == "motorway_junction":
             junctions[n.id] = (values(t.get("ref")), values(t.get("name")) or values(t.get("destination")))
+        if has_sign(t.get("traffic_sign"), "301"):
+            d = t.get("traffic_sign:direction") or t.get("direction")
+            prio[n.id] = ("priority", d if d in ("forward", "backward") else None, n.location.lon, n.location.lat)
         if t.get("traffic_sign") == "destination":
             posts.append((n.id, n.location.lon, n.location.lat))
     post_ids = {p[0] for p in posts}
@@ -154,7 +171,7 @@ def sign_entries(input_path: str, profile, projector, road_ways) -> tuple[dict, 
         ramp = ow != 0 and t.get("highway") in ("motorway", "motorway_link")
         seq = pts if ow >= 0 else pts[::-1]
         for i, (ref, _, _) in enumerate(pts):
-            if ref in row:
+            if ref in row or ref in prio:
                 hits.setdefault(ref, []).append((w.id, pts, i, ow))
             if ref in post_ids:
                 on_way.add(ref)
@@ -185,14 +202,18 @@ def sign_entries(input_path: str, profile, projector, road_ways) -> tuple[dict, 
         ln = math.hypot(dx, dz)
         return [round(dx / ln, 4), round(dz / ln, 4)] if ln > 1e-6 else None
 
-    rows = []
-    for nid, hs in sorted(hits.items()):
-        kind, direction, lon, lat = row[nid]
+    def entry(nid, tagged, hs):
+        kind, direction, lon, lat = tagged
         # liegt der Knoten am Ende eines Wegs und mitten in einem anderen, zählt der andere
         wid, pts, i, ow = min(hs, key=lambda h: h[2] in (0, len(h[1]) - 1))
         sign = {"forward": 1, "backward": -1}.get(direction) or ow
-        rows.append({"osm": nid, "kind": kind, "position": game(lon, lat),
-                     "heading": heading(pts, i, sign) if sign else None, "ways": sorted({h[0] for h in hs})})
+        return {"osm": nid, "kind": kind, "position": game(lon, lat),
+                "heading": heading(pts, i, sign) if sign else None, "ways": sorted({h[0] for h in hs})}
+
+    rows = [entry(nid, row[nid], hs) for nid, hs in sorted(hits.items()) if nid in row]
+    # neben der Straße (kein Knoten eines Wegs): die Straße sucht der Writer
+    signs301 = [entry(nid, d, hits[nid]) if nid in hits else
+                {"osm": nid, "kind": d[0], "position": game(d[2], d[3]), "heading": None, "ways": []} for nid, d in sorted(prio.items())]
     dists = []
     for (frm, spot), targets in sorted(rel_dist.items()):
         if spot not in nodes or frm not in from_geo:
@@ -214,6 +235,7 @@ def sign_entries(input_path: str, profile, projector, road_ways) -> tuple[dict, 
                       "arriving": sorted(set(arriving[n])), "leaving": sorted({w for w, _, _ in out_ways})})
     out = {
         "right_of_way": rows,
+        "priority": signs301,
         "motorway_exits": exits,
         "destinations": [{"way": w, "start": game(*a), "end": game(*b), "ref": ref, "int_ref": ir, **d}
                          for w, a, b, d, ref, ir in dest],

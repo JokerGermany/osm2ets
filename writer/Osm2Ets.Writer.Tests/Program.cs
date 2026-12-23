@@ -4361,27 +4361,38 @@ static void RightOfWaySigns()
             // rechts neben der Rampe (Fahrt nach Norden: Osten) dicht vor der Kreuzung, zum ankommenden Verkehr
             var p = yield[0].Node.Position;
             Check(p.X is > 2 and < 12 && p.Z is > 9 and < 31 && SignFacing(yield[0]).Y < -0.99f && yield[0].ItemFile == ItemFile.Base, $"Vorfahrt achten bei {p}");
-            // Zeichen 301 an beiden Seiten der Landstraße, außerorts weit davor
-            var prio = Of(spec.Priority);
-            Check(prio.Count == 2 && prio.All(s => MathF.Abs(s.Node.Position.X) > 40 && s.Node.Position.X * SignFacing(s).X < 0 && s.Node.Position.Z * SignFacing(s).X > 0), $"Vorfahrt: {string.Join(" ", prio.Select(s => s.Node.Position))}");
+            // außerorts Zeichen 306 gleich hinter der Kreuzung: rechts, Blickrichtung von ihr weg; kein Zeichen 301
+            var prio = Of(spec.PriorityRoad);
+            Check(Of(spec.Priority).Count == 0 && prio.Count == 2 && prio.All(s => MathF.Abs(s.Node.Position.X) is > 10 and < 40 && s.Node.Position.X * SignFacing(s).X > 0 && s.Node.Position.Z * SignFacing(s).X > 0), $"Vorfahrt: {string.Join(" ", prio.Select(s => s.Node.Position))}");
             // Einfahrt verboten beiderseits der Rampe, für Fahrer, die von der Kreuzung kommen
             var no = Of(spec.NoEntry);
             Check(no.Count == 2 && no.All(s => SignFacing(s).Y > 0.99f) && no.Min(s => s.Node.Position.X) < -2 && no.Max(s => s.Node.Position.X) > 2, $"Einfahrt verboten: {string.Join(" ", no.Select(s => s.Node.Position))}");
             Check(Of(spec.MotorwayEnd).Count == 1 && Of(spec.MotorwayStart).Count == 0, "Ende der Autobahn");
         }
-        // „Vorfahrt“ auch an Service-Wegen und an beiden Zufahrten verschiedener Klasse, dort nah an der Kreuzung
+        // innerorts Zeichen 306 davor, auch an Zufahrten verschiedener Klasse; ein gemapptes Zeichen 301 geht auf seiner Zufahrt vor
         {
-            var (map, info, roads, styles, spec) = SignTee(new() { Highway = "service", Lanes = 2, Width = 6, OsmWays = [1] }, new() { Highway = "service", Lanes = 2, Width = 6, OsmWays = [2] });
+            var (map, info, roads, styles, spec) = SignTee(new() { Highway = "service", Lanes = 2, Width = 6, SpeedForward = 30, OsmWays = [1] }, new() { Highway = "service", Lanes = 2, Width = 6, OsmWays = [2] });
             var west = info.Keys.Single(r => r.Node.Position.X < -100); info[west] = info[west] with { Run = new() { Highway = "unclassified", Lanes = 2, SpeedForward = 50, OsmWays = [3] } };
             var input = new IntermediateFile(); input.Signs.RightOfWay.Add(new() { Osm = 7, Position = [0, 14], Heading = [0, -1], Ways = [2] });
             var r = Signage.Apply(map, info, spec, input, roads, styles, new Ground(map));
-            var prio = map.MapItems.Values.OfType<Sign>().Where(s => s.Model.ToString() == spec.Priority).ToList();
-            Check(r.GiveWay == 1 && prio.Count == 2 && prio.All(s => MathF.Abs(s.Node.Position.X) is > 10 and < 35 && s.Node.Position.X * SignFacing(s).X < 0), $"{r.GiveWay} Vorfahrt achten, Vorfahrt: {string.Join(" ", prio.Select(s => s.Node.Position))}");
+            var prio = map.MapItems.Values.OfType<Sign>().Where(s => s.Model.ToString() == spec.PriorityRoad).ToList();
+            Check(r.GiveWay == 1 && r.Priority == 0 && prio.Count == 2 && prio.All(s => MathF.Abs(s.Node.Position.X) is > 10 and < 35 && s.Node.Position.X * SignFacing(s).X < 0), $"{r.GiveWay} Vorfahrt achten, Vorfahrt: {string.Join(" ", prio.Select(s => s.Node.Position))}");
+        }
+        // Zeichen 301 nur aus OSM: auf der Straße mit Richtung, daneben für die Fahrt mit dem Knoten rechts, auf der Straße ohne Richtung zur Kreuzung hin
+        foreach (var (pos, head, ways) in new (double[], double[]?, long[])[] { ([-60, 0], [1, 0], [1]), ([-60, 7], null, []), ([-60, 0], null, [1]) })
+        {
+            var (map, info, roads, styles, spec) = SignTee(new() { Highway = "tertiary", Lanes = 2, OsmWays = [1] }, new() { Highway = "tertiary", Lanes = 2, OsmWays = [2] });
+            var input = new IntermediateFile(); input.Signs.RightOfWay.Add(new() { Osm = 7, Position = [0, 14], Heading = [0, -1], Ways = [2] });
+            input.Signs.Priority.Add(new() { Osm = 8, Kind = "priority", Position = pos, Heading = head, Ways = [.. ways] });
+            input.Signs.Priority.Add(new() { Osm = 9, Kind = "priority", Position = [-60, 400] });
+            var r = Signage.Apply(map, info, spec, input, roads, styles, new Ground(map));
+            var s = map.MapItems.Values.OfType<Sign>().Single(s => s.Model.ToString() == spec.Priority); var q = s.Node.Position;
+            Check(r.Priority == 1 && r.PriorityOff == 1 && r.PriorityRoad == 1 && MathF.Abs(q.X + 60) < 4 && q.Z is > 3 and < 9 && SignFacing(s).X > 0.99f, $"301 bei {q}, {r.Priority}/{r.PriorityOff}/{r.PriorityRoad}");
         }
         // Vorgabe: ohne highway=give_way/stop kein „Vorfahrt achten“ und auch kein „Vorfahrt“ an der Straße
         {
             var (map, info, roads, styles, spec) = SignTee(new() { Highway = "tertiary", Lanes = 2, OsmWays = [1] }, new() { Highway = "motorway_link", Oneway = true, Lanes = 1, OsmWays = [2] });
-            Check(!spec.Derive && Signage.Apply(map, info, spec, new(), roads, styles, new Ground(map)) is { GiveWay: 0, Stop: 0, Priority: 0 }, "Vorfahrt achten ohne Angabe in OSM");
+            Check(!spec.Derive && Signage.Apply(map, info, spec, new(), roads, styles, new Ground(map)) is { GiveWay: 0, Stop: 0, Priority: 0, PriorityRoad: 0 }, "Vorfahrt achten ohne Angabe in OSM");
         }
         // gleichrangige Straßen: rechts vor links, kein Schild
         {
