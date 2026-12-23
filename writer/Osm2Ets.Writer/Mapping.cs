@@ -34,6 +34,8 @@ public sealed class MappingConfig
     public StyleSpec? Hatched { get; set; }
     /// <summary>Überschreibt Werte auf schmal gebauten Sichtstücken (vom Writer gesetzt, siehe RunEntry.Narrow).</summary>
     public StyleSpec? Narrow { get; set; }
+    /// <summary>Fahrbahnmarkierung (Variante der Straßenvorlage) je Straßentyp, siehe <see cref="Osm2Ets.Writer.Markings"/>.</summary>
+    public Dictionary<string, MarkingSpec>? Markings { get; set; }
     /// <summary>Brückenkörper für Paare paralleler Autobahnbrücken über Straßen (siehe BridgeBodies).</summary>
     public BridgeBodySpec? BridgeBody { get; set; }
     /// <summary>Brückenkörper je Straßentyp für alle übrigen Brücken ("*" = alle anderen Typen).</summary>
@@ -47,6 +49,10 @@ public sealed class MappingConfig
     public SpeedLimitSpec? SpeedLimits { get; set; }
     /// <summary>Schilder an Kreuzungen und Ausfahrten (siehe <see cref="Signage"/>); null = keine.</summary>
     public SignSpec? Signs { get; set; }
+    /// <summary>Modelle für Bushaltestellen, Laternen, Briefkästen usw. aus OSM (siehe <see cref="Osm2Ets.Writer.StreetItems"/>); eine fehlende Art wird nicht gesetzt.</summary>
+    public Dictionary<string, StreetItemSpec>? StreetItems { get; set; }
+    /// <summary>Richtungspfeile nach OSM turn:lanes (siehe <see cref="Osm2Ets.Writer.TurnArrows"/>); null = keine.</summary>
+    public TurnArrowSpec? TurnArrows { get; set; }
 
     // Strenger als beim Zwischenformat: unbekannte Felder (Tippfehler) sind Fehler.
     private static readonly JsonSerializerOptions StrictOptions = new(IntermediateFile.JsonOptions)
@@ -93,12 +99,15 @@ public sealed class MappingConfig
         Visible?.Validate("visible", errors);
         Hatched?.Validate("hatched", errors);
         Narrow?.Validate("narrow", errors);
+        foreach (var (type, m) in Markings ?? []) m.Validate($"markings.{type}", errors);
         BridgeBody?.Validate("bridge_body", errors);
         BridgePillar?.Validate("bridge_pillar", errors);
         foreach (var (type, b) in BridgeBodies ?? [])
             b.Validate($"bridge_bodies.{type}", errors);
         SpeedLimits?.Validate("speed_limits", errors);
         Signs?.Validate("signs", errors);
+        foreach (var (kind, item) in StreetItems ?? []) item.Validate($"street_items.{kind}", errors);
+        TurnArrows?.Validate("turn_arrows", errors);
         Cities?.Validate("cities", errors);
         if (errors.Count > 0)
             throw new InvalidDataException($"{source}:\n  " + string.Join("\n  ", errors));
@@ -356,7 +365,8 @@ public sealed class BridgeBodyType
 
     /// <summary>Stil des Brückenstücks: Fahrbahn nach <see cref="Surface"/>, Rand nach <see cref="Edge"/>.</summary>
     public ResolvedStyle OnBridge(ResolvedStyle s) => WithEdge(Surface?.TryGetValue(s.RoadType, out var f) == true
-        ? s with { RoadType = f.RoadType, Width = f.Width, EdgeLeftRaw = -1f, ModelCenter = 0f, Offset = 0f, AiVehicles = false } : s);
+        ? s with { RoadType = f.RoadType, Width = f.Width, EdgeLeftRaw = -1f, ModelCenter = 0f, Offset = 0f, AiVehicles = false,
+                   Right = f.Look is null && f.Variant is null ? s.Right : new SideSpec { Look = f.Look, Variant = f.Variant } } : s);
 
     /// <summary>Stil des Brückenstücks mit geschlossenem Rand (siehe <see cref="Edge"/>).</summary>
     public ResolvedStyle WithEdge(ResolvedStyle s) => Edge is null || EdgeTypes?.Contains(s.RoadType) != true ? s
@@ -369,6 +379,8 @@ public sealed class BridgeBodyType
         foreach (var (t, f) in Surface ?? [])
         {
             StyleSpec.CheckToken(f.RoadType, $"{name}.surface.{t}.road_type", errors);
+            StyleSpec.CheckToken(f.Look, $"{name}.surface.{t}.look", errors);
+            StyleSpec.CheckToken(f.Variant, $"{name}.surface.{t}.variant", errors);
             if (f.Width is <= 0 or > 40) errors.Add($"{name}.surface.{t}.width: 0–40 erwartet");
         }
         if (Railing.Length > 0) StyleSpec.CheckToken(Railing, $"{name}.railing", errors);
@@ -391,6 +403,9 @@ public sealed class BridgeSurface
     public string RoadType { get; set; } = "";
     /// <summary>Modellbreite (m).</summary>
     public float Width { get; set; }
+    /// <summary>Aussehen und Variante der Fläche; ohne Angabe wie beim Weg.</summary>
+    public string? Look { get; set; }
+    public string? Variant { get; set; }
 }
 
 public sealed class BridgeBodySpec

@@ -19,6 +19,11 @@ public sealed record WriteResult(
     List<Overlaps.Violation>? Overlaps = null,
     int BranchesTrimmed = 0);
 
+/// <summary>Spurmitte eines Kreuzungs-Prefabs mit der Höhe seiner Fläche.</summary>
+/// <param name="Edge">Abstand von der Spurmitte bis zum Fahrbahnrand (m).</param>
+/// <param name="Arms">Straßen an dieser Kreuzung.</param>
+public readonly record struct JunctionLane(RoadEntry Lane, float Edge, HashSet<RoadEntry>? Arms = null);
+
 /// <summary>Baut aus dem Zwischenformat eine TruckLib-Karte.</summary>
 public static class MapWriter
 {
@@ -92,6 +97,7 @@ public static class MapWriter
         int rounded = CornerRounding.Apply(valid);
         RProbe("round", valid);
         if (rounded > 0) warnings.Add($"Info: {rounded} Ecken in Autobahn-/Rampenlinien gerundet (Bogen statt Knick am OSM-Knoten)");
+        if (CornerRounding.Corners(valid) is > 0 and var corners) warnings.Add($"Info: {corners} scharfe Ecken zwischen langen Geraden als enger Bogen gebaut (die Straße schwänge sonst neben ihre Linie)");
         // Anschlussstellen mit Prefabs (nur wenn Prefab-Daten verfügbar sind)
         // Modelle mittig auf die OSM-Linie setzen, dann Gegenfahrbahnen höchstens berühren lassen
         Junctions.Stations = input.Areas.Where(a => a.Kind is "fuel" or "services" or "rest_area").ToList();
@@ -116,6 +122,8 @@ public static class MapWriter
             warnings.Add($"Info: {footJoins} kurze Straßenstücke zwischen Kreuzung und querendem Fuß-/Radweg mit der Straße dahinter verbunden");
         if (Junctions.Culverts(valid) is > 0 and var culverts)
             warnings.Add($"Info: {culverts} Brücken bis {Junctions.CulvertMax:0} m über Bäche dicht an einer Kreuzung als Durchlass gebaut (Straße auf dem Boden)");
+        if (Driveways.NarrowMinor(valid, input.Companies) is > 0 and var minorKm)
+            warnings.Add($"Info: {minorKm:0.0} km Wohn- und Nebenstraßen ohne Markierung, die nur Sichtstück sind, schmal gebaut");
         if (prefabs is not null)
         {
             int pg = Junctions.PaveGaps(valid);
@@ -226,7 +234,7 @@ public static class MapWriter
             for (bool progress = true; progress;)
             {
                 progress = false;
-                foreach (var jp in pending.Where(q => q.Def == Junctions.GravelT == gravel).ToList())
+                foreach (var jp in pending.Where(q => Junctions.IsGravel(q.Def) == gravel).ToList())
                 {
                     if (Junctions.B2BNext.ContainsValue(jp)) continue;   // wartet auf die Kette davor
                     try
@@ -282,9 +290,9 @@ public static class MapWriter
                     && mapping.Resolve(st ? ar.Runs[0] : ar.Runs[^1]).RoadType == "ger4";
                 // eigene Feldweg-Einmündung und Schotter-Gabelung bringen den Schotter mit; sonst (T + Übergang, Kreuzung mit
                 // Feldweg-Arm) Übergang setzen
-                if (jp.Def == Junctions.GravelT || (narrowing ? (Junctions.MinimTrans, Junctions.MinimTransLength)
+                if (Junctions.IsGravel(jp.Def) || (narrowing ? (Junctions.MinimTrans, Junctions.MinimTransLength)
                     : dirtArm ? Junctions.GravelTransition(jp.Def, jp.NodeOf[i]) : null) is not var (transDef, L)) continue;
-                if ((st ? ar.Runs[0] : ar.Runs[^1]).Highway is "track" or "service") transDef = Junctions.Plain(transDef);
+                if (Junctions.Unmarked(st ? ar.Runs[0] : ar.Runs[^1])) transDef = Junctions.Plain(transDef);
                 var pts = st ? ar.Points : Enumerable.Reverse(ar.Points).ToList();
                 var p0 = ToVector(pts[0]);
                 var u = ToVector(pts[1]) - p0; u.Y = 0;
@@ -307,7 +315,7 @@ public static class MapWriter
                 transHeads.Add((new(head.X, head.Z), new(dOut.X, dOut.Z))); transNodes.Add(head with { Y = pk.Y });
                 if (narrowing && Driveways.Is(ar) || dirtArm && Junctions.TightGravel(jp, ar))
                 {
-                    if (!Driveways.Lead(ar, st, head, dOut, narrowing ? 0 : Junctions.GravelRadius)) continue;
+                    if (!Driveways.Lead(ar, st, head, dOut, narrowing ? 0 : Junctions.GravelRadius, houses: !narrowing)) continue;
                     // wie unten: Richtung schon vom Prefab am anderen Ende festgelegt → Ursprung des Übergangs an die Kreuzung
                     bool turn = st && Junctions.Fixed.Contains(ar) && jp.Origin != jp.NodeOf[i];
                     if (st && !turn) Connector.Reverse(ar);
@@ -420,6 +428,7 @@ public static class MapWriter
             }
         }
 
+        var junctionLanes = JunctionLanes(junctionPlans, prefabs);
         // Nebenstraßen von Autobahnen, Rampen und Anschluss-Prefabs wegschieben, wo sie sich überdecken
         {
             var pfObs = new List<(Vector3[] Nodes, float HalfWidth)>();
@@ -432,7 +441,8 @@ public static class MapWriter
                     if (!e.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link")) SubdivideLinear(e, MinorPush.Sample);
             MinorPush.Apply(valid, run => { var st = mapping.Resolve(run); return (st.Width / 2, st.ModelCenter); }, pfObs, warnings, links: true);
             MinorPush.Apply(valid, run => { var st = mapping.Resolve(run); return (st.Width / 2, st.ModelCenter); }, pfObs, warnings);
-            MinorPush.Apply(valid, run => { var st = mapping.Resolve(run); return (st.Width / 2, st.ModelCenter); }, pfObs, warnings, tracks: true);
+            MinorPush.Apply(valid, run => { var st = mapping.Resolve(run); return (st.Width / 2, st.ModelCenter); }, pfObs, warnings, tracks: true, junctions: junctionLanes);
+            RProbe("push", valid);
             int offWalls = OsmBuildings.PathsOffBuildings(valid, input.Buildings);
             if (offWalls > 0) warnings.Add($"Info: {offWalls} Punkte von Fußwegen aus Gebäuden heraus neben die Wand gelegt");
             // eingefügte Prüfpunkte, die gerade geblieben sind, wieder entfernen
@@ -441,12 +451,15 @@ public static class MapWriter
                     if (!e.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link")) DropCollinear(e, 0.02);
         }
 
+        RProbe("walls", valid);
         // Straßenenden an Kreuzungen, denen das Wegschieben einen S-Knick gegeben hat
         var curves = new List<string>();
         if (EndCurves.Apply(valid, junctionPlans.SelectMany(jp => jp.NodePos.Select((q, k) => (new Vector2(q.X, q.Z), Vector2.Normalize(-new Vector2(jp.Inward[k].X, jp.Inward[k].Z))))).Concat(transHeads).ToList(),
                             run => mapping.Resolve(run).Width / 2, curves) is > 0 and var ec)
             warnings.Add($"Info: {ec} Straßenenden an Kreuzungen ohne S-Knick geführt: {string.Join("; ", curves)}");
+        RProbe("curves", valid);
         if (Junctions.EaseArms(valid, junctionPlans) is > 0 and var eased) warnings.Add($"Info: {eased} befestigte Arme kleiner oder versetzter Einmündungen in weiterem Bogen geführt");
+        RProbe("ease", valid);
         // Steilstücke an waagrechten Prefabs auf die Strecke davor verteilen (bevor Abzweige und Zufahrten sich nach den Höhen richten)
         var levels = placed.SelectMany(pl => new[] { pl.First, pl.Last, pl.RampPrefab }).OfType<Prefab>().SelectMany(pf => pf.Nodes.Select(n => n.Position))
                            .Concat(junctionPlans.SelectMany(jp => jp.NodePos)).Concat(transNodes).ToList();
@@ -455,12 +468,16 @@ public static class MapWriter
         // Abzweige ohne Prefab bis an den Fahrbahnrand der anderen Straße zurücknehmen
         Overlaps.CenterOf = run => mapping.Resolve(run).ModelCenter;
         Overlaps.FootEnds = 0;
+        Overlaps.FlatMerges.Clear();
         int branchesTrimmed = Overlaps.TrimBranches(valid, pairs, run => mapping.Resolve(run).Width / 2, warnings);
+        if (Overlaps.FlatMerges.Count > 0) warnings.Add($"Info: {Overlaps.FlatMerges.Count} flache Abzweige ohne Kreuzungs-Prefab laufen in die andere Straße aus: {string.Join(", ", Overlaps.FlatMerges)}");
         if (Overlaps.FootEnds > 0) warnings.Add($"Info: {Overlaps.FootEnds} Fußwegenden bis an den Fahrbahnrand geführt");
         if (Overlaps.FootUnderRoads(valid, pairs, run => mapping.Resolve(run).Width / 2) is > 0 and var under)
             warnings.Add($"Info: Fuß-/Radwege an {under} Stellen unter der Fahrbahn unterbrochen");
-        if (Overlaps.FootUnderPrefabs(valid, [.. junctionPlans.Select(jp => jp.NodePos)]) is > 0 and var sunk)
+        if (Overlaps.FootUnderPrefabs(valid, junctionLanes) is > 0 and var sunk)
             warnings.Add($"Info: Fuß-/Radwege an {sunk} Stellen unter ein Kreuzungs-Prefab gesenkt");
+        if (Overlaps.CloseFootGaps(valid, pairs, junctionLanes, run => mapping.Resolve(run).Width / 2) is > 0 and var gapsClosed)
+            warnings.Add($"Info: {gapsClosed} Fuß-/Radwege, die bis {Overlaps.FootGap:0} m vor einer Fahrbahn aufhörten, bis unter ihren Rand verlängert");
         if (Overlaps.FootTeesPlaced > 0) warnings.Add($"Info: {Overlaps.FootTeesPlaced} Straßen und Feldwege enden rechtwinklig am Rand eines durchlaufenden Fuß-/Radwegs");
         if (Overlaps.StepEnds(valid, run => mapping.Resolve(run).Width / 2) is > 0 and var steps)
             warnings.Add($"Info: {steps} freie Straßenenden neben einer höheren oder tieferen Straße gekürzt (Platz für die Böschung)");
@@ -584,7 +601,7 @@ public static class MapWriter
         foreach (var pl in placed)
             foreach (var pf in new[] { pl.First, pl.Last }.Distinct())
                 obstacles.Add((pf.Nodes.Select(n => n.Position).ToArray(), 8f));
-        foreach (var jp in junctionPlans) obstacles.Add((jp.NodePos, jp.Def == Junctions.GravelT || Junctions.IsSurfaceChange(jp.Def) ? 2.65f : 6f));
+        foreach (var jp in junctionPlans) obstacles.Add((jp.NodePos, Junctions.IsGravel(jp.Def) || Junctions.IsSurfaceChange(jp.Def) ? 2.65f : 6f));
         Driveways.Forks.Clear();
         Driveways.Forks.AddRange(junctionPlans.Where(p => p.NodePos.Length >= 3 && (p.Arms.All(a => Driveways.Is(a.Road))
             || p.Arms.All(a => (Junctions.StartsAt(a.Road, p.Anchor) ? a.Road.Runs[0] : a.Road.Runs[^1]).Role == MappingConfig.VisibleRole) && (p.Def == Junctions.TMM || p.Def == Junctions.TMINIM || p.Def == Junctions.XMM || p.Def == Junctions.XMINIM)))
@@ -719,6 +736,9 @@ public static class MapWriter
         // Übergänge Asphalt ↔ Schotter liegen auf ihrer eigenen Straße: nur deren Anschlüsse würden gemeldet
         var surfaceNodes = junctionPlans.Where(p => Junctions.IsSurfaceChange(p.Def)).Select(p => p.NodePos).ToHashSet();
         var overlaps = Overlaps.Report(valid, styles, pairs, obstacles.Where(o => !surfaceNodes.Contains(o.Nodes)).ToList());
+
+        if (Markings.Apply(valid, styles, mapping.Markings, input.CityLimits) is { Count: > 0 } lines)
+            warnings.Add($"Info: Fahrbahnmarkierungen (km): {string.Join(", ", lines.Select(x => $"{x.Key} {x.Value:0.0}"))}");
 
         var speedInfo = new Dictionary<Road, SpeedLimits.Info>();
         foreach (var entry in valid)
@@ -931,6 +951,8 @@ public static class MapWriter
         // Neigung aller Prefab-Knoten aus der Prefab-Ebene (das Spiel setzt Prefabs nach dem Ursprungsknoten)
         PrefabFootprint.FixPitch(map);
         if (prefabs is not null) Junctions.FinishDepots(map, prefabs.Get, junctionPlans, warnings);
+        if (Environment.GetEnvironmentVariable("OSM2ETS_NODEDBG") is not null)
+            foreach (var jp in junctionPlans) Console.Error.WriteLine($"JNODE {jp.OsmNode} {jp.Def.Prefab.Unit} {jp.NodePos.Average(q => q.X):0.0} {jp.NodePos.Average(q => q.Z):0.0} {string.Join(' ', jp.Arms.Select(q => q.Road.Id))}");
         // Firmenhöfe auf den OSM-Flächen: vor Gebäuden, Bäumen und Gelände (die halten Abstand, das Gelände wird eben)
         if (prefabs is not null && Yards.Enabled)
         {
@@ -1268,6 +1290,15 @@ public static class MapWriter
                              (sl.Urban.ByRule.Count > 0 ? " (" + string.Join(", ", sl.Urban.ByRule.Select(kv => $"{kv.Key} {kv.Value}")) + ")" : "") +
                              $", {sl.Urban.Capped}× Ausbreitung nach {UrbanAreas.MaxFlood / 1000:0} km gestoppt, {sl.UrbanSkipped} 50er-Schilder innerorts entbehrlich");
         }
+        if (mapping.TurnArrows is { } arrowSpec && TurnArrows.Apply(map, speedInfo, input.TurnArrows, arrowSpec) is { Arms: > 0 } arr)
+            warnings.Add($"Info: {arr.Arrows} Richtungspfeile vor {arr.Arms} Kreuzungsarmen (turn:lanes)" + (arr.OtherLanes > 0 ? $"; {arr.OtherLanes} Arme ohne, weil die Straße der Karte dort andere Fahrstreifen hat" : ""));
+        if (mapping.StreetItems is { Count: > 0 } itemSpecs && StreetItems.Enabled && input.StreetItems.Count > 0)
+        {
+            var si = StreetItems.Apply(map, input.StreetItems, itemSpecs, valid, styles, junctionLanes, input.Buildings, signGround);
+            string N(SortedDictionary<string, int> c) => string.Join(", ", c.Select(kv => $"{kv.Key} {kv.Value}"));
+            warnings.Add($"Info: Objekte an der Straße aus OSM: {N(si.Placed)}" + (si.Shelters > 0 ? $", Wartehäuschen {si.Shelters}" : "") + $"; {si.Moved} vom Fahrbahnrand weggerückt" +
+                         (si.Far.Count > 0 ? $"; weiter als {StreetItems.NearRoad:0} m von einer Straße der Karte: {N(si.Far)}" : "") + (si.Blocked.Count > 0 ? $"; ohne Platz: {N(si.Blocked)}" : ""));
+        }
         HeightsPlaced = [];
         if (mapping.Signs is { } sgs && Signage.Enabled)
         {
@@ -1401,6 +1432,26 @@ public static class MapWriter
         return res;
     }
 
+    /// <summary>Rand der Fahrbahn neben der Mitte einer Spur eines Kreuzungs-Prefabs (m): an breiten Armen (ger1: Spur 2,25 m, Rand 5,25 m neben
+    /// der Straßenmitte) und an schmalen (ger4: 1,25 und 2,5 m).</summary>
+    public const float LaneEdgeWide = 3f, LaneEdgeNarrow = 1.25f;
+
+    /// <summary>Spurmitten der Kreuzungs-Prefabs mit der Höhe ihrer Fläche, dem Abstand bis zum Fahrbahnrand und den Straßen an der Kreuzung.</summary>
+    private static List<JunctionLane> JunctionLanes(List<Junctions.Plan> plans, Interchanges.PpdSource? src) =>
+        [.. plans.Where(p => p.NodePos.Length >= 3).SelectMany(p =>
+        {
+            var arms = p.Arms.Select(a => a.Road).ToHashSet();
+            return JunctionLowerRoads([p], src, true).Where((_, i) => i % 3 == 0).Select(l => new JunctionLane(l, Narrow(p, l) ? LaneEdgeNarrow : LaneEdgeWide, arms));
+        })];
+
+    /// <summary>Liegt die Spur an beiden Enden so nah an der Mitte ihres Arms wie auf einer schmalen Straße?</summary>
+    private static bool Narrow(Junctions.Plan p, RoadEntry lane) => new[] { lane.Points[0], lane.Points[^1] }.All(e =>
+    {
+        int k = Enumerable.Range(0, p.NodePos.Length).MinBy(i => Vector3.DistanceSquared(p.NodePos[i], ToVector(e)));
+        var d = ToVector(e) - p.NodePos[k]; var a = p.Inward[k]; float l = MathF.Sqrt(a.X * a.X + a.Z * a.Z);
+        return l > 1e-3f && MathF.Abs(d.X * a.Z - d.Z * a.X) / l < 1.6f;
+    });
+
     /// <summary>Höhe der Ausgleichsebene durch die Prefab-Knoten (zwei Knoten: linear dazwischen).</summary>
     internal static float PlaneHeight(IReadOnlyList<Vector3> nodes, Vector3 q)
     {
@@ -1499,10 +1550,12 @@ public static class MapWriter
         r.Points = np;
     }
 
-    internal static void Subdivide(RoadEntry r, float maxLen)
+    /// <param name="ends">Nur Abschnitte, die höchstens so weit (m) von einem Ende der Straße entfernt sind.</param>
+    internal static void Subdivide(RoadEntry r, float maxLen, float ends = float.MaxValue)
     {
         var p = r.Points;
         if (p.Count < 2) return;
+        double total = Interchanges.ArcLengthOf(r), from = 0;
         var np = new List<double[]> { p[0] };
         var map = new int[p.Count];
         static Vector2 V(double[] a) => new((float)a[0], (float)a[2]);
@@ -1510,7 +1563,10 @@ public static class MapWriter
         {
             var a = p[i]; var b = p[i + 1];
             float len = Vector2.Distance(V(a), V(b));
-            int n = (int)MathF.Ceiling(len / maxLen);
+            // reicht ein langer Abschnitt über das Ende hinaus, wird er ganz geteilt, aber höchstens in Stücke von einem Viertel dieser Weite
+            float most = ends == float.MaxValue || from + len <= ends || from >= total - ends ? maxLen : from < ends || from + len > total - ends ? MathF.Max(maxLen, ends / 4) : float.MaxValue;
+            from += len;
+            int n = (int)MathF.Ceiling(len / most);
             var p0 = i > 0 ? V(p[i - 1]) : 2 * V(a) - V(b);
             var p3 = i + 2 < p.Count ? V(p[i + 2]) : 2 * V(b) - V(a);
             var p1 = V(a); var p2 = V(b);

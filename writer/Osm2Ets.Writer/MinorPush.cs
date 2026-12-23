@@ -16,6 +16,7 @@ public static class MinorPush
     /// <summary>Feldwege neben Straßen: sichtbarer Grünstreifen zwischen den Modellrändern (m).</summary>
     public const float TrackGap = 2.5f;
     public const float MaxPush = 12f;     // mehr nicht (sonst eher falsche Zuordnung)
+    public const float MaxPushWalk = 5f;  // Gehwege: höchstens so weit
     public const float Taper = 40f;
     public static float Sample = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_PUSH_SAMPLE"), System.Globalization.CultureInfo.InvariantCulture, out var sp) ? sp : 8f; // Punktabstand der Nebenstraßen beim Prüfen (m)
     /// <summary>Seitenwechsel nur, wenn so viel vom Weg neben der Straße (Anteil der Punkte) eingeengt ist.</summary>
@@ -57,8 +58,10 @@ public static class MinorPush
     /// 8 m Linienabstand, zu wenig für die Modelle (A 9 bei z −2530: 185 m² Überdeckung).</summary>
     public static bool LinkPush = Environment.GetEnvironmentVariable("OSM2ETS_NO_LINK_PUSH") != "1";
 
+    /// <param name="junctions">Spurmitten der Kreuzungs-Prefabs: Feld- und Fußwege, die neben der Straße laufen, halten auch dort Abstand
+    /// von der Fahrbahn; nicht die Wege, die an der Kreuzung hängen (ihre eigene Spur schöbe sie gleich dahinter hin und her).</param>
     public static void Apply(List<RoadEntry> roads, Func<RunEntry, (float HalfWidth, float Center)> style,
-                             List<(Vector3[] Nodes, float HalfWidth)> prefabs, List<string> warnings, bool links = false, bool tracks = false)
+                             List<(Vector3[] Nodes, float HalfWidth)> prefabs, List<string> warnings, bool links = false, bool tracks = false, List<JunctionLane>? junctions = null)
     {
         Moved = 0;
         float gap = tracks ? TrackGap : Gap;
@@ -75,6 +78,15 @@ public static class MinorPush
                 var d = b - a; if (d.LengthSquared() < 1e-6f) continue;
                 var sh = new Vector2(-d.Y, d.X) / d.Length() * c;
                 obs.Add((a + sh, b + sh, hw, (float)(r.Points[i][1] + r.Points[i + 1][1]) / 2, r));
+            }
+        var armsOf = new Dictionary<RoadEntry, HashSet<RoadEntry>>();
+        if (tracks)
+            foreach (var (r, edge, arms) in junctions ?? [])
+            {
+                if (arms is not null) armsOf[r] = arms;
+                for (int i = 0; i < r.Points.Count - 1; i++)
+                    if (Vector2.Distance(P(r.Points[i]), P(r.Points[i + 1])) > 0.01f)
+                        obs.Add((P(r.Points[i]), P(r.Points[i + 1]), edge, (float)(r.Points[i][1] + r.Points[i + 1][1]) / 2, r));
             }
         foreach (var (nodes, hw) in links || tracks ? [] : prefabs)
         {
@@ -96,8 +108,10 @@ public static class MinorPush
         foreach (var r in roads)
         {
             if ((tracks ? !IsMinor(r) : links ? !IsLinkOnly(r) : IsMajor(r)) || r.Points.Count < 2) continue;
-            // eigene Gehwege nicht verschieben: sie enden an Kreuzungen (CutSidewalks) und sollen dort an den Arm heranreichen
-            if (tracks && r.Runs.All(x => x.Service == "sidewalk")) continue;
+            // eigene Gehwege liegen am Fahrbahnrand: nur so weit, dass sie nicht auf der Fahrbahn liegen (wo die Straße in der Karte neben
+            // ihrer Linie verläuft, etwa vor einer Kreuzung)
+            bool walk = tracks && r.Runs.All(x => x.Service == "sidewalk");
+            gap = walk ? 0 : tracks ? TrackGap : Gap;
             var mine = nodeOf(r);
             int n = r.Points.Count;
             var push = new Vector2[n];
@@ -120,7 +134,7 @@ public static class MinorPush
                     // nie über ein Gleis hinweg auf dessen andere Seite (der Weg kreuzte es sonst)
                     // und nicht wegen einer Engstelle auf einem langen Weg: der läge sonst auf ganzer Länge auf der falschen Seite
                     // und kreuzte die Straße an beiden Enden
-                    if (c > 0 && sideSum.TryGetValue(id, out var sv0) && sv0 != 0 && c >= FlipShare * MathF.Abs(sv0) && !(id is RoadEntry rr && MapWriter.IsRail(rr)))
+                    if (!walk && c > 0 && sideSum.TryGetValue(id, out var sv0) && sv0 != 0 && c >= FlipShare * MathF.Abs(sv0) && !(id is RoadEntry rr && (MapWriter.IsRail(rr) || rr.Id == BridgeBodies.JunctionLineId)))
                     { sideSum[id] = -sv0; flipped.Add(id); }
                 if (flipped.Count == 0) continue;
                 before = conflict; conflict = [];
@@ -149,6 +163,7 @@ public static class MinorPush
                     // Straße beginnt, auf ganzer Länge über deren Fahrbahn, z. B. neben einem Drive-in)
                     if (!links && o.R is not null && nodeOf(o.R).Overlaps(mine)
                         && (!tracks || NearSharedEnd(r, o.R, p, ConnectedFree))) continue;
+                    if (o.R is not null && armsOf.TryGetValue(o.R, out var arms) && arms.Contains(r)) continue;
                     float dz = MathF.Abs(o.Y - (float)r.Points[i][1]);
                     if (dz > MaxDz) continue;
                     var ab = o.B - o.A; float l2 = ab.LengthSquared(); if (l2 < 1e-6f) continue;
@@ -191,7 +206,7 @@ public static class MinorPush
                     continue;
                 }
                 float lim = bestId is not null && flipped.Contains(bestId) ? MaxPushFlip : MaxPush;
-                if (best.Length() > lim) best = Vector2.Zero;
+                if (best.Length() > (walk ? MaxPushWalk : lim)) best = Vector2.Zero;
                 push[i] = best; any |= best != Vector2.Zero;
             }
             }

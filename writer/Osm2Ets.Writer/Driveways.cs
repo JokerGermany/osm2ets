@@ -31,7 +31,7 @@ internal static class Driveways
     const int NetFlat = 8;                   // mit Kreuzung: so weit (m) eben ab der Achse (Arm des Prefabs)
     public const float ArmRoom = 13f;        // Platz (m) je Arm auf der Straße für ein schmales T-Prefab
     /// <summary>Anschlussbogen am Prefab: kleinster gewünschter Radius, kürzester und längster ersetzter Teil der Zufahrt (m).</summary>
-    public const float LeadRadius = 12f, LeadMin = 10f, LeadMax = 45f, HugMin = 5f, WetCost = 3f;
+    public const float LeadRadius = 12f, LeadMin = 10f, LeadMax = 45f, HugMin = 5f, WetCost = 3f, HouseCost = 4f;
     static List<BuildingEntry> _buildings = [];
     internal static List<BuildingEntry> Houses { get => _buildings; set => _buildings = value; }
     static List<Vector2[]> _water = [];
@@ -359,11 +359,12 @@ internal static class Driveways
     /// Bogen der Landstraßen (<see cref="Interchanges.SetHead"/>) schnitte enge Schleifen ab. Mit <paramref name="hug"/>
     /// (Schotterwege) zählt stattdessen, dass der Weg möglichst nah an seiner Linie bleibt: der Bogen mit der kleinsten Fläche
     /// zwischen beiden, auch auf einen Punkt mitten in einem Abschnitt; Radien unter <paramref name="hug"/> m und Gewässer
-    /// kosten extra, unter <see cref="HugMin"/> m Radius geht keiner.</summary>
-    public static bool Lead(RoadEntry r, bool atStart, Vector3 node, Vector3 dirOut, float hug = 0)
+    /// kosten extra, unter <see cref="HugMin"/> m Radius geht keiner. <paramref name="houses"/>: Führt kein Bogen an den Häusern vorbei (der
+    /// Weg liegt schon in OSM dicht an der Wand), den nehmen, der sie am wenigsten berührt.</summary>
+    public static bool Lead(RoadEntry r, bool atStart, Vector3 node, Vector3 dirOut, float hug = 0, bool houses = false)
     {
         if (hug > 0) Junctions.Densify(r, PointGap);
-        if (LeadCurve(r, atStart, node, dirOut, hug) is not var (best, bestK)) return false;
+        if ((LeadCurve(r, atStart, node, dirOut, hug) ?? (houses ? LeadCurve(r, atStart, node, dirOut, hug, true) : null)) is not var (best, bestK)) return false;
         var p = (atStart ? r.Points : Enumerable.Reverse(r.Points)).Select(MapWriter.ToVector).ToList();
         var line = Resample(best, PointGap);
         var np = line.Select((x, i) => new double[] { x.X, node.Y + (p[bestK].Y - node.Y) * i / (line.Count - 1), x.Y }).ToList();
@@ -377,7 +378,7 @@ internal static class Driveways
     }
 
     /// <summary>Anschlussbogen für <see cref="Lead"/> und der Index des Punkts (vom Prefab aus gezählt), an dem er die Linie trifft.</summary>
-    static (List<Vector2> Curve, int K)? LeadCurve(RoadEntry r, bool atStart, Vector3 node, Vector3 dirOut, float hug)
+    static (List<Vector2> Curve, int K)? LeadCurve(RoadEntry r, bool atStart, Vector3 node, Vector3 dirOut, float hug, bool houses = false)
     {
         var p = (atStart ? r.Points : Enumerable.Reverse(r.Points)).Select(MapWriter.ToVector).ToList();
         var a = new Vector2(node.X, node.Z); var u = Vector2.Normalize(new Vector2(dirOut.X, dirOut.Z));
@@ -415,10 +416,11 @@ internal static class Driveways
                         for (int i = 1; i < c.Count; i++)
                             off += Vector2.Distance(c[i - 1], c[i]) * (Enumerable.Range(0, Math.Min(k + 1, line0.Count - 1)).Min(j => Dist(c[i], line0[j], line0[j + 1]).D) + WetCost * Wet(c[i], ponds));
                         off *= MathF.Max(1, hug / rad * hug / rad);
+                        if (houses) off += HouseCost * c.Count(x => _buildings.Any(b => NearHouse(b, x)));
                         if (off >= bestOff) continue;
                     }
                     else if (rad <= bestR || bestOff < float.MaxValue) continue;
-                    if (c.Any(x => _buildings.Any(b => NearHouse(b, x)))) continue;
+                    if (!houses && c.Any(x => _buildings.Any(b => NearHouse(b, x)))) continue;
                     bestR = rad; bestK = k; best = c; if (off > 0) bestOff = off;
                 }
             if (hug == 0 && bestR >= LeadRadius) break;
@@ -478,6 +480,41 @@ internal static class Driveways
     {
         float a = (float)(b.Angle * Math.PI / 180); var d = q - V2(b.Center); var u = new Vector2(MathF.Cos(a), MathF.Sin(a));
         return MathF.Abs(Vector2.Dot(d, u)) < b.Length / 2 + margin && MathF.Abs(Vector2.Dot(d, new(-u.Y, u.X))) < b.Width / 2 + margin;
+    }
+
+    /// <summary>Breiter (m) laut OSM ist eine Straße nicht mehr schmal; so nah (m) an einer Firmenfläche liegt sie im Gewerbegebiet.</summary>
+    public const double NarrowWidth = 5.5; public const float SiteReach = 30f, DenseEnds = 40f;
+    public static bool UseNarrowMinor = Environment.GetEnvironmentVariable("OSM2ETS_NO_NARROW_MINOR") != "1";
+
+    /// <summary>
+    /// Wohn- und Nebenstraßen, die nur Sichtstück sind und in OSM weder zwei Fahrstreifen noch eine Markierung haben, sind in Wirklichkeit
+    /// vier bis fünf Meter breit: schmal bauen (Zuordnung "narrow"). In Gewerbegebieten (mindestens die Hälfte des OSM-Wegs auf oder neben
+    /// einer Firmenfläche) fahren Lkw, dort bleiben sie breit. Gibt ihre Länge (km) zurück.
+    /// </summary>
+    public static double NarrowMinor(List<RoadEntry> roads, List<CompanyEntry> sites)
+    {
+        if (!UseNarrowMinor) return 0;
+        double km = 0; var rings = sites.Where(s => s.Points.Count > 2).Select(s => s.Points.Select(V2).ToArray()).ToList();
+        // je OSM-Weg entscheiden: Er ist in der Karte in Stücke geteilt, und die sollen gleich breit sein
+        var all = new List<(RunEntry X, long Way, double Len)>(); var share = new Dictionary<long, (double Len, double Near)>();
+        foreach (var r in roads)
+            foreach (var x in r.Runs)
+            {
+                if (x.Role != MappingConfig.VisibleRole || x.Markings != false || x.Oneway || x.Lanes > 1 || x.Width > NarrowWidth
+                    || x.Highway is not ("residential" or "living_street" or "unclassified" or "road")) continue;
+                double len = 0, near = 0;
+                for (int k = x.From; k < x.To; k++)
+                {
+                    var a = V2(r.Points[k]); var b = V2(r.Points[k + 1]); double l = Vector2.Distance(a, b); len += l;
+                    if (rings.Any(w => Inside(w, (a + b) / 2) || Enumerable.Range(0, w.Length).Any(i => Dist((a + b) / 2, w[i], w[(i + 1) % w.Length]).D < SiteReach))) near += l;
+                }
+                long way = x.OsmWays.FirstOrDefault(); var s = share.GetValueOrDefault(way); share[way] = (s.Len + len, s.Near + near);
+                all.Add((x, way, len));
+            }
+        foreach (var (x, way, len) in all)
+            if (share[way] is var s && s.Near <= s.Len / 2) { x.Narrow = true; km += len / 1000; }
+        foreach (var r in roads.Where(r => r.Runs.Count > 0 && r.Runs.All(x => x.Narrow))) { MapWriter.Subdivide(r, PointGap, DenseEnds); r.LengthM = Len(r); }     // dichtere Punkte für die engen Anschlussbögen
+        return km;
     }
 
     static bool CanNarrow(RoadEntry r) => r.Role == MappingConfig.VisibleRole && r.Runs.All(x => x is { Oneway: false, Lanes: null, Width: null, Bridge: false, Tunnel: false }

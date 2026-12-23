@@ -434,6 +434,24 @@ def test_hidden_part_of_a_road_is_closed(profile):
     assert abs(run(hidden=(40, 160))[2] - 350) < 2
 
 
+def test_hidden_road_behind_a_driveway_reaches_the_hidden_cross_road(profile):
+    """Nebenstraße nach Norden, am Knoten 4 zweigt eine gezeigte Einfahrt ab, dahinter verdecken Häuser sie bis zur Querstraße, die dort
+    selbst verdeckt ist: beide Lücken werden geschlossen, unabhängig von der Reihenfolge der Wege."""
+    from osm2ets.extras import local_xy, visible_roads
+
+    loc = {1: _pt(-300, 0), 2: _pt(300, 0), 3: _pt(0, 0), 4: _pt(0, 60), 5: _pt(0, 120), 6: _pt(-60, 60), 7: _pt(-200, 120), 8: _pt(200, 120)}
+    side, drive, cross = {"highway": "residential"}, {"highway": "service", "service": "driveway"}, {"highway": "residential"}
+    for a, b in ((2, 4), (4, 2)):
+        net = _net(loc, [(1, [1, 3, 2], {"highway": "secondary"}), (a, [3, 4, 5], side), (3, [4, 6], drive), (b, [7, 5, 8], cross)], profile)
+
+        def seen(lon, lat):
+            x, y = (lon - 11.5) / DX, (lat - LAT) / DY
+            return y < 62 or abs(x) > 50
+        got = _shown(net, visible_roads(net, local_xy(loc), loc, frozenset({"residential", "service"}), 0.0, 60.0, in_sight=seen, sight_m=300.0,
+                                        stretch_m=50.0, link_m=0.0, join_m=150.0), loc)
+        assert abs(got[a] - 120) < 2 and abs(got[b] - 400) < 2
+
+
 def test_three_roads_without_an_opposite_pair_get_the_through_road(profile):
     """Landstraße, die hinter einer Kreuzung nicht mehr zu sehen ist, und zwei Seitenstraßen, beide zur selben Seite: Ohne ihre Fortsetzung läge
     kein Paar gegenüber, 60 m davon kommen dazu."""
@@ -462,6 +480,18 @@ def test_no_stub_between_a_road_and_a_footway(profile):
         net = _net(loc, ways, profile)
         st = visible_roads(net, local_xy(loc), loc, frozenset({"tertiary", "service", "path"}), 0.0, 60.0,
                            in_sight=lambda lon, lat: (lat - LAT) / DY < far, sight_m=300.0, stretch_m=50.0, link_m=50.0)
+        assert sorted(_shown(net, st, loc)) == want
+
+
+def test_track_that_carries_a_path_on_to_the_next_road(profile):
+    """Ein Fußweg endet 20 m vor einem Feldweg, ein kurzes Stück Feldweg führt hin: Es gehört dazu. Läuft der Fußweg dort weiter, bleibt es ein Stummel."""
+    from osm2ets.extras import local_xy, visible_roads
+
+    loc = {1: _pt(-300, 0), 2: _pt(300, 0), 3: _pt(0, 30), 4: _pt(0, 100), -5: _pt(0, 100), 5: _pt(0, 120), 6: _pt(-150, 120), 7: _pt(150, 120), 8: _pt(60, 100)}
+    ways = [(1, [1, 2], {"highway": "secondary"}), (2, [3, -5], {"highway": "path"}), (3, [4, 5], {"highway": "track"}), (4, [6, 5, 7], {"highway": "track"})]
+    for on, want in (([], [2, 3, 4]), ([(5, [-5, 8], {"highway": "path"})], [2, 4, 5])):
+        net = _net(loc, ways + on, profile)
+        st = visible_roads(net, local_xy(loc), loc, frozenset({"track", "path"}), 0.0, 150.0, link_m=50.0, twins={-5: 4})
         assert sorted(_shown(net, st, loc)) == want
 
 

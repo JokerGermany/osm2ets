@@ -2107,6 +2107,9 @@ public static partial class Junctions
     public static float MaxArmDeg = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_JUNCTION_MAXDEG"),
         System.Globalization.CultureInfo.InvariantCulture, out var md) ? md : 45f;
 
+    /// <summary>Dasselbe für schmal gebaute Straßen: Ihr Anschlussbogen (<see cref="Driveways.Lead"/>) ist enger.</summary>
+    public const float MaxNarrowDeg = 60f;
+
     public static float BendLength(float deg) => deg < 20 ? 0 : MathF.Min(25 + 1.2f * deg, 110);
 
     /// <summary>Gerader Einlauf in den Prefab-Knoten (m); kürzer als an Anschlussstellen.</summary>
@@ -2203,6 +2206,17 @@ public static partial class Junctions
                 }
             }
 
+        // Feldweg an einer schmal gebauten Straße: kleine Einmündung mit Übergang wie an einem Service-Weg – das Feldweg-Prefab hat Arme in
+        // Landstraßenbreite, davor und dahinter spränge die Breite
+        if (UseMinim && UseGravelT)
+            foreach (var (node, l) in ends)
+                if (FieldTees.Contains(node) && l.Count == 3 && l.Count(e => IsDirtTrack(RunAt(e.R, e.AtStart))) == 1 && l.All(e => IsDirtTrack(RunAt(e.R, e.AtStart)) || roadTypeAt(e.R, e.AtStart) == "ger4"))
+                    DirtSides.Add(node);
+
+        if (Environment.GetEnvironmentVariable("OSM2ETS_NODEDBG") is not null)
+            foreach (var (node, l) in ends)
+                if (l.Count > 2)
+                    Console.Error.WriteLine($"JEND {node} {(l[0].AtStart ? l[0].R.Points[0] : l[0].R.Points[^1])[0]:0} {(l[0].AtStart ? l[0].R.Points[0] : l[0].R.Points[^1])[2]:0} " + string.Join(" ", l.Select(e => AwayWithin(e.R, e.AtStart, 12) is var aw ? $"{RunAt(e.R, e.AtStart).Highway}:{roadTypeAt(e.R, e.AtStart)}:{(MathF.Atan2(aw.X, -aw.Y) * 180 / MathF.PI + 360) % 360:0}:{Interchanges.ArcLengthOf(e.R):0}:{e.R.Id}" : "")));
         var plans = new List<Plan>();
         foreach (var (node, list) in ends)
         {
@@ -2286,8 +2300,9 @@ public static partial class Junctions
                 }
             // Drei schmale Straßen (kleines Prefab): Zeigen die ersten Meter klar ein anderes gegenüberliegendes Paar als die Richtung
             // über 40 m (Straßen, die gleich hinter der Einmündung abbiegen), gelten sie; an Gabelungen von Zufahrten nur, wenn es sonst
-            // kein gegenüberliegendes Paar gäbe
-            if (UseSmallAway && !near && (node > 0 || bestDot > -MathF.Cos(60 * MathF.PI / 180)) && arms.Length == 3 && best.A >= 0 && list.All(e => roadTypeAt(e.R, e.AtStart) == "ger4" && !RunAt(e.R, e.AtStart).Oneway))
+            // kein gegenüberliegendes Paar gäbe oder die Zufahrt sonst als Fortsetzung einer Straße gälte, von der sie abzweigt
+            bool aside = list.Count(e => Driveways.Is(e.R)) == 1 && best.A >= 0 && (Driveways.Is(list[best.A].R) || Driveways.Is(list[best.B].R));
+            if (UseSmallAway && !near && (node > 0 || aside || bestDot > -MathF.Cos(60 * MathF.PI / 180)) && arms.Length == 3 && best.A >= 0 && list.All(e => roadTypeAt(e.R, e.AtStart) == "ger4" && !RunAt(e.R, e.AtStart).Oneway))
             {
                 var dir = list.Select(e => Vector2.Normalize(PointAlong(e.R, e.AtStart, SmallArm) - PointAlong(e.R, e.AtStart, 0))).ToArray();
                 float D((int A, int B) q) => Vector2.Dot(dir[q.A], dir[q.B]);
@@ -2324,7 +2339,8 @@ public static partial class Junctions
             if (UseMinim && def == XDIRT && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B).All(i => Minim(i) || IsDirtTrack(runs[i])))   // asphaltierter Feldweg (ger3): XDIRT, dessen Seitenarme passen in der Breite
                 def = Minim(best.A) && Minim(best.B) ? XMM : XMINIM;
             else if (UseMinim && def == XR1 && Enumerable.Range(0, 4).All(Minim)) def = XMM;
-            else if (UseMinim && def == XR1 && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B).All(Minim)) def = XMINIM;
+            // schmale Straße gegenüber einem Schotterweg: Der bekommt seinen Übergang auch am kleinen Prefab
+            else if (UseMinim && def == XR1 && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B).All(i => Minim(i) || IsDirtTrack(runs[i]))) def = Minim(best.A) && Minim(best.B) ? XMM : XMINIM;
             if (list.Count == 4 && OnePavedNodes.Contains(node)) def = Enumerable.Range(0, 4).Any(i => !IsDirtTrack(runs[i]) && Minim(i)) ? XMM : XMINIM;   // Arm so breit wie der befestigte Weg
             if (def == TR1 && UseEnterT)
             {
@@ -2347,7 +2363,7 @@ public static partial class Junctions
                 int side = 3 - best.A - best.B, paved = IsDirtTrack(runs[best.A]) ? best.B : best.A;
                 def = !Minim(side) ? TENTER : Minim(paved) ? TMM : TMINIM;
             }
-            else if (gravelFork) def = GravelT;
+            else if (gravelFork) def = list.Count == 4 ? GravelX : GravelT;
             else if (list.Count == 3 && !r2 && FieldT is not null && list.Any(e => FieldArmAt(e.R, e.AtStart)))
                 def = DirtSides.Contains(node) && Minim(best.A) && Minim(best.B) ? TMM : FieldT;
             if (UnTNodes.Contains(node) && list.Count == 3)
@@ -2418,7 +2434,7 @@ public static partial class Junctions
             order.AddRange(Enumerable.Range(0, arms.Length).Where(i => i != best.A && i != best.B));
             plans.Add(new Plan { OsmNode = node, Anchor = anchor, Def = def, Arms = order.Select(i => arms[i]).ToArray(),
                                  TrackOnly = runs.All(x => x.Highway is "track" or "service") && runs.Any(x => x.Highway == "track"),
-                                 NoLines = runs.All(x => x.Highway is "track" or "service") });
+                                 NoLines = runs.All(Unmarked) });
         }
         // Freie Rechtsabbieger an 2+1-Kreuzungen: einspurige Einbahnstraße, beide Enden an Knoten ohne
         // passendes Prefab (2+1) und nahe derselben Abbiegespur-Kreuzung – ETS2 hat kein Prefab, um sie
@@ -2587,6 +2603,9 @@ public static partial class Junctions
     /// Knoten 1 = breite Seite (10,5 m), Knoten 0 = schmale (4,8 m).</summary>
     public static readonly Interchanges.PrefabDef MinimTrans = new("ch_4203b", "/prefab2/fork_temp/ger/ger_fork_r1_narrow_x_r1_minim_tmpl.ppd", "default", "ger_1");
     public const float MinimTransLength = 20f;
+    /// <summary>Straße ohne Fahrbahnmarkierung?</summary>
+    public static bool Unmarked(RunEntry x) => x.Highway is "track" or "service" || x.Markings == false;
+
     /// <summary>Prefab ohne Fahrbahnmarkierung. Von den Kreuzungen schmaler Wege haben laut .pmd nur ch_4203b und ger_14006 diese Variante;
     /// bei den übrigen (mod_ger_42 … 47, nur „clean“) sind die Markierungen Zusatzteile (<see cref="PrefabParts"/>).</summary>
     public static Interchanges.PrefabDef Plain(Interchanges.PrefabDef d) => d == MinimTrans || d == XMM.Prefab ? d with { Variant = "no_lines" } : d;
@@ -2687,7 +2706,7 @@ public static partial class Junctions
 
     /// <summary>
     /// Kreuzung ohne gewöhnliche Landstraße als Seitenarm: zwei befestigte Straßen gegenüber (≥ 150°), auf beiden Seiten je ein
-    /// Feld- oder Service-Weg (steiler als 35°), mindestens einer davon Schotter. Die Schotterwege zählen dann als Arme
+    /// Feld- oder Service-Weg oder eine schmal gebaute Straße (steiler als 35°), mindestens einer davon Schotter. Die Schotterwege zählen dann als Arme
     /// (kleine Kreuzung <see cref="XMINIM"/> bzw. <see cref="XDIRT"/> mit Übergang), sonst bekäme der Knoten kein Prefab.
     /// </summary>
     private static bool DirtCrossing(List<(RoadEntry R, bool AtStart)> l)
@@ -2701,7 +2720,7 @@ public static partial class Junctions
                     select (A: paved[i], B: paved[j], Dot: Vector2.Dot(D(paved[i]), D(paved[j])))).MinBy(x => x.Dot);
         if (pair.Dot > -0.866f) return false;
         var sides = l.Where(e => e.R != pair.A.R && e.R != pair.B.R).ToList();
-        if (sides.Any(e => RunAt(e).Highway is not ("track" or "service"))) return false;
+        if (sides.Any(e => RunAt(e).Highway is not ("track" or "service") && !RunAt(e).Narrow)) return false;
         var u = D(pair.A); float lim = MathF.Cos(35 * MathF.PI / 180);
         float Side((RoadEntry R, bool AtStart) e) { var d = D(e); return MathF.Abs(Vector2.Dot(d, u)) > lim ? 0 : u.X * d.Y - u.Y * d.X; }
         if (Side(sides[0]) * Side(sides[1]) >= 0) return false;                              // zu flach oder beide auf einer Seite
@@ -2947,7 +2966,7 @@ public static partial class Junctions
         // Feldweg an einer Stelle, wo die Straße abknickt oder er zu flach abzweigt: Einmündung die Straße entlang an ein
         // gerades Stück rücken (Feldweg auf den letzten Metern dorthin geführt) – sonst bliebe er unverbunden
         FlatSteepened = 0;
-        int moved = 0;
+        int moved = 0; var freed = new List<long>();
         foreach (var (node, l) in ends.ToList())
         {
             if (l.Count != 3) continue;
@@ -2963,7 +2982,18 @@ public static partial class Junctions
             var l0 = Interchanges.ArcLengthOf(m[0].R); var l1 = Interchanges.ArcLengthOf(m[1].R);
             if (!bend && !flat && MathF.Min((float)l0, (float)l1) < 15 && MathF.Max((float)l0, (float)l1) >= 45)
             {
-                if (MoveTrackJunction(roads, node, tr[0], m, l0 >= l1 ? 0 : 1)) moved++;
+                if (MoveTrackJunction(roads, node, tr[0], m, l0 >= l1 ? 0 : 1)) { moved++; freed.Add(node); }
+                continue;
+            }
+            // Am anderen Ende des kurzen Arms liegt die nächste Kreuzung, und dort biegt die Straße ab: Deren Prefab lässt sich nicht nach
+            // dieser Einmündung drehen, direkt aneinander passen beide nicht. Führt der Feldweg ohnehin von ihr weg, weiterrücken
+            int near = l0 <= l1 ? 0 : 1; float gap = (float)Math.Min(l0, l1);
+            if (!bend && !flat && gap < 2 * FieldPairArm + MinTail && Math.Max(l0, l1) >= 45 && Vector2.Dot(atn, near == 0 ? a1 : a0) > -0.1f
+                && (m[near].AtStart ? m[near].R.End : m[near].R.Start) is { Kind: "node", OsmNode: long next } && ends.TryGetValue(next, out var nl) && nl.Count == 3
+                && nl.Where(e => e.R != m[near].R && Plain(RunAt(e))).ToList() is [var on]
+                && Vector2.Dot(AwayWithin(m[near].R, !m[near].AtStart, 12), Away(on.R, on.AtStart)) > -0.9f)
+            {
+                if (MoveTrackJunction(roads, node, tr[0], m, 1 - near, MathF.Max(15, 2 * (float)FieldPairArm + MinTail - gap))) { moved++; freed.Add(node); }
                 continue;
             }
             if (!bend && !flat) continue;
@@ -2976,11 +3006,12 @@ public static partial class Junctions
             }
             corner = Math.Clamp(corner, 15, 30);
             if (corner > 15 && MoveTrackJunction(roads, node, tr[0], m, dMin: corner, ok: (arm, d) => LinkGrade(arm, m.First(e => e.R != arm.R), d, ends) <= LinkGradeMax)
-                || corner > 15 && MoveTrackJunction(roads, node, tr[0], m, dMin: corner) || MoveTrackJunction(roads, node, tr[0], m)) { moved++; if (bend) EaseNodes.Add(synthField + 1); }
+                || corner > 15 && MoveTrackJunction(roads, node, tr[0], m, dMin: corner) || MoveTrackJunction(roads, node, tr[0], m)) { moved++; freed.Add(node); if (bend) { EaseNodes.Add(synthField + 1); NearTees.Add(synthField + 1); } }     // der Knick liegt jetzt dicht hinter der Einmündung
             // die Straße biegt erst hinter der Einmündung weiter ab: dort passt das Prefab nach den ersten Metern
             else if (bend && UseBranchMoves && AwayWithin(m[0].R, m[0].AtStart, SmallAway) is var n0 && AwayWithin(m[1].R, m[1].AtStart, SmallAway) is var n1
                      && Vector2.Dot(n0, n1) < -0.766f && MathF.Abs(Vector2.Dot(atn, Vector2.Normalize(n0 - n1))) < MathF.Cos(50 * MathF.PI / 180)) { NearTees.Add(node); EaseNodes.Add(node); }
         }
+        foreach (long node in freed) JoinAt(roads, node);
         BranchesParallel = MoveParallel(roads);
         if (moved + BranchesParallel > 0)
         {
@@ -3002,7 +3033,8 @@ public static partial class Junctions
             if (tr.Count != 1) continue;
             var m = l.Where(e => e != tr[0]).ToList();
             if (m.Any(e => e.R.Closed || !Plain(RunAt(e))) || m[0].R == m[1].R || tr[0].R.Closed) continue;
-            var a0 = Away(m[0].R, m[0].AtStart); var a1 = Away(m[1].R, m[1].AtStart); var at = Away(tr[0].R, tr[0].AtStart);
+            float reach = NearTees.Contains(node) ? SmallAway : AwayReach;
+            var a0 = AwayWithin(m[0].R, m[0].AtStart, reach); var a1 = AwayWithin(m[1].R, m[1].AtStart, reach); var at = Away(tr[0].R, tr[0].AtStart);
             var atNear = AwayWithin(tr[0].R, tr[0].AtStart, 12);                         // Anfang zählt (wie ArmDev)
             if (node == dbgNode) Console.Error.WriteLine($"FIELDDBG {node}: a0·a1 {Vector2.Dot(a0, a1):0.00} at·a0 {Vector2.Dot(at, a0):0.00} near·a0 {Vector2.Dot(atNear, a0):0.00} plain {string.Join(",", m.Select(e => Plain(RunAt(e))))}");
             if (Vector2.Dot(a0, a1) > -0.7f && !NearTees.Contains(node)) continue;                                    // durchgehend
@@ -3544,7 +3576,8 @@ public static partial class Junctions
         return (pos[p.Def.Through[0]] + pos[p.Def.Through[1]]) / 2;
     }
 
-    private static Vector2 Away(RoadEntry r, bool atStart) => AwayWithin(r, atStart, 40);
+    private const float AwayReach = 40f;
+    private static Vector2 Away(RoadEntry r, bool atStart) => AwayWithin(r, atStart, AwayReach);
 
     /// <summary>Abweichung (Grad) eines Arms von der Prefab-Knotenrichtung für die Bogenlänge:
     /// die kleinere aus Richtung über 40 m und über die ersten 12 m. Biegt eine Straße direkt
@@ -3724,6 +3757,18 @@ public static partial class Junctions
             }
         if (bestNodes is null) { reason = "Winkel der Arme passen nicht zum Prefab"; return false; }
         p.NodeOf = bestNodes;
+        // Zwei Einmündungen in eine schmale Straße so dicht hintereinander, dass sie direkt aneinander schließen: schon die erste nach der
+        // Linie zwischen beiden drehen. Nur nach den eigenen Armen gedreht, bekäme die zweite den ganzen Knick der Straße ab
+        if (p.Def == TMM)
+            for (int i = 0; i < 2; i++)
+            {
+                var road = p.Arms[i].Road; bool st = StartsAt(road, p.Anchor);
+                float reach = Vector2.Distance(P(V(local[p.NodeOf[i]])), P(V((local[p.Def.Through[0]] + local[p.Def.Through[1]]) / 2)));
+                if (!Driveways.TightLead(road) || !OtherEndPending(road, p.Anchor) || Interchanges.ArcLengthOf(road) >= 2 * reach + MinTail) continue;
+                float aim = Wrap(Ang(P(road.Points[st ? ^1 : 0]) - P(V(p.Anchor))) - Ang(Out(p.NodeOf[i])));
+                if (Enumerable.Range(0, p.Arms.Length).Any(k => k != i && ArmDev(p.Arms[k], Out(p.NodeOf[k]), aim, p.Anchor) > MaxArmDeg)) continue;
+                bestRot = aim; break;
+            }
         // Übergang 2+1 ↔ Landstraße (gerade, 60 m): nach der Sehne zwischen den Punkten 30 m weit auf
         // beiden Straßen ausrichten und Knoten 1 auf die Landstraße legen – in Kurven läge das Prefab
         // sonst neben der Straße und die Landstraße knickte am Knoten ab
@@ -3872,8 +3917,8 @@ public static partial class Junctions
             if (!PlacedEnds.TryGetValue(road, out var q) || q.Plan == p || q.Plan.SnapArm >= 0 && q.Plan.SnapTo.Plan == p) continue;
             // Schotter-Gabelung neben einem Prefab mit Asphalt-Arm: dazwischen sitzt noch der Übergang Schotter → Asphalt.
             // Umgekehrt (Asphalt-Prefab an einer Gabelung) wird nichts direkt angehängt
-            if (q.Plan.Def == GravelT && p.Def != GravelT) continue;
-            var trans = p.Def == GravelT ? GravelTransition(q.Plan.Def, q.Plan.NodeOf[q.Arm])?.T : null;
+            if (IsGravel(q.Plan.Def) && !IsGravel(p.Def)) continue;
+            var trans = IsGravel(p.Def) ? GravelTransition(q.Plan.Def, q.Plan.NodeOf[q.Arm])?.T : null;
             float gap = trans is null ? 0 : TransitionLength(src, trans);
             var lr = localPos[p.NodeOf[i]] - localCenter; lr.Y = 0;
             if (Interchanges.ArcLengthOf(road) >= lr.Length() + gap + (IsSide50(p.Def) ? MinShortTail : RestAreas.IsTrans(p.Def) || RestAreas.Direct.Contains(road) ? RestAreas.TransSnap : tail)) continue;
@@ -3918,7 +3963,7 @@ public static partial class Junctions
         {
             if (i == p.SnapArm) continue;
             float e = ArmDev(p.Arms[i], Out(p.NodeOf[i]), bestRot, p.Anchor);
-            float maxDeg = IsSurfaceChange(p.Def) ? MaxSurfaceDeg : TightGravel(p, p.Arms[i].Road) ? MaxGravelDeg : MaxArmDeg;
+            float maxDeg = IsSurfaceChange(p.Def) ? MaxSurfaceDeg : TightGravel(p, p.Arms[i].Road) ? MaxGravelDeg : Driveways.TightLead(p.Arms[i].Road) ? MaxNarrowDeg : MaxArmDeg;
             if (e > maxDeg)
             { reason = $"{p.Arms[i].Road.Id} weicht {e:0}° von der Prefab-Richtung ab (höchstens {maxDeg:0}°)"; return false; }
         }
@@ -4014,7 +4059,7 @@ public static partial class Junctions
             var pr = p.Arms[pi].Road;
             shift.Y += HeightAt(pr, StartsAt(pr, p.Anchor), Vector2.Distance(P(V(placed[p.NodeOf[pi]] + shift)), P(V(p.Anchor)))) - p.Anchor.Y;
         }
-        if (p.SnapArm >= 0 && Vector2.Distance(P(V(p.Anchor)), P(V(center + shift))) > (p.Def == GravelT ? GravelShift : 30))
+        if (p.SnapArm >= 0 && Vector2.Distance(P(V(p.Anchor)), P(V(center + shift))) > (IsGravel(p.Def) ? GravelShift : 30))
         { reason = "direkte Prefab-Verbindung läge zu weit vom OSM-Knoten"; return false; }
         p.NodePos = placed.Select(v => v + shift).ToArray();
         p.Position = p.NodePos[0];
@@ -4059,9 +4104,9 @@ public static partial class Junctions
             // Bogen notfalls verkürzen, damit vom Arm genug übrig bleibt
             p.Bend[i] = MathF.Min(p.Bend[i], MathF.Max(0, arc - r - tail));
         }
-        if (p.Def == GravelT)
+        if (IsGravel(p.Def))
         {
-            var mid = (p.NodePos[0] + p.NodePos[1]) / 2;
+            var mid = (p.NodePos[p.Def.Through[0]] + p.NodePos[p.Def.Through[1]]) / 2;
             float wet = Enumerable.Range(0, p.Arms.Length).Where(i => i != p.SnapArm)
                 .Sum(i => Driveways.WetGain(p.Arms[i].Road, StartsAt(p.Arms[i].Road, p.Anchor), mid, p.NodePos[p.NodeOf[i]], -p.Inward[p.NodeOf[i]], GravelRadius));
             if (wet > MaxWet) { reason = $"Wege lägen in einem Gewässer ({wet:0} m² mehr als in OSM)"; return false; }

@@ -38,6 +38,7 @@ v1–v46 (siehe Commits).
 | Brückenkörper (Überbau, Widerlager, Brüstung) für alle Brücken: SCS-Brückenmodelle je Straßentyp | umgesetzt, im Spiel noch nicht geprüft |
 | Sichtstücke: Straßen höherer Stufen unter/über Brücken und unmittelbar neben der Strecke | umgesetzt, im Spiel noch nicht geprüft |
 | Eisenbahn: Gleise nahe der Strecke mit KI-Zügen (ohne Bahnübergänge, Weichen, Oberleitung) | umgesetzt, im Spiel noch nicht geprüft |
+| Fahrbahnmarkierungen und Richtungspfeile nach OSM; Haltestellen, Laternen, Briefkästen, Container, Hydranten, Notrufsäulen | umgesetzt, im Spiel noch nicht geprüft |
 | Gebäude: OSM-`building=*` nahe der Strecke als SCS-Modelle (Grundspiel, deutsche bevorzugt) | umgesetzt, im Spiel noch nicht geprüft |
 | Wälder als Waldwände (Ränder bis 300 m neben der Strecke, Straßen durch Wald), Baumreihen | umgesetzt, im Spiel noch nicht geprüft |
 | Einzelbäume (`natural=tree`) und Apfelbäume in Obstwiesen als Baummodelle des Grundspiels | umgesetzt, im Spiel noch nicht geprüft |
@@ -124,8 +125,8 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
   rechts; `ger4` → `dlc_balt_38` (`balt_road_1_minim_deep_01`, siehe unten); alle anderen bis 11 m Breite → `dlc_no_6` (`shared_simple`, damit baut auch das
   SCS-Editor-Tutorial seine Brücke). Dort schließt der Asphaltrand `ger_sh_as_15` (`edge`, 1 m) bei `ger1` und `ger3` die
   Lücke zwischen Fahrbahn und Brüstung. Straßen mit Gehweg bekommen `143` (`shared_simple_sidewalk_3m`,
-  `sidewalk`; Maße nur aus dem Namen geschlossen). Fuß- und Radwege führen auf der Brücke über eine 10 m breite
-  Asphaltfläche ohne Verkehr (`surface`, `ger3`), damit neben dem Weg keine Lücke bleibt; dicht neben einer
+  `sidewalk`; Maße nur aus dem Namen geschlossen). Fuß- und Radwege (`un11_sw`) führen über dieselbe schmale Brücke wie `ger4`, mit einer 4,5 m
+  breiten Asphaltfläche ohne Markierung und Verkehr (`surface`), damit neben dem Weg keine Lücke bleibt; dicht neben einer
   anderen Brücke bleiben sie ohne Körper. Seite und Versatz sind aus den Modellmaßen abgeleitet (die
   Brüstungen liegen dann 1,2–1,4 m außerhalb des Modellrands), im Spiel ungeprüft. Ob die
   `dlc_no_`-Modelle zum Grundspiel gehören, ist ungeprüft; gleich große Modelle des Grundspiels:
@@ -146,7 +147,7 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
   den breiten Körpern (`dlc_no_4`) stehen je zwei nebeneinander; läuft ein Weg längs darunter, nur die neben ihm. Modelle, Lage und
   Abstände wie in der SCS-Karte: Dort haben Brücken unter 45 m praktisch keine Stützen, ab 60 m rund die Hälfte. Der Fuß von `dlc_no_90`
   reicht dort bis 49 m hinab; ob er unter der Talbrücke Lanzendorf (bis 50 m) überall den Boden erreicht, ist ungeprüft.
-- Schmale Brücken (`ger4`, `BridgeDecks.cs`): Der Körper `dlc_balt_38` hat eine 0,65 m hohe Brüstung, ein Geländer
+- Schmale Brücken (`ger4` und Fußwege, `BridgeDecks.cs`): Der Körper `dlc_balt_38` hat eine 0,65 m hohe Brüstung, ein Geländer
   stünde halb darin. Er hängt deshalb an einem eigenen Straßenstück ohne Verkehr und ohne Karteneintrag, das 0,47 m
   unter der Fahrbahn liegt (`drop`); die Fahrbahn trägt beiderseits nur das Geländer `blkw_1`
   (`railing_bridge_01_mk_blkw`, `rail`; in der SCS-Karte nur auf dem Westbalkan, ob es ohne dieses DLC vorhanden ist,
@@ -182,7 +183,8 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
   40° von T/X entfernt. Dort läuft ein Straßenpaar durch, die übrigen enden mit ihrer Stirnseite an seinem Fahrbahnrand (ab 60° mit
   deren Mitte, flacher mit der näheren Ecke; `OSM2ETS_ROAD_EDGE=0`: wie früher um ihre halbe Breite davor). Asphalt läuft dabei in Asphalt
   weiter, auch wenn ein Schotterweg gerader liegt (`OSM2ETS_NO_KEEP_SURFACE=1`: nur nach dem Winkel), ebenso eine Straße in eine Straße
-  und nicht in einen Fuß- oder Radweg.
+  und nicht in einen Fuß- oder Radweg. Zweigt eine Straße dort flacher als 40° ab, läuft sie unter der anderen Fahrbahn aus (5 cm tiefer), statt
+  schräg abgeschnitten davor zu enden (aus: `OSM2ETS_NO_FLAT_MERGE=1`).
 - Knotenhäufungen an Autobahndreiecken werden noch nicht als Ganzes behandelt.
 - **Überlagerungsprüfung:** Nur eine Brücke oder ein Tunnel darf eine andere Fahrbahn überlagern.
   Der Writer meldet jeden Verstoß (`<input>.overlaps.geojson`). Stücke derselben Straße, die entlang
@@ -393,10 +395,11 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      dort um mehr als 60° umknicken, und wo drei zusammentreffen, von denen keine zwei einander gegenüberliegen.
    - Verdeckte Lücken einer Straße bis 150 m gehören dazu (`extras.visible_join_m`, 0 = aus; nicht bei Feld- und Fußwegen): Verschwindet sie hinter
      Häusern und kommt danach wieder ein gezeigtes Stück oder eine gezeigte Straße, läuft sie durch, an Knoten geradeaus. So hat auch die Kreuzung
-     am anderen Ende alle Arme.
+     am anderen Ende alle Arme. Eine abzweigende Einfahrt zählt nicht als Fortsetzung, und eine geschlossene Lücke kann das Ziel der nächsten sein.
    - Lücken im Netz bis 50 m werden geschlossen (`extras.visible_link_m`, 0 = aus): Endet ein Stück so dicht vor einem
      Knoten, an dem schon eine Straße liegt, geht es bis dorthin weiter – etwa die letzten 10 m eines asphaltierten
-     Feldwegs bis zur Landstraße.
+     Feldwegs bis zur Landstraße. Hört an dem Knoten genau ein Fuß- oder Radweg auf, gilt das ebenso: Das kurze Stück Feldweg führt ihn
+     bis zum nächsten Weg weiter.
    - Klassen: alles, was L5 zeigt (`extras.visible_highway`). An Autobahnfahrbahnen enden die
      Stücke 15 m davor (keine ebenerdige Einmündung). Im Spiel: Straßentyp wie sonst, aber nicht
      auf Karte/Navi, Navi meidet; KI-Verkehr wie sonst (`visible` in `mapping.jsonc`).
@@ -416,6 +419,10 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      breiten Kreuzungsarm und ist sie mindestens 35 m lang, kommt der 20-m-Übergang `ch_4203b` dazwischen
      (`OSM2ETS_NO_MINIM_TRANS=1` schaltet ihn ab). Das gilt auch für den Seitenarm der Einmündungen in 2+1-Straßen, wenn der
      Service-Weg mindestens 70 m lang ist; kürzere und Parkplatz-Zufahrten werden ganz in Armbreite gebaut.
+   - Wohn- und Nebenstraßen (`residential`, `living_street`, `unclassified`, `road`), die nur Sichtstück sind und in OSM weder zwei Fahrstreifen
+     noch eine Markierung noch mehr als 5,5 m `width` haben, baut der Writer schmal (`narrow`: `ger4`, 5 m ohne Markierung) statt 10 m breit. So
+     haben die kleinen Kreuzungen (`mod_ger_42`, `ger_14006`) Platz, wo zwei Knoten dicht beieinander oder Häuser daneben liegen. Entschieden wird je
+     OSM-Weg; an Firmenflächen bleiben sie breit (aus: `OSM2ETS_NO_NARROW_MINOR=1`).
 
 6. **Eisenbahn** (Rolle `rail`, in allen Stufen): Wie die Sichtstücke nur Abschnitte, die man von
    der Strecke aus sieht – höchstens 300 m neben einer Straße der Stufe (Kern und Rampen, nicht
@@ -450,8 +457,8 @@ In L5 kommen alle Wege dazu. Wege ohne Lkw-Verkehr bekommen im Spiel eigene Scha
 |---|---|---|
 | `track` (Feld-/Waldweg) | `blke27` „blke road 1 dirt minim tmpl“, Look 2_blke/no_lanes (wie in der SCS-Karte in Deutschland) | Geheimstraße, Navi meidet, kein KI-Verkehr |
 | `track`, asphaltiert (`surface` asphalt/concrete/paved) | `ger4` (knapp 5 m), breitere (`lanes` > 1, `width` > 5 m) `ger3` (10 m); Einbahn `ger5` | wie oben, Einbahn mit KI-Verkehr |
-| `path`, `footway`, `cycleway`, `bridleway`, `pedestrian` | `ger4` „ger road 1 minim“ | nicht auf Karte/Navi, Navi meidet, kein KI-Verkehr |
-| `service` = `parking_aisle`, `driveway`, `drive-through`, `emergency_access` | `ger4` | wie Fußwege |
+| `path`, `footway`, `cycleway`, `bridleway`, `pedestrian` | `un11_sw` „un sidewalk road“ (3 m) | nicht auf Karte/Navi, Navi meidet, kein KI-Verkehr |
+| `service` = `parking_aisle`, `driveway`, `drive-through`, `emergency_access` | `ger4` „ger road 1 minim“ | wie Fußwege |
 | übrige `service`-Wege | `ger4`, breitere (`lanes` > 1, `width` > 5 m, kurze Rastplatz-Zufahrt) `ger1` | wie Straßen |
 | alles mit `access=private`/`no` (ohne Kfz-Freigabe), z. B. Firmengelände | Typ wie sonst | Geheimstraße (nach dem Befahren auf der Karte), nicht im Navi, kein KI-Verkehr (`restricted`) |
 
@@ -526,7 +533,8 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Zwischenformat (`osm2ets/intermediate`, Version 1)
 
 - `roads[]`: `points` (Spielkoordinaten), `runs` (Attributabschnitte: `highway`, `role`,
-  `oneway`, `lanes`, `bridge`, `tunnel`, `layer`, `ref`, `maxspeed`, `maxheight` in m, `osm_ways`),
+  `oneway`, `lanes`, `bridge`, `tunnel`, `layer`, `ref`, `maxspeed`, `maxheight` in m, `markings` = Fahrbahnmarkierung ja/nein oder
+  null, `overtaking` = `no` oder null, `osm_ways`),
   `start`/`end` (OSM-Knoten oder `cut` am Rand). Gleise: `highway` = `railway`, `role` = `rail`,
   `lanes` = Gleiszahl.
 - `buildings[]`: `osm` (z. B. `w123`, `r45`), `building`, `kind`, `landuse`, `center` [x, z],
@@ -549,6 +557,10 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
   = Fahrtrichtung oder null, `ways`), `motorway_exits[]` (Abzweige von Rampen: `osm`, `ref[]`, `name[]`, `position`, `arriving`/`leaving` =
   OSM-Wege), `destinations[]` (`way`, `start`, `end`, `forward`/`backward`/`leaving` mit `to`, `ref`, `colour`, `symbol`, `lanes[]`),
   `distance_signs[]` und `sign_posts[]` – siehe Schilder an Kreuzungen und Ausfahrten.
+- `street_items[]`: Objekte an der Straße mit `osm`, `kind`, `position` [x, z], `bearing` (OSM `direction` in Grad oder null), bei Haltestellen
+  `shelter` und `shelter_position`, bei Containern `materials` – siehe Objekte an der Straße.
+- `turn_arrows[]`: OSM-Wege der Karte mit `turn:lanes`: `way`, `points` [x, z], `forward`/`backward` (je Fahrstreifen von links seine Richtungen) –
+  siehe Fahrbahnmarkierungen.
 - `driveways[]`: Grundstückszufahrten nahe der Strecke mit `osm_way`, `points` [x, z], `surface` – siehe Sichtstücke.
 - `junctions[]`: Knoten mit allen angrenzenden Straßenenden und deren Richtung –
   Grundlage für die geplanten Kreuzungs-Prefabs.
@@ -728,8 +740,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   `mod_ger_47` (Seitenarm `ger4`: `mod_ger_45`) mit dem Übergang `2y01o` zum Schotterweg.
   Ist auch die durchgehende Straße schmal, kommt `mod_ger_42` mit `ch_4202a`. Feldwegstücke ohne `surface` bis
   60 m, die in eine Straße übergehen und am anderen Ende auf eine befestigte treffen, zählen als Teil der Straße.
-  Kreuzen sich zwei befestigte Wege geradeaus und zwei Feld- oder Service-Wege seitlich, davon mindestens einer Schotter,
-  kommt die kleine Kreuzung `mod_ger_46` mit dem Übergang `ch_4202a` zum Schotter; durchgehend ist das befestigte Paar.
+  Kreuzen sich zwei befestigte Wege geradeaus und zwei Feld-, Service- oder schmal gebaute Wege seitlich, davon mindestens einer Schotter,
+  kommt die kleine Kreuzung `mod_ger_46` (alle schmal: `ger_14006`) mit dem Übergang `ch_4202a` zum Schotter; durchgehend ist das befestigte Paar.
   Treffen drei Schotterwege auf einen asphaltierten Feld- oder Service-Weg, kommt an schmalen Wegen (`ger4`) `ger_14006`, sonst
   `mod_ger_46`, dessen breiter Arm ohne Breitensprung an den Feldweg (`ger3`) passt; dazu drei Übergänge zum Schotter.
 - Landstraße mit Schotterweg und befestigtem Weg gegenüber: `mod_ger_46` (schmale Seitenarme), wenn dieser schmal ist (`ger4`); ein
@@ -747,7 +759,10 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
 - Schotterwege, deren Abzweig an seiner OSM-Stelle kein Prefab bekommt, rücken bis 60 m weiter: Der Weg führt dort quer hinaus und in Bögen mit
   9 m Radius auf seine Linie zurück. Das gilt für Wege, die unter 15° abzweigen und neben der Landstraße herlaufen, und für Wege an einem
   asphaltierten Feldweg oder Service-Weg, wenn die nächste Kreuzung unter 16 m entfernt ist oder sie zu flach abzweigen. Zweigen zwei
-  Schotterwege auf derselben Seite ab, hängt der flachere mit einer Gabelung am steileren (aus: `OSM2ETS_NO_BRANCH_MOVE=1`).
+  Schotterwege auf derselben Seite ab, hängt der flachere mit einer Gabelung am steileren (aus: `OSM2ETS_NO_BRANCH_MOVE=1`). Ebenso rückt eine
+  Gabelung weiter, deren zwei Wege unter 40° auseinandergehen: von drei Schotterwegen und von drei schmalen befestigten Straßen (dort in Bögen mit 12 m,
+  notfalls 9 m Radius), und ein Feldweg, der als vierter Weg einer Einmündung so flach neben einem ihrer Arme liegt.
+- Treffen sich vier Schotterwege, sitzt dort die Schotterkreuzung `ch_2y01k`.
 - An versetzten und kleinen Einmündungen werden befestigte Arme, die dicht hinter dem Prefab enger als 16 m Radius biegen, auf bis zu 45 m in
   einem weiteren Bogen geführt, höchstens 4 m neben ihrer Linie. An einem Knick der Straße rückt ein Feldweg so weit, dass der Bogen
   Platz hat und das Stück bis zur nächsten Kreuzung höchstens 13 % steil wird (aus: `OSM2ETS_NO_EASE=1`).
@@ -763,7 +778,11 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   letzten Metern rechtwinklig ein und reicht nur unter dessen Rand, der Weg läuft unverändert durch (aus: `OSM2ETS_NO_FOOT_TEES=1`; Stichwege unter 30 m bleiben,
   dort ist der Weg abgesenkt). Das Unterbrechen gilt auch für eigene Gehwege an Einmündungen ohne Prefab (aus: `OSM2ETS_FOOT_EDGE=0`).
 - Quert ein Fuß- oder Radweg eine Nebenstraße weniger als 40 m vor ihrer Einmündung, bleibt sie dort ein Stück: Sonst wäre der Arm zu kurz für
-  das Kreuzungs-Prefab. Über die Fläche einer Kreuzung läuft ein Weg darunter hindurch (12 cm tiefer).
+  das Kreuzungs-Prefab. Über die Fläche einer Kreuzung läuft ein Weg darunter hindurch (12 cm tiefer), auch ein Gehweg, der einen Arm quert.
+  Läuft er neben der Straße her, hält er auch neben der Kreuzung Abstand von den Fahrspuren; ein Gehweg rückt nur an den Fahrbahnrand, höchstens 5 m.
+  Hört ein Weg bis 8 m vor einer Fahrbahn auf (die Straße der Karte liegt neben ihrer Linie, oder er ist ihr ausgewichen), läuft er bis unter ihren
+  Rand weiter.
+- Fuß- und Radwege, die in der Karte durch ein Haus liefen, führen in einem Stück auf der kürzeren Seite darum herum (1,8 m neben der Wand).
 - Endet eine Straße frei neben einer Fahrbahn, die 0,5 bis 4,5 m höher oder tiefer liegt, hört sie so weit davor auf, dass eine Böschung
   1 : 1,5 dazwischen passt, höchstens 40 m (aus: `OSM2ETS_NO_STEP_ENDS=1`).
 - Liegen zwei Kreuzungen höchstens 36 m auseinander und ist die Verbindung eine Wohn- oder Nebenstraße, die nur Sichtstück ist, werden die Straßen dieser Art
@@ -775,7 +794,11 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
 - Stücke über 12 % Steigung (Feld- und Fußwege 16 %) verteilen ihre Höhe auf bis zu 250 m Strecke davor: höchstens 10 % (15 %), zwischen festen
   Enden so flach, wie es geht. Prefabs bleiben auf ihrer Höhe, Brücken sinken nicht (aus: `OSM2ETS_NO_GRADES=1`).
 - Einmündungen dreier schmaler Straßen (`ger4`) richten sich nach den ersten 10 m ihrer Arme, wenn dort ein anderes Paar gegenüberliegt als
-  über 40 m (aus: `OSM2ETS_NO_SMALL_AWAY=1`).
+  über 40 m (aus: `OSM2ETS_NO_SMALL_AWAY=1`). Eine Grundstückszufahrt zweigt dabei von der Straße ab, auch wenn sie dicht neben einer Ecke geradeaus
+  weiterführt.
+- Scharfe Ecken zwischen langen Geraden (ein Service-Weg um ein Gebäude) werden enge Bögen mit 10 m, auf befahrbaren Straßen 14 m Radius. Das Spiel legt
+  eine Kurve durch die Punkte; ohne Punkte neben der Ecke schwang die Straße bis zu 13 m neben ihre Linie, mitunter in ein Haus (aus:
+  `OSM2ETS_NO_CORNERS=1`).
 - Zusatzteile (Additional Parts wie `_midlines`, `_giveroad`, `_parking`) entfallen an Kreuzungen, an denen nur Feld- und
   Service-Wege (mindestens ein Feldweg) zusammentreffen, außer OSM hat dort einen Übergang mit `crossing:markings`
   (nicht `no`).
@@ -786,7 +809,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   8 m. Die Wege biegen dahinter eng (Radius möglichst ab 8 m) auf ihre OSM-Linie ein. Läge eine Gabelung dabei mit mehr als
   30 m² zusätzlich in einem Gewässer, entfällt sie. Zweigt der dritte Weg flacher als 45° ab, rückt die Gabelung ihm bis 45 m
   entgegen, bis ihr Seitenarm quer auf ihn trifft (aus: `OSM2ETS_NO_FORK_MOVE=1`). Straßen, die an ihrem Anfangsknoten wieder
-  enden, werden dafür in der Mitte geteilt. An jedem Asphalt-Arm, hinter dem gleich Schotter beginnt, sitzt ein Übergang (`2y01o` bzw. `ch_4202a`). Mündet ein
+  enden, werden dafür in der Mitte geteilt. An jedem Asphalt-Arm, hinter dem gleich Schotter beginnt, sitzt ein Übergang (`2y01o` bzw. `ch_4202a`), auch wo der
+  Weg an einer Hauswand entlangführt (das Haus rückt dann ein Stück zur Seite). Mündet ein
   breiter asphaltierter Feldweg (`ger3`) seitlich ein, kommt `mod_ger_47` statt `mod_ger_67`. Aus: `OSM2ETS_NO_GRAVEL_T=1`.
 - Feldwege (`highway=track`, zweirichtungs, ab 35 m, vor einer Schotter-Gabelung ab 15 m) an einer durchgehenden Landstraße (zwei gegenüberliegende
   gewöhnliche Arme, je ab 15 m, Abzweig steiler als 40°): wie in der SCS-Karte (Deutschland) das T-Prefab
@@ -1283,6 +1307,45 @@ Schilder stehen auf dem fertigen Gelände (`Ground.cs`): bis 1,2 m unter und 1,5
 darunter stehen sie 1,2 m tiefer als die Fahrbahn), an höheren Böschungen bleiben sie auf Fahrbahnhöhe. Gesucht wird zuerst eine Stelle, an der der Boden höchstens 0,6 m abweicht (aus: `OSM2ETS_NO_SIGN_GROUND=1`)
 und unter und bis 5 m vor einer Tafel mindestens 0,35 m tiefer liegt als ihre Unterkante. Gibt es im Suchbereich keine, wird der Hang dort so weit
 abgesenkt (aus: `OSM2ETS_NO_SIGN_NICHES=1`). Den Platz neben Fahrbahnen prüft der Writer auf der gebauten Kurve (`RoadBands.cs`).
+
+## Fahrbahnmarkierungen
+
+**Linien:** Die Straßenvorlagen haben je Markierung eine Variante; ohne Angabe nimmt das Spiel die erste, bei `ger1` eine überall durchgezogene
+Mittellinie. `markings` in `mapping.jsonc` wählt sie nach OSM und Lage (`Markings.cs`):
+
+| Fall | `ger1` |
+|---|---|
+| `lane_markings=no`; ohne Angabe Wohn-, Gemeinde- und Service-Straßen ohne `lanes` ≥ 2 | `no_lanes`: keine Markierung |
+| `overtaking=no` | `single_de`: durchgezogene Mittellinie |
+| innerorts (in oder bis 20 m neben Wohn-, Gewerbe- und Industrieflächen) | `city_de`: Mittellinie ohne Randlinien |
+| außerorts | `broken_de`: unterbrochene Mittellinie, Randlinien |
+| außerorts auf den letzten rund 45 m vor einer Kreuzung | `warn_de`: Warnlinie |
+
+Mehrstreifige Vorlagen (`ger24`, `ger25`, `ger26`, `ger29`) kennen nur „innerorts“ und „ohne“. Autobahnen und Rampen bleiben, wie sie sind. Die Varianten sind
+die, die auch die deutschen Straßen der SCS-Karte tragen.
+
+**Richtungspfeile** (`TurnArrows.cs`) nach `turn:lanes` (auch `:forward`, `:backward`): vor jedem Arm eines Kreuzungs-Prefabs, auf dem ein solcher Weg liegt, der
+erste 6 m davor, höchstens drei hintereinander im Abstand von 22 m, in der Mitte des Fahrstreifens (`turn_arrows` in `mapping.jsonc`, an den Pfeilen der
+SCS-Karte nachgemessen). Nur wo die Straße der Karte in dieser Richtung so viele Fahrstreifen hat wie der OSM-Weg; das Protokoll nennt die übrigen Arme.
+Aus: `OSM2ETS_NO_TURN_ARROWS=1`.
+
+## Objekte an der Straße
+
+`StreetItems.cs` setzt kleine Objekte aus OSM, die höchstens 60 m neben einer Straße der Karte stehen (`street_items` in `mapping.jsonc`):
+
+| OSM | Modell |
+|---|---|
+| `highway=bus_stop` | Haltestellenschild; mit `shelter=yes` oder eigenem `amenity=shelter` (`shelter_type=public_transport`, bis 30 m) ein Wartehäuschen |
+| `highway=street_lamp` | deutsche Straßenlaterne `lamp_01_ger` |
+| `amenity=post_box` | gelber Briefkasten; ein deutscher fehlt im Spiel, es ist der französische |
+| `amenity=recycling` | nebeneinander je Wertstoff (`recycling:*=yes`) ein Behälter: Glas im großen Container, der Rest in Tonnen; ohne Angabe ein Glascontainer. Keine Wertstoffhöfe |
+| `emergency=fire_hydrant` | Überflurhydrant; `underground`, `wall`, `pipe` und `pond` entfallen, davon sieht man nichts oder kein passendes Modell |
+| `emergency=phone` | orange Notrufsäule |
+
+Sie stehen, wo sie in OSM stehen, und blicken wie in den deutschen Sektoren der SCS-Karte zur nächsten Straße oder den Fahrern entgegen; `direction` geht vor.
+Die Straßen der Karte sind oft breiter als in Wirklichkeit: Was auf der Fahrbahn stünde, rückt höchstens 9 m an ihren Rand, auch neben Kreuzungen. Findet sich
+dort kein Platz (Haus, Firmen-Depot), entfällt es. Das Protokoll zählt gesetzte und weggelassene; `OSM2ETS_ITEMDBG=1` nennt jedes einzeln. Aus:
+`OSM2ETS_NO_STREET_ITEMS=1`.
 
 ## Schilder an Kreuzungen und Ausfahrten
 

@@ -14,8 +14,12 @@ public static partial class Junctions
     // 1_balt…3_balt). Arme 7,5 m, gemessen ±2,4/±2,65 m breit wie der Feldweg blke27; Look 2_balt teilt sich das
     // Rand-Material mit blke27 2_blke (siehe mapping.jsonc). Knoten 0/1 durchgehend, 2 = Seitenarm.
     public static readonly Def GravelT = new(new("dlc_blke_173", "/prefab2/cross_temp/blke/blke_road_dirt_t_junction.ppd", "clean", "2_balt"), [0, 1], [2]);
+    /// <summary>Kreuzung zweier Schotterwege: „ger r1 dirt cross junction“ (Grundspiel), Arme 7,5 m wie <see cref="GravelT"/>. Die SCS-Karte
+    /// setzt sie in Deutschland; die passende zu <see cref="GravelT"/> (dlc_blke_174) gehört zu einem DLC.</summary>
+    public static readonly Def GravelX = new(new("ch_2y01k", "/prefab2/cross_temp/ger/ger_r1_dirt_cross_junction.ppd", "default", "ger_1"), [1, 3], [0, 2]);
+    public static bool IsGravel(Def d) => d == GravelT || d == GravelX;
     public static bool UseGravelT = Environment.GetEnvironmentVariable("OSM2ETS_NO_GRAVEL_T") != "1";
-    /// <summary>Knoten, an denen nur Schotterwege zusammentreffen (drei) und <see cref="GravelT"/> sitzt.</summary>
+    /// <summary>Knoten, an denen nur Schotterwege zusammentreffen und <see cref="GravelT"/> (drei) oder <see cref="GravelX"/> (vier) sitzt.</summary>
     public static readonly HashSet<long> GravelForks = [];
     /// <summary>Knoten, an denen ein Schotterweg seitlich von einer schmalen befestigten Straße abzweigt (<see cref="DirtSide"/>).</summary>
     public static readonly HashSet<long> DirtSides = [];
@@ -53,7 +57,7 @@ public static partial class Junctions
 
     /// <summary>Schotterweg an einer Gabelung oder an einer schmalen Straße, schmale Straße an <see cref="SmallNodes"/>: enger Anschlussbogen (<see cref="Driveways.Lead"/>),
     /// damit er auf seiner Linie bleibt.</summary>
-    public static bool TightGravel(Plan p, RoadEntry r) => p.Def == GravelT || SmallNodes.Contains(p.OsmNode) || IsSurfaceChange(p.Def) && r == p.Arms[1].Road || (DirtSides.Contains(p.OsmNode) || DirtCrossings.Contains(p.OsmNode) || NearTees.Contains(p.OsmNode)) && IsDirtTrack(RunAt(r, StartsAt(r, p.Anchor)));
+    public static bool TightGravel(Plan p, RoadEntry r) => IsGravel(p.Def) || SmallNodes.Contains(p.OsmNode) || IsSurfaceChange(p.Def) && r == p.Arms[1].Road || (DirtSides.Contains(p.OsmNode) || DirtCrossings.Contains(p.OsmNode) || NearTees.Contains(p.OsmNode)) && IsDirtTrack(RunAt(r, StartsAt(r, p.Anchor)));
 
     /// <summary>Seitenarm eines Prefabs, dessen Schotterweg so kurz ist, dass die Gabelung an seinem anderen Ende direkt angehängt
     /// wird (sonst −1): beide stehen dann in einer Linie, die Drehung des ersten bestimmt die des zweiten.</summary>
@@ -76,14 +80,14 @@ public static partial class Junctions
     /// der Arm selbst schon aus Schotter ist (und an Depots und Tankstellen).</summary>
     public static (Interchanges.PrefabDef T, float L)? GravelTransition(Def d, ushort node)
     {
-        if (d == GravelT || IsSurfaceChange(d) || FieldT is not null && d == FieldT && d.Side.Contains(node) || IsDepot(d) || d == GASB || d == GASR) return null;
+        if (IsGravel(d) || IsSurfaceChange(d) || FieldT is not null && d == FieldT && d.Side.Contains(node) || IsDepot(d) || d == GASB || d == GASR) return null;
         bool minim = (d == XMINIM || d == XMM || d == TMINIM || d == TMM) && !WideArm(d, node);
         return minim ? (CrossTransMinim, CrossTransMinimLength) : (FieldT is not null ? CrossTrans : FieldTrans, FieldTransLength);
     }
 
     /// <summary>Schmale Teile neben Häusern: Übergänge (<see cref="MinimTrans"/>, Schotter → Asphalt) und Schotter-Gabelungen.</summary>
     public static bool IsNarrowPart(TruckLib.ScsMap.Prefab pf) =>
-        new[] { MinimTrans, CrossTransMinim, CrossTrans, FieldTrans, GravelT.Prefab }.Any(d => (TruckLib.Token)d.Unit == pf.Model);
+        new[] { MinimTrans, CrossTransMinim, CrossTrans, FieldTrans, GravelT.Prefab, GravelX.Prefab }.Any(d => (TruckLib.Token)d.Unit == pf.Model);
 
     /// <summary>Abstand (m) der beiden Knoten eines Übergangs-Prefabs.</summary>
     static float TransitionLength(Interchanges.PpdSource src, Interchanges.PrefabDef t)
@@ -95,10 +99,12 @@ public static partial class Junctions
     // Wechsel Asphalt ↔ Schotter mitten auf einer Straße: die Übergänge der Kreuzungsarme als eigenes Prefab
     // (Knoten 1 = Asphalt, 0 = Schotter); breit für ger1/ger3 (10 m lang), schmal für ger4 (5 m)
     // erst beim ersten Aufruf: CrossTrans steht in einer anderen Datei der Klasse, die Reihenfolge der Felder ist dort nicht sicher
-    static Def? surfaceWide, surfaceNarrow;
+    static Def? surfaceWide, surfaceNarrow, widthChange;
     static Def SurfaceWide => surfaceWide ??= new(CrossTrans, [1, 0], []);
     static Def SurfaceNarrow => surfaceNarrow ??= new(CrossTransMinim, [1, 0], []);
-    public static bool IsSurfaceChange(Def d) => d.Prefab == CrossTrans || d.Prefab == CrossTransMinim;
+    // Wechsel breite ↔ schmale Straße (ger1/ger3 ↔ ger4): der 20 m lange Übergang, Knoten 1 = breit, 0 = schmal
+    static Def WidthChange => widthChange ??= new(MinimTrans, [1, 0], []);
+    public static bool IsSurfaceChange(Def d) => d.Prefab == CrossTrans || d.Prefab == CrossTransMinim || d.Prefab == MinimTrans;
     public static bool UseSurfaceChange = Environment.GetEnvironmentVariable("OSM2ETS_NO_SURFACE_TRANS") != "1";
     private const long SurfaceNode = -7_100_000_000_000;
     /// <summary>So weit (m) liegt der Wechsel mindestens von einer Brücke entfernt.</summary>
@@ -109,7 +115,8 @@ public static partial class Junctions
     public const float SurfaceClear = 8f;
 
     /// <summary>
-    /// Wechselt eine Straße ohne Kreuzung zwischen Asphalt (ger1, ger3, ger4) und Schotter (blke27), kommt dort ein Übergang hin.
+    /// Wechselt eine Straße ohne Kreuzung zwischen Asphalt (ger1, ger3, ger4) und Schotter (blke27) oder zwischen breit (ger1, ger3) und
+    /// schmal (ger4), kommt dort ein Übergang hin.
     /// Nach den Kreuzungen aufrufen: Sie brauchen ihre Arme in voller Länge. Die Straße wird am Wechsel geteilt; passt der
     /// Übergang nicht (zu kurz, Brücke, Knick), bleibt sie, wie sie war. Gibt die Zahl und die Stellen ohne Übergang zurück.
     /// </summary>
@@ -125,8 +132,9 @@ public static partial class Junctions
             {
                 RunEntry a = r.Runs[i - 1], b = r.Runs[i];
                 string ta = typeOf(a), tb = typeOf(b);
-                if ((ta == "blke27") == (tb == "blke27")) continue;
-                string paved = ta == "blke27" ? tb : ta;
+                bool width = (ta, tb) is ("ger1" or "ger3", "ger4") or ("ger4", "ger1" or "ger3");
+                if (!width && (ta == "blke27") == (tb == "blke27")) continue;
+                string paved = width ? "ger1" : ta == "blke27" ? tb : ta;
                 if (paved is not ("ger1" or "ger3" or "ger4")) continue;
                 int cut = b.From;
                 if (cut <= 0 || cut >= r.Points.Count - 1) continue;
@@ -140,9 +148,9 @@ public static partial class Junctions
                 long node = SurfaceNode - set;
                 if (SplitAtArc(r, d, node) is not { } far) { skipped.Add($"{where} nicht teilbar"); continue; }
                 far.Id = r.Id + "s";
-                bool near = ta != "blke27";                          // vorderer Teil ist Asphalt
+                bool near = ta is not ("blke27" or "ger4") || !width && ta != "blke27";     // vorderer Teil ist Asphalt bzw. breit
                 Arm an = new(r, AwayWithin(r, false, SmallAway)), af = new(far, AwayWithin(far, true, SmallAway));
-                var p = new Plan { OsmNode = node, Anchor = MapWriter.ToVector(far.Points[0]), Def = paved == "ger4" ? SurfaceNarrow : SurfaceWide,
+                var p = new Plan { OsmNode = node, Anchor = MapWriter.ToVector(far.Points[0]), Def = width ? WidthChange : paved == "ger4" ? SurfaceNarrow : SurfaceWide, NoLines = a.Markings == false || b.Markings == false,
                                    Arms = near ? [an, af] : [af, an], ForceNodes = [1, 0] };
                 string? reason = null; bool ok = false;
                 // kleinster Abstand (m) der Linie zu anderen Straßen im Umkreis von 40 m um den Wechsel, etwa gleich hoch
@@ -263,8 +271,10 @@ public static partial class Junctions
         ForksMoved = 0;
         var seen = new HashSet<long>();
         while (UseForkMove && EndsOf(roads).Any(e => seen.Add(e.Key) && Steepen(roads, e.Value))) ForksMoved++;
+        if (UseForkMove) ForksMoved += MoveAll(roads, (node, l) => MoveFlatFork(roads, node, l));
         foreach (var (node, l) in EndsOf(roads))
-            if (l.Count == 3 && l.All(e => !e.R.Closed && RunAt(e.R, e.AtStart) is { Oneway: false, Bridge: false, Tunnel: false } x && (IsDirtTrack(x) || GravelEnd(l, e.R)))) GravelForks.Add(node);
+            if (l.Count == 3 && l.All(e => !e.R.Closed && RunAt(e.R, e.AtStart) is { Oneway: false, Bridge: false, Tunnel: false } x && (IsDirtTrack(x) || GravelEnd(l, e.R)))
+                || l.Count == 4 && Usable(l) && l.All(e => IsDirtTrack(RunAt(e.R, e.AtStart)))) GravelForks.Add(node);
         return GravelForks.Count;
     }
 
@@ -354,6 +364,14 @@ public static partial class Junctions
     }
 
     /// <summary>Punkt <paramref name="at"/> m hinter dem Anfang einfügen; gibt seine Stelle zurück.</summary>
+    /// <summary>Punkt <paramref name="at"/> m nach dem Anfang einfügen, wenn dort nicht schon einer liegt (1,5 m).</summary>
+    internal static void PointNear(RoadEntry r, double at)
+    {
+        double acc = 0;
+        for (int i = 0; i < r.Points.Count; i++) { if (i > 0) acc += Dist(r.Points[i - 1], r.Points[i]); if (Math.Abs(acc - at) < 1.5) return; }
+        if (at < acc) InsertPoint(r, at);
+    }
+
     static int InsertPoint(RoadEntry r, double at)
     {
         double acc = 0; int i = 0;
