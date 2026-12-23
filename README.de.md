@@ -633,10 +633,9 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   - an der Gabelung die Richtungssperre `scheme30` („direction blocker“) von der Trenninsel schräg nach vorn zum äußeren Rand
     der gesperrten Fahrbahn
   - an Auffahrten zur gesperrten Fahrbahn `scheme18` („dead end“) quer über den Anfang
-  - in der Gegenrichtung `scheme18` am Ende der Fahrbahn, die vom Kartenrand kommt (gegen Falschfahrer)
   - dazwischen unsichtbare Wände `scheme29` neben der Rampe bis zur nächsten Sperre und im Mittelstreifen
 
-  Alles dahinter, auch Rastplätze, steht nicht auf der Karte; der KI-Verkehr fährt dort weiter, die Sperren halten nur den Spieler
+  Alles dahinter, auch Rastplätze, und die Fahrbahnen, die vom Kartenrand kommen (dort steht keine Sperre), stehen nicht auf der Karte; der KI-Verkehr fährt dort weiter, die Sperren halten nur den Spieler
   auf. Neben der Fahrbahn bleibt das Gelände befahrbar (`boundary: false`). Endet eine Ausfahrt in OSM ohne Anschluss (z. B. wegen
   einer Baustelle), zählt sie nicht als Ausweg. Reicht die OSM-Datei bis zur nächsten Anschlussstelle, stehen die Sperren beim nächsten
   Lauf von selbst dort. Das Protokoll nennt jede Sperre („Kartenende: …“); ohne Runde über eine Autobahn (z. B. nur eine

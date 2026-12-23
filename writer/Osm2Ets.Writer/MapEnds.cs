@@ -8,14 +8,15 @@ namespace Osm2Ets.Writer;
 /// <summary>
 /// Kartenende an Autobahnen und Schnellstraßen: Eine Fahrbahn, die aus der Karte hinausführt, wird schon dort gesperrt, wo man zuletzt
 /// noch anders weiterkommt – nicht erst am Rand, wo man nicht mehr wenden kann. Bauweise wie in der SCS-Karte (ETS2 1.61, gemessen an
-/// 119 Gabelungen und 113 Einfädelungen mit gesperrter Fahrbahn):
+/// 119 Gabelungen mit gesperrter Fahrbahn):
 /// <list type="bullet">
 /// <item>Gabelung: Richtungssperre („direction blocker“) von der Trenninsel schräg nach vorn zum äußeren Rand der gesperrten Fahrbahn</item>
 /// <item>Auffahrt ins Nichts: Sackgasse („dead end“) quer über ihren Anfang an der Kreuzung</item>
-/// <item>Gegenrichtung: Wo eine Fahrbahn vom Kartenrand her in die Karte kommt, dieselbe Sperre an ihrem Ende (gegen Falschfahrer)</item>
 /// <item>dazwischen unsichtbare Wände: neben der Rampe, auf der es weitergeht, bis zur nächsten Sperre, und im Mittelstreifen</item>
 /// <item>Alles dahinter steht nicht auf der Karte; der KI-Verkehr fährt weiter (die Sperren halten nur den Spieler auf)</item>
 /// </list>
+/// Fahrbahnen, die vom Kartenrand her in die Karte kommen, stehen ebenfalls nicht auf der Karte, bekommen aber keine Sperre (in der
+/// SCS-Karte steht an ihrem Ende ein „dead end“ gegen Falschfahrer; vom Nutzer nicht gewünscht).
 /// Gesperrt wird nach dem gerichteten Netz: Es geht weiter, wo man in den Kern der Karte kommt – den größten Teil, in dem man über eine
 /// Autobahn im Kreis fahren kann – oder zu einer Firma oder Garage. Ohne einen solchen Kern (Autobahn ohne Runde) bleibt alles offen.
 /// Einfache Straßen ins Nichts sperrt <see cref="DeadEnds"/>. Aus: OSM2ETS_NO_MAP_ENDS=1.
@@ -40,12 +41,12 @@ internal static class MapEnds
     /// <summary>Wand neben der Fahrbahn, auf der es weitergeht: höchstens so lang (m) und nur, solange die gesperrte höchstens GoreMax
     /// entfernt ist; bis zu WallToJunction, wenn dort an der Kreuzung die nächste Sperre steht (höchstens WallJoin daneben).</summary>
     public const float WallMax = 60f, WallToJunction = 160f, WallJoin = 40f, WallStep = 12f, GoreMax = 20f;
-    /// <summary>Wand im Mittelstreifen: zur Sperre der Gegenfahrbahn, wenn sie höchstens so weit entfernt ist (m), sonst MedianWall weit
-    /// am äußeren Rand der gesperrten Fahrbahn entlang.</summary>
+    /// <summary>Wand im Mittelstreifen: zur Richtungssperre der Gegenfahrbahn, wenn sie höchstens so weit entfernt ist (m), sonst MedianWall
+    /// weit am äußeren Rand der gesperrten Fahrbahn entlang.</summary>
     public const float MedianMax = 60f, MedianWall = 30f;
 
-    /// <summary>Art: „gabel“ (Richtungssperre), „auffahrt“ (Straße ins Nichts beginnt an einer Kreuzung), „gegen“ (Fahrbahn vom Kartenrand
-    /// her). Km: bis zum weitesten Ende dahinter bzw. Länge der Fahrbahn.</summary>
+    /// <summary>Art: „gabel“ (Richtungssperre) oder „auffahrt“ (Straße ins Nichts beginnt an einer Kreuzung). Km: bis zum weitesten Ende
+    /// dahinter.</summary>
     public sealed record Closure(string Kind, RoadEntry Road, Vector3 A, Vector3 B, double Km);
     public static readonly List<Closure> Closures = [];
     /// <summary>Straßenstücke und Prefabs, zu denen man mit den Sperren nicht mehr kommt.</summary>
@@ -291,8 +292,8 @@ internal static class MapEnds
         // Fahrbahnen vom Kartenrand: enden an einer Stelle, an die man kommt (auch hinter einem Übergangs-Prefab)
         var ports = net.In.Values.Concat(net.Out.Values).ToHashSet();
         ports.ExceptWith(net.Local.Values.Select(net.Find));
-        var ends = net.Of.Where(o => Major(o.Key) && !after.Contains(o.Value)
-                                     && Net.Reach([o.Value], v => v == o.Value || ports.Contains(v) && !after.Contains(v) ? net.Next(v) : []).Any(after.Contains)).Select(o => o.Key).ToList();
+        var edge = net.Of.Where(o => Major(o.Key) && !after.Contains(o.Value)
+                                     && Net.Reach([o.Value], v => v == o.Value || ports.Contains(v) && !after.Contains(v) ? net.Next(v) : []).Any(after.Contains)).Select(o => o.Value).ToList();
 
         // ---- Bausteine
         (float L, float R) Edges(RoadEntry r, bool atStart) => TerrainClearance.Edges(styles[r][atStart ? 0 : ^1]);
@@ -321,12 +322,11 @@ internal static class MapEnds
             }
             return far / 1000;
         }
-        void Record(Buildings it, RoadEntry r, bool atStart, Vector3 m) =>
-            placed.Add(new(it.Uid, r.Id, atStart ? "start" : "end", (atStart ? r.Start : r.End)?.OsmNode, (atStart ? r.Runs[0] : r.Runs[^1]).OsmWays, m.X, m.Y, m.Z, it.Name.ToString()));
-        void Put(string scheme, RoadEntry r, bool atStart, Vector3 a, Vector3 b)
+        void Record(Buildings it, RoadEntry r, Vector3 m) => placed.Add(new(it.Uid, r.Id, "start", r.Start?.OsmNode, r.Runs[0].OsmWays, m.X, m.Y, m.Z, it.Name.ToString()));
+        void Put(string scheme, RoadEntry r, Vector3 a, Vector3 b)
         {
             var it = Buildings.Add(map, a, b, scheme); it.Stretch = 1f;
-            Record(it, r, atStart, (a + b) / 2);
+            Record(it, r, (a + b) / 2);
         }
         var lines = roads.Where(r => !MapWriter.IsRail(r)).Select(r => (R: r, P: r.Points.Select(q => new Vector2((float)q[0], (float)q[2])).ToList())).ToList();
         // schneidet die Strecke eine Straße (außer den genannten)?
@@ -363,7 +363,7 @@ internal static class MapEnds
             return false;
         }
         bool Clear(Vector2 a, Vector2 b) => !Crosses(a, b) && !Enumerable.Range(1, 19).Any(j => OnRoad(Vector2.Lerp(a, b, j / 20f)));
-        void PutWall(RoadEntry r, bool atStart, List<Vector3> pts, params RoadEntry[] but)
+        void PutWall(RoadEntry r, List<Vector3> pts, params RoadEntry[] but)
         {
             // enden, bevor die Wand eine andere Straße kreuzt (auch eine Unterführung)
             int n = 1; while (n < pts.Count && !Crosses(V2(pts[n - 1]), V2(pts[n]), but)) n++;
@@ -372,17 +372,17 @@ internal static class MapEnds
             for (int i = 1; i < n; i++)
             {
                 if (w is null) { w = Buildings.Add(map, pts[0], pts[1], Wall); w.Stretch = 1f; } else w = w.Append(pts[i]);
-                Record(w, r, atStart, pts[i]);
+                Record(w, r, pts[i]);
             }
         }
 
-        // ---- gerade Sperren: an Auffahrten ins Nichts und an den Fahrbahnen vom Kartenrand
-        var straight = new List<(RoadEntry R, bool AtStart, Prefab? P, Vector3 A, Vector3 B)>();
-        void Straight(RoadEntry r, bool atStart, Prefab? p)
+        // ---- Sackgassen: quer über den Anfang der Auffahrten ins Nichts
+        var across = new List<(RoadEntry R, Prefab? P, Vector3 A, Vector3 B)>();
+        foreach (var (r, p) in starts)
         {
-            var t = Track(r, atStart); if (t.Count < 2) return;
-            var (l, rr) = Edges(r, atStart); if (!atStart) (l, rr) = (rr, l);
-            // von der Kreuzung aus gesehen: rechtes und linkes Ende
+            var t = Track(r, true); if (t.Count < 2) continue;
+            var (l, rr) = Edges(r, true);
+            // rechtes und linkes Ende
             (Vector3 A, Vector3 B) At(float s)
             {
                 var x = t.FirstOrDefault(q => q.S >= s, t[^1]); var side = Right(x.D);
@@ -394,12 +394,10 @@ internal static class MapEnds
                 var x = At(s); if (OnRoad(V2(x.A), r) || OnRoad(V2(x.B), r)) continue;
                 at = x; break;
             }
-            Put(DeadEnds.Scheme, r, atStart, at.A, at.B);
-            straight.Add((r, atStart, p, at.A, at.B));
-            Closures.Add(new(atStart ? "auffahrt" : "gegen", r, at.A, at.B, atStart ? ToEdge(net.Of[r]) : net.Length(net.Of[r]) / 1000));
+            Put(DeadEnds.Scheme, r, at.A, at.B);
+            across.Add((r, p, at.A, at.B));
+            Closures.Add(new("auffahrt", r, at.A, at.B, ToEdge(net.Of[r])));
         }
-        foreach (var (r, p) in starts) Straight(r, true, p);
-        foreach (var r in ends) Straight(r, false, last[r].ForwardNode.ForwardItem as Prefab);
 
         // ---- Richtungssperren
         var blocks = new List<(Vector3 Foot, Vector3 Head, int Side)>();
@@ -426,19 +424,19 @@ internal static class MapEnds
             var f = way.MinBy(x => MathF.Abs(x.S - Foot)); float up = Math.Clamp(UpFactor * (e1.L + e1.R), UpMin, UpMax); var h = way.MinBy(x => MathF.Abs(x.S - up));
             var foot = V3(f.P - Right(f.D) * (s * ((s > 0 ? e1.L : e1.R) + Over)), f.Y);
             var head = V3(h.P + Right(h.D) * (s * (s > 0 ? h.R + OverRight : h.L + Over)), h.Y);
-            Put(Blocker, dead, true, foot, head);
+            Put(Blocker, dead, foot, head);
             blocks.Add((foot, head, s));
             Closures.Add(new("gabel", dead, foot, head, ToEdge(net.Out[(p, k)])));
         }
 
         // ---- Wände
         // neben einer Straße, auf der es weitergeht, auf der Seite der gesperrten
-        void Beside(Vector3 at, RoadEntry live, bool fromStart, int side, RoadEntry dead)
+        void Beside(Vector3 at, RoadEntry live, int side, RoadEntry dead)
         {
-            var t = Track(live, fromStart); if (t.Count < 2) return;
-            float len = t[^1].S; var (l, rr) = Edges(live, fromStart); float edge = side > 0 == fromStart ? rr : l;
-            var end = (fromStart ? last[live].ForwardNode.ForwardItem : first[live].Node.BackwardItem) as Prefab;
-            var next = end is null || len > WallToJunction ? [] : straight.Where(x => ReferenceEquals(x.P, end)).SelectMany(x => new[] { (At: x.A, x.R), (At: x.B, x.R) })
+            var t = Track(live, true); if (t.Count < 2) return;
+            float len = t[^1].S; var (l, rr) = Edges(live, true); float rim = side > 0 ? rr : l;
+            var end = last[live].ForwardNode.ForwardItem as Prefab;
+            var next = end is null || len > WallToJunction ? [] : across.Where(x => ReferenceEquals(x.P, end)).SelectMany(x => new[] { (At: x.A, x.R), (At: x.B, x.R) })
                 .Where(q => Vector2.Distance(V2(q.At), V2(t[^1].P)) < WallJoin).OrderBy(q => Vector2.Distance(V2(q.At), V2(t[^1].P))).Take(1).ToList();
             var pts = new List<Vector3> { at }; float want = WallStep; var dl = lines.First(x => x.R == dead).P;
             foreach (var x in t)
@@ -446,25 +444,24 @@ internal static class MapEnds
                 bool lastOne = x.S >= len - 1;
                 if (x.S < want && !lastOne) continue;
                 if (next.Count == 0 && x.S > WallMax) break;
-                var q = V2(x.P) + Right(x.D) * (side * (edge + WallGap));
+                var q = V2(x.P) + Right(x.D) * (side * (rim + WallGap));
                 if (next.Count == 0 && dl.Zip(dl.Skip(1), (u, v) => ToLine(q, u, v)).Min() > GoreMax) break;
                 if (OnRoad(q, live)) { want += 2; continue; }        // noch auf der Trennfläche
                 pts.Add(V3(q, x.P.Y)); want = x.S + WallStep;
                 if (lastOne) break;
             }
             if (next.Count > 0) pts.Add(next[0].At);
-            PutWall(live, fromStart, pts, [live, dead, .. next.Select(x => x.R)]);
+            PutWall(live, pts, [live, dead, .. next.Select(x => x.R)]);
         }
         for (int c = 0; c < forks.Count; c++)
         {
             var (p, _, k, b, dead) = forks[c]; var (foot, head, s) = blocks[c];
-            if (net.Arms.TryGetValue((p, b), out var lv) && lv.AtStart) Beside(foot, lv.R, true, s, dead);
+            if (net.Arms.TryGetValue((p, b), out var lv) && lv.AtStart) Beside(foot, lv.R, s, dead);
             if (s > 0) continue;
-            // Mittelstreifen: zur Sperre der Gegenfahrbahn; stehen sich zwei Richtungssperren gegenüber, eine Wand für beide
-            var over = straight.Where(x => !x.AtStart).SelectMany(x => new[] { x.A, x.B }).Select(q => (Q: q, C: -1))
-                .Concat(blocks.Select((x, j) => (Q: x.Head, C: j)).Where(x => x.C != c && blocks[x.C].Side < 0))
-                .Where(x => Vector2.Distance(V2(x.Q), V2(head)) < MedianMax && Clear(V2(head), V2(x.Q))).OrderBy(x => Vector2.Distance(V2(x.Q), V2(head))).Take(1).ToList();
-            if (over.Count > 0) { if (over[0].C < c) PutWall(dead, true, [head, over[0].Q]); continue; }
+            // Mittelstreifen: stehen sich zwei Richtungssperren gegenüber, eine Wand für beide
+            var over = blocks.Select((x, j) => (Q: x.Head, C: j)).Where(x => x.C != c && blocks[x.C].Side < 0 && Vector2.Distance(V2(x.Q), V2(head)) < MedianMax && Clear(V2(head), V2(x.Q)))
+                .OrderBy(x => Vector2.Distance(V2(x.Q), V2(head))).Take(1).ToList();
+            if (over.Count > 0) { if (over[0].C < c) PutWall(dead, [head, over[0].Q]); continue; }
             var pts = new List<Vector3> { head }; var t = Track(dead, true); var (l, _) = Edges(dead, true);
             foreach (float x in new[] { 0f, MedianWall / 2, MedianWall })
             {
@@ -472,21 +469,11 @@ internal static class MapEnds
                 if (OnRoad(w, dead)) break;
                 pts.Add(V3(w, q.P.Y));
             }
-            PutWall(dead, true, pts, dead);
-        }
-        // Gegenfahrbahn an einer Einfädelung: neben der Auffahrt, auf der man kommt
-        foreach (var x in straight.Where(x => !x.AtStart && x.P is not null && !net.Local.ContainsKey(x.P)).ToList())
-        {
-            var p = x.P!; int k = IndexOf(p, last[x.R].ForwardNode);
-            var on = Enumerable.Range(0, p.Nodes.Count).Where(j => j != k && net.Arms.TryGetValue((p, j), out var a) && !a.AtStart && net.Of.TryGetValue(a.R, out int v) && after.Contains(v))
-                .OrderBy(j => Vector3.Distance(p.Nodes[j].Position, p.Nodes[k].Position)).Select(j => net.Arms[(p, j)].R).FirstOrDefault();
-            if (on is null || Track(on, false) is not { Count: > 1 } t) continue;
-            int side = Vector2.Dot(V2(p.Nodes[k].Position) - V2(t[0].P), Right(t[0].D)) > 0 ? 1 : -1;
-            Beside(Vector2.Distance(V2(x.A), V2(t[0].P)) < Vector2.Distance(V2(x.B), V2(t[0].P)) ? x.A : x.B, on, false, side, x.R);
+            PutWall(dead, pts, dead);
         }
 
         // ---- wohin man nicht mehr kommt (für Hide)
-        var gone = Net.Reach(closed, net.Next); gone.UnionWith(Net.Reach(ends.Select(r => net.Of[r]), net.Before)); gone.ExceptWith(after);
+        var gone = Net.Reach(closed, net.Next); gone.UnionWith(Net.Reach(edge, net.Before)); gone.ExceptWith(after);
         foreach (var (r, v) in net.Of.Concat(net.Place))
         {
             if (!gone.Contains(net.Find(v))) continue;
@@ -517,10 +504,10 @@ internal static class MapEnds
             var ex = exits?.Where(e => e.Name.Count > 0).Select(e => (E: e, D: Far([e.Position[0], 0, e.Position[1]]))).Where(e => e.D < 400 * 400).OrderBy(e => e.D).Select(e => e.E).FirstOrDefault();
             return $"{rf} Richtung {way}" + (ex is null ? "" : $" ab {string.Join("/", ex.Name)}");
         }
-        if (Closures.Count > 0)
-            warnings?.Add("Info: Kartenende: " + string.Join("; ", Closures.Where(c => c.Kind != "gegen").Select(c => string.Create(CultureInfo.InvariantCulture,
-                $"{(c.Kind == "auffahrt" ? "Auffahrt zur " : "")}{Name(c.Road)} gesperrt bei ({c.A.X:0},{c.A.Z:0}), {c.Km:0.0} km bis zum Ende")))
-                + $"; {Closures.Count(c => c.Kind == "gegen")} Fahrbahnen vom Kartenrand her an ihrem Ende gesperrt; {behind.Count} Straßenstücke und Prefabs dahinter nicht auf der Karte");
+        if (Closures.Count > 0 || behind.Count > 0)
+            warnings?.Add("Info: Kartenende: " + string.Join("; ", Closures.Select(c => string.Create(CultureInfo.InvariantCulture,
+                $"{(c.Kind == "auffahrt" ? "Auffahrt zur " : "")}{Name(c.Road)} gesperrt bei ({c.A.X:0},{c.A.Z:0}), {c.Km:0.0} km bis zum Ende"))
+                .Append($"{behind.Count} Straßenstücke und Prefabs dahinter und auf {edge.Count} Fahrbahnen vom Kartenrand her nicht auf der Karte")));
         if (Debug)
             foreach (var c in Closures) Console.Error.WriteLine($"MAPEND {c.Kind,-9} {c.Road.Id,-16} ({c.A.X:0.0},{c.A.Y:0.0},{c.A.Z:0.0})→({c.B.X:0.0},{c.B.Y:0.0},{c.B.Z:0.0}) {Vector3.Distance(c.A, c.B):0.0} m, {c.Km:0.0} km");
         return placed;

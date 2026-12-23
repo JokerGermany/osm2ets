@@ -621,10 +621,9 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   drive in a loop over a motorway, or to a company or garage. The writer places the game's building schemes:
   - at the fork the direction blocker `scheme30`, from the gore diagonally forward to the outer edge of the closed carriageway
   - at ramps to the closed carriageway the dead end `scheme18` across their start
-  - in the opposite direction `scheme18` at the end of the carriageway that comes from the edge (against wrong-way drivers)
   - in between invisible walls `scheme29`, along the ramp up to the next barrier and in the median
 
-  Everything behind it, rest areas included, is not shown on the map; AI traffic still drives there, the barriers only stop the player.
+  Everything behind it, rest areas included, and the carriageways that come from the edge (no barrier there) are not shown on the map; AI traffic still drives there, the barriers only stop the player.
   The terrain beside the road stays drivable (`boundary: false`). An exit that ends without a connection in OSM (e.g. because of road
   works) does not count as a way out. Once the OSM file reaches the next interchange, the barriers stand there after the
   next run. The log names every closure ("Kartenende: …"); without a loop over a motorway (e.g. a single interchange in the map)

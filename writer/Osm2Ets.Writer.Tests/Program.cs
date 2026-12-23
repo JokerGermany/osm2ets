@@ -146,7 +146,7 @@ var tests = new List<(string Name, Action Body)>
     ("Enge Bögen dicht hinter einer kleinen Einmündung aufgeweitet, auch über einen einfachen Knoten; sanfte bleiben", ArmsEased),
     ("Weiter Anschlussbogen durch ein Haus: engerer Bogen nahe an der Straßenlinie, sonst bleibt er", BendAvoidsHouses),
     ("Straßengelände: nie über der Fahrbahn einer anderen Straße, Stufen am Rand und zwischen zwei Stücken geschlossen", TerrainMeetsGround),
-    ("Kartenende: Autobahn ins Nichts an der letzten Ausfahrt gesperrt, Gegenrichtung an der Einfädelung, dahinter nichts auf der Karte", MapEndAtLastExit),
+    ("Kartenende: Autobahn ins Nichts an der letzten Ausfahrt gesperrt, Gegenrichtung ohne Sperre, beide dahinter nicht auf der Karte", MapEndAtLastExit),
     ("Kartenende: Ausfahrt ins Nichts (Sperre rechts), Auffahrt zur gesperrten Fahrbahn; ohne Runde oder mit Firma dahinter keine Sperre", MapEndOtherSides),
 };
 
@@ -5025,7 +5025,7 @@ static void MapEndAtLastExit()
     var warn = new List<string>();
     var placed = MapEnds.Apply(map, roads, styles, first, last, [new() { Name = ["Testdorf"], Position = [30, 0] }, new() { Name = ["Fern"], Position = [900, 0] }], warn);
     string all = string.Join(" | ", MapEnds.Closures.Select(c => $"{c.Kind} {c.Road.Id} {c.A}→{c.B}"));
-    Check(MapEnds.Closures.Select(c => (c.Kind, c.Road.Id)).Order().SequenceEqual([("gabel", "w1"), ("gegen", "e0")]), all);
+    Check(MapEnds.Closures.Select(c => (c.Kind, c.Road.Id)).Order().SequenceEqual([("gabel", "w1")]), all);
     var items = map.MapItems.Values.OfType<Buildings>().ToList();
     var block = items.Single(b => b.Name.ToString() == "scheme30"); Vector3 a = block.Node.Position, h = block.ForwardNode.Position;
     RoadEntry E(string id) => roads.Single(r => r.Id == id);
@@ -5033,12 +5033,11 @@ static void MapEndAtLastExit()
     // Fuß an der Trenninsel (rechts, Norden) kurz vor dem Ende der Gabel, Kopf am linken Rand weiter vorn (die Fahrt geht nach Westen)
     Check(a.X is > 1 and < 4 && MathF.Abs(a.Z + rr + MapEnds.Over) < 0.6f, $"Fuß {a}, Rand {rr}");
     Check(h.X is > 14 and < 26 && MathF.Abs(h.Z - l - MapEnds.Over) < 0.6f, $"Kopf {h}, Rand {l}");
-    // Gegenrichtung: quer über die Fahrbahn vom Kartenrand, dicht vor der Einfädelung
-    var stop = items.Single(b => b.Name.ToString() == "scheme18"); float z0 = MathF.Min(stop.Node.Position.Z, stop.ForwardNode.Position.Z), z1 = MathF.Max(stop.Node.Position.Z, stop.ForwardNode.Position.Z);
-    Check(MathF.Abs(stop.Node.Position.X - stop.ForwardNode.Position.X) < 0.1f && stop.Node.Position.X is < 0 and > -3 && z0 < 30 - l && z1 > 30 + rr, $"Sperre der Gegenrichtung {stop.Node.Position} {stop.ForwardNode.Position}");
-    // Wände: neben der Ausfahrt vom Fuß aus und im Mittelstreifen vom Kopf zur Sperre der Gegenrichtung; keine auf einer Fahrbahn, auf der es weitergeht
+    // Gegenrichtung: keine Sperre und keine Wand auf oder neben der Fahrbahn vom Kartenrand
+    Check(items.All(b => b.Name.ToString() != "scheme18" && b.Node.Position.Z < 30 - l && b.ForwardNode.Position.Z < 30 - l), "Sperre in der Gegenrichtung");
+    // Wände: neben der Ausfahrt vom Fuß aus und im Mittelstreifen vom Kopf am linken Rand der gesperrten Fahrbahn entlang; keine auf einer Fahrbahn, auf der es weitergeht
     var walls = items.Where(b => b.Name.ToString() == "scheme29").ToList();
-    Check(walls.Any(w => w.Node.Position == a) && walls.Any(w => w.Node.Position == h && Vector3.Distance(w.ForwardNode.Position, new(stop.Node.Position.X, 0, z0)) < 0.1f), $"{walls.Count} Wände");
+    Check(walls.Any(w => w.Node.Position == a) && walls.Any(w => w.Node.Position == h && w.ForwardNode.Position.Z > l), $"{walls.Count} Wände");
     float ToRamp(Vector3 q) { var d = Vector2.Normalize(new(-80, -45)); var v = new Vector2(q.X, q.Z + 15); return v.X * -d.Y + v.Y * d.X; }   // + rechts
     Check(walls.Where(w => w.Node.Position.Z < -5 && w.ForwardNode.Position.X < 0).All(w => ToRamp(w.ForwardNode.Position) < -TerrainClearance.Edges(styles[E("exit")][0]).L), "Wand auf der Ausfahrt");
     // nicht mehr erreichbar: von der Karte, mit KI-Verkehr; der Rest bleibt
@@ -5063,14 +5062,14 @@ static void MapEndOtherSides()
     }
     // Autobahn geht in beiden Richtungen weiter, die Rampen enden im Nichts: Sperre über die Ausfahrt, von der Trenninsel zum rechten Rand
     var s1 = MapEndScene(local: false, turnWest: true); string r1 = Run(s1);
-    Check(r1 == "gabel exit, gegen entry", r1);
+    Check(r1 == "gabel exit", r1);
     var c1 = MapEnds.Closures.Single(c => c.Kind == "gabel");
     Check(c1.A.Z is < -8 and > -12 && c1.A.X is > 0 and < 6 && c1.B.X > c1.A.X + 6 && c1.B.Z < c1.A.Z - 3, $"Sperre {c1.A}→{c1.B}");
     // Fahrspuren der Autobahn (z −4,7…4,5) bleiben frei
     Check(s1.Map.MapItems.Values.OfType<Buildings>().All(b => new[] { b.Node, b.ForwardNode }.All(n => n.Position.Z is < -7.9f or > 5)), "Sperre auf der Autobahn");
     // Auffahrt von der Landstraße zur gesperrten Fahrbahn: an ihrem Anfang, neben der Landstraße
     var s2 = MapEndScene(more: ("up", "motorway_link", 0, 0, [(-300, -30), (-340, -20), (-400, 0)])); string r2 = Run(s2);
-    Check(r2 == "auffahrt up, gabel w1, gegen e0", r2);
+    Check(r2 == "auffahrt up, gabel w1", r2);
     var c2 = MapEnds.Closures.Single(c => c.Kind == "auffahrt"); float side = -300 - TerrainClearance.Edges(s2.Styles[s2.Roads.Single(r => r.Id == "local")][0]).R;
     Check(c2.A.X < side + 0.01f && c2.B.X < side + 0.01f && c2.A.X > -330 && Vector3.Distance(c2.A, c2.B) is > 7 and < 12, $"Sperre {c2.A}→{c2.B}, Rand der Landstraße {side}");
     // ohne Runde gibt es keine letzte Ausfahrt
@@ -5079,5 +5078,5 @@ static void MapEndOtherSides()
     var s4 = MapEndScene(local: false, turnWest: true, more: ("yard", "service", 1, 0, [(-80, -60), (-200, -60)]));
     var yard = Prefab.Add(s4.Map, new Vector3(-185, 0, -100), "at_0j005", DepotPpd());
     yard.Attach(1, s4.Last[s4.Roads.Single(r => r.Id == "yard")].ForwardNode); string r4 = Run(s4);
-    Check(yard.SlaveItems.OfType<Company>().Any() && r4 == "gegen entry", r4);
+    Check(yard.SlaveItems.OfType<Company>().Any() && r4 == "", r4);
 }
