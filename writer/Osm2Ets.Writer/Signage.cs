@@ -20,6 +20,7 @@ namespace Osm2Ets.Writer;
 /// stehen Ankündigung bzw. Vorwegweiser dort.</item>
 /// <item>Wegweiser nach destination=*: Pfeile an der abgewandten Ecke der Einmündung, für endende Straßen eine Tafel
 /// gegenüber, vor Einmündungen zur Autobahn ein Vorwegweiser. Entfernungstafeln aus Relationen destination_sign.</item>
+/// <item>Durchfahrtshöhe (Zeichen 265) vor Brücken, deren untere Straße maxheight unter 4,5 m hat.</item>
 /// </list>
 /// Aus: OSM2ETS_NO_SIGNS=1; ohne Texttafeln: OSM2ETS_NO_SIGN_BOARDS=1.
 /// </summary>
@@ -31,9 +32,13 @@ public static class Signage
     public sealed class Result
     {
         public int GiveWay, Stop, FromOsm, OsmOff, Priority, PriorityOff, PriorityRoad, PrefabMajor, NoEntry, MotorwayStart, MotorwayEnd;
-        public int Exits, Announce, Advance, Countdown, ExitBoards, Gore, Forks, Rest, Distances, Arrows, Crosses, CrossAhead, NoSpace, Lowered;
+        public int Exits, Announce, Advance, Countdown, ExitBoards, Gore, Forks, Rest, Distances, Arrows, Crosses, CrossAhead, NoSpace, Lowered, MaxHeight;
+        /// <summary>Höhen auf den Zeichen 265 (dm).</summary>
+        public SortedSet<int> Heights = [];
+        /// <summary>Durchfahrten ohne Platz für das Schild.</summary>
+        public List<Vector3> HeightMissing = [];
         public List<string> Notes = [];
-        public int Total => GiveWay + Stop + Priority + PriorityRoad + NoEntry + MotorwayStart + MotorwayEnd + Announce + Advance + Countdown + ExitBoards + Gore + Forks + Rest + Distances + Arrows + Crosses + CrossAhead;
+        public int Total => GiveWay + Stop + Priority + PriorityRoad + NoEntry + MotorwayStart + MotorwayEnd + Announce + Advance + Countdown + ExitBoards + Gore + Forks + Rest + Distances + Arrows + Crosses + CrossAhead + MaxHeight;
     }
 
     /// <summary>So weit (m) vom Kreuzungsknoten eines Arms darf ein Knoten give_way/stop liegen.</summary>
@@ -384,7 +389,8 @@ public static class Signage
 
     static Vector2 Unit(Vector2 v) => v.LengthSquared() > 1e-9f ? Vector2.Normalize(v) : new Vector2(0, -1);
 
-    public static Result Apply(Map map, Dictionary<Road, SpeedLimits.Info> info, SignSpec spec, IntermediateFile input, Ground ground)
+    public static Result Apply(Map map, Dictionary<Road, SpeedLimits.Info> info, SignSpec spec, IntermediateFile input, Ground ground,
+                               Func<Vector3, bool>? covered = null)
     {
         var res = new Result();
         if (!Enabled) return res;
@@ -392,6 +398,7 @@ public static class Signage
         var cx = new Ctx(map, live, spec, new Spots(map, live), ground, input, res);
         // Kreuzungen und Einmündungen der Karte
         var junctions = map.MapItems.Values.OfType<Prefab>().Where(p => p.Nodes.Count >= 3).Select(cx.Arms).Where(a => a.Count >= 2).ToList();
+        if (covered is not null) Heights(cx, covered);
         if (SignBoard.Enabled) Exits(cx, input);
         var mapped = Priority301(cx, input.Signs.Priority);
         RightOfWay(cx, input.Signs.RightOfWay, junctions, mapped);
@@ -402,6 +409,70 @@ public static class Signage
             foreach (var d in input.Signs.DistanceSigns) Distance(cx, d);
         }
         return res;
+    }
+
+    // ---- Durchfahrtshöhe ---------------------------------------------------------------------------------------------
+
+    /// <summary>Durchfahrtshöhe (Zeichen 265): So weit (m) vor der Brücke soll es stehen, muss es, darf es höchstens.</summary>
+    public const float HeightAt = 8f, HeightLeast = 2f, HeightMost = 60f;
+    /// <summary>So weit (m) unter der Brücke darf es stehen, wenn direkt davor eine Kreuzung liegt.</summary>
+    const float HeightUnder = 8f;
+    /// <summary>Brücken so dicht (m) hintereinander bekommen ein gemeinsames Schild.</summary>
+    const float HeightJoin = 60f;
+    /// <summary>So weit (m) quer zur Fahrt stehen zwei Schilder höchstens auseinander, wenn sie an derselben Zufahrt stehen.</summary>
+    const float HeightBeside = 6f;
+
+    static void Heights(Ctx cx, Func<Vector3, bool> covered)
+    {
+        if (cx.Spec.MaxHeight is not { } prefix) return;
+        int? Limit(Road? r) => r is not null && cx.Info.TryGetValue(r, out var i) && !Headroom.Foot(i.Run) && i.Run.Maxheight is > 0 and < Headroom.Min and var m
+            ? HeightSignModel.Decimetres(m) : null;
+        var placed = new List<(int Dm, Vector2 P, Vector2 D)>();
+        foreach (var r in cx.Info.Keys.ToList())
+        {
+            if (Limit(r) is not { } dm) continue;
+            foreach (bool fwd in cx.Info[r].Run.Oneway ? new[] { true } : [true, false])
+            {
+                // vom Ende der Straße gegen die Fahrt zurück bis hinter die Brücke, von der der Verkehr kommt
+                var path = SpeedLimits.Samples(r, !fwd, 0).Select(x => new Step(x.S, x.P, x.D, r, !fwd)).ToList();
+                if (path.Count == 0 || !path.Any(x => covered(x.P))) continue;
+                float own = path[^1].S;
+                path.AddRange(cx.Walk(fwd ? r.Node : r.ForwardNode, r, HeightJoin + HeightMost).Select(x => x with { S = x.S + own }));
+                for (int k = 0; k < path.Count; k++)
+                {
+                    if (!covered(path[k].P)) continue;
+                    if (!ReferenceEquals(path[k].R, r)) break;
+                    // alle Brücken dicht hintereinander; beginnt davor dasselbe oder ein strengeres Verbot, genügt dessen Schild
+                    float edge = path[k].S; bool before = false;
+                    for (; k < path.Count && path[k].S - edge <= HeightJoin; k++)
+                        if (covered(path[k].P)) { edge = path[k].S; before |= !ReferenceEquals(path[k].R, r) && Limit(path[k].R) <= dm; }
+                    k--;
+                    if (before) continue;
+                    (Vector3 P, Vector2 D, float S)? Place(float want, float lo, float hi) => cx.Spot(path, edge + want, edge + lo, edge + hi, true, cx.Spec.Clearance, HeightSignModel.Radius, 1.2f);
+                    // liegt davor gleich eine Kreuzung: dicht hinter ihr, auch schon unter dem Rand der Brücke
+                    var spot = Place(HeightAt, HeightLeast, HeightMost) ?? Place(HeightLeast, -HeightUnder, HeightLeast);
+                    if (spot is null)
+                    {
+                        // auch da kein Platz: vor der Kreuzung an der Straße, die geradeaus unter die Brücke führt
+                        path.RemoveAll(x => x.S > own); var ahead = path[^1].D;
+                        INode? Straight(Prefab p, INode at, Vector2 d)
+                        {
+                            float Along(INode n) => Vector2.Dot(Unit(V2(n.Position) - V2(at.Position)), d == Vector2.Zero ? ahead : d);
+                            return p.Nodes.Where(n => !ReferenceEquals(n, at) && Along(n) > 0.7f).MaxBy(Along);
+                        }
+                        path.AddRange(cx.Walk(fwd ? r.Node : r.ForwardNode, r, HeightJoin + HeightMost, Straight).Select(x => x with { S = x.S + own }));
+                        spot = Place(HeightAt, HeightLeast, HeightMost);
+                    }
+                    if (spot is not { } at) { cx.Res.NoSpace++; cx.Res.HeightMissing.Add(path[^1].P); continue; }
+                    // zwei Straßen hinter derselben Kreuzung: ein Schild an der gemeinsamen Zufahrt genügt
+                    if (placed.Any(x => x.Dm <= dm && Vector2.Dot(x.D, at.D) > 0.7f && Vector2.Distance(x.P, V2(at.P)) < HeightJoin
+                                        && MathF.Abs(Vector2.Dot(V2(at.P) - x.P, Right(x.D))) < HeightBeside)) continue;
+                    placed.Add((dm, V2(at.P), at.D));
+                    cx.Small(HeightSignModel.Token(prefix, dm), at.P, at.D, false);
+                    cx.Res.MaxHeight++; cx.Res.Heights.Add(dm);
+                }
+            }
+        }
     }
 
     // ---- Vorfahrt ----------------------------------------------------------------------------------------------------

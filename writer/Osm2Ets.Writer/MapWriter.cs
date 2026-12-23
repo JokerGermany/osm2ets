@@ -1245,9 +1245,13 @@ public static class MapWriter
                              (sl.Urban.ByRule.Count > 0 ? " (" + string.Join(", ", sl.Urban.ByRule.Select(kv => $"{kv.Key} {kv.Value}")) + ")" : "") +
                              $", {sl.Urban.Capped}× Ausbreitung nach {UrbanAreas.MaxFlood / 1000:0} km gestoppt, {sl.UrbanSkipped} 50er-Schilder innerorts entbehrlich");
         }
+        HeightsPlaced = [];
         if (mapping.Signs is { } sgs && Signage.Enabled)
         {
-            var sg = Signage.Apply(map, speedInfo, sgs, input, signGround);
+            var sg = Signage.Apply(map, speedInfo, sgs, input, signGround, Headroom.Covered(decks));
+            HeightsPlaced = sg.Heights;
+            if (sg.MaxHeight > 0) warnings.Add($"Info: {sg.MaxHeight} Schilder „Durchfahrtshöhe“ (Zeichen 265) vor Brücken mit maxheight: {string.Join(", ", sg.Heights.Select(HeightSignModel.Text))}");
+            if (sg.HeightMissing.Count > 0) warnings.Add($"Info: kein Platz für die Durchfahrtshöhe (Kreuzung an der Brücke): {string.Join(", ", sg.HeightMissing.Select(p => $"({p.X:0},{p.Z:0})"))}");
             warnings.Add($"Info: Schilder an Kreuzungen und Ausfahrten: {sg.Total} – Vorfahrt achten {sg.GiveWay}, Stopp {sg.Stop} (davon {sg.FromOsm} aus OSM give_way/stop" +
                          (sg.OsmOff > 0 ? $", {sg.OsmOff} OSM-Knoten ohne Kreuzung in der Karte" : "") + (sg.PrefabMajor > 0 ? $"; {sg.PrefabMajor} Arme mit Vorfahrt im Prefab ausgelassen" : "") + $"), Vorfahrtstraße {sg.PriorityRoad}, Vorfahrt {sg.Priority} aus OSM DE:301" + (sg.PriorityOff > 0 ? $" ({sg.PriorityOff} ohne Straße der Karte)" : "") + ", " +
                          $"Einfahrt verboten {sg.NoEntry}, Autobahn {sg.MotorwayStart}, Autobahnende {sg.MotorwayEnd}; {sg.Exits} Gabelungen/Ausfahrten: {sg.Announce} Ankündigungen, {sg.Advance} Vorwegweiser, " +
@@ -1713,6 +1717,8 @@ public static class MapWriter
     internal static List<DeadEnds.Placed> DeadEndsPlaced = [];
     /// <summary>Gesetzte Städte (für def/city.&lt;karte&gt;.sii), null = keine Städte.</summary>
     internal static Cities.Result? CitiesPlaced;
+    /// <summary>Höhen (dm) der gesetzten Zeichen 265, für die das Mod Modelle braucht.</summary>
+    internal static IReadOnlyCollection<int> HeightsPlaced = [];
 
     /// <summary>Fehlersuche: Punkte der Straßen aus OSM2ETS_RPROBE (Ids, Komma) je Schritt auf stderr.</summary>
     /// <summary>Abzweig an Kreuzung ohne Prefab und andere Fahrbahn: jeweils die einander nächsten Endstücke.</summary>

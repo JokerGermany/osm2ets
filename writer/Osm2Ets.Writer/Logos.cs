@@ -76,10 +76,11 @@ public static class Logos
         "\t\tu_address : clamp\n\t\tv_address : clamp\n\t\tmip_filter : none\n\t}\n}\n";
 
     /// <summary>.tobj wie die SCS-Logos (Kopf 40 Bytes, danach Länge und Pfad der .dds).</summary>
-    public static byte[] Tobj(string ddsPath)
+    public static byte[] Tobj(string ddsPath, bool mips = false)
     {
         byte[] head = [1, 10, 177, 112, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                        1, 0, 0, 0, 2, 0, 3, 3, 2, 0, 2, 2, 0, 0, 0, 0, 0, 1, 0, 0];
+        if (mips) head[28] = 3;     // Verkleinerungsstufen: Vorgabe des Spiels statt keine
         var p = Encoding.ASCII.GetBytes(ddsPath);
         var res = new byte[head.Length + 8 + p.Length];
         head.CopyTo(res, 0);
@@ -88,21 +89,34 @@ public static class Logos
         return res;
     }
 
-    /// <summary>Unkomprimierte DDS (A8R8G8B8, eine Ebene). <paramref name="rgba"/>: Zeilen von oben.</summary>
-    public static byte[] Dds(int w, int h, byte[] rgba)
+    /// <summary>Unkomprimierte DDS (A8R8G8B8). <paramref name="rgba"/>: Zeilen von oben. mips: mit allen Verkleinerungsstufen
+    /// (nur quadratische Bilder mit einer Zweierpotenz als Seite, deckend).</summary>
+    public static byte[] Dds(int w, int h, byte[] rgba, bool mips = false)
     {
+        int levels = mips ? 1 + (int)MathF.Round(MathF.Log2(w)) : 1;
         using var ms = new MemoryStream();
         using var bw = new BinaryWriter(ms);
         bw.Write(Encoding.ASCII.GetBytes("DDS "));
-        bw.Write(124); bw.Write(0x1 | 0x2 | 0x4 | 0x8 | 0x1000); bw.Write(h); bw.Write(w); bw.Write(w * 4);
-        bw.Write(0); bw.Write(0);
+        bw.Write(124); bw.Write(0x1 | 0x2 | 0x4 | 0x8 | 0x1000 | (mips ? 0x20000 : 0)); bw.Write(h); bw.Write(w); bw.Write(w * 4);
+        bw.Write(0); bw.Write(mips ? levels : 0);
         for (int i = 0; i < 11; i++) bw.Write(0);
         bw.Write(32); bw.Write(0x1 | 0x40); bw.Write(0); bw.Write(32);
         bw.Write(0x00FF0000); bw.Write(0x0000FF00); bw.Write(0x000000FF); unchecked { bw.Write((int)0xFF000000); }
-        bw.Write(0x1000); bw.Write(0); bw.Write(0); bw.Write(0); bw.Write(0);
-        for (int i = 0; i < w * h; i++)
+        bw.Write(mips ? 0x401008 : 0x1000); bw.Write(0); bw.Write(0); bw.Write(0); bw.Write(0);
+        for (int l = 0; l < levels; l++)
         {
-            bw.Write(rgba[i * 4 + 2]); bw.Write(rgba[i * 4 + 1]); bw.Write(rgba[i * 4]); bw.Write(rgba[i * 4 + 3]);
+            for (int i = 0; i < w * h; i++)
+            {
+                bw.Write(rgba[i * 4 + 2]); bw.Write(rgba[i * 4 + 1]); bw.Write(rgba[i * 4]); bw.Write(rgba[i * 4 + 3]);
+            }
+            if (l + 1 == levels) break;
+            var half = new byte[w * h];
+            for (int y = 0; y < h / 2; y++) for (int x = 0; x < w / 2; x++) for (int c = 0; c < 4; c++)
+            {
+                int o = (y * 2 * w + x * 2) * 4 + c;
+                half[(y * (w / 2) + x) * 4 + c] = (byte)((rgba[o] + rgba[o + 4] + rgba[o + w * 4] + rgba[o + w * 4 + 4] + 2) / 4);
+            }
+            rgba = half; w /= 2; h /= 2;
         }
         bw.Flush();
         return ms.ToArray();

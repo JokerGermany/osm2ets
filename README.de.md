@@ -1259,6 +1259,12 @@ Tafeln). Im Spiel sind sie noch nicht geprüft.
   steht nur, wo OSM `traffic_sign=DE:301` hat; auf dieser Zufahrt entfällt Zeichen 306. Mit `"derive": true` unter `signs` in `mapping.jsonc` kommen Schilder nach der Straßenklasse dazu, wo OSM nichts
   sagt: an Straßen, die in eine höhere ab `tertiary` münden, an Rampen und Einfahrten der Autobahn – außer das Prefab gibt dem Arm Vorfahrt.
 - **Einfahrt verboten** beiderseits am Ende von Einbahnstraßen, **Autobahn/Ende der Autobahn** an Anschlussstellen.
+- **Durchfahrtshöhe** (Zeichen 265) vor Brücken, deren untere Straße `maxheight` unter 4,5 m hat: rechts, 8 m davor, je Richtung
+  eins; bei Brücken dicht hintereinander nur vor der ersten. Liegt direkt an der Brücke eine Kreuzung, steht es dahinter am
+  Rand der Brücke, sonst davor an der Straße, die geradeaus hineinführt. Findet sich gar kein Platz, nennt das Protokoll die Stelle. Das Spiel hat kein
+  solches Schild mit Zahl. Der Writer rechnet deshalb Modell und Bild selbst und legt sie neben die Karte ins Mod:
+  `model/osm2ets/max_height_38.*` (je Höhe, abgerundet auf 10 cm) und `def/world/sign.osm2ets.sii`. **Beides gehört mit ins Mod**, sonst
+  fehlt das Schild. Einstellung `signs.max_height` (Vorsilbe der Namen; weglassen oder `null` = keine).
 - **Ausfahrten** (`highway=motorway_junction` und jede andere abzweigende Rampe): Ankündigung mit Nummer und Name 1000 m, an Kreuzen und
   Dreiecken auch 2000 m vorher, Vorwegweiser 500 m, Baken 300/200/100 m, Wegweiser am Beginn des Ausfahrtstreifens, „Ausfahrt“ auf der
   Trenninsel, sobald sie die 3,8 m breite Tafel samt Abstand fasst (5,2 m, höchstens 100 m hinter der Gabelung, sonst an der breitesten Stelle). Gabelt sich eine Rampe oder endet die Autobahn, stehen dort zwei Tafeln. Rastplätze: P (und WC) mit Name. Entfernungen zählen

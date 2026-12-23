@@ -136,6 +136,8 @@ var tests = new List<(string Name, Action Body)>
     ("Straßenende am Prefab: Versatz als Bogen statt S-Knick; Kurven aus OSM bleiben", EndKinks),
     ("Nebenstraße neben der Autobahn wegschieben: Enden an Prefabs bleiben liegen", PushKeepsPrefabEnds),
     ("Durchfahrtshöhe: Straße unter einer Brücke gesenkt, Enden an Prefabs bleiben; maxheight, Fußweg, zu kurze Straße", HeadroomUnderBridges),
+    ("Durchfahrtshöhe: Zeichen 265 vor der Brücke, eins je Richtung, keins ohne maxheight oder am Fußweg", HeightSigns),
+    ("Zeichen 265: Modell und Definition lesbar, Bildseite nach +z, Bild mit Verkleinerungsstufen", HeightSignFiles),
     ("Fuß-/Radwege liegen unter der Straße: Ende am Rand, Querung geteilt, Straßenende auf dem Weg", FootWaysUnderRoads),
     ("Fußweg neben einer Straße: wechselt nur auf die andere Seite, wo dort mehr Platz ist", PushStaysOnItsSide),
     ("Asphalt trifft auf zwei Schotterwege: Ende wird Schotter für Gabelung und Übergang, kurze Zufahrt bleibt", PavedMeetsGravel),
@@ -4816,6 +4818,93 @@ static void HeadroomUnderBridges()
     var side = Way("s", "track", [-40, 5, 45], [-20, 4.6, 30], [-3.6, 4.6, 17]);
     Run(Lower("unclassified", 40), side);
     Check(side.Points[^1][1] is < 4.4 and > 3.5 && side.Points[0][1] == 5 && side.Points[1][1] == 4.6, $"Feldweg endet auf {side.Points[^1][1]:0.00}");
+}
+
+static void HeightSigns()
+{
+    // Autobahnbrücken entlang x bei z = 0 (und weitere); darunter eine Straße nach Süden in Stücken von 50 m
+    (Signage.Result R, List<Sign> S) Run(RunEntry[] runs, params float[] bridges)
+    {
+        var cfg = MappingConfig.Load(ShippedMapping()); var map = new Map(); PrefabFootprint.Reset();
+        var info = new Dictionary<Road, SpeedLimits.Info>(); Road? prev = null; float z = -50f * runs.Length / 2;
+        foreach (var run in runs)
+        {
+            var style = cfg.Resolve(run);
+            var r = prev is null ? Road.Add(map, new(0, 0, z), new(0, 0, z + 50), style.RoadType, 5, 5) : prev.Append(new(0, 0, z + 50), style.RoadType, 5, 5);
+            info[r] = new(run, style); prev = r; z += 50;
+        }
+        var decks = bridges.Select(at =>
+        {
+            var b = MakeRoad("b", [[-60, 7, at], [60, 7, at]], new RunEntry { From = 0, To = 1, Highway = "motorway", Bridge = true });
+            return new Headroom.Deck(b, b.Runs[0], 6f, 1.58f);
+        }).ToList();
+        var res = Signage.Apply(map, info, cfg.Signs!, new(), new Ground(map), Headroom.Covered(decks));
+        return (res, map.MapItems.Values.OfType<Sign>().ToList());
+    }
+    RunEntry Way(double? max, string hw = "unclassified", bool oneway = false) => new() { Highway = hw, Lanes = oneway ? 1 : 2, Maxheight = max, Oneway = oneway };
+    void Pair(List<Sign> s, string model, float north, float south, string what)
+    {
+        Check(s.Count == 2 && s.All(x => x.Model.ToString() == model), $"{what}: {string.Join(" ", s.Select(x => $"{x.Model} {x.Node.Position}"))}");
+        var n = s.MinBy(x => x.Node.Position.Z)!; var o = s.MaxBy(x => x.Node.Position.Z)!;
+        // Fahrt nach Süden (+z): rechts ist Westen
+        Check(MathF.Abs(n.Node.Position.Z - north) < 2 && n.Node.Position.X is < -2 and > -12 && SignFacing(n).Y > 0.99f, $"{what}, nach Süden: {n.Node.Position}");
+        Check(MathF.Abs(o.Node.Position.Z - south) < 2 && o.Node.Position.X is > 2 and < 12 && SignFacing(o).Y < -0.99f, $"{what}, nach Norden: {o.Node.Position}");
+    }
+    var (r, s) = Run([Way(3.85), Way(3.85)], 0);
+    Check(r is { MaxHeight: 2, NoSpace: 0 } && r.Heights.SequenceEqual([38]), $"{r.MaxHeight} Schilder, Höhen {string.Join(",", r.Heights)}");
+    Pair(s, "osm_h38", -14, 14, "eine Brücke über der Naht zweier Stücke");
+    // in OSM trägt oft nur das Stück unter der Brücke maxheight
+    Pair(Run([Way(null), Way(3.5), Way(null)], 0).S, "osm_h35", -14, 14, "nur das mittlere Stück");
+    Pair(Run([Way(3.5), Way(3.5)], -15, 15).S, "osm_h35", -29, 29, "zwei Fahrbahnen hintereinander");
+    Check(Run([Way(3.5), Way(3.5), Way(3.5), Way(3.5)], -60, 60).S.Count == 4, "zwei Brücken weit auseinander");
+    Check(Run([Way(3.5, oneway: true)], 0).S is [var one] && one.Node.Position.Z < -10, "Einbahnstraße");
+    Check(Run([Way(null)], 0).S.Count + Run([Way(4.5)], 0).S.Count + Run([Way(3.5, "path")], 0).S.Count + Run([Way(3.5)]).S.Count == 0, "Schild ohne maxheight, ab 4,5 m, am Weg oder ohne Brücke");
+    // Brücke quer über x = 14 (8 bis 20), die Kreuzung endet bei x = 10: Schild am Rand der Brücke oder vor der Kreuzung
+    try
+    {
+        var (map, info, spec) = SignTee(new() { Highway = "unclassified", Lanes = 2 }, new() { Highway = "unclassified", Lanes = 2 });
+        var east = info.Keys.Single(x => x.ForwardNode.Position.X > 100); info[east] = info[east] with { Run = new() { Highway = "unclassified", Lanes = 2, Maxheight = 3.8 } };
+        var b = MakeRoad("b", [[14, 7, -60], [14, 7, 60]], new RunEntry { From = 0, To = 1, Highway = "motorway", Bridge = true });
+        var res = Signage.Apply(map, info, spec, new(), new Ground(map), Headroom.Covered([new Headroom.Deck(b, b.Runs[0], 6f, 1.58f)]));
+        var h = map.MapItems.Values.OfType<Sign>().Where(x => x.Model.ToString() == "osm_h38").ToList();
+        Check(res is { MaxHeight: 2, HeightMissing.Count: 0 } && h.Count == 2, $"an der Kreuzung {h.Count} Schilder, {res.HeightMissing.Count} ohne Platz");
+        Check(h.Single(x => SignFacing(x).X > 0.9f).Node.Position.X < 21 && MathF.Abs(h.Single(x => SignFacing(x).X < -0.9f).Node.Position.X - 28) < 2, $"an der Kreuzung: {string.Join(" ", h.Select(x => x.Node.Position))}");
+    }
+    finally { PrefabFootprint.Reset(); }
+}
+
+static void HeightSignFiles()
+{
+    var root = Directory.CreateTempSubdirectory("osm2ets").FullName;
+    try
+    {
+        // zweite Karte im selben Mod: die Definition nennt beide Höhen
+        var def = Path.Combine(root, "def"); HeightSignModel.Write(root, def, "osm_h", [38]);
+        Check(HeightSignModel.Write(root, def, "osm_h", [22]) == 2, "Höhen der ersten Karte vergessen");
+        var sii = File.ReadAllText(Path.Combine(def, "world", HeightSignModel.DefFile));
+        Check(sii.Contains("sign.osm_h22") && sii.Contains("sign.osm_h38") && sii.Contains("/model/osm2ets/max_height_38.pmd"), sii);
+        var dir = Path.Combine(root, "model", "osm2ets");
+        byte[] pmd = File.ReadAllBytes(Path.Combine(dir, "max_height_38.pmd")), pmg = File.ReadAllBytes(Path.Combine(dir, "max_height_38.pmg"));
+        var m = TruckLib.Models.Model.Load(pmd, pmg);
+        using (var a = new MemoryStream()) { m.SerializePmd(new BinaryWriter(a)); Check(a.ToArray().SequenceEqual(pmd), ".pmd anders als von TruckLib"); }
+        using (var a = new MemoryStream()) { m.SerializePmg(new BinaryWriter(a)); Check(a.ToArray().SequenceEqual(pmg), ".pmg anders als von TruckLib"); }
+        Check(m.Looks.Single().Materials is [var face, var grey] && face == "/model/osm2ets/max_height_38.mat" && grey.EndsWith("grey.mat"), "Materialien");
+        var pieces = m.Parts.Single().Pieces;
+        foreach (var p in pieces)
+            foreach (var t in p.Triangles)
+            {
+                var v = new[] { t.A, t.B, t.C }.Select(i => p.Vertices[i]).ToArray();
+                Check(Vector3.Dot(Vector3.Cross(v[1].Position - v[0].Position, v[2].Position - v[0].Position), v[0].Normal) < 0, "Dreieck falsch herum");
+            }
+        Check(pieces[0].Vertices.All(v => v.Normal == Vector3.UnitZ), "Bildseite");
+        // Bild: von vorn (von +z) gesehen rechts = +x, oben = v 0
+        var right = pieces[0].Vertices.MaxBy(v => v.Position.X)!; var top = pieces[0].Vertices.MaxBy(v => v.Position.Y)!;
+        Check(right.TextureCoordinates[0].X > 0.99f && top.TextureCoordinates[0].Y < 0.01f && MathF.Abs(top.Position.Y - 2.7f) < 0.01f, "Bild gespiegelt");
+        var dds = File.ReadAllBytes(Path.Combine(dir, "max_height_38.dds"));
+        Check(dds.Length == 128 + 4 * Enumerable.Range(0, 9).Sum(i => (256 >> i) * (256 >> i)) && BitConverter.ToInt32(dds, 28) == 9, $"{dds.Length} Bytes");
+    }
+    finally { Directory.Delete(root, true); }
+    Check(HeightSignModel.Decimetres(3.8) == 38 && HeightSignModel.Decimetres(3.79) == 37 && HeightSignModel.Text(40) == "4,0m", "Rundung");
 }
 
 static void FootWaysUnderRoads()

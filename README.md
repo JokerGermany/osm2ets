@@ -1206,6 +1206,12 @@ They are not verified in game yet.
   `"derive": true` under `signs` in `mapping.jsonc` adds signs by road class where OSM says nothing: roads joining a higher one from `tertiary`
   up, ramps and motorway entries – unless the prefab itself gives that arm priority.
 - **No entry** on both sides at the end of one-way roads, **motorway/end of motorway** at interchanges.
+- **Maximum height** (sign 265) before bridges whose lower road has `maxheight` below 4.5 m: on the right, 8 m ahead, one per
+  direction; with bridges close behind each other only before the first. If a junction lies right at the bridge, the sign stands
+  behind it at the edge of the bridge, otherwise ahead of it on the road leading straight in. If there is no space at all, the log names the place. The
+  game has no such sign with a number, so the writer computes model and picture itself and puts them into the mod next to the
+  map: `model/osm2ets/max_height_38.*` (per height, rounded down to 10 cm) and `def/world/sign.osm2ets.sii`. **Both must be part
+  of the mod**, otherwise the sign is missing. Setting `signs.max_height` (prefix of the names; omit or `null` = none).
 - **Exits** (`highway=motorway_junction` and every other branching ramp): announcement with number and name at 1000 m, for interchanges also at
   2000 m, advance sign at 500 m, countdown markers at 300/200/100 m, exit sign at the start of the exit lane, "Ausfahrt" in the gore as
   soon as it holds the 3.8 m wide board with some distance (5.2 m, at most 100 m behind the fork, else at the widest spot). Where a ramp

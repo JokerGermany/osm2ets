@@ -34,7 +34,7 @@ internal static class Headroom
 
     static Vector3 V(double[] p) => MapWriter.ToVector(p);
     static Vector2 Flat(Vector3 p) => new(p.X, p.Z);
-    static bool Foot(RunEntry x) => x.Highway is "footway" or "path" or "cycleway" or "bridleway" or "pedestrian" or "steps";
+    internal static bool Foot(RunEntry x) => x.Highway is "footway" or "path" or "cycleway" or "bridleway" or "pedestrian" or "steps";
 
     /// <summary>Straße als Kurve wie im Spiel, etwa jeden Meter: An inneren Punkten zeigt sie in die Mitte der beiden Stücke, an
     /// Prefabs waagrecht, sonst entlang des ersten bzw. letzten Stücks.</summary>
@@ -83,17 +83,26 @@ internal static class Headroom
         }
     }
 
+    static List<Band> Bands(IEnumerable<Deck> decks) => decks.Where(d => d.Run.To > d.Run.From).Select(d =>
+    {
+        var line = Curve(d.Road, d.Run.From, d.Run.To); var pad = new Vector2(d.Half + 1);
+        return new Band(d, line, new Vector2(line.Min(q => q.P.X), line.Min(q => q.P.Z)) - pad, new Vector2(line.Max(q => q.P.X), line.Max(q => q.P.Z)) + pad);
+    }).ToList();
+
+    /// <summary>Prüft, ob ein Punkt einer Fahrbahn unter einer der Brücken liegt.</summary>
+    public static Func<Vector3, bool> Covered(IEnumerable<Deck> decks)
+    {
+        var bands = Bands(decks);
+        return q => bands.Any(b => q.X > b.Lo.X && q.X < b.Hi.X && q.Z > b.Lo.Y && q.Z < b.Hi.Y && b.Under(q) is not null);
+    }
+
     /// <param name="edges">Modellränder links und rechts der Linie je Straßenstück.</param>
     /// <param name="inserted">Meldet jeden neuen Punkt: Straße und Nummer des geteilten Stücks (dessen Stil gilt für beide Teile).</param>
     public static Result Apply(IReadOnlyList<RoadEntry> roads, IEnumerable<Deck> decks, Func<RoadEntry, int, (float L, float R)> edges,
                                Action<RoadEntry, int> inserted)
     {
         var low = new List<(Vector3, float, float)>();
-        var bands = Enabled ? decks.Where(d => d.Run.To > d.Run.From).Select(d =>
-        {
-            var line = Curve(d.Road, d.Run.From, d.Run.To); var pad = new Vector2(d.Half + 1);
-            return new Band(d, line, new Vector2(line.Min(q => q.P.X), line.Min(q => q.P.Z)) - pad, new Vector2(line.Max(q => q.P.X), line.Max(q => q.P.Z)) + pad);
-        }).ToList() : [];
+        var bands = Enabled ? Bands(decks) : [];
         int changed = 0; float most = 0;
         foreach (var r in roads)
         {

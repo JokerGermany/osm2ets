@@ -191,6 +191,13 @@ public static class Program
             File.WriteAllText(defPath, Cities.DefFile(cities, citySpec, name), new System.Text.UTF8Encoding(false));
             Console.WriteLine($"Städte:    {defPath} ({cities.Placed.Count} Stadt-Definitionen)");
         }
+        if (MapWriter.HeightsPlaced.Count > 0 && mapping.Signs?.MaxHeight is { } heightPrefix)
+        {
+            var defDir = Path.GetFullPath(o.GetValueOrDefault("--def-out") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outDir))!, "def"));
+            var modRoot = Path.GetDirectoryName(defDir)!;
+            HeightSignModel.Write(modRoot, defDir, heightPrefix, MapWriter.HeightsPlaced);
+            Console.WriteLine($"Schilder:  {Path.Combine(modRoot, HeightSignModel.Folder)} (Zeichen 265: {string.Join(", ", MapWriter.HeightsPlaced.Select(HeightSignModel.Text))})");
+        }
         {
             // Firmen je Stadt: def/company/<firma>/editor/<stadt>.sii (Fracht und Firmen selbst kommen aus dem Spiel).
             // Vorher die Dateien eines früheren Laufs für diese Karte entfernen (nur unsere, an der Kopfzeile erkannt).
