@@ -30,7 +30,8 @@ public static class Forests
     public static Func<Vector2, float>? WaterDistance;
     /// <summary>Abstand der ersten Reihe vom Fahrbahnrand (samt Modellversatz) – Straßen; Wege: <see cref="PathClear"/>.</summary>
     public const float RoadClear = 6f;
-    public const float PathClear = 2f;
+    /// <summary>Wege: Büsche und Bäume streuen laut curve_model bis 1,5 m um die Reihe, dazu etwa 2,5 m Radius eines Buschs.</summary>
+    public const float PathClear = 4f;
     public const float PrefabClear = 12f;
     public const float BuildingClear = 4f;
     /// <summary>Einzelbäume: Stamm mindestens so weit neben der Fahrbahn (samt Modellversatz) bzw. Prefab-Spuren.</summary>
@@ -367,20 +368,31 @@ public static class Forests
             int n = 0;
             foreach (var p in Clean(all).Append(new Vector2(float.NaN)))
             {
-                if (!float.IsNaN(p.X) && (heightAt is null || float.IsFinite(heightAt(p.X, p.Y)))) { part.Add(p); continue; }
+                bool ok = !float.IsNaN(p.X) && (heightAt is null || float.IsFinite(heightAt(p.X, p.Y)));
+                // Sprung über einen Weg (Ecke des Waldrands): ebenfalls teilen
+                bool jump = ok && part.Count > 0 && Vector2.Distance(part[^1], p) > 1.2f * Step && !Free(part[^1], p);
+                if (ok && !jump) { part.Add(p); continue; }
                 if (part.Count >= 2)
                 {
                     float len = 0;
                     for (int i = 0; i + 1 < part.Count; i++) len += Vector2.Distance(part[i], part[i + 1]);
                     if (len >= 8f)
                     {
-                        items += Chain(map, part, kind, seed + "/" + n++, heightAt);
+                        items += Chain(map, part, kind, seed + "/" + n++, heightAt, Free);
                         rowsN++;
                         length += len;
                     }
                 }
                 part = [];
+                if (jump) part.Add(p);
             }
+        }
+        // Gerade von a bis b (samt b) frei von Fahrbahnen, Gebäuden usw.?
+        bool Free(Vector2 a, Vector2 b)
+        {
+            int m = (int)(Vector2.Distance(a, b) / 2) + 1;
+            for (int i = 1; i <= m; i++) if (ix.Blocked(Vector2.Lerp(a, b, i / (float)m))) return false;
+            return true;
         }
 
         // 1) Waldränder
@@ -618,8 +630,9 @@ public static class Forests
     }
 
     /// <summary>Kurvenkette über die Punkte: Stücke so lang wie möglich (bis <see cref="MaxPiece"/>), solange die Gerade
-    /// zwischen den Knoten höchstens <see cref="MaxFloat"/> über und <see cref="MaxSink"/> unter dem Gelände liegt.</summary>
-    public static int Chain(Map map, List<Vector2> run, Kind kind, string seed, Func<float, float, float>? heightAt)
+    /// zwischen den Knoten höchstens <see cref="MaxFloat"/> über und <see cref="MaxSink"/> unter dem Gelände liegt und
+    /// <paramref name="free"/> sie zulässt (sonst schnitte sie in Bögen die Fahrbahn).</summary>
+    public static int Chain(Map map, List<Vector2> run, Kind kind, string seed, Func<float, float, float>? heightAt, Func<Vector2, Vector2, bool>? free = null)
     {
         var h = run.Select(p => heightAt is null ? 0f : heightAt(p.X, p.Y) - 0.1f).ToArray();
         var idx = new List<int> { 0 };
@@ -640,11 +653,22 @@ public static class Forests
                     float lin = h[start] + (h[end] - h[start]) * s / tot;
                     if (lin - h[i] > MaxFloat || h[i] - lin > MaxSink) ok = false;
                 }
-                if (!ok) break;
+                if (!ok || free is not null && !free(run[start], run[end])) break;
                 best = end;
             }
             idx.Add(best);
             start = best;
+        }
+        // Das Spiel legt die Pflanzen auf den Bogen, den die Knotenrichtungen vorgeben, nicht auf die Gerade: Neben einem Knick baucht
+        // ein langes Stück mehrere Meter aus. Solche Stücke in der Mitte teilen, bis der Bogen nahe an der Reihe und frei von Fahrbahnen ist
+        for (bool again = true; again;)
+        {
+            again = false;
+            for (int k = 0; k + 1 < idx.Count; k++)
+            {
+                if (idx[k + 1] - idx[k] < 2 || !Bulges(run, idx, k, free)) continue;
+                idx.Insert(k + 1, (idx[k] + idx[k + 1]) / 2); again = true;
+            }
         }
         Vector3 P(int i) => new(run[i].X, h[i], run[i].Y);
         var first = Curve.Add(map, P(idx[0]), P(idx[1]), kind.Model);
@@ -656,6 +680,31 @@ public static class Forests
             cur.Subcurves[0].Seed = Hash(seed + "/" + k);
         }
         return idx.Count - 1;
+    }
+
+    /// <summary>So weit (m) darf der Bogen eines Kurvenstücks von den Punkten der Reihe abweichen.</summary>
+    public const float MaxBulge = 3f;
+    /// <summary>Weicht der Bogen des Stücks k (Hermite wie im Spiel; Knotenrichtung = Mittel der beiden Stücke) zu weit ab oder in eine Fahrbahn?</summary>
+    static bool Bulges(List<Vector2> run, List<int> idx, int k, Func<Vector2, Vector2, bool>? free)
+    {
+        Vector2 Dir(int i) => Vector2.Normalize(run[idx[i + 1]] - run[idx[i]]);
+        Vector2 a = run[idx[k]], b = run[idx[k + 1]], d = Dir(k);
+        var u = k == 0 ? d : Vector2.Normalize(Dir(k - 1) + d); var v = k + 2 == idx.Count ? d : Vector2.Normalize(d + Dir(k + 1));
+        float len = Vector2.Distance(a, b); var prev = a; int steps = Math.Max(16, (int)(len / 2));
+        for (int i = 1; i < steps; i++)
+        {
+            float t = i / (float)steps, t2 = t * t, t3 = t2 * t, best = float.MaxValue;
+            var p = (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * len * u + (3 * t2 - 2 * t3) * b + (t3 - t2) * len * v;
+            if (free is not null && !free(prev, p)) return true;
+            prev = p;
+            for (int j = idx[k]; j < idx[k + 1]; j++)
+            {
+                var ab = run[j + 1] - run[j]; float s = Math.Clamp(Vector2.Dot(p - run[j], ab) / MathF.Max(ab.LengthSquared(), 1e-6f), 0, 1);
+                best = MathF.Min(best, Vector2.Distance(p, run[j] + ab * s));
+            }
+            if (best > MaxBulge) return true;
+        }
+        return false;
     }
 
     static void Setup(Curve c, Kind kind, string seed, int k)

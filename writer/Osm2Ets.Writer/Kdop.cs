@@ -34,7 +34,10 @@ public static class Kdop
     /// (Gebäude aus dem Katalog, Bäume).</summary>
     public static readonly Dictionary<Model, (Vector3 Min, Vector3 Max)> ModelBoxes = [];
 
-    public static void Reset() => ModelBoxes.Clear();
+    /// <summary>Stützen unter Brücken: reichen von ihrem Knoten bis zu 50 m hinunter.</summary>
+    public static readonly HashSet<Sign> Pillars = [];
+
+    public static void Reset() { ModelBoxes.Clear(); Pillars.Clear(); }
 
     /// <summary>Kann TruckLib-intern auf die Begrenzungskörper zugegriffen werden (Reflection)?</summary>
     public static bool Available => KdopProp is not null && NodesMethod is not null;
@@ -183,8 +186,8 @@ public static class Kdop
             case Buildings b:
                 a.Pad(25 + Bulge * Chord(b.Node, b.ForwardNode), 20, 50);
                 break;
-            case Sign:
-                a.Pad(20, 20, 20);
+            case Sign s:
+                a.Pad(20, Pillars.Contains(s) ? 60 : 20, 20);
                 break;
             case CityArea ca:
                 a.Pad(MathF.Max(ca.Width, ca.Height) + 10, 50, 50);
