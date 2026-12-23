@@ -14,6 +14,7 @@ var tests = new List<(string Name, Action Body)>
     ("Prüfung: kaputte Straßen werden erkannt", ValidateRejectsBrokenRoads),
     ("Aufbau: Stücke, Typwechsel, Startpunkt, Maßstab", BuildProducesExpectedMap),
     ("Speichern und erneut laden", SaveAndReopen),
+    ("Mod: Manifest, Beschreibung und LIESMICH neben der Karte, eigene Dateien bleiben", ModFilesWritten),
     ("Straßentypen aus .scs-Archiv lesen", LookListerReadsArchive),
     ("Regression: Stück mit Mittelpunkt in knotenlosem Sektor bleibt erhalten", SectorWithoutNodeIsSaved),
     ("Auflösung Normal: Geländeraster wird neu berechnet", ResolutionRecalculatesTerrain),
@@ -6399,4 +6400,19 @@ static void PathCornerOnCarPark()
     }
     // außerhalb des Parkplatzes bleibt er, wie er ist
     Check(CarParks.PathCorners([TwoWay("w", "footway", 1, 2, null, (100, 0), (98, -30), (109, -31))], park).Count == 0, "Weg abseits erfasst");
+}
+
+static void ModFilesWritten()
+{
+    var dir = Directory.CreateTempSubdirectory("osm2ets-mod").FullName;
+    try
+    {
+        Check(ModFiles.Write(dir, "karte", "v1 \"x\"").Count == 3, "nicht drei Dateien");
+        var m = File.ReadAllBytes(Path.Combine(dir, "manifest.sii")); var t = Encoding.UTF8.GetString(m);
+        Check(m[0] == (byte)'S' && t.StartsWith("SiiNunit\n{") && t.Contains("package_version: \"v1 x\"") && t.Contains("category[]: \"map\"") && t.Count(c => c == '{') == 2 && t.Count(c => c == '}') == 2, t);
+        Check(File.ReadAllText(Path.Combine(dir, "mod_description.txt")).Contains("OpenStreetMap contributors"), "Quelle fehlt");
+        File.WriteAllText(Path.Combine(dir, "manifest.sii"), "eigenes"); File.Delete(Path.Combine(dir, "LIESMICH.txt"));
+        Check(ModFiles.Write(dir, "karte", "v2") is ["LIESMICH.txt"] && File.ReadAllText(Path.Combine(dir, "manifest.sii")) == "eigenes", "eigenes Manifest überschrieben");
+    }
+    finally { Directory.Delete(dir, true); }
 }

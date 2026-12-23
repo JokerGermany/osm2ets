@@ -30,6 +30,8 @@ public static class Program
                  neben dem Programm; erzeugt mit scripts/building_catalog.py).
                  Firmenhöfe bekommen hinten einen Lagerstreifen mit Containern, Paletten usw. aus dem Objekt-
                  Katalog (Vorgabe: props.jsonc neben dem Programm; erzeugt mit scripts/props_catalog.py).
+                 Heißt <ordner> „map", legt der Writer daneben manifest.sii, mod_description.txt und LIESMICH.txt an,
+                 falls sie fehlen (--mod-version <text>: Version im Mod-Manager, Vorgabe 1.0).
           looks  --game <ETS2-Spielordner> [--filter <text>] [--all]
                  Listet die Straßentypen (road_look) aus den .scs-Archiven, um mapping.jsonc zu füllen.
           prefabs --game <ETS2-Spielordner> [--filter <text>] [--all]
@@ -266,6 +268,13 @@ public static class Program
         }
         int layerFiles = o.ContainsKey("--no-layer-files") ? 0 : MapWriter.EnsureLayerFiles(sectorDir);
 
+        // nur im Aufbau eines Mods (…/map/<karte>.mbd): Dateien für den Mod-Manager daneben
+        if (Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(outDir))) == "map")
+        {
+            var modRoot = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(outDir)))!;
+            var made = ModFiles.Write(modRoot, name, o.GetValueOrDefault("--mod-version") ?? "1.0");
+            if (made.Count > 0) Console.WriteLine($"Mod:       {string.Join(", ", made)} in {modRoot}");
+        }
         Console.WriteLine($"Geschrieben: {mbd}");
         Console.WriteLine($"  Straßen {result.RoadsWritten}, übersprungen {result.RoadsSkipped}, " +
                           $"Straßenstücke {result.Items}, Typwechsel {result.StyleChanges}");

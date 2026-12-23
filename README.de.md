@@ -1404,6 +1404,10 @@ ihre Ortstafeln bekannt sind (`place`-Knoten außerhalb des Ausschnitts), bekomm
 Land, Einwohner, Beschriftungsversatz; Token `o2_…` (Umlaute umschrieben), damit keine SCS-Stadt überschrieben
 wird. Weiler (`hamlet`) bekommen keinen Namen. Der Ordner `def/` gehört in den Mod-Ordner neben `map/`.
 
+Heißt der `--out`-Ordner `map`, legt der Writer daneben auch `manifest.sii`, `mod_description.txt` und `LIESMICH.txt` an, damit das
+Spiel den Ordner (oder das ZIP daraus) im Mod-Manager als Mod führt. Vorhandene Dateien bleiben unverändert; `--mod-version v12` setzt
+die angezeigte Version (Vorgabe 1.0). Beim Packen den ganzen Inhalt des Ordners nehmen, `manifest.sii` liegt ganz oben.
+
 ## Wasser
 
 Wasserflächen aus OSM kommen ins Zwischenformat (`water[]`, ganze Datei, Umrisse auf 1,5 m vereinfacht,
