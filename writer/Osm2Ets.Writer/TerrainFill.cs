@@ -40,6 +40,8 @@ public static class TerrainFill
     /// <summary>Zwischen zwei Straßen: Gelände als gerade Rampe von der eigenen zur fremden Fahrbahnhöhe,
     /// wenn sich beide höchstens so viel unterscheiden (sonst Raster). Aus: OSM2ETS_RT_NOGAP.</summary>
     public static float GapMaxDh = EnvF("OSM2ETS_GAP_MAXDH", 3f);
+    /// <summary>Bis zu diesem Höhenunterschied (m) läuft Straßengelände zu einem tieferen Anschluss-Prefab hinunter; darüber liegt eher eine Brücke.</summary>
+    public const float KitMaxDh = 6f;
     public static bool GapRamp = Environment.GetEnvironmentVariable("OSM2ETS_RT_NOGAP") is null;
     public static int GapRamped;
     /// <summary>Straßengelände-Punkte, die als Rampe an ein höheres bzw. tieferes Prefab laufen.</summary>
@@ -141,6 +143,14 @@ public static class TerrainFill
         FineWaterCells.Clear();
         if (FinePrefabLanes is not null)
             foreach (var c in FinePrefabLanes) PrefabCells.Add(((int)MathF.Floor(c.X / PrefabCell), (int)MathF.Floor(c.Y / PrefabCell)));
+        // Flächen mit eigenem Untergrund (Parkplätze): feines Raster, sonst malen 16-m-Quads Zacken über den Rand
+        foreach (var ring in FineAreas)
+        {
+            if (ring.Length < 3) continue;
+            int i0 = (int)MathF.Floor(ring.Min(q => q.X) / PrefabCell), i1 = (int)MathF.Floor(ring.Max(q => q.X) / PrefabCell);
+            int j0 = (int)MathF.Floor(ring.Min(q => q.Y) / PrefabCell), j1 = (int)MathF.Floor(ring.Max(q => q.Y) / PrefabCell);
+            for (int i = i0; i <= i1; i++) for (int j = j0; j <= j1; j++) PrefabCells.Add((i, j));
+        }
         CoverCap.ConeLowered = 0; CoverCap.ConeRaised = 0; CoverCap.CoverLowered = 0;
         // mit CoverCap begrenzen Fahrbahnen das Füllgelände über ihre tatsächliche Oberfläche;
         // RoadCap nur noch für Brücken (Überbau) und Prefabs
@@ -613,6 +623,8 @@ public static class TerrainFill
     public static int ZonePieces;
     private const float PrefabCell = 8f, PrefabReach = 10f;
     private static readonly HashSet<(int, int)> PrefabCells = [];
+    /// <summary>Umrisse (x, z), über denen das Füllgelände feine Quads bekommt (Parkplatz-Untergrund).</summary>
+    public static readonly List<Vector2[]> FineAreas = [];
     private static readonly HashSet<(int, int)> FineWaterCells = [];
     public static int FinePieces;
 
@@ -780,7 +792,7 @@ public static class TerrainFill
     /// z quer, links negativ). Höhe wird am Weltpunkt neben der Straße abgefragt.
     /// </summary>
     internal static int ShapeRoadSide(RoadTerrain side, TerrainGridEntry grid, Vector3 pa, Vector3 pb, float size, float zSign, float edge, Vector2? tA = null, Vector2? tB = null, Func<float, float, float, (float Dist, float Height, bool Bridge)>? other = null, Vector3? dA = null, Vector3? dB = null, Func<Vector2, Vector2, float, float>? rayFree = null,
-                                       Func<float, float, (float Dist, float Height)>? prefabNear = null)
+                                       Func<float, float, (float Dist, float Height)>? prefabNear = null, float rollA = 0, float rollB = 0, Func<float, float, (float Dist, float Height)>? kitNear = null)
     {
         var q = side.QuadData;
         q.Offsets.Clear();
@@ -902,6 +914,7 @@ public static class TerrainFill
                 if (curve3) { var c3 = C3(u); c = new Vector2(c3.X, c3.Z); roadY = c3.Y; var tg = D3(u); nrm = new Vector2(-tg.Y, tg.X); x = 0; }
                 else if (world) { c = C(u); var tg = Dn(u); nrm = new Vector2(-tg.Y, tg.X); x = 0; }
                 else { x = len * u; c = a + f * x; nrm = new Vector2(-f.Y, f.X); }
+                roadY += (rollA + (rollB - rollA) * u) * zSign * edge;      // quer geneigt (an geneigten Prefabs): Höhe des Fahrbahnrands
                 var w = c + nrm * (zSign * d);
                 float h = grid.HeightAt(w.X, w.Y);
                 if (float.IsNaN(h)) continue;
@@ -930,6 +943,19 @@ public static class TerrainFill
                         float rj = d - edge;
                         float hg = roadY + (ph - roadY) * (rj / MathF.Max(rj + pd, 1e-3f));
                         h = hr + (hg - hr) * k;
+                        PrefabRamped++;
+                        goto shaped;
+                    }
+                }
+                // tieferes Anschluss-Prefab daneben (Autobahn unter einem Weg am Hang): Böschung bis an seinen Rand hinunter, sonst
+                // endete das Gelände als Wand auf oder an seinem Seitenstreifen
+                if (kitNear is not null)
+                {
+                    var (pd, ph) = kitNear(w.X, w.Y);
+                    if (!float.IsNaN(ph) && pd < GoreDist && roadY - ph >= GapMaxDh && roadY - ph < KitMaxDh)
+                    {
+                        float k = Math.Clamp((GoreDist - pd) / (GoreDist - GoreFull), 0, 1), hr = roadY + (h - roadY) * tt;
+                        h = hr + (MathF.Min(hr, roadY + (ph - roadY) * (dd / MathF.Max(dd + pd, 1e-3f))) - hr) * k;
                         PrefabRamped++;
                         goto shaped;
                     }
@@ -993,6 +1019,15 @@ public static class TerrainFill
                 n++;
             }
         return n;
+    }
+
+    /// <summary>Querneigung einer Straße an einem ihrer Knoten: Höhe je m nach rechts, in Richtung <paramref name="along"/> gesehen. Nur
+    /// an geneigten Prefabs (<see cref="PrefabFootprint.Tilted"/>) ungleich 0; dazwischen dreht das Spiel gleichmäßig.</summary>
+    internal static float Roll(Quaternion q, Vector3 along)
+    {
+        var r = Vector3.Transform(Vector3.UnitX, q); float h = MathF.Sqrt(r.X * r.X + r.Z * r.Z);
+        float s = h < 1e-6f || MathF.Abs(r.Y) < 1e-4f ? 0 : r.Y / h;
+        return Vector3.Dot(Vector3.Transform(-Vector3.UnitZ, q), along) < 0 ? -s : s;
     }
 
     /// <summary>Größte Breite, bis zu der keine Quad-Zeile umklappt (Kreuzprodukt wechselt Vorzeichen).</summary>

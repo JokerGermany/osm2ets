@@ -21,6 +21,7 @@ import numpy as np
 import osmium
 
 from .forests import _area, _simplify
+from .multipolygon import read_areas
 
 log = logging.getLogger(__name__)
 
@@ -74,7 +75,7 @@ def water_entries(input_path: str, profile, projector) -> tuple[list, dict]:
         return [], stats
     rd = _Reader()
     try:
-        rd.apply_file(input_path, locations=True)
+        read_areas(rd, input_path)
     except RuntimeError as e:
         log.warning("Wasser: %s – OSM-Datei nicht nach IDs sortiert (osmium sort), keine Wasserflächen", e)
         return [], stats

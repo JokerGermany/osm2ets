@@ -22,6 +22,8 @@ import re
 import numpy as np
 import osmium
 
+from .multipolygon import read_areas
+
 log = logging.getLogger(__name__)
 
 LEAF_TYPES = ("broadleaved", "needleleaved", "mixed", "leafless")
@@ -164,7 +166,7 @@ def forest_entries(input_path: str, profile, projector, roads: list[dict] | None
         return empty, stats
     rd = _Reader()
     try:
-        rd.apply_file(input_path, locations=True)
+        read_areas(rd, input_path)
     except RuntimeError as e:
         log.warning("Wälder: %s – OSM-Datei nicht nach IDs sortiert (osmium sort), keine Wälder", e)
         return empty, stats

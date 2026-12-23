@@ -30,6 +30,7 @@ import osmium
 
 from .buildings import min_rect
 from .forests import _area, _simplify
+from .multipolygon import read_areas
 
 log = logging.getLogger(__name__)
 
@@ -85,7 +86,7 @@ def landcover_entries(input_path: str, profile, projector) -> tuple[list, dict]:
         return [], stats
     rd = _Reader()
     try:
-        rd.apply_file(input_path, locations=True)
+        read_areas(rd, input_path)
     except RuntimeError as e:
         log.warning("Bodenbedeckung: %s – OSM-Datei nicht nach IDs sortiert (osmium sort), keine Flächen", e)
         return [], stats
