@@ -104,39 +104,14 @@ public static class SpeedLimits
     }
 
     public static Result Apply(Map map, Dictionary<Road, Info> info, SpeedLimitSpec spec,
-                               List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles,
                                List<CityLimitEntry>? cityLimits = null, Ground? ground = null)
     {
         var res = new Result();
         var live = info.Keys.Where(r => map.MapItems.ContainsKey(r.Uid)).ToHashSet();
         foreach (var dead in info.Keys.Where(r => !live.Contains(r)).ToList()) info.Remove(dead);
         var prefabLanes = PrefabFootprint.Centres3(map).Select(v => new Vector2(v.X, v.Z)).ToList();
-        // Fahrbahnbänder aller Straßen (Linie, Modellränder) für die Platzprüfung
-        var segs = new List<(Vector2 A, Vector2 B, float L, float R)>();
-        foreach (var e in roads)
-        {
-            if (!styles.TryGetValue(e, out var st)) continue;
-            for (int i = 0; i + 1 < e.Points.Count && i < st.Length; i++)
-            {
-                var (l, rr) = TerrainClearance.Edges(st[i]);
-                segs.Add((new((float)e.Points[i][0], (float)e.Points[i][2]), new((float)e.Points[i + 1][0], (float)e.Points[i + 1][2]), l, rr));
-            }
-        }
-        bool Free(Vector2 p)
-        {
-            foreach (var (a, b, l, rr) in segs)
-            {
-                var ab = b - a; float len = ab.Length();
-                if (len < 1e-3f) continue;
-                var d = ab / len; var ap = p - a;
-                float u = Vector2.Dot(ap, d);
-                if (u < -0.5f || u > len + 0.5f) continue;
-                float lat = d.X * ap.Y - d.Y * ap.X;   // > 0: rechts (x Osten, z Süden)
-                if (lat > -l - Margin && lat < rr + Margin) return false;
-            }
-            foreach (var q in prefabLanes) if (Vector2.DistanceSquared(q, p) < PrefabGap * PrefabGap) return false;
-            return true;
-        }
+        var bands = new RoadBands(info);
+        bool Free(Vector2 p) => !bands.On(p, Margin) && !prefabLanes.Any(q => Vector2.DistanceSquared(q, p) < PrefabGap * PrefabGap);
 
         string? Model(int v) => spec.Signs.TryGetValue(v == 0 ? "end" : v.ToString(), out var m) ? m : null;
 

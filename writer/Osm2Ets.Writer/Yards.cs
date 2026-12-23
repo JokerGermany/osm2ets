@@ -155,6 +155,8 @@ public static class Yards
         public readonly Vector2 Min = new(Ring.Min(p => p.X), Ring.Min(p => p.Y)), Max = new(Ring.Max(p => p.X), Ring.Max(p => p.Y));
         /// <summary>Weiter weg als <paramref name="m"/> (nach dem umgebenden Rechteck)?</summary>
         public bool Far(Vector2 p, float m) => p.X < Min.X - m || p.X > Max.X + m || p.Y < Min.Y - m || p.Y > Max.Y + m;
+        /// <summary>Innen oder höchstens so weit daneben, wie der Übergang ins Gelände reicht?</summary>
+        public bool Near(Vector2 p) => !Far(p, Soft) && Distance(p) < Soft;
         /// <summary>Abstand außerhalb (0 innen).</summary>
         public float Distance(Vector2 p)
         {

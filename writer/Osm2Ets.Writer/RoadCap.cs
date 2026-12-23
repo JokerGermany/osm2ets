@@ -225,14 +225,14 @@ public sealed class RoadCap
 
     /// <summary>
     /// Nächste ANDERE Straße (bzw. Prefab-Spur): Abstand von ihrem Modellrand (höchstens maxD),
-    /// ihre Fahrbahnhöhe an der nächsten Stelle und ob sie eine Brücke ist. Mit
+    /// ihre Fahrbahnhöhe an der nächsten Stelle, ob sie eine Brücke ist und wo diese Stelle liegt. Mit
     /// <paramref name="refY"/> zählen nur Straßen höchstens <see cref="NeighbourMaxDh"/> darüber
     /// oder darunter.
     /// </summary>
-    public (float Dist, float Height, bool Bridge) NearestOther(float x, float z, object owner, float maxD, float refY = float.NaN)
+    public (float Dist, float Height, bool Bridge, Vector2 At) NearestOther(float x, float z, object owner, float maxD, float refY = float.NaN)
     {
-        if (!index.TryGetValue(((int)MathF.Floor(x / Cell), (int)MathF.Floor(z / Cell)), out var l)) return (maxD, float.NaN, false);
-        float best = maxD, bh = float.NaN; bool bb = false;
+        if (!index.TryGetValue(((int)MathF.Floor(x / Cell), (int)MathF.Floor(z / Cell)), out var l)) return (maxD, float.NaN, false, default);
+        float best = maxD, bh = float.NaN; bool bb = false; Vector2 at = default;
         var p = new Vector2(x, z);
         foreach (var i in l)
         {
@@ -244,7 +244,7 @@ public sealed class RoadCap
                 // Prefab-Spurpunkt: Kreis wie in RayFree
                 if (!float.IsNaN(refY) && MathF.Abs(a.Y - refY) > NeighbourMaxDh) continue;
                 float dc = MathF.Max(0, Vector2.Distance(p, a2) - hw);
-                if (dc < best) { best = dc; bh = a.Y; bb = false; }
+                if (dc < best) { best = dc; bh = a.Y; bb = false; at = a2; }
                 continue;
             }
             float l2 = ab.LengthSquared();
@@ -257,9 +257,9 @@ public sealed class RoadCap
             float lat = MathF.Abs(Vector2.Dot(p - a2, right) - center) - hw;
             float lon = (u < 0 ? -u : u > 1 ? u - 1 : 0) * MathF.Sqrt(l2);
             float d = MathF.Max(0, MathF.Max(lat, lon));
-            if (d < best) { best = d; bh = hy; bb = bridge; }
+            if (d < best) { best = d; bh = hy; bb = bridge; at = a2 + ab * Math.Clamp(u, 0, 1); }
         }
-        return (best, bh, bb);
+        return (best, bh, bb, at);
     }
 
     /// <summary>Nächste Prefab-Spur (Kreis mit halber Spurbreite + Rand): Abstand von ihrem Rand

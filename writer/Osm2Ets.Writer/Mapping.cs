@@ -38,6 +38,8 @@ public sealed class MappingConfig
     public BridgeBodySpec? BridgeBody { get; set; }
     /// <summary>Brückenkörper je Straßentyp für alle übrigen Brücken ("*" = alle anderen Typen).</summary>
     public Dictionary<string, BridgeBodyType>? BridgeBodies { get; set; }
+    /// <summary>Stützen unter allen Körpern mit <see cref="BridgeBodyType.PillarAt"/>.</summary>
+    public BridgePillar? BridgePillar { get; set; }
     public MapSpec Map { get; set; } = new();
     /// <summary>Städtenamen auf der Weltkarte (siehe <see cref="Cities"/>); null = keine.</summary>
     public CitySpec? Cities { get; set; }
@@ -61,6 +63,9 @@ public sealed class MappingConfig
         if (cfg is null)
             throw new InvalidDataException($"{path}: leere Zuordnung");
         cfg.Validate(path);
+        foreach (var (_, body) in cfg.BridgeBodies ?? [])
+            foreach (var b in new[] { body, body.Sidewalk })
+                if (b is { Pillar: null, PillarAt: { } at }) b.Pillar = cfg.BridgePillar?.Under(at);
         return cfg;
     }
 
@@ -89,6 +94,7 @@ public sealed class MappingConfig
         Hatched?.Validate("hatched", errors);
         Narrow?.Validate("narrow", errors);
         BridgeBody?.Validate("bridge_body", errors);
+        BridgePillar?.Validate("bridge_pillar", errors);
         foreach (var (type, b) in BridgeBodies ?? [])
             b.Validate($"bridge_bodies.{type}", errors);
         SpeedLimits?.Validate("speed_limits", errors);
@@ -279,7 +285,28 @@ public sealed class BridgePillar
     public float Clear { get; set; } = 1f;
     /// <summary>Weitere Stützen, wo ein Feld länger wäre.</summary>
     public float MaxSpan { get; set; } = 40f;
+    /// <summary>Wie <see cref="MaxSpan"/> für hohe Brücken (mit <see cref="Tall"/>).</summary>
+    public float? TallSpan { get; set; }
+    /// <summary>Kürzere Brücken bekommen keine Stützen.</summary>
+    public float MinLength { get; set; }
+    /// <summary>So nah am Brückenende steht keine Stütze; dort trägt der Damm.</summary>
+    public float MinEnd { get; set; } = 3f;
+    /// <summary>Lage der Stützen einer Achse quer zur Brücke, ab der Straßenlinie, rechts positiv.</summary>
+    public List<float> At { get; set; } = [0];
     public ushort ViewDistance { get; set; } = 400;
+    /// <summary>Sichtweite der Stützen hoher Brücken.</summary>
+    public ushort TallViewDistance { get; set; } = 1400;
+
+    internal BridgePillar Under(List<float> at) { var p = (BridgePillar)MemberwiseClone(); p.At = at; return p; }
+
+    internal void Validate(string name, List<string> errors)
+    {
+        StyleSpec.CheckToken(Model, $"{name}.model", errors);
+        StyleSpec.CheckToken(Tall, $"{name}.tall", errors);
+        if (Width <= 0 || Depth <= 0) errors.Add($"{name}: width und depth größer 0 erwartet");
+        if (MaxSpan < 5 || TallSpan < 5) errors.Add($"{name}.max_span, tall_span: mindestens 5 erwartet");
+        if (At.Count == 0 || At.Any(a => a is < -20 or > 20)) errors.Add($"{name}.at: eine oder mehrere Lagen in −20–20 erwartet");
+    }
 }
 
 /// <summary>Brückenkörper (Railing mit Überbau, Widerlagern, Brüstung) für einen Straßentyp.</summary>
@@ -317,8 +344,10 @@ public sealed class BridgeBodyType
     public float Drop { get; set; }
     /// <summary>Geländer auf der Brücke, beiderseits der Fahrbahn (nur mit <see cref="Drop"/>).</summary>
     public BridgeRail? Rail { get; set; }
-    /// <summary>Stützen unter dem Körper; ohne Angabe keine.</summary>
+    /// <summary>Stützen unter dem Körper; ohne Angabe keine, außer mit <see cref="PillarAt"/>.</summary>
     public BridgePillar? Pillar { get; set; }
+    /// <summary>Stützen nach <see cref="MappingConfig.BridgePillar"/> in dieser Lage quer zur Brücke (<see cref="BridgePillar.At"/>).</summary>
+    public List<float>? PillarAt { get; set; }
 
     /// <summary>Stil des Brückenstücks: Fahrbahn nach <see cref="Surface"/>, Rand nach <see cref="Edge"/>.</summary>
     public ResolvedStyle OnBridge(ResolvedStyle s) => WithEdge(Surface?.TryGetValue(s.RoadType, out var f) == true
@@ -345,13 +374,7 @@ public sealed class BridgeBodyType
             StyleSpec.CheckToken(r.Model, $"{name}.rail.model", errors);
             if (Drop <= 0) errors.Add($"{name}.rail: nur mit drop");
         }
-        if (Pillar is { } p)
-        {
-            StyleSpec.CheckToken(p.Model, $"{name}.pillar.model", errors);
-            StyleSpec.CheckToken(p.Tall, $"{name}.pillar.tall", errors);
-            if (p.Width <= 0 || p.Depth <= 0) errors.Add($"{name}.pillar: width und depth größer 0 erwartet");
-            if (p.MaxSpan < 5) errors.Add($"{name}.pillar.max_span: mindestens 5 erwartet");
-        }
+        Pillar?.Validate($"{name}.pillar", errors);
         if (Side is not ("left" or "right")) errors.Add($"{name}.side: left oder right erwartet");
         if (Offset is < -30 or > 30) errors.Add($"{name}.offset: −30–30 erwartet");
     }

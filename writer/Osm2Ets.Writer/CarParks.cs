@@ -385,25 +385,29 @@ public static class CarParks
         return MathF.Abs(level - depotY) <= DepotSnap ? depotY : level;   // NaN (kein Depot): level
     }
 
-    /// <summary>Höhe eines Parkplatzes ohne Depot: Ausgleichsebene durch das Gelände (der Platz folgt dem Hang), bei
-    /// weniger als <see cref="SlopeMin"/> m Unterschied waagrecht im Median.</summary>
-    static Yards.Flat? PlaneOf(Vector2[] ring, TerrainGridEntry grid, List<Vector2[]> zones)
+    /// <summary>Höhe eines Parkplatzes ohne Depot: Ausgleichsebene durch das Gelände (der Platz folgt dem Hang) und die Ränder
+    /// der Straßen, die an ihm entlangführen (<paramref name="edges"/>), bei weniger als <see cref="SlopeMin"/> m Unterschied
+    /// waagrecht – ohne Straßen im Median, sonst im Mittel.</summary>
+    static Yards.Flat? PlaneOf(Vector2[] ring, TerrainGridEntry grid, List<Vector2[]> zones, List<(Vector2 P, float H)> edges)
     {
         if (LevelOf(ring, grid, zones, float.NaN) is not { } med) return null;
         var min = new Vector2(ring.Min(p => p.X), ring.Min(p => p.Y)); var max = new Vector2(ring.Max(p => p.X), ring.Max(p => p.Y));
-        var q = new List<(Vector2 P, float H)>();
+        var q = new List<(Vector2 P, float H, float W)>();
         for (float x = min.X; x <= max.X; x += 4)
             for (float z = min.Y; z <= max.Y; z += 4)
             {
                 var v = new Vector2(x, z);
                 if (!InRing(ring, v) || zones.Any(zn => InRing(zn, v))) continue;
                 float h = grid.HeightAt(x, z);
-                if (!float.IsNaN(h)) q.Add((v, h));
+                if (!float.IsNaN(h)) q.Add((v, h, 1));
             }
-        var c = q.Aggregate(Vector2.Zero, (a, b) => a + b.P) / q.Count;
+        q.AddRange(edges.Select(e => (e.P, e.H, EdgeWeight)));
+        float sum = q.Sum(b => b.W);
+        var c = q.Aggregate(Vector2.Zero, (a, b) => a + b.P * b.W) / sum;
         var area = new Yards.Box(c, Vector2.UnitX, 0, 0);
-        double sxx = 0, szz = 0, sxz = 0, sxh = 0, szh = 0, mh = q.Average(b => b.H);
-        foreach (var (v, h) in q) { var d = v - c; sxx += d.X * d.X; szz += d.Y * d.Y; sxz += d.X * d.Y; sxh += d.X * (h - mh); szh += d.Y * (h - mh); }
+        double sxx = 0, szz = 0, sxz = 0, sxh = 0, szh = 0, mh = q.Sum(b => (double)b.H * b.W) / sum;
+        if (edges.Count > 0) med = (float)mh;
+        foreach (var (v, h, w) in q) { var d = v - c; sxx += w * d.X * d.X; szz += w * d.Y * d.Y; sxz += w * d.X * d.Y; sxh += w * d.X * (h - mh); szh += w * d.Y * (h - mh); }
         double det = sxx * szz - sxz * sxz;
         if (det < 1e-3) return new(area, med);
         var g = new Vector2((float)((sxh * szz - szh * sxz) / det), (float)((szh * sxx - sxh * sxz) / det));
@@ -411,8 +415,56 @@ public static class CarParks
         if (range < SlopeMin || g.Length() > SlopeMax) return new(area, med);
         return new(area, (float)mh, g);
     }
+    /// <summary>Höhe eines Parkplatzes: am Depot wie dessen Hof (<see cref="LevelOf"/>), sonst nach dem Gelände. Liegt mehr als ein
+    /// Drittel der Straßenränder an einem Platz abseits des Depots um <see cref="EdgeStep"/> höher oder tiefer, folgt er ihnen –
+    /// sonst stünde eine Stufe längs der Straße. Straßen, die mehr als <see cref="EdgeMax"/> höher oder tiefer liegen, führen nur vorbei.</summary>
+    internal static Yards.Flat? HeightOf(Vector2[] ring, TerrainGridEntry grid, List<Vector2[]> zones, Junctions.DepotPlan? depot, List<(Vector2 P, float H)> edges)
+    {
+        var plane = depot is null ? PlaneOf(ring, grid, zones, [])
+            : LevelOf(ring, grid, zones, depot.Y) is { } level ? new Yards.Flat(new Yards.Box(ring[0], Vector2.UnitX, 0, 0), level) : null;
+        if (plane is not { } f) return plane;
+        edges = edges.Where(e => MathF.Abs(e.H - f.At(e.P)) < EdgeMax).ToList();
+        if (3 * edges.Count(e => MathF.Abs(e.H - f.At(e.P)) > EdgeStep) <= edges.Count) return plane;
+        bool apart = depot is null || !depot.Zone.Any(new Yards.FlatRing(ring, _ => 0).Near) && !ring.Any(new Yards.FlatRing(depot.Zone, _ => 0).Near);
+        return apart ? PlaneOf(ring, grid, zones, edges) : plane;
+    }
+
     /// <summary>Ab so viel Höhenunterschied (m) folgt ein Parkplatz ohne Depot dem Gelände, höchstens mit diesem Gefälle.</summary>
     public const float SlopeMin = 0.5f, SlopeMax = 0.08f;
+    /// <summary>Ränder von Straßen höchstens so weit (m) neben dem Platz ziehen ihn auf ihre Höhe; ein Punkt (alle 2 m) wiegt so
+    /// viel wie so viele Geländepunkte (alle 4 m): Ein schmaler Streifen am Fahrbahnrand folgt der Straße, ein großer Platz kaum.</summary>
+    const float EdgeNear = 2f, EdgeWeight = 3f, EdgeStep = 0.4f, EdgeMax = 2f;
+    /// <summary>Höhe der Plätze je OSM-Weg, aus <see cref="ShortenEntries"/> (dort liegen die Straßen fest).</summary>
+    static readonly Dictionary<long, Yards.Flat> Planes = [];
+
+    /// <summary>Punkte auf den Rändern der Straßen am und auf dem Platz; ohne Brücken, Fußwege und seine eigenen Einfahrten (die
+    /// enden auf seiner Höhe).</summary>
+    static List<(Vector2 P, float H)> RoadEdges(Vector2[] ring, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles)
+    {
+        var res = new List<(Vector2, float)>();
+        var area = new Yards.FlatRing(ring, _ => 0); var lo = area.Min - new Vector2(20); var hi = area.Max + new Vector2(20);
+        foreach (var r in roads)
+        {
+            if (!styles.TryGetValue(r, out var st)) continue;
+            foreach (var run in r.Runs)
+            {
+                if (run.Bridge || run.Tunnel || run.Service == "parking_entry" || run.Highway is "footway" or "path" or "cycleway" or "steps" or "pedestrian") continue;
+                for (int k = run.From; k < run.To && k < r.Points.Count - 1 && k < st.Length; k++)
+                {
+                    var a = MapWriter.ToVector(r.Points[k]); var b = MapWriter.ToVector(r.Points[k + 1]); var u = new Vector2(b.X - a.X, b.Z - a.Z); float len = u.Length();
+                    if (len < 0.1f || MathF.Max(a.X, b.X) < lo.X || MathF.Min(a.X, b.X) > hi.X || MathF.Max(a.Z, b.Z) < lo.Y || MathF.Min(a.Z, b.Z) > hi.Y) continue;
+                    var right = new Vector2(-u.Y, u.X) / len; var (l, rt) = TerrainClearance.Edges(st[k]); int n = Math.Max(1, (int)(len / 2));
+                    for (int i = 0; i < n; i++)
+                    {
+                        var p = Vector3.Lerp(a, b, (i + 0.5f) / n);
+                        foreach (float off in new[] { -l, rt })
+                            if (new Vector2(p.X, p.Z) + right * off is var e && area.Distance(e) <= EdgeNear) res.Add((e, p.Y));
+                    }
+                }
+            }
+        }
+        return res;
+    }
 
     /// <summary>Mittellinie eines Parkplatzes, der ein Streifen für eine Fahrgasse mit je einer Reihe an beiden Längsseiten
     /// ist (Breite 14,6–19 m auf ganzer Länge), sonst null. OSM zeichnet die Gasse dort oft neben der Mitte.</summary>
@@ -498,7 +550,7 @@ public static class CarParks
     /// Aus: OSM2ETS_FULL_ENTRY=1.</summary>
     public static int ShortenEntries(IntermediateFile input, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles)
     {
-        CutLanes.Clear(); FlatLanes.Clear(); ShortEntries.Clear();
+        CutLanes.Clear(); FlatLanes.Clear(); ShortEntries.Clear(); Planes.Clear();
         if (!Enabled || input.TerrainGrid is not { Nx: > 1, Nz: > 1 } grid || Environment.GetEnvironmentVariable("OSM2ETS_FULL_ENTRY") == "1") return 0;
         // die Prefabs stehen noch nicht: Depots in ihrer geplanten Lage
         var zones = Junctions.DepotPlans.Where(d => d.Zone.Length >= 3).Select(d => d.Zone).ToList();
@@ -509,9 +561,8 @@ public static class CarParks
             if (depot is null && park.Company != 0 || park.Points.Count < 4) continue;
             var ring = park.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToArray();
             if (Vector2.Distance(ring[0], ring[^1]) < 0.01f) ring = ring[..^1];
-            var plane = depot is null ? PlaneOf(ring, grid, zones)
-                : LevelOf(ring, grid, zones, depot.Y) is { } lv ? new Yards.Flat(new Yards.Box(ring[0], Vector2.UnitX, 0, 0), lv) : null;
-            if (plane is not { } level) continue;
+            if (HeightOf(ring, grid, zones, depot, RoadEdges(ring, roads, styles)) is not { } level) continue;
+            Planes[park.OsmWay] = level;
             var strip = StripLane(ring);
             foreach (var r in roads)
             {
@@ -671,9 +722,7 @@ public static class CarParks
             var nl = lanes.Where(q => nearBox.Contains(q)).ToList();
             var ns = segs.Where(s => nearBox.Hits(s.A, s.B, 0)).ToList();
             var nz = zones.Where(z => z.Any(q => nearBox.Contains(q)) || InRing(z, nearBox.C)).ToList();
-            var plane = depot is null ? PlaneOf(ring, grid, nz)
-                : LevelOf(ring, grid, nz, depot.Y) is { } lv ? new Yards.Flat(new Yards.Box(ring[0], Vector2.UnitX, 0, 0), lv) : null;
-            if (plane is not { } level) { notes.Add($"w{park.OsmWay}: kein Gelände"); continue; }
+            if ((Planes.TryGetValue(park.OsmWay, out var known) ? known : HeightOf(ring, grid, nz, depot, [])) is not { } level) { notes.Add($"w{park.OsmWay}: kein Gelände"); continue; }
 
             var aisleSegs = new List<(Vector2 A, Vector2 B)>();
             // Fahrgasse, die als Straße gebaut ist (parking_entry): dort gilt die Straße in ihrer tatsächlichen Lage und Breite,

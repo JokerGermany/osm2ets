@@ -42,6 +42,11 @@ public static class TerrainFill
     public static float GapMaxDh = EnvF("OSM2ETS_GAP_MAXDH", 3f);
     /// <summary>Bis zu diesem Höhenunterschied (m) läuft Straßengelände zu einem tieferen Anschluss-Prefab hinunter; darüber liegt eher eine Brücke.</summary>
     public const float KitMaxDh = 6f;
+    /// <summary>Rampe zwischen zwei Fahrbahnen, wo die andere höchstens etwa 78° von der eigenen Querrichtung abweicht (aus:
+    /// OSM2ETS_RAMP_ANYWHERE=1). Liegt sie weiter seitlich, gilt die Rampe nur bis AsideFull m Unterschied zwischen Raster und
+    /// Fahrbahn und klingt bis AsideNone m aus.</summary>
+    const float BetweenCos = 0.2f, AsideFull = 0.8f, AsideNone = 1.6f;
+    static readonly bool OnlyBetween = Environment.GetEnvironmentVariable("OSM2ETS_RAMP_ANYWHERE") != "1";
     public static bool GapRamp = Environment.GetEnvironmentVariable("OSM2ETS_RT_NOGAP") is null;
     public static int GapRamped;
     /// <summary>Straßengelände-Punkte, die als Rampe an ein höheres bzw. tieferes Prefab laufen.</summary>
@@ -370,8 +375,7 @@ public static class TerrainFill
             return e;
         }
 
-        var material = new Token(Road.Add(new Map(), Vector3.Zero, new Vector3(10, 0, 0), "ger1", 1, 1)
-                                     .Right.Terrain.QuadData.BrushMaterials[0].Name.ToString());
+        var material = Material();
         int items = 0, rows = 0; double area = 0;
         var perPass = new Dictionary<float, int>();
         var covered = new bool[mw * mh];
@@ -737,6 +741,10 @@ public static class TerrainFill
         return n;
     }
 
+    /// <summary>Geländematerial, das auch neue Straßen bekommen (Gras).</summary>
+    internal static Token Material() => new(Road.Add(new Map(), Vector3.Zero, new Vector3(10, 0, 0), "ger1", 1, 1)
+                                                .Right.Terrain.QuadData.BrushMaterials[0].Name.ToString());
+
     /// <summary>Feste Reihenbreiten des Spiels quer zur Streifenrichtung (map-docs, „Quad Info Struct“).</summary>
     private static readonly float[] RowSizes = [1, 1, 1, 2, 6, 6, 10, 10, 10, 20, 40, 50, 50, 50, 100];
 
@@ -791,7 +799,7 @@ public static class TerrainFill
     /// Annahme (ungeprüft): Offsets im lokalen System des Stücks (x entlang der Sehne,
     /// z quer, links negativ). Höhe wird am Weltpunkt neben der Straße abgefragt.
     /// </summary>
-    internal static int ShapeRoadSide(RoadTerrain side, TerrainGridEntry grid, Vector3 pa, Vector3 pb, float size, float zSign, float edge, Vector2? tA = null, Vector2? tB = null, Func<float, float, float, (float Dist, float Height, bool Bridge)>? other = null, Vector3? dA = null, Vector3? dB = null, Func<Vector2, Vector2, float, float>? rayFree = null,
+    internal static int ShapeRoadSide(RoadTerrain side, TerrainGridEntry grid, Vector3 pa, Vector3 pb, float size, float zSign, float edge, Vector2? tA = null, Vector2? tB = null, Func<float, float, float, (float Dist, float Height, bool Bridge, Vector2 At)>? other = null, Vector3? dA = null, Vector3? dB = null, Func<Vector2, Vector2, float, float>? rayFree = null,
                                        Func<float, float, (float Dist, float Height)>? prefabNear = null, float rollA = 0, float rollB = 0, Func<float, float, (float Dist, float Height)>? kitNear = null)
     {
         var q = side.QuadData;
@@ -962,11 +970,17 @@ public static class TerrainFill
                 }
                 if (other is not null)
                 {
-                    var (od, oh, ob) = other(w.X, w.Y, roadY);
+                    var (od, oh, ob, oa) = other(w.X, w.Y, roadY);
                     if (od < GoreDist)
                     {
-                        float k = Math.Clamp((GoreDist - od) / (GoreDist - GoreFull), 0, 1);
-                        if (GapRamp && !ob && !float.IsNaN(oh) && MathF.Abs(oh - roadY) < GapMaxDh)
+                        float k = Math.Clamp((GoreDist - od) / (GoreDist - GoreFull), 0, 1), ramp = k;
+                        // liegt die andere Fahrbahn überhaupt jenseits dieser Stelle? An der Flanke einer Einmündung liegen beide
+                        // Arme nebeneinander; eine Rampe „dazwischen“ hielt das Gelände dort auf Fahrbahnhöhe, auch wenn der Hang
+                        // dahinter abfällt (Grube von 4,6 m neben der A 70)
+                        var toOther = oa - w;
+                        if (OnlyBetween && Vector2.Dot(toOther, nrm * zSign) <= BetweenCos * toOther.Length())
+                            ramp *= Math.Clamp((AsideNone - MathF.Abs(h - roadY)) / (AsideNone - AsideFull), 0, 1);
+                        if (GapRamp && ramp > 0 && !ob && !float.IsNaN(oh) && MathF.Abs(oh - roadY) < GapMaxDh)
                         {
                             // zwischen zwei Fahrbahnen: gerade Rampe von der eigenen zur fremden Höhe.
                             // Das Gelände der anderen Straße liegt von ihrer Seite her auf derselben
@@ -975,7 +989,7 @@ public static class TerrainFill
                             float hr = roadY + (h - roadY) * tt;
                             float rj = d - edge;
                             float hg = roadY + (oh - roadY) * (rj / MathF.Max(rj + od, 1e-3f));
-                            h = hr + (hg - hr) * k;
+                            h = hr + (hg - hr) * ramp;
                             GapRamped++;
                             goto shaped;
                         }

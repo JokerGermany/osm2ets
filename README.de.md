@@ -76,6 +76,13 @@ Wie Füll- und Straßengelände zusammenpassen:
   Am gemeinsamen Knoten zweier Straßenstücke mit verschieden breitem Gelände gilt die tiefere der beiden Höhen, sonst stand dort ein Schlitz
   quer zur Straße (aus: `OSM2ETS_NO_TERRAIN_SEAMS=1`). Schwebt ein freier Rand danach mehr als 0,3 m über dem Boden daneben, senkt er sich auf
   ihn, bis 4,5 m und nicht an Brückenenden (aus: `OSM2ETS_NO_TERRAIN_EDGES=1`).
+- Zum Schluss (`TerrainSkirts.cs`; aus: `OSM2ETS_NO_SKIRTS=1`) bekommt jeder freie Geländerand, der noch mehr als 0,3 m über der Fläche
+  daneben liegt – neben Widerlagern, an Prefabs, zwischen zwei Füllreihen –, eine Böschung 1 : 1 bis auf den Boden, vor einer Fahrbahn so
+  steil wie nötig; an Ecken läuft sie als Fächer herum, Spalten ohne Gelände bis 1,5 m werden überbrückt. Gelände ist nur von oben
+  sichtbar, an solchen Stufen sah man deshalb durch die Karte. Testgebiet L1: 108 m statt 5,6 km Kante mit mehr als 0,4 m Stufe.
+- Zwischen zwei Fahrbahnen läuft das Straßengelände als Rampe von der einen zur anderen Höhe, aber nur, wo die andere wirklich jenseits liegt.
+  Liegt sie seitlich (zwei Arme einer Einmündung) und weicht der Boden mehr als 0,8 m von der Fahrbahn ab, folgt das Gelände dem Boden
+  (aus: `OSM2ETS_RAMP_ANYWHERE=1`); vorher blieb dort eine Grube stehen.
 - Die Füllquads sind grob (bis 16 m); nach dem Setzen wird jedes Quad gegen die Fläche darüber
   geprüft und dort abgesenkt, wo es durchstoßen würde. Dazu zählt auch die Fahrbahn der Prefabs
   (um ihre Spurmitten, bei Kreuzungs-Prefabs 0,3 m Abstand): am Hang lag ein Quad zwischen einer
@@ -123,8 +130,9 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
   Brüstungen liegen dann 1,2–1,4 m außerhalb des Modellrands), im Spiel ungeprüft. Ob die
   `dlc_no_`-Modelle zum Grundspiel gehören, ist ungeprüft; gleich große Modelle des Grundspiels:
   `92`, `128`, `13`. Gerade Brücken werden ein Straßenstück; Brücken mit Kuppe oder Kurve bleiben
-  mehrere Stücke – ob das Spiel dann auch an den Stückgrenzen Widerlager setzt, ist ungeprüft.
-  Ohne Körper: Brücken über 200 m und Brücken, die ein Anschluss-Prefab überdeckt (siehe unten).
+  mehrere Stücke, ebenso Brücken über 200 m. Dass das Spiel an den Stückgrenzen dann kein Widerlager setzt, ist aus der SCS-Karte
+  geschlossen (dort laufen dieselben Körper über bis zu 14 Stücke und 1,3 km), im Spiel ungeprüft.
+  Ohne Körper: Brücken, die ein Anschluss-Prefab überdeckt (siehe unten).
   Der Überbau ist 1,6 m dick; bei 5,8–6,0 m Höhenunterschied der Fahrbahnen bleiben darunter
   4,2–4,4 m. Die Widerlager stehen immer quer zur Brücke – ein Railing folgt der Straße und lässt
   sich nicht schräg stellen. Kreuzt die untere Straße schräg, rückt sie zu den Brückenkanten hin
@@ -133,6 +141,11 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
   Straße an allen vier Ecken 3 m Platz bis zum Widerlager hat. Im Testgebiet L1: 9 Brücken,
   zusammen 61 m. Die flache Sohle darunter ist um denselben Versatz breiter; die Böschungen bleiben
   parallel zu den Widerlagern (werden dort aber steiler).
+- Stützen unter Brücken ab 60 m (`bridge_pillar`, Lage quer zur Brücke je Körper in `pillar_at`): neben den unteren Straßen mit 1,5 m Platz zu
+  deren Modellrand und weitere, wo ein Feld sonst länger als 45 m wäre, bei mehr als 12 m Höhe das lange Modell `dlc_no_90` und 60 m. Unter
+  den breiten Körpern (`dlc_no_4`) stehen je zwei nebeneinander; läuft ein Weg längs darunter, nur die neben ihm. Modelle, Lage und
+  Abstände wie in der SCS-Karte: Dort haben Brücken unter 45 m praktisch keine Stützen, ab 60 m rund die Hälfte. Der Fuß von `dlc_no_90`
+  reicht dort bis 49 m hinab; ob er unter der Talbrücke Lanzendorf (bis 50 m) überall den Boden erreicht, ist ungeprüft.
 - Schmale Brücken (`ger4`, `BridgeDecks.cs`): Der Körper `dlc_balt_38` hat eine 0,65 m hohe Brüstung, ein Geländer
   stünde halb darin. Er hängt deshalb an einem eigenen Straßenstück ohne Verkehr und ohne Karteneintrag, das 0,47 m
   unter der Fahrbahn liegt (`drop`); die Fahrbahn trägt beiderseits nur das Geländer `blkw_1`
@@ -164,8 +177,7 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
   bleibt das Prefab über dem Bauwerk: Gelände darunter offen, aber ohne Geländer und Körper.
   Endstücke der Zusatzspur-Straße bis 5,5 m zwischen Prefab und Brücke gehören zur Brücke – als
   eigene Straße stand ihr Gelände als schmale Zunge neben der Unterführung.
-- Neben Brückenenden und Prefabs und zwischen zwei Stücken Füllgelände am Hang bleiben an einzelnen Stellen Stufen im
-  Gelände, meist unter 1 m.
+- An der Seite von Anschluss-Prefabs im Hang ist der Geländerand uneben (Zacken um 0,5 m): Die Füllreihen laufen West-Ost, das Prefab schräg.
 - Kreuzungen ohne Prefab: Straßenstück zwischen zwei Kreuzungen zu kurz oder Winkel mehr als
   40° von T/X entfernt. Dort läuft ein Straßenpaar durch, die übrigen enden mit ihrer Stirnseite an seinem Fahrbahnrand (ab 60° mit
   deren Mitte, flacher mit der näheren Ecke; `OSM2ETS_ROAD_EDGE=0`: wie früher um ihre halbe Breite davor). Asphalt läuft dabei in Asphalt
@@ -528,7 +540,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ```sh
 python3 -m pytest                                   # 164 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 140 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 145 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # nur Tests mit diesem Text im Namen
 ```
 
@@ -999,7 +1011,8 @@ Reihen à 16 Plätze Rücken an Rücken, 10,2 × 40,4 m, flaches Decal 4 cm übe
 Blöcken gewinnt. Ein Block liegt ganz auf der Fläche (0,5 m Rand), frei von Depots und Höfen (1 m), Gebäuden (1 m),
 Straßen (1,5 m vom Fahrbahnrand, Fußwege 0,5 m) und Prefab-Spuren (3 m), mit höchstens 1,5 m Auf-/Abtrag und
 Böschung zu Straßen daneben wie bei den Höfen. Unter den Blöcken ist das Gelände eben (Mittel des Geländes auf der
-Fläche, bis 1 m an die Depothöhe gezogen), ringsum 10 m Übergang. Kleinere Flächen bekommen nur den Untergrund.
+Fläche, bis 1 m an die Depothöhe gezogen), ringsum 10 m Übergang. Liegen abseits des Depots mehr als ein Drittel der Straßenränder am Platz
+um 0,4–2 m höher oder tiefer, folgt er ihnen (Ausgleichsebene durch Straßenränder und Gelände), sonst stünde längs der Straße eine Stufe. Kleinere Flächen bekommen nur den Untergrund.
 Randreihen (seit v371; aus: `OSM2ETS_NO_CARPARK_ROWS=1`): Entlang der Kanten der Fläche liegen Reihen à fünf Plätze
 (15,5 × 5,05 m), davor 6,5 m Fahrgasse frei von Blöcken, Gebäuden und Depots. Die Markierung ist die Kurve „at parking
 lines“ (`curve.at_2i00j`, `base.scs`; seit v374) mit Anfang `d0_p_l_s`, Mitte `d0_p_l`, Ende `d0_p_l_e`, wie SCS sie
@@ -1218,7 +1231,9 @@ Tafel). Ortsname über die Schildvorlagen der SCS-Karte (`sign_templ.694` „de_
 `city_…_template` in `mapping.jsonc` weglassen (oder `OSM2ETS_NO_SIGN_BOARDS=1`, dann fehlen auch die Wegweiser).
 
 Schilder stehen auf dem fertigen Gelände (`Ground.cs`): bis 1,2 m unter und 1,5 m über der Fahrbahn folgen sie dem Boden, an höheren
-Böschungen bleiben sie auf Fahrbahnhöhe. Gesucht wird zuerst eine Stelle, an der der Boden höchstens 0,6 m abweicht (aus: `OSM2ETS_NO_SIGN_GROUND=1`).
+Böschungen bleiben sie auf Fahrbahnhöhe. Gesucht wird zuerst eine Stelle, an der der Boden höchstens 0,6 m abweicht (aus: `OSM2ETS_NO_SIGN_GROUND=1`)
+und unter und bis 5 m vor einer Tafel mindestens 0,35 m tiefer liegt als ihre Unterkante. Gibt es im Suchbereich keine, wird der Hang dort so weit
+abgesenkt (aus: `OSM2ETS_NO_SIGN_NICHES=1`). Den Platz neben Fahrbahnen prüft der Writer auf der gebauten Kurve (`RoadBands.cs`).
 
 ## Schilder an Kreuzungen und Ausfahrten
 
@@ -1234,7 +1249,7 @@ Tafeln). Im Spiel sind sie noch nicht geprüft.
 - **Einfahrt verboten** beiderseits am Ende von Einbahnstraßen, **Autobahn/Ende der Autobahn** an Anschlussstellen.
 - **Ausfahrten** (`highway=motorway_junction` und jede andere abzweigende Rampe): Ankündigung mit Nummer und Name 1000 m, an Kreuzen und
   Dreiecken auch 2000 m vorher, Vorwegweiser 500 m, Baken 300/200/100 m, Wegweiser am Beginn des Ausfahrtstreifens, „Ausfahrt“ auf der
-  Trenninsel. Gabelt sich eine Rampe oder endet die Autobahn, stehen dort zwei Tafeln. Rastplätze: P (und WC) mit Name. Entfernungen zählen
+  Trenninsel, sobald sie die 3,8 m breite Tafel samt Abstand fasst (5,2 m, höchstens 100 m hinter der Gabelung, sonst an der breitesten Stelle). Gabelt sich eine Rampe oder endet die Autobahn, stehen dort zwei Tafeln. Rastplätze: P (und WC) mit Name. Entfernungen zählen
   ab dem Beginn des Ausfahrtstreifens und stehen gerundet auf der Tafel; hat OSM auf der Zufahrt einen Wegweiser
   (`traffic_sign=destination`), steht die Tafel dort.
 - **Wegweiser** nach `destination`, `destination:ref`, `:colour`, `:symbol`, `:lanes`, je Richtung und aus Relationen `destination_sign`: Pfeile an

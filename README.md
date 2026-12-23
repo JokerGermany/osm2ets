@@ -75,6 +75,13 @@ How fill and road terrain fit together:
   At the common node of two road pieces with terrain of different width the lower of the two heights counts; before, a slit stood across
   the road there (off: `OSM2ETS_NO_TERRAIN_SEAMS=1`). A free edge that then hangs more than 0.3 m above the ground beside it is lowered onto
   it, up to 4.5 m and not at bridge ends (off: `OSM2ETS_NO_TERRAIN_EDGES=1`).
+- Finally (`TerrainSkirts.cs`; off: `OSM2ETS_NO_SKIRTS=1`) every free terrain edge that still lies more than 0.3 m above the surface beside it –
+  next to abutments, at prefabs, between two fill rows – gets a 1 : 1 slope down to the ground, in front of a carriageway as steep as needed;
+  it fans out around corners, and slits without terrain up to 1.5 m wide are bridged. Terrain is visible only from above, so one looked
+  through the map at such steps. Test area L1: 108 m instead of 5.6 km of edge with a step above 0.4 m.
+- Between two carriageways the road terrain runs as a ramp from one height to the other, but only where the other one really lies beyond. Where it
+  lies to the side (two arms of a junction) and the ground differs from the carriageway by more than 0.8 m, the terrain follows the
+  ground (off: `OSM2ETS_RAMP_ANYWHERE=1`); before, a pit remained there.
 - The fill quads are coarse (up to 16 m); after placing them every quad is checked against the
   surface above and lowered where it would poke through. This includes the road surface of
   prefabs (around their lane centres, 0.3 m margin at junction prefabs): on slopes a quad between
@@ -119,9 +126,9 @@ Findings from editor tests that shaped this (useful if you work on it):
   offset are derived from the model dimensions (the parapets then lie 1.2–1.4 m outside the model
   edge), not checked in game. Whether the `dlc_no_` models belong to the base game is unverified;
   base-game models of the same size: `92`, `128`, `13`. Straight bridges become one road item;
-  bridges with a crest or curve stay several items – whether the game then also puts abutments at
-  the item joints is unverified. Without a body: bridges over 200 m and bridges covered by an
-  interchange prefab (see below). The deck is 1.6 m deep; with 5.8–6.0 m between the road surfaces
+  bridges with a crest or curve and bridges over 200 m stay several items. That the game puts no abutments at
+  the item joints is inferred from the SCS map (there the same bodies span up to 14 items and 1.3 km), not checked in
+  game. Without a body: bridges covered by an interchange prefab (see below). The deck is 1.6 m deep; with 5.8–6.0 m between the road surfaces
   4.2–4.4 m remain below. The abutments are always square to the bridge – a railing follows the
   road and cannot be skewed. Where the lower road crosses at an angle, it shifts sideways towards
   the bridge edges (half the body width · cot α, `half_width`); the writer then lengthens the
@@ -129,6 +136,11 @@ Findings from editor tests that shaped this (useful if you work on it):
   the lower road has 3 m to the abutment at all four corners. Test area L1: 9 bridges, 61 m in
   total. The flat floor below is widened by the same shift; the slopes stay parallel to the
   abutments (and get steeper there).
+- Pillars below bridges from 60 m on (`bridge_pillar`, position across the bridge per body in `pillar_at`): beside the lower roads with 1.5 m to
+  their model edge, and more where a span would exceed 45 m; above 12 m height the long model `dlc_no_90` and 60 m. The wide bodies (`dlc_no_4`)
+  get two side by side; where a track runs lengthwise below, only the one beside it. Models, position and spacing as in the SCS map: there
+  bridges below 45 m have practically no pillars, from 60 m on about half of them do. The foot of `dlc_no_90` reaches 49 m down there; whether
+  it meets the ground everywhere below the Lanzendorf viaduct (up to 50 m) is unverified.
 - Narrow bridges (`ger4`, `BridgeDecks.cs`): the parapet of the body `dlc_balt_38` is 0.65 m high, a railing would stand
   half inside it. The body therefore sits on a road item of its own, without traffic and hidden on the map, 0.47 m below
   the carriageway (`drop`); the carriageway only carries the railing `blkw_1` on both sides
@@ -160,8 +172,7 @@ Findings from editor tests that shaped this (useful if you work on it):
   prefab stays on the structure: terrain open below, but no railing and no body. End pieces of
   the extra-lane road up to 5.5 m between prefab and bridge become part of the bridge – as a road
   of their own, their terrain stood as a narrow tongue next to the underpass.
-- Beside bridge ends and prefabs, and between two pieces of fill terrain on slopes, steps remain in the terrain in a few
-  places, mostly under 1 m.
+- Along interchange prefabs on a slope the edge of the terrain is uneven (teeth of about 0.5 m): the fill rows run west–east, the prefab at an angle.
 - Junctions without a prefab: road piece between two junctions too short, or angle more
   than 40° off T/X. There one pair of roads runs through, the others end with their end face at its carriageway edge (from 60° with
   its middle, flatter with the nearer corner; `OSM2ETS_ROAD_EDGE=0`: half their width before it, as in the past). Asphalt continues into
@@ -520,7 +531,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 164 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 140 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 145 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # only tests with this text in their (German) name
 ```
 
@@ -973,7 +984,9 @@ grass pavers `share_13`, gravel `share_37`, dirt `0`, grass `82`. On top lie blo
 area (or across it), offsets in 2 m steps – the layout with most blocks wins. A block lies fully on the area (0.5 m
 margin), clear of depots and yards (1 m), buildings (1 m), roads (1.5 m from the carriageway edge, footways 0.5 m)
 and prefab lanes (3 m), with at most 1.5 m cut/fill and the same bank rule towards roads as the yards. The terrain is
-level under the blocks (mean terrain on the area, pulled to the depot height within 1 m) with a 10 m transition.
+level under the blocks (mean terrain on the area, pulled to the depot height within 1 m) with a 10 m transition. Where, away from
+the depot, more than a third of the road edges at a car park lie 0.4–2 m higher or lower, it follows them (plane fitted through road
+edges and terrain); otherwise a step would stand along the road.
 Smaller areas get the ground only. Edge rows (since v371; off: `OSM2ETS_NO_CARPARK_ROWS=1`): along the edges of the area lie rows of five spaces
 (15.5 × 5.05 m), with a 6.5 m aisle in front clear of blocks, buildings and depots. The marking is the curve "at parking
 lines" (`curve.at_2i00j`, `base.scs`; since v374) with start `d0_p_l_s`, centre `d0_p_l`, end `d0_p_l_e`, as SCS
@@ -1164,7 +1177,9 @@ The lettering is unverified in game; without it: drop the two `city_…_template
 `OSM2ETS_NO_SIGN_BOARDS=1`, which also drops the direction signs).
 
 Signs stand on the finished terrain (`Ground.cs`): they follow the ground from 1.2 m below to 1.5 m above the carriageway and stay at
-carriageway height on higher slopes. Spots where the ground differs by at most 0.6 m are preferred (off: `OSM2ETS_NO_SIGN_GROUND=1`).
+carriageway height on higher slopes. Spots are preferred where the ground differs by at most 0.6 m (off: `OSM2ETS_NO_SIGN_GROUND=1`) and lies
+at least 0.35 m below the lower edge of a board, underneath and up to 5 m in front of it. If the search range has none, the slope is lowered
+there (off: `OSM2ETS_NO_SIGN_NICHES=1`). The space beside carriageways is checked on the curve as built (`RoadBands.cs`).
 
 ## Signs at junctions and exits
 
@@ -1180,7 +1195,8 @@ They are not verified in game yet.
   up, ramps and motorway entries – unless the prefab itself gives that arm priority.
 - **No entry** on both sides at the end of one-way roads, **motorway/end of motorway** at interchanges.
 - **Exits** (`highway=motorway_junction` and every other branching ramp): announcement with number and name at 1000 m, for interchanges also at
-  2000 m, advance sign at 500 m, countdown markers at 300/200/100 m, exit sign at the start of the exit lane, "Ausfahrt" in the gore. Where a ramp
+  2000 m, advance sign at 500 m, countdown markers at 300/200/100 m, exit sign at the start of the exit lane, "Ausfahrt" in the gore as
+  soon as it holds the 3.8 m wide board with some distance (5.2 m, at most 100 m behind the fork, else at the widest spot). Where a ramp
   splits or the motorway ends there are two boards. Rest areas: P (and WC) with the name. Distances count from the start of the exit lane and
   are rounded on the board; where OSM has a sign on the approach (`traffic_sign=destination`), the board stands there.
 - **Direction signs** from `destination`, `destination:ref`, `:colour`, `:symbol`, `:lanes`, per direction and from `destination_sign` relations:

@@ -95,8 +95,9 @@ public static class BridgeBodies
     /// Gerade Brücken werden ein Stück, damit die Widerlager sicher an ihren Enden sitzen. Gekrümmte
     /// (auch in der Höhe: Kuppe über einer Straße – als ein Stück fehlte dort bis zu 1,3 m Lichtraum)
     /// bleiben mehrere Stücke mit demselben Körper; angenommen, das Spiel setzt Widerlager nur an
-    /// die Enden einer durchgehenden Railing-Folge (ungeprüft). <paramref name="covered"/>: Läufe mit
-    /// Paar-Körper.
+    /// die Enden einer durchgehenden Railing-Folge (so laufen Körper in der SCS-Karte über bis zu 14 Stücke und
+    /// 1,3 km). Brücken über <paramref name="maxLength"/> bleiben immer mehrere Stücke.
+    /// <paramref name="covered"/>: Läufe mit Paar-Körper.
     /// </summary>
     public static List<Single> PlanSingle(List<RoadEntry> roads, Func<RunEntry, ResolvedStyle> resolve,
                                           Func<ResolvedStyle, BridgeBodyType?> bodyFor, HashSet<RunEntry> covered,
@@ -125,7 +126,8 @@ public static class BridgeBodies
                 if (type.Surface?.ContainsKey(style.RoadType) == true && BesideBridge(r, run, type, resolve, bodyFor, segs)) { beside++; continue; }
                 var sp = new Span(r, run, MapWriter.ToVector(r.Points[run.From]), MapWriter.ToVector(r.Points[run.To]));
                 if (sp.Len < 3f) continue;
-                if (sp.Len > maxLength) { tooLong++; continue; }
+                bool whole = sp.Len <= maxLength;
+                if (!whole) tooLong++;
                 if (UseExtend)
                 {
                     float half = type.HalfWidth ?? style.Width / 2 + MathF.Abs(style.ModelCenter) + 1.5f;
@@ -195,9 +197,9 @@ public static class BridgeBodies
                         }
                     }
                 }
-                bool straight = Straight(sp);
+                bool straight = whole && Straight(sp);
                 if (straight) Merge(r, run);
-                else jointsMoved += DropJointsOverRoads(r, run, resolve, segs);
+                else if (whole) jointsMoved += DropJointsOverRoads(r, run, resolve, segs);
                 res.Add(new Single(r, run, type, straight));
             }
         if (pushedRoads > 0)
@@ -209,7 +211,7 @@ public static class BridgeBodies
         if (beside > 0)
             warnings.Add($"Info: ohne Brückenkörper: {beside} Fußwegbrücken dicht neben einer anderen Brücke");
         if (tooLong > 0)
-            warnings.Add($"Info: ohne Brückenkörper: {tooLong} Brücken länger als {maxLength:0} m");
+            warnings.Add($"Info: {tooLong} Brücken länger als {maxLength:0} m: Körper über alle ihre Straßenstücke");
         if (extended > 0)
             warnings.Add($"Info: {extended} Brücken über schräg oder dicht am Widerlager kreuzende Straßen verlängert, " +
                          $"zusammen {extendedM:0} m, je Ende höchstens {extendedMax:0.0} m");

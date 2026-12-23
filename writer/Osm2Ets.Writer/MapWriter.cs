@@ -1062,7 +1062,7 @@ public static class MapWriter
                         float rollA = TerrainFill.Roll(rd.Node.Rotation, pb - pa), rollB = TerrainFill.Roll(rd.ForwardNode.Rotation, pb - pa);
                         for (int tries = 0; tries < 4; tries++)
                         {
-                            Func<float, float, float, (float, float, bool)>? cap = others is null ? null : (x, z, y) => others.NearestOther(x, z, entry, TerrainFill.GoreDist, y);
+                            Func<float, float, float, (float, float, bool, Vector2)>? cap = others is null ? null : (x, z, y) => others.NearestOther(x, z, entry, TerrainFill.GoreDist, y);
                             var sa2 = new Vector2(pa.X, pa.Z); var sb2 = new Vector2(pb.X, pb.Z);
                             Func<Vector2, Vector2, float, float>? ray0 = others is null || !TerrainFill.ClampColumns || !Overlaps.ExactRoads ? null
                                 : (o, dir, maxD) => others.RayFree(o, dir, maxD, entry, sa2, sb2);
@@ -1164,6 +1164,11 @@ public static class MapWriter
                 Console.Error.WriteLine($"T {a.X:0.0}..{b.X:0.0} z {a.Z:0.0} y {a.Y:0.0}/{b.Y:0.0} L {t.Left.Terrain.Size:0.0} R {t.Right.Terrain.Size:0.0} offs {t.Left.Terrain.QuadData.Offsets.Count}/{t.Right.Terrain.QuadData.Offsets.Count} cols {t.Left.Terrain.QuadData.Cols} rows {t.Left.Terrain.QuadData.Rows}/{t.Right.Terrain.QuadData.Rows}");
             }
         }
+        // Stufen im Gelände schließen, sobald alles Gelände steht (Abstände und Höhen ändern sich danach nicht mehr)
+        TerrainSkirts.Result? CloseSteps() => TerrainSkirts.Enabled && input.TerrainGrid is { Nx: > 1, Nz: > 1 }
+            ? TerrainSkirts.Apply(map, speedInfo.ToDictionary(kv => kv.Key, kv => kv.Value.Style), TerrainFill.Material()) : null;
+        if (CloseSteps() is { Items: > 0 } sk)
+            warnings.Add($"Info: Stufen im Gelände geschlossen: {sk.Items} Böschungen auf {sk.Metres:0} m Kante, höchste {sk.Highest:0.0} m");
         if (vsPrune is not null)
         {
             var pr = Viewshed.Prune(map, vsPrune);
@@ -1207,7 +1212,7 @@ public static class MapWriter
         {
             int nt = AccessSigns.Apply(map, valid, styles, sls, signGround);
             if (nt > 0) warnings.Add($"Info: {nt} Schilder „Durchfahrt verboten“ an Einfahrten in gesperrte Wege (access=no/private)");
-            var sl = SpeedLimits.Apply(map, speedInfo, sls, valid, styles, input.CityLimits, signGround);
+            var sl = SpeedLimits.Apply(map, speedInfo, sls, input.CityLimits, signGround);
             foreach (var (nm, kind, pop, at) in sl.Urban.Towns) towns.Add(new(nm, kind ?? "village", pop, at, "ortstafel"));
             warnings.Add($"Info: Tempolimits: {sl.Signs} Schilder ({sl.Changes} Wechsel, {sl.Repeats} nach Prefab/Straßenanfang, {sl.End} Ende, {sl.Left} zusätzlich links)" +
                          (sl.ByValue.Count > 0 ? ": " + string.Join(", ", sl.ByValue.Select(kv => $"{(kv.Key == 0 ? "Ende" : kv.Key.ToString())} {kv.Value}")) : "") +
@@ -1223,13 +1228,15 @@ public static class MapWriter
         }
         if (mapping.Signs is { } sgs && Signage.Enabled)
         {
-            var sg = Signage.Apply(map, speedInfo, sgs, input, valid, styles, signGround);
+            var sg = Signage.Apply(map, speedInfo, sgs, input, signGround);
             warnings.Add($"Info: Schilder an Kreuzungen und Ausfahrten: {sg.Total} – Vorfahrt achten {sg.GiveWay}, Stopp {sg.Stop} (davon {sg.FromOsm} aus OSM give_way/stop" +
                          (sg.OsmOff > 0 ? $", {sg.OsmOff} OSM-Knoten ohne Kreuzung in der Karte" : "") + (sg.PrefabMajor > 0 ? $"; {sg.PrefabMajor} Arme mit Vorfahrt im Prefab ausgelassen" : "") + $"), Vorfahrtstraße {sg.PriorityRoad}, Vorfahrt {sg.Priority} aus OSM DE:301" + (sg.PriorityOff > 0 ? $" ({sg.PriorityOff} ohne Straße der Karte)" : "") + ", " +
                          $"Einfahrt verboten {sg.NoEntry}, Autobahn {sg.MotorwayStart}, Autobahnende {sg.MotorwayEnd}; {sg.Exits} Gabelungen/Ausfahrten: {sg.Announce} Ankündigungen, {sg.Advance} Vorwegweiser, " +
                          $"{sg.Countdown} Baken, {sg.ExitBoards} Wegweiser, {sg.Gore} „Ausfahrt“, {sg.Forks} Tafelpaare, {sg.Rest} Rastplatz; {sg.Distances} Entfernungstafeln, " +
                          $"{sg.Arrows} Pfeilwegweiser, {sg.Crosses} Wegweiser gegenüber, {sg.CrossAhead} vor der Kreuzung; {sg.NoSpace} ohne Platz");
             foreach (var nt in sg.Notes) warnings.Add("Info: " + nt);
+            // Platz für Tafeln im Hang: dabei können Nähte zu Nachbarstreifen aufgehen
+            if (sg.Lowered > 0) warnings.Add($"Info: Hang vor Tafeln abgesenkt: {sg.Lowered} Punkte, danach {CloseSteps()?.Items ?? 0} Böschungen ergänzt");
         }
         // Städtenamen der Weltkarte: OSM-Orte, dann Orte nur aus Ortstafeln (Name noch nicht vergeben)
         CitiesPlaced = null;
@@ -1261,12 +1268,12 @@ public static class MapWriter
             foreach (var msg in Junctions.CheckReachable(map)) warnings.Insert(2, msg);
         }
         MapEnds.Hide();
-        // schmale Brücken: Körper unter der Fahrbahn und Stützen (auf der fertigen Lage der Straßen)
+        // Brücken: Stützen, bei schmalen auch der Körper unter der Fahrbahn (auf der fertigen Lage der Straßen)
         {
             var dk = BridgeDecks.Apply(map, speedInfo.ToDictionary(kv => kv.Key, kv => kv.Value.Style),
-                valid.Select(e => (e, (Func<int, ResolvedStyle>)(i => styles[e][Math.Min(i, styles[e].Length - 1)])))
-                     .Concat(PrefabLowerRoads(placed).Concat(JunctionLowerRoads(junctionPlans, prefabs)).Select(e => (e, (Func<int, ResolvedStyle>)(_ => mapping.Resolve(e.Runs[0]))))), signGround);
-            if (dk.Bridges > 0) warnings.Add($"Info: {dk.Bridges} schmale Brücken: Körper in {dk.Decks} eigenen Stücken unter der Fahrbahn, {dk.Pillars} Stützen");
+                PrefabLowerRoads(placed).Concat(JunctionLowerRoads(junctionPlans, prefabs)).Select(e => (e, mapping.Resolve(e.Runs[0]))), signGround);
+            if (dk.Narrow > 0) warnings.Add($"Info: {dk.Narrow} schmale Brücken: Körper in {dk.Decks} eigenen Stücken unter der Fahrbahn");
+            if (dk.Supported > 0) warnings.Add($"Info: {dk.Pillars} Stützen unter {dk.Supported} Brücken");
         }
         // ohne Geländeraster: Waldwände auf Höhe 0 (Tests)
         if (forestResult is null && Forests.Enabled && input.TerrainGrid is null &&

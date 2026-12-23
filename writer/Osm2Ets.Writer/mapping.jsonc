@@ -235,11 +235,14 @@
   // Brücke so weit verlängert, dass sie an allen vier Ecken 3 m Platz bis zu den Widerlagern hat.
   // Ob diese Modelle zum Grundspiel gehören, ist ungeprüft (Token-Präfix dlc_no_); Ersatz aus dem
   // Grundspiel mit gleichen Maßen: 92 (2lanes_x_1way), 128 (3lanes_x_1way), 13 (simple).
+  // pillar_at: Lage der Stützen quer zur Brücke (rechts der Straßenlinie positiv), Maße in "bridge_pillar". In der SCS-Karte
+  // unter dlc_no_4 zwei nebeneinander bei −5 und +4 m, unter dlc_no_5 eine bei +1 bis +2, unter dlc_no_14 bei −1 bis −2, unter
+  // dlc_no_6 in der Mitte.
   "bridge_bodies": {
-    "ger13": { "railing": "dlc_no_5", "side": "left", "offset": 0, "half_width": 9.4 },
-    "ger16": { "railing": "dlc_no_4", "side": "left", "offset": 0, "half_width": 10.3 },
-    "ger17": { "railing": "dlc_no_4", "side": "left", "offset": 0, "half_width": 10.3 },
-    "ger2": { "railing": "dlc_no_14", "side": "right", "offset": 0, "half_width": 6.9 },
+    "ger13": { "railing": "dlc_no_5", "side": "left", "offset": 0, "half_width": 9.4, "pillar_at": [1.75] },
+    "ger16": { "railing": "dlc_no_4", "side": "left", "offset": 0, "half_width": 10.3, "pillar_at": [-5, 4] },
+    "ger17": { "railing": "dlc_no_4", "side": "left", "offset": 0, "half_width": 10.3, "pillar_at": [-5, 4] },
+    "ger2": { "railing": "dlc_no_14", "side": "right", "offset": 0, "half_width": 6.9, "pillar_at": [-1.5] },
     // schmale Straße: Modell genau dafür (balt_road_1_minim_deep_01), in der SCS-Karte 32-mal an ger4, Versatz 0. Maße aus
     // Editorbildern (±2 cm, ab Straßenlinie bzw. Fahrbahn): Brüstung 2,38…2,59 m, oben +0,65, unten −0,99.
     // drop: Körper 0,47 m tiefer an einem eigenen Straßenstück, sonst stünde das Geländer in der Brüstung.
@@ -252,13 +255,19 @@
       "rail": { "model": "blkw_1", "offset": 2.53 },
       "pillar": { "model": "dlc_no_262", "tall": "dlc_no_90", "max_height": 12, "height": -0.13, "top": 1.6, "width": 5.4, "depth": 1.4, "clear": 1, "max_span": 40 }
     },
-    "*": { "railing": "dlc_no_6", "side": "right", "offset": 0, "max_width": 11, "half_width": 6.6,
+    "*": { "railing": "dlc_no_6", "side": "right", "offset": 0, "max_width": 11, "half_width": 6.6, "pillar_at": [0],
            "edge": "ger_sh_as_15", "edge_types": ["ger1", "ger3"],
            "surface": { "un11_sw": { "road_type": "ger3", "width": 10 } },
            "sidewalk_edges": ["ger_sw_3m_a"],
-           "sidewalk": { "railing": "143", "side": "right", "offset": 0, "half_width": 8.8,
+           "sidewalk": { "railing": "143", "side": "right", "offset": 0, "half_width": 8.8, "pillar_at": [0],
                          "edge": "ger_sw_3m_a", "edge_types": ["ger1", "ger3"] } }
   },
+  // Stützen unter langen Brücken: neben den unteren Straßen und weitere, wo ein Feld länger als max_span wäre. In der SCS-Karte
+  // (1522 Brücken mit solchen Körpern) stehen unter 45 m Länge praktisch keine, ab 60 m unter rund der Hälfte, Felder meist
+  // 33–36 m, zu 90 % bis 51 m; unter hohen Brücken Abstände von 40–60 m. Die Körper sind unten 1,58 m unter der Fahrbahn: mit
+  // height -0.25 stecken die Lager (1,27 m unter dem Knoten) 6 cm darin.
+  "bridge_pillar": { "model": "dlc_no_262", "tall": "dlc_no_90", "max_height": 12, "height": -0.25, "top": 1.6, "width": 5.4, "depth": 1.4,
+                     "clear": 1.5, "min_length": 60, "min_end": 10, "max_span": 45, "tall_span": 60 },
   // Wege ohne Kfz-Zugang (access=private|no): Straßentyp wie sonst, Geheimstraße (erst nach dem Befahren auf
   // der Karte), Navi meidet, kein KI-Verkehr (z. B. Firmengelände, Privatstraßen, Geheimwege).
   "restricted": { "show_in_ui_map": true, "gps_avoid": true, "ai_vehicles": false, "secret": true },

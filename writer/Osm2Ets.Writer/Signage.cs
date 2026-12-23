@@ -31,7 +31,7 @@ public static class Signage
     public sealed class Result
     {
         public int GiveWay, Stop, FromOsm, OsmOff, Priority, PriorityOff, PriorityRoad, PrefabMajor, NoEntry, MotorwayStart, MotorwayEnd;
-        public int Exits, Announce, Advance, Countdown, ExitBoards, Gore, Forks, Rest, Distances, Arrows, Crosses, CrossAhead, NoSpace;
+        public int Exits, Announce, Advance, Countdown, ExitBoards, Gore, Forks, Rest, Distances, Arrows, Crosses, CrossAhead, NoSpace, Lowered;
         public List<string> Notes = [];
         public int Total => GiveWay + Stop + Priority + PriorityRoad + NoEntry + MotorwayStart + MotorwayEnd + Announce + Advance + Countdown + ExitBoards + Gore + Forks + Rest + Distances + Arrows + Crosses + CrossAhead;
     }
@@ -54,6 +54,10 @@ public static class Signage
     public const float UnderPrefab = 30f;
     /// <summary>Ein Standort gilt als eben, wenn der Boden höchstens so weit (m) über oder unter der Fahrbahn liegt.</summary>
     public const float LevelGround = 0.6f;
+    /// <summary>„Ausfahrt“ auf der Trenninsel: so weit (m) höchstens hinter der Gabelung.</summary>
+    public const float GoreMax = 100f;
+    /// <summary>„Ausfahrt“ auf der Trenninsel: So breit (m) soll sie dort sein, so breit muss sie sein (Tafel 3,8 m).</summary>
+    public const float GoreGap = 5.2f, GoreLeast = 3.7f;
     /// <summary>So weit (m) von Spurmitten und vom Rand der Prefabs bleiben Wegweiser an Einmündungen weg.</summary>
     public const float CornerGap = 4f, CornerEdge = 1.2f;
 
@@ -91,30 +95,15 @@ public static class Signage
     sealed class Spots
     {
         const float Cell = 20f;
-        readonly Dictionary<(int, int), List<(Vector2 A, Vector2 B, float L, float R)>> segs = [];
+        readonly RoadBands bands;
         readonly Dictionary<(int, int), List<Vector2>> lanes = [];
         readonly List<Vector2> signs;
         readonly List<(Vector2 Min, Vector2 Max, List<Vector2> Ring)> outlines = [];
         static (int, int) Key(Vector2 p) => ((int)MathF.Floor(p.X / Cell), (int)MathF.Floor(p.Y / Cell));
 
-        public Spots(Map map, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles)
+        public Spots(Map map, Dictionary<Road, SpeedLimits.Info> info)
         {
-            foreach (var e in roads)
-            {
-                if (!styles.TryGetValue(e, out var st)) continue;
-                for (int i = 0; i + 1 < e.Points.Count && i < st.Length; i++)
-                {
-                    var (l, r) = TerrainClearance.Edges(st[i]);
-                    Vector2 a = new((float)e.Points[i][0], (float)e.Points[i][2]), b = new((float)e.Points[i + 1][0], (float)e.Points[i + 1][2]);
-                    float w = MathF.Max(l, r) + 1;
-                    var (x0, z0) = Key(Vector2.Min(a, b) - new Vector2(w)); var (x1, z1) = Key(Vector2.Max(a, b) + new Vector2(w));
-                    for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++)
-                    {
-                        if (!segs.TryGetValue((x, z), out var li)) segs[(x, z)] = li = [];
-                        li.Add((a, b, l, r));
-                    }
-                }
-            }
+            bands = new(info);
             foreach (var v in PrefabFootprint.Centres3(map))
             {
                 var p = new Vector2(v.X, v.Z);
@@ -130,17 +119,8 @@ public static class Signage
         /// <summary>Nicht auf einer Fahrbahn oder einem Prefab (Rand + margin) und nicht näher als lane an einer Spurmitte eines Prefabs.</summary>
         public bool Free(Vector2 p, float lane = 3f, float margin = 0.3f)
         {
+            if (bands.On(p, margin)) return false;
             var (cx, cz) = Key(p);
-            if (segs.TryGetValue((cx, cz), out var li))
-                foreach (var (a, b, l, r) in li)
-                {
-                    var ab = b - a; float len = ab.Length();
-                    if (len < 1e-3f) continue;
-                    var d = ab / len; var ap = p - a; float u = Vector2.Dot(ap, d);
-                    if (u < -0.5f || u > len + 0.5f) continue;
-                    float lat = d.X * ap.Y - d.Y * ap.X;
-                    if (lat > -l - margin && lat < r + margin) return false;
-                }
             for (int x = cx - 1; x <= cx + 1; x++) for (int z = cz - 1; z <= cz + 1; z++)
                 if (lanes.TryGetValue((x, z), out var q) && q.Any(v => Vector2.DistanceSquared(v, p) < lane * lane)) return false;
             var m = new Vector2(margin);
@@ -273,10 +253,10 @@ public static class Signage
         }
 
         /// <summary>Standort neben dem Weg: der dem Wunsch nächste freie Punkt zwischen lo und hi (m), an dem der Boden etwa auf
-        /// Fahrbahnhöhe liegt; sonst der mit dem kleinsten Unterschied.</summary>
+        /// Fahrbahnhöhe liegt und nicht in die Tafel ragt; sonst der mit dem kleinsten Unterschied.</summary>
         public (Vector3 P, Vector2 D, float S)? Spot(List<Step> path, float want, float lo, float hi, bool towards, float offset, float half, float gap, bool left = false, float lane = 3f)
         {
-            (Vector3 P, Vector2 D, float S)? best = null; float bd = float.MaxValue;
+            (Vector3 P, Vector2 D, float S)? best = null; float bd = float.MaxValue; var shape = SignShape.Of(half);
             foreach (var st in path.Where(x => x.S >= lo && x.S <= hi && x.R is not null).OrderBy(x => MathF.Abs(x.S - want)))
             {
                 if (Edge(st, towards, left) is not { } edge) continue;
@@ -286,10 +266,12 @@ public static class Signage
                 var q = st.Q + side * (edge + offset);
                 if (!spots.Clear(q, gap) || !spots.Free(q, lane)) continue;
                 if (half > 0.6f && (!spots.Free(q + side * half, lane) || !spots.Free(q - side * half, lane))) continue;
-                var g = ground.Under(q, side, half); float off = g is { } y ? MathF.Abs(y - st.P.Y) : 0;
+                var g = ground.Under(q, Right(d), shape); float off = g is { } y ? MathF.Abs(y - st.P.Y) : 0;
                 if (off >= bd) continue;
-                bd = off; best = (new Vector3(q.X, Ground.Stand(g, st.P.Y), q.Y), d, st.S);
-                if (off <= LevelGround) break;
+                float stand = Ground.Stand(g, st.P.Y), bury = ground.Buried(q, d, shape, stand);
+                if (off + 2 * bury >= bd) continue;
+                bd = off + 2 * bury; best = (new Vector3(q.X, stand, q.Y), d, st.S);
+                if (off <= LevelGround && bury <= 0) break;
             }
             return best;
         }
@@ -318,6 +300,7 @@ public static class Signage
             if (board is null || !SignBoard.Enabled) return false;
             if (at is not { } a) { res.NoSpace++; return false; }
             board.Place(map, a.P, a.D, motorway ? spec.BoardViewDistance : spec.ViewDistance);
+            res.Lowered += ground.Niche(V2(a.P), a.D, SignShape.Of(board.Half), a.P.Y);
             spots.Take(V2(a.P));
             return true;
         }
@@ -401,13 +384,12 @@ public static class Signage
 
     static Vector2 Unit(Vector2 v) => v.LengthSquared() > 1e-9f ? Vector2.Normalize(v) : new Vector2(0, -1);
 
-    public static Result Apply(Map map, Dictionary<Road, SpeedLimits.Info> info, SignSpec spec, IntermediateFile input,
-                               List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles, Ground ground)
+    public static Result Apply(Map map, Dictionary<Road, SpeedLimits.Info> info, SignSpec spec, IntermediateFile input, Ground ground)
     {
         var res = new Result();
         if (!Enabled) return res;
         var live = info.Where(kv => map.MapItems.ContainsKey(kv.Key.Uid)).ToDictionary(kv => kv.Key, kv => kv.Value);
-        var cx = new Ctx(map, live, spec, new Spots(map, roads, styles), ground, input, res);
+        var cx = new Ctx(map, live, spec, new Spots(map, live), ground, input, res);
         // Kreuzungen und Einmündungen der Karte
         var junctions = map.MapItems.Values.OfType<Prefab>().Where(p => p.Nodes.Count >= 3).Select(cx.Arms).Where(a => a.Count >= 2).ToList();
         if (SignBoard.Enabled) Exits(cx, input);
@@ -747,25 +729,43 @@ public static class Signage
     /// <summary>Trenninsel: „Ausfahrt“, an Gabelungen von Rampen das Tafelpaar beider Richtungen, sobald die Insel breit genug ist.</summary>
     static void GoreSign(Ctx cx, Arm main, Arm exit, (List<string> To, List<string> Refs)? left, (List<string> To, List<string> Refs)? right)
     {
-        var a = cx.Walk(main.Node, main.Pf, 100); var b = cx.Walk(exit.Node, exit.Pf, 100);
+        var a = cx.Walk(main.Node, main.Pf, GoreMax + 40); var b = cx.Walk(exit.Node, exit.Pf, GoreMax + 40);
         if (a.Count == 0 || b.Count == 0) return;
+        if (Debug)
+            Console.Error.WriteLine($"SIGN Insel ({main.P.X:0},{main.P.Y:0}) {main.Pf.Model}: " + string.Join(" ", a.Where(x => x.R is not null && ((int)x.S) % 5 == 0).Select(s =>
+            {
+                var e = b.Where(x => x.R is not null).MinBy(x => Vector2.DistanceSquared(x.Q, s.Q));
+                return e.R is null || cx.Edge(s, false) is not { } er || cx.Edge(e, false, left: true) is not { } el ? "-" : $"{s.S:0}:{Vector2.Dot(e.Q - s.Q, Right(s.D)) - er - el:0.0}/{e.P.Y - s.P.Y:0.0}";
+            })));
         SignBoard? pair = left is { } l && right is { } r ? SignBoard.Fork(l.To, l.Refs, r.To, r.Refs) : null;
-        foreach (var (board, need, max) in pair is null ? new[] { ((SignBoard?)null, 2.2f, 60f) } : [(pair, 7f, 90f), (null, 2.2f, 60f)])
+        if (pair is not null && Find(pair, 7, 7, 90) is { } p) { if (cx.Put(pair, p, true)) cx.Res.Forks++; return; }
+        // „Ausfahrt“ ist 3,8 m breit: wo die Insel sie samt Abstand fasst (SCS: Knoten meist 4,4 m vor dem Rand der Rampe), sonst an
+        // der breitesten Stelle
+        if (cx.Spec.Gore is not { } model) return;
+        if (Find(null, GoreGap, GoreLeast, GoreMax) is not { } at) { cx.Res.NoSpace++; return; }
+        cx.Small(model, at.P, at.D, false); cx.Res.Gore++;
+        cx.Res.Lowered += cx.Ground.Niche(V2(at.P), at.D, SignShape.Gore, at.P.Y);
+
+        // erste Stelle höchstens max m hinter der Gabelung, an der die Insel enough m breit ist, sonst die breiteste ab least m
+        (Vector3 P, Vector2 D, float S)? Find(SignBoard? board, float enough, float least, float max)
+        {
+            (Vector3 P, Vector2 D, float S)? best = null; float width = least; var shape = board is null ? SignShape.Gore : SignShape.Of(board.Half);
             foreach (var s in a.Where(x => x.S >= 6 && x.S <= max && x.R is not null))
             {
                 var e = b.Where(x => x.R is not null).MinBy(x => Vector2.DistanceSquared(x.Q, s.Q));
                 if (e.R is null || cx.Edge(s, false) is not { } er || cx.Edge(e, false, left: true) is not { } el) continue;
                 float gap = Vector2.Dot(e.Q - s.Q, Right(s.D)) - er - el;
-                if (gap < need || gap > 25) continue;
-                float off = board is null ? er + MathF.Min(1.1f, gap / 2) : er + gap / 2;
-                var q = s.Q + Right(s.D) * off;
+                if (gap < width || gap > 25) continue;
+                var dir = Unit(s.D + e.D); var side = Right(dir);
+                var q = s.Q + Right(s.D) * (er + (board is null ? MathF.Min(1.1f, (gap - 3.1f) / 2 + 0.05f) : gap / 2));
                 if (!cx.Spots.Free(q, 3f, 0.2f) || !cx.Spots.Clear(q, 3)) continue;
-                if (board is not null && new[] { -1f, 1f }.Any(k => !cx.Spots.Free(q + Right(Unit(s.D + e.D)) * (k * board.Half), 3f, 0.5f))) continue;
-                var pos = new Vector3(q.X, Ground.Stand(cx.Ground.Under(q, Right(s.D), board?.Half ?? 0), (s.P.Y + e.P.Y) / 2), q.Y); var dir = Unit(s.D + e.D);
-                if (board is not null) { if (cx.Put(board, (pos, dir, s.S), true)) cx.Res.Forks++; }
-                else if (cx.Spec.Gore is { } g) { cx.Small(g, pos, dir, false); cx.Res.Gore++; }
-                return;
+                if (board is null ? !cx.Spots.Free(q + side * shape.Right, 3f, -0.35f) : !cx.Spots.Free(q - side * board.Half, 3f, 0.5f) || !cx.Spots.Free(q + side * board.Half, 3f, 0.5f)) continue;
+                best = (new Vector3(q.X, Ground.Stand(cx.Ground.Under(q, side, shape), (s.P.Y + e.P.Y) / 2), q.Y), dir, s.S);
+                if (gap >= enough) break;
+                width = gap + 0.01f;
             }
+            return best;
+        }
     }
 
     static void Distance(Ctx cx, DistanceSignEntry e)
