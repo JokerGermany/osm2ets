@@ -363,6 +363,10 @@ public sealed class BridgeBodyType
     /// <summary>Stützen nach <see cref="MappingConfig.BridgePillar"/> in dieser Lage quer zur Brücke (<see cref="BridgePillar.At"/>).</summary>
     public List<float>? PillarAt { get; set; }
 
+    /// <summary>Kurze Brücken, unter denen keine Straße kreuzt (Bach, Graben), und Brücken dicht neben einer anderen: kein Körper,
+    /// der Weg läuft unverändert durch und trägt nur dieses Geländer.</summary>
+    public BridgeOpen? Open { get; set; }
+
     /// <summary>Stil des Brückenstücks: Fahrbahn nach <see cref="Surface"/>, Rand nach <see cref="Edge"/>.</summary>
     public ResolvedStyle OnBridge(ResolvedStyle s) => WithEdge(Surface?.TryGetValue(s.RoadType, out var f) == true
         ? s with { RoadType = f.RoadType, Width = f.Width, EdgeLeftRaw = -1f, ModelCenter = 0f, Offset = 0f, AiVehicles = false,
@@ -392,10 +396,28 @@ public sealed class BridgeBodyType
             StyleSpec.CheckToken(r.Model, $"{name}.rail.model", errors);
             if (Drop <= 0) errors.Add($"{name}.rail: nur mit drop");
         }
+        if (Open is { } op)
+        {
+            StyleSpec.CheckToken(op.Rail, $"{name}.open.rail", errors);
+            if (op.MaxLength is < 0 or > 200) errors.Add($"{name}.open.max_length: 0–200 erwartet");
+            if (op.Offset is < 0 or > 20) errors.Add($"{name}.open.offset: 0–20 erwartet");
+        }
         Pillar?.Validate($"{name}.pillar", errors);
         if (Side is not ("left" or "right")) errors.Add($"{name}.side: left oder right erwartet");
         if (Offset is < -30 or > 30) errors.Add($"{name}.offset: −30–30 erwartet");
     }
+}
+
+/// <summary>Brücke ohne Körper: nur Geländer am Rand des Wegs (<see cref="BridgeBodyType.Open"/>).</summary>
+public sealed class BridgeOpen
+{
+    /// <summary>Geländer (Railing-Token) und Versatz ab der Straßenlinie (m), beiderseits.</summary>
+    public string Rail { get; set; } = "";
+    public float Offset { get; set; }
+    /// <summary>Bis zu dieser Brückenlänge (m), wenn darunter keine Straße kreuzt.</summary>
+    public float MaxLength { get; set; } = 30f;
+
+    public ResolvedStyle Apply(ResolvedStyle s) => s with { Railing = Rail, RailingOffset = Offset - s.Width / 2, RailingLeft = true, Body = null, Deck = null };
 }
 
 public sealed class BridgeSurface

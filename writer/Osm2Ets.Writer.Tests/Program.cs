@@ -1838,6 +1838,18 @@ static void BridgeBodySingle()
     Check(BridgeBodies.PlanSingle([foot], cfg.Resolve, cfg.BodyFor, [], 200, []).Count == 1, "Fußwegbrücke allein: Körper");
     var by = MakeRoad("by", new[] { new[] { 0.0, 6, 8 }, new[] { 40.0, 6, 8 } }, MakeRun(0, 1, "unclassified", bridge: true));
     Check(BridgeBodies.PlanSingle([foot, by], cfg.Resolve, cfg.BodyFor, [], 200, []).Single().Road == by, "Fußweg neben Straßenbrücke: ohne Körper");
+    // kurz und ohne Straße darunter: Weg läuft durch, nur Geländer am Rand; mit Straße darunter oder länger: Körper
+    foreach (var (len, below, light) in new[] { (15, 99f, true), (15, -5f, false), (15, -0.5f, true), (45, 99f, false) })
+    {
+        var way = MakeRoad("g", [[0, 0, 0], [0, 0, -20], [0, 0, -20 - len], [0, 0, -40 - len]], MakeRun(0, 1, "path", "visible"), MakeRun(1, 2, "path", "visible", bridge: true), MakeRun(2, 3, "path", "visible"));
+        List<RoadEntry> all = [way]; if (below < 50) all.Add(MakeRoad("u", [[-40, below, -27], [40, below, -27]], MakeRun(0, 1, "residential", "visible")));
+        List<(RoadEntry Road, RunEntry Run, BridgeOpen Open)> open = [];
+        var body = BridgeBodies.PlanSingle(all, cfg.Resolve, cfg.BodyFor, [], 200, [], null, open);
+        Check(open.Count == (light ? 1 : 0) && body.Count == (light ? 0 : 1), $"{len} m, darunter {below}: {open.Count} offen, {body.Count} Körper");
+        if (!light) continue;
+        var st = open[0].Open.Apply(cfg.Resolve(way.Runs[1]));
+        Check(st.RoadType == cfg.Resolve(way.Runs[0]).RoadType && st.Railing == "blkw_1" && Math.Abs(st.Width / 2 + st.RailingOffset - 1.5f) < 1e-3 && st.Body is null && st.Deck is null, "Weg oder Geländer");
+    }
     Check(Edge("track").Right is not { LeftEdge: not null } && Edge("motorway").Right!.LeftEdge == "ger_sh_15", "Rand nur für edge_types");
     // schmale Straße: eigenes Modell statt des 10-m-Körpers, Fahrbahn und Ränder bleiben
     var minim = cfg.Resolve(new RunEntry { From = 0, To = 1, Highway = "track", Role = "visible", Bridge = true }) with { RoadType = "ger4", Width = 4.5f };
