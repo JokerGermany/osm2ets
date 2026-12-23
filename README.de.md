@@ -1179,9 +1179,9 @@ Textfelder sind an den deutschen Sektoren der SCS-Karte gemessen; TruckLib schre
 Tafeln). Im Spiel sind sie noch nicht geprüft.
 
 - **Vorfahrt achten/Stopp:** aus `highway=give_way|stop` (`direction=forward|backward`, sonst die Richtung der Einbahnstraße) am Arm der
-  Kreuzung, auf den der Knoten zuführt (bis 30 m). Wo OSM nichts sagt (`derive`), nach der Straßenklasse: Straßen, die in eine höhere ab
-  `tertiary` münden, Rampen und die Einfahrten der Autobahn – außer das Prefab gibt dem Arm selbst Vorfahrt. An der durchgehenden Straße
-  steht dann „Vorfahrt“ (Zeichen 301), innerorts 10 m, außerorts bis 100 m davor. Nur abgeleitete weglassen: `OSM2ETS_NO_DERIVED_SIGNS=1`.
+  Kreuzung, auf den der Knoten zuführt (bis 30 m), sonst keines. An der durchgehenden Straße steht dann „Vorfahrt“ (Zeichen 301), innerorts 10 m,
+  außerorts bis 100 m davor. Mit `"derive": true` unter `signs` in `mapping.jsonc` kommen Schilder nach der Straßenklasse dazu, wo OSM nichts
+  sagt: an Straßen, die in eine höhere ab `tertiary` münden, an Rampen und Einfahrten der Autobahn – außer das Prefab gibt dem Arm Vorfahrt.
 - **Einfahrt verboten** beiderseits am Ende von Einbahnstraßen, **Autobahn/Ende der Autobahn** an Anschlussstellen.
 - **Ausfahrten** (`highway=motorway_junction` und jede andere abzweigende Rampe): Ankündigung mit Nummer und Name 1000 m, an Kreuzen und
   Dreiecken auch 2000 m vorher, Vorwegweiser 500 m, Baken 300/200/100 m, Wegweiser am Beginn des Ausfahrtstreifens, „Ausfahrt“ auf der

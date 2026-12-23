@@ -279,13 +279,13 @@
     "urban_village": "village_area", "urban_city": "city_area", "urban_xl": "city_xl_area", "urban_xl_population": 500000
   },
   // Schilder an Kreuzungen und Ausfahrten (Signage.cs): sign_model wie in den deutschen Sektoren der SCS-Karte. Weglassen
-  // oder null = dieses Schild nicht setzen. derive: „Vorfahrt achten“ auch nach der Straßenklasse, wo OSM an der Kreuzung
-  // weder highway=give_way noch stop hat. Texttafeln (Ausfahrten, Wegweiser) haben feste Vorlagen (SignBoards.cs).
+  // oder null = dieses Schild nicht setzen. derive: true = „Vorfahrt achten“ auch nach der Straßenklasse, wo OSM an der
+  // Kreuzung weder highway=give_way noch stop hat; false = nur nach OSM. Texttafeln (Ausfahrten, Wegweiser) haben feste Vorlagen (SignBoards.cs).
   "signs": {
     "give_way": "19", "stop": "35", "priority": "de_5", "no_entry": "24",
     "motorway_start": "21", "motorway_end": "20",
     "countdown": ["720", "721", "722"], "gore": "126",
-    "derive": true, "clearance": 1.0, "view_distance": 400, "board_view_distance": 950
+    "derive": false, "clearance": 1.0, "view_distance": 400, "board_view_distance": 950
   },
   // Städtenamen auf der Weltkarte: je Ort (OSM place=city/town/village mit Namen, höchstens near_road m neben einer
   // Straße der Karte; Orte mit Ortstafel, aber ohne place-Knoten im Ausschnitt: Mitte ihres Gebiets „innerorts“)

@@ -4335,6 +4335,7 @@ static void RightOfWaySigns()
             var input = new IntermediateFile();
             if (osm != "") input.Signs.RightOfWay.Add(new() { Osm = 7, Kind = osm, Position = [0, 14], Heading = [0, -1], Ways = [2] });
             input.Signs.RightOfWay.Add(new() { Osm = 8, Position = [0, 90], Heading = [0, -1], Ways = [2] });   // zu weit weg
+            spec.Derive = osm == "";
             var r = Signage.Apply(map, info, spec, input, roads, styles, new Ground(map));
             var signs = map.MapItems.Values.OfType<Sign>().ToList();
             List<Sign> Of(string? model) => signs.Where(s => s.Model.ToString() == model).ToList();
@@ -4350,6 +4351,11 @@ static void RightOfWaySigns()
             var no = Of(spec.NoEntry);
             Check(no.Count == 2 && no.All(s => SignFacing(s).Y > 0.99f) && no.Min(s => s.Node.Position.X) < -2 && no.Max(s => s.Node.Position.X) > 2, $"Einfahrt verboten: {string.Join(" ", no.Select(s => s.Node.Position))}");
             Check(Of(spec.MotorwayEnd).Count == 1 && Of(spec.MotorwayStart).Count == 0, "Ende der Autobahn");
+        }
+        // Vorgabe: ohne highway=give_way/stop kein „Vorfahrt achten“ und auch kein „Vorfahrt“ an der Straße
+        {
+            var (map, info, roads, styles, spec) = SignTee(new() { Highway = "tertiary", Lanes = 2, OsmWays = [1] }, new() { Highway = "motorway_link", Oneway = true, Lanes = 1, OsmWays = [2] });
+            Check(!spec.Derive && Signage.Apply(map, info, spec, new(), roads, styles, new Ground(map)) is { GiveWay: 0, Stop: 0, Priority: 0 }, "Vorfahrt achten ohne Angabe in OSM");
         }
         // gleichrangige Straßen: rechts vor links, kein Schild
         {

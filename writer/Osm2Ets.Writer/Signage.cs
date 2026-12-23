@@ -9,7 +9,7 @@ namespace Osm2Ets.Writer;
 /// Schilder an Kreuzungen und Ausfahrten nach OSM. Lage und Drehung wie in den deutschen Sektoren der SCS-Karte
 /// (rechts in Fahrtrichtung knapp außerhalb des Modellrands, Drehung = Blickrichtung des Fahrers):
 /// <list type="bullet">
-/// <item>„Vorfahrt achten“/Stopp (highway=give_way/stop) am Ende des Arms, sonst nach der Straßenklasse: Straßen, die in eine
+/// <item>„Vorfahrt achten“/Stopp (highway=give_way/stop) am Ende des Arms, mit SignSpec.Derive auch nach der Straßenklasse: Straßen, die in eine
 /// höhere (ab tertiary) münden, und Einfahrten der Autobahn – nur an Armen, denen auch das Prefab keine Vorfahrt gibt;
 /// an der durchgehenden Straße „Vorfahrt“ (Zeichen 301). „Einfahrt verboten“ am falschen Ende von Einbahnstraßen,
 /// „Autobahn“/„Ende der Autobahn“ an Anschlussstellen.</item>
@@ -20,13 +20,12 @@ namespace Osm2Ets.Writer;
 /// <item>Wegweiser nach destination=*: Pfeile an der abgewandten Ecke der Einmündung, für endende Straßen eine Tafel
 /// gegenüber, vor Einmündungen zur Autobahn ein Vorwegweiser. Entfernungstafeln aus Relationen destination_sign.</item>
 /// </list>
-/// Aus: OSM2ETS_NO_SIGNS=1; ohne abgeleitete Vorfahrt: OSM2ETS_NO_DERIVED_SIGNS=1; ohne Texttafeln: OSM2ETS_NO_SIGN_BOARDS=1.
+/// Aus: OSM2ETS_NO_SIGNS=1; ohne Texttafeln: OSM2ETS_NO_SIGN_BOARDS=1.
 /// </summary>
 public static class Signage
 {
     public static bool Enabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_SIGNS") != "1";
     static readonly bool Debug = Environment.GetEnvironmentVariable("OSM2ETS_SIGNDBG") is not null;
-    public static bool Derive = Environment.GetEnvironmentVariable("OSM2ETS_NO_DERIVED_SIGNS") != "1";
 
     public sealed class Result
     {
@@ -474,7 +473,7 @@ public static class Signage
             {
                 if (!kind.TryGetValue((a.Pf, a.Index), out var k))
                 {
-                    if (!Derive || !spec.Derive || through.Count < 2 || through.Contains(a)) continue;
+                    if (!spec.Derive || through.Count < 2 || through.Contains(a)) continue;
                     var hw = a.Run.Highway;
                     // Einfahrt auf die Autobahn; Rampe in eine Straße ab unclassified; Straße in eine höhere ab tertiary
                     bool yield = main == 0 ? hw == "motorway_link"

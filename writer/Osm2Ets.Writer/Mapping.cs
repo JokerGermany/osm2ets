@@ -235,8 +235,8 @@ public sealed class SignSpec
     public List<string> Countdown { get; set; } = [];
     /// <summary>„Ausfahrt“ auf der Trenninsel (Zeichen 333).</summary>
     public string? Gore { get; set; }
-    /// <summary>Vorfahrt nach der Straßenklasse ableiten, wo OSM weder give_way noch stop hat.</summary>
-    public bool Derive { get; set; } = true;
+    /// <summary>Vorfahrt auch nach der Straßenklasse ableiten, wo OSM weder give_way noch stop hat (Vorgabe: nur nach OSM).</summary>
+    public bool Derive { get; set; }
     /// <summary>Abstand kleiner Schilder vom Modellrand der Straße (m).</summary>
     public float Clearance { get; set; } = 1f;
     public ushort ViewDistance { get; set; } = 400;

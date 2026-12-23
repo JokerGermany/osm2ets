@@ -1128,9 +1128,9 @@ the text fields were measured in the German sectors of the SCS map; TruckLib wri
 They are not verified in game yet.
 
 - **Give way/stop:** from `highway=give_way|stop` (`direction=forward|backward`, else the direction of the one-way road) on the arm the node leads
-  to (within 30 m). Where OSM says nothing (`derive`), by road class: roads joining a higher one from `tertiary` up, ramps and motorway entries –
-  unless the prefab itself gives that arm priority. The through road then gets "priority" (sign 301), 10 m before the junction in towns, up to
-  100 m outside. Without derived signs: `OSM2ETS_NO_DERIVED_SIGNS=1`.
+  to (within 30 m), nowhere else. The through road then gets "priority" (sign 301), 10 m before the junction in towns, up to 100 m outside.
+  `"derive": true` under `signs` in `mapping.jsonc` adds signs by road class where OSM says nothing: roads joining a higher one from `tertiary`
+  up, ramps and motorway entries – unless the prefab itself gives that arm priority.
 - **No entry** on both sides at the end of one-way roads, **motorway/end of motorway** at interchanges.
 - **Exits** (`highway=motorway_junction` and every other branching ramp): announcement with number and name at 1000 m, for interchanges also at
   2000 m, advance sign at 500 m, countdown markers at 300/200/100 m, exit sign at the start of the exit lane, "Ausfahrt" in the gore. Where a ramp
