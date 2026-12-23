@@ -767,7 +767,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   Where a way runs beside the road it keeps clear of the lanes beside a junction as well; a sidewalk only moves to the road edge, at most 5 m.
   A way that stops up to 8 m short of a carriageway (the road of the map lies beside its line, or the way gave way to it) goes on until it is
   under its edge.
-- Foot and cycle ways that would run through a house on the map lead around it on the shorter side in one piece (1.3 m from the wall).
+- Foot and cycle ways that would run through a house on the map lead around it on the shorter side in one piece (1.3 m from the wall). If such a way turns a corner towards the aisle of a car park, the corner stays square so that the stalls reach up to it.
 - A road with a free end beside a carriageway that lies 0.5 to 4.5 m higher or lower stops far enough away for a slope of 1 : 1.5
   in between, at most 40 m (off: `OSM2ETS_NO_STEP_ENDS=1`).
 - If two junctions are at most 36 m apart and the link is a residential or minor road that is only a visible piece, the roads of that kind there are built narrow

@@ -783,7 +783,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Läuft er neben der Straße her, hält er auch neben der Kreuzung Abstand von den Fahrspuren; ein Gehweg rückt nur an den Fahrbahnrand, höchstens 5 m.
   Hört ein Weg bis 8 m vor einer Fahrbahn auf (die Straße der Karte liegt neben ihrer Linie, oder er ist ihr ausgewichen), läuft er bis unter ihren
   Rand weiter.
-- Fuß- und Radwege, die in der Karte durch ein Haus liefen, führen in einem Stück auf der kürzeren Seite darum herum (1,3 m neben der Wand).
+- Fuß- und Radwege, die in der Karte durch ein Haus liefen, führen in einem Stück auf der kürzeren Seite darum herum (1,3 m neben der Wand). Biegt ein solcher Weg auf einem Parkplatz um eine Ecke zur Fahrgasse, bleibt die Ecke eckig, damit die Stellplätze bis an ihn heranreichen.
 - Endet eine Straße frei neben einer Fahrbahn, die 0,5 bis 4,5 m höher oder tiefer liegt, hört sie so weit davor auf, dass eine Böschung
   1 : 1,5 dazwischen passt, höchstens 40 m (aus: `OSM2ETS_NO_STEP_ENDS=1`).
 - Liegen zwei Kreuzungen höchstens 36 m auseinander und ist die Verbindung eine Wohn- oder Nebenstraße, die nur Sichtstück ist, werden die Straßen dieser Art

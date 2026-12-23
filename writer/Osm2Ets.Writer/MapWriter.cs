@@ -462,7 +462,9 @@ public static class MapWriter
             MinorPush.Apply(valid, run => { var st = mapping.Resolve(run); return (st.Width / 2, st.ModelCenter); }, pfObs, warnings);
             MinorPush.Apply(valid, run => { var st = mapping.Resolve(run); return (st.Width / 2, st.ModelCenter); }, pfObs, warnings, tracks: true, junctions: junctionLanes);
             RProbe("push", valid);
+            var pathCorners = CarParks.PathCorners(valid, input.CarParks);
             int offWalls = OsmBuildings.PathsOffBuildings(valid, input.Buildings);
+            CarParks.RestoreCorners(pathCorners);
             if (offWalls > 0) warnings.Add($"Info: {offWalls} Punkte von Fußwegen aus Gebäuden heraus neben die Wand gelegt");
             // eingefügte Prüfpunkte, die gerade geblieben sind, wieder entfernen
             if (MinorPush.Enabled)
