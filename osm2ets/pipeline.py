@@ -560,7 +560,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     places, stats["places"] = place_entries(input_path, profile, projector)
     companies = _companies(company_areas, projector, profile.scale_h)
     car_parks = _car_parks(input_path, projector, profile.scale_h, companies,
-                           {i for p in pieces for run in p.result.runs if run.get("service") == "parking_entry"
+                           {i for p in kept for run in p.result.runs if run.get("service") == "parking_entry"
                             for i in run["osm_ways"]})
     sidewalks = []
     for w, ll in sidewalk_raw:

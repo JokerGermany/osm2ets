@@ -146,6 +146,8 @@ var tests = new List<(string Name, Action Body)>
     ("Enge Bögen dicht hinter einer kleinen Einmündung aufgeweitet, auch über einen einfachen Knoten; sanfte bleiben", ArmsEased),
     ("Weiter Anschlussbogen durch ein Haus: engerer Bogen nahe an der Straßenlinie, sonst bleibt er", BendAvoidsHouses),
     ("Straßengelände: nie über der Fahrbahn einer anderen Straße, Stufen am Rand und zwischen zwei Stücken geschlossen", TerrainMeetsGround),
+    ("Kartenende: Autobahn ins Nichts an der letzten Ausfahrt gesperrt, Gegenrichtung an der Einfädelung, dahinter nichts auf der Karte", MapEndAtLastExit),
+    ("Kartenende: Ausfahrt ins Nichts (Sperre rechts), Auffahrt zur gesperrten Fahrbahn; ohne Runde oder mit Firma dahinter keine Sperre", MapEndOtherSides),
 };
 
 int failed = 0, run = 0;
@@ -4968,4 +4970,114 @@ static void BendAvoidsHouses()
         }
     }
     finally { Driveways.Houses = houses; Junctions.Reset(); }
+}
+
+// Autobahn mit einer Anschlussstelle: nach Westen (z 0) Gabelung bei x 40…0, nach Osten (z 30) Einfädelung bei x 0…40, dazwischen eine
+// Landstraße. „turn“ verbindet die Fahrbahnen im Osten, „turnWest“ im Westen; „exit“/„entry“ sind die Rampen, „more“ weitere Wege.
+static (Map Map, List<RoadEntry> Roads, Dictionary<RoadEntry, ResolvedStyle[]> Styles, Dictionary<RoadEntry, Road> First, Dictionary<RoadEntry, Road> Last, Dictionary<string, Prefab> Forks) MapEndScene(
+    bool local = true, bool turn = true, bool turnWest = false, params (string Id, string Highway, long From, long To, (float X, float Z)[] P)[] more)
+{
+    var cfg = MappingConfig.Load(ShippedMapping()); var map = new Map(); PrefabFootprint.Reset();
+    var roads = new List<RoadEntry>(); var styles = new Dictionary<RoadEntry, ResolvedStyle[]>(); var first = new Dictionary<RoadEntry, Road>(); var last = new Dictionary<RoadEntry, Road>();
+    EndInfo End(long n) => n == 0 ? new() { Kind = "cut" } : new() { Kind = "node", OsmNode = n };
+    RoadEntry Way(string id, string highway, long from, long to, params (float X, float Z)[] p)
+    {
+        bool one = highway.StartsWith("motorway");
+        var run = new RunEntry { Highway = highway, Oneway = one, Lanes = highway == "motorway_link" ? 1 : 2, Ref = highway == "motorway" ? "A 1" : null, OsmWays = [roads.Count + 1] };
+        var e = MakeRoad(id, p.Select(q => new double[] { q.X, 0, q.Z }).ToArray(), run.Span(0, p.Length - 1)); e.Start = End(from); e.End = End(to);
+        var style = cfg.Resolve(run); Road? r = null;
+        for (int i = 1; i < p.Length; i++)
+        {
+            Vector3 a = new(p[i - 1].X, 0, p[i - 1].Z), b = new(p[i].X, 0, p[i].Z);
+            r = r is null ? Road.Add(map, a, b, style.RoadType, 5, 5) : r.Append(b); r.ShowInUiMap = true; first.TryAdd(e, r); last[e] = r;
+        }
+        roads.Add(e); styles[e] = Enumerable.Repeat(style, p.Length - 1).ToArray(); return e;
+    }
+    // Knoten 0 und 1: durchgehende Fahrbahn (Anfang, Ende), 2: Rampe
+    Prefab Fork(string name, Vector3 at, Vector3 way, Vector3 main, Vector3 ramp, params (int K, RoadEntry R, bool AtStart)[] arms)
+    {
+        var ppd = new TruckLib.Models.Ppd.PrefabDescriptor();
+        foreach (var (q, d) in new[] { (at, way), (main, -way), (ramp, arms[2].AtStart ? -way : way) }) ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = q - at, Direction = d });
+        var loc = Interchanges.CalibrateNodes(ppd, name, Quaternion.Identity);
+        var pf = Prefab.Add(map, at, name, ppd, Interchanges.YawTo(ppd, name, loc[1] - loc[0], way));
+        Check(Vector3.Distance(pf.Nodes[2].Position, ramp) < 0.01f && Vector3.Distance(pf.Nodes[1].Position, main) < 0.01f, $"{name}: Knoten {pf.Nodes[1].Position} {pf.Nodes[2].Position}");
+        PrefabFootprint.Register(pf, ppd); pf.ShowInUiMap = true;
+        foreach (var (k, r, start) in arms) pf.Attach((ushort)k, start ? first[r].Node : last[r].ForwardNode);
+        return pf;
+    }
+    var w0 = Way("w0", "motorway", 4, 0, (400, 0), (40, 0)); var w1 = Way("w1", "motorway", 0, 7, (0, 0), (-400, 0), (-600, 0));
+    var x1 = Way("exit", "motorway_link", 0, 1, (0, -15), (-80, -60));
+    var e0 = Way("e0", "motorway", 8, 0, (-600, 30), (0, 30)); var e1 = Way("e1", "motorway", 0, 3, (40, 30), (400, 30));
+    var o1 = Way("entry", "motorway_link", 2, 0, (-80, 90), (0, 45));
+    if (local) Way("local", "secondary", 1, 2, (-80, -60), (-300, -60), (-300, -30), (-300, 90), (-80, 90));
+    if (turn) Way("turn", "motorway_link", 3, 4, (400, 30), (440, 15), (400, 0));
+    if (turnWest) Way("turnWest", "motorway_link", 7, 8, (-600, 0), (-640, 15), (-600, 30));
+    foreach (var m in more) Way(m.Id, m.Highway, m.From, m.To, m.P);
+    var f = Fork("mod_ger_17", new(40, 0, 0), -Vector3.UnitX, new(0, 0, 0), new(0, 0, -15), (0, w0, false), (1, w1, true), (2, x1, true));
+    var j = Fork("mod_ger_18", new(0, 0, 30), Vector3.UnitX, new(40, 0, 30), new(0, 0, 45), (0, e0, false), (1, e1, true), (2, o1, false));
+    return (map, roads, styles, first, last, new() { ["fork"] = f, ["merge"] = j });
+}
+
+static void MapEndAtLastExit()
+{
+    // Westlich der Anschlussstelle ein Rastplatz (Ab- und Auffahrt ohne Prefab), dann Kartenrand
+    var (map, roads, styles, first, last, forks) = MapEndScene(more: ("rest", "motorway_link", 0, 0, [(-400, 0), (-450, -30), (-600, 0)]));
+    var warn = new List<string>();
+    var placed = MapEnds.Apply(map, roads, styles, first, last, [new() { Name = ["Testdorf"], Position = [30, 0] }, new() { Name = ["Fern"], Position = [900, 0] }], warn);
+    string all = string.Join(" | ", MapEnds.Closures.Select(c => $"{c.Kind} {c.Road.Id} {c.A}→{c.B}"));
+    Check(MapEnds.Closures.Select(c => (c.Kind, c.Road.Id)).Order().SequenceEqual([("gabel", "w1"), ("gegen", "e0")]), all);
+    var items = map.MapItems.Values.OfType<Buildings>().ToList();
+    var block = items.Single(b => b.Name.ToString() == "scheme30"); Vector3 a = block.Node.Position, h = block.ForwardNode.Position;
+    RoadEntry E(string id) => roads.Single(r => r.Id == id);
+    var (l, rr) = TerrainClearance.Edges(styles[E("w1")][0]);
+    // Fuß an der Trenninsel (rechts, Norden) kurz vor dem Ende der Gabel, Kopf am linken Rand weiter vorn (die Fahrt geht nach Westen)
+    Check(a.X is > 1 and < 4 && MathF.Abs(a.Z + rr + MapEnds.Over) < 0.6f, $"Fuß {a}, Rand {rr}");
+    Check(h.X is > 14 and < 26 && MathF.Abs(h.Z - l - MapEnds.Over) < 0.6f, $"Kopf {h}, Rand {l}");
+    // Gegenrichtung: quer über die Fahrbahn vom Kartenrand, dicht vor der Einfädelung
+    var stop = items.Single(b => b.Name.ToString() == "scheme18"); float z0 = MathF.Min(stop.Node.Position.Z, stop.ForwardNode.Position.Z), z1 = MathF.Max(stop.Node.Position.Z, stop.ForwardNode.Position.Z);
+    Check(MathF.Abs(stop.Node.Position.X - stop.ForwardNode.Position.X) < 0.1f && stop.Node.Position.X is < 0 and > -3 && z0 < 30 - l && z1 > 30 + rr, $"Sperre der Gegenrichtung {stop.Node.Position} {stop.ForwardNode.Position}");
+    // Wände: neben der Ausfahrt vom Fuß aus und im Mittelstreifen vom Kopf zur Sperre der Gegenrichtung; keine auf einer Fahrbahn, auf der es weitergeht
+    var walls = items.Where(b => b.Name.ToString() == "scheme29").ToList();
+    Check(walls.Any(w => w.Node.Position == a) && walls.Any(w => w.Node.Position == h && Vector3.Distance(w.ForwardNode.Position, new(stop.Node.Position.X, 0, z0)) < 0.1f), $"{walls.Count} Wände");
+    float ToRamp(Vector3 q) { var d = Vector2.Normalize(new(-80, -45)); var v = new Vector2(q.X, q.Z + 15); return v.X * -d.Y + v.Y * d.X; }   // + rechts
+    Check(walls.Where(w => w.Node.Position.Z < -5 && w.ForwardNode.Position.X < 0).All(w => ToRamp(w.ForwardNode.Position) < -TerrainClearance.Edges(styles[E("exit")][0]).L), "Wand auf der Ausfahrt");
+    // nicht mehr erreichbar: von der Karte, mit KI-Verkehr; der Rest bleibt
+    Check(roads.All(r => first[r].ShowInUiMap) && MapEnds.Hide() == 5 && MapEnds.Hide() == 0, "von der Karte genommen");
+    foreach (var r in roads)
+        for (var it = first[r]; it is not null; it = ReferenceEquals(it, last[r]) ? null : it.ForwardNode.ForwardItem as Road)
+            Check(it.ShowInUiMap == r.Id is not ("w1" or "e0" or "rest") && it.AiVehicles, $"{r.Id}: auf der Karte {it.ShowInUiMap}, KI {it.AiVehicles}");
+    Check(forks.Values.All(p => p.ShowInUiMap), "Gabelung nicht auf der Karte");
+    Check(warn.Count == 1 && warn[0].Contains("A 1 Richtung Westen ab Testdorf gesperrt") && warn[0].Contains(" km bis zum Ende"), string.Join(" | ", warn));
+    Check(placed.Count == items.Count && placed.All(q => map.MapItems[q.Uid] is Buildings b && b.Name.ToString() == q.Scheme), $"{placed.Count} Einträge für {items.Count} Sperren");
+    // abgeschaltet: nichts
+    MapEnds.Enabled = false; var s2 = MapEndScene();
+    try { Check(MapEnds.Apply(s2.Map, s2.Roads, s2.Styles, s2.First, s2.Last).Count == 0 && !s2.Map.MapItems.Values.OfType<Buildings>().Any(), "trotz Schalter gesperrt"); } finally { MapEnds.Enabled = true; }
+}
+
+static void MapEndOtherSides()
+{
+    string Run((Map Map, List<RoadEntry> Roads, Dictionary<RoadEntry, ResolvedStyle[]> Styles, Dictionary<RoadEntry, Road> First, Dictionary<RoadEntry, Road> Last, Dictionary<string, Prefab> Forks) s, List<string>? w = null)
+    {
+        MapEnds.Apply(s.Map, s.Roads, s.Styles, s.First, s.Last, null, w);
+        return string.Join(", ", MapEnds.Closures.Select(c => $"{c.Kind} {c.Road.Id}").Order());
+    }
+    // Autobahn geht in beiden Richtungen weiter, die Rampen enden im Nichts: Sperre über die Ausfahrt, von der Trenninsel zum rechten Rand
+    var s1 = MapEndScene(local: false, turnWest: true); string r1 = Run(s1);
+    Check(r1 == "gabel exit, gegen entry", r1);
+    var c1 = MapEnds.Closures.Single(c => c.Kind == "gabel");
+    Check(c1.A.Z is < -8 and > -12 && c1.A.X is > 0 and < 6 && c1.B.X > c1.A.X + 6 && c1.B.Z < c1.A.Z - 3, $"Sperre {c1.A}→{c1.B}");
+    // Fahrspuren der Autobahn (z −4,7…4,5) bleiben frei
+    Check(s1.Map.MapItems.Values.OfType<Buildings>().All(b => new[] { b.Node, b.ForwardNode }.All(n => n.Position.Z is < -7.9f or > 5)), "Sperre auf der Autobahn");
+    // Auffahrt von der Landstraße zur gesperrten Fahrbahn: an ihrem Anfang, neben der Landstraße
+    var s2 = MapEndScene(more: ("up", "motorway_link", 0, 0, [(-300, -30), (-340, -20), (-400, 0)])); string r2 = Run(s2);
+    Check(r2 == "auffahrt up, gabel w1, gegen e0", r2);
+    var c2 = MapEnds.Closures.Single(c => c.Kind == "auffahrt"); float side = -300 - TerrainClearance.Edges(s2.Styles[s2.Roads.Single(r => r.Id == "local")][0]).R;
+    Check(c2.A.X < side + 0.01f && c2.B.X < side + 0.01f && c2.A.X > -330 && Vector3.Distance(c2.A, c2.B) is > 7 and < 12, $"Sperre {c2.A}→{c2.B}, Rand der Landstraße {side}");
+    // ohne Runde gibt es keine letzte Ausfahrt
+    var w3 = new List<string>(); string r3 = Run(MapEndScene(turn: false), w3); Check(r3 == "" && w3.Single().Contains("keine Runde"), r3 + string.Join(" | ", w3));
+    // eine Firma hinter der Ausfahrt ohne Rückweg: Ausfahrt bleibt offen
+    var s4 = MapEndScene(local: false, turnWest: true, more: ("yard", "service", 1, 0, [(-80, -60), (-200, -60)]));
+    var yard = Prefab.Add(s4.Map, new Vector3(-185, 0, -100), "at_0j005", DepotPpd());
+    yard.Attach(1, s4.Last[s4.Roads.Single(r => r.Id == "yard")].ForwardNode); string r4 = Run(s4);
+    Check(yard.SlaveItems.OfType<Company>().Any() && r4 == "gegen entry", r4);
 }

@@ -44,6 +44,7 @@ v1–v46 (see commits).
 | Terrain material: grass everywhere, grass kinds/dirt/field materials by OSM land use and land cover | implemented, not yet checked in game |
 | Water areas (ponds, basins, lakes, pools, river areas): lowered bed, flat transparent water | implemented, not yet checked in game |
 | Watercourses (rivers, canals, streams, ditches mapped as lines): channel with banks, flowing transparent water | implemented, not yet checked in game |
+| End of the map on motorways: barriers at the last exit from which one can still get somewhere | implemented, not yet checked in game |
 | Levels that build on each other (load L1, add L2 …) | planned, not yet implemented |
 | Companies (jobs): SCS depot on commercial/industrial/retail areas with a building, original company from the OSM name, else the real name from OSM (cargo of the SCS company), only on the navigation network | implemented; companies load in game (v341), jobs not yet checked |
 | Garages (starting city, purchasable) at hauliers (`company=transport`), for testing on fields at places with a company | implemented; starting city selectable in game (v341), first job failed (v341) |
@@ -508,9 +509,9 @@ This is an approximation from OSM tags, not a survey.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 163 tests, synthetic networks
+python3 -m pytest                                   # 164 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 138 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 140 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # only tests with this text in their (German) name
 ```
 
@@ -614,6 +615,22 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   in the middle of a road only counts as a destination for the side in front of it: if the road behind it leads nowhere,
   the barrier stands right behind the junction. Roads with the access of a truck parking or a company yard are
   destinations.
+- End of the map on motorways and trunk roads: a carriageway that leads out of the map is closed at the last place from which one
+  can still get somewhere else, as in the SCS map, and not only at the edge, where there is no way to turn round. "Somewhere else"
+  means: in driving direction (one-way roads, navigation curves of the prefabs) to the largest part of the map in which one can
+  drive in a loop over a motorway, or to a company or garage. The writer places the game's building schemes:
+  - at the fork the direction blocker `scheme30`, from the gore diagonally forward to the outer edge of the closed carriageway
+  - at ramps to the closed carriageway the dead end `scheme18` across their start
+  - in the opposite direction `scheme18` at the end of the carriageway that comes from the edge (against wrong-way drivers)
+  - in between invisible walls `scheme29`, along the ramp up to the next barrier and in the median
+
+  Everything behind it, rest areas included, is not shown on the map; AI traffic still drives there, the barriers only stop the player.
+  The terrain beside the road stays drivable (`boundary: false`). An exit that ends without a connection in OSM (e.g. because of road
+  works) does not count as a way out. Once the OSM file reaches the next interchange, the barriers stand there after the
+  next run. The log names every closure ("Kartenende: …"); without a loop over a motorway (e.g. a single interchange in the map)
+  everything stays open. `OSM2ETS_NO_MAP_ENDS=1`: none of these barriers.
+- Sidecar file `<name>.osm2ets.json`: all barriers with uid, building scheme (`scheme`), road and OSM node, so that a later level can
+  remove them when it extends the map.
 - T junction with a left-turn lane (OSM `lanes:forward`/`lanes:backward` 2/1 on one arm, side road
   on the left): `ger r1 turn x r1 t tmpl`. Its opposite arm gets the road with hatched centre
   `ger26` ("ger road 1 plus 1 tmpl") and, after 20 m, the 60 m transition

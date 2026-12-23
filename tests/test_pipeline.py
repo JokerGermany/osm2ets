@@ -93,6 +93,19 @@ def test_crossing_without_node_gets_separated(tmp_path, profile):
     assert model["stats"]["crossings_low_clearance"] == 0
 
 
+def test_piece_below_minimum_is_dropped(tmp_path, profile):
+    """Zwei Einmündungen im Abstand von 1 m: Das Stück dazwischen ist kürzer als das Spielminimum und
+    entfällt, der Rest der Karte entsteht."""
+    dx, dy = 1 / 71_600, 1 / 111_200
+    nodes = {i: (11.5 + x * dx, 50.0 + y * dy) for i, (x, y) in
+             {1: (0, -400), 2: (0, 0), 3: (0, 1), 4: (0, 400), 5: (300, 0), 6: (-300, 1)}.items()}
+    ways = [(1, [1, 2, 3, 4], {"highway": "primary"}), (2, [2, 5], {"highway": "primary"}),
+            (3, [3, 6], {"highway": "primary"})]
+    model = build(str(write_osm(tmp_path / "short.osm", nodes, ways)), profile, "L3")
+    assert model["stats"]["pieces_dropped_too_short"] == 1
+    assert {w for r in model["roads"] for run in r["runs"] for w in run["osm_ways"]} == {1, 2, 3}
+
+
 def test_bbox_clipping(synthetic_osm, profile):
     model = build(str(synthetic_osm), profile, "L1", bbox=(11.499, 49.999, 11.5035, 50.012))
     check_invariants(model, profile)

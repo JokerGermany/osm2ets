@@ -44,6 +44,7 @@ v1–v46 (siehe Commits).
 | Geländematerial: überall Gras, Grasarten/Erde/Feldmaterial nach OSM-Landnutzung und -Bodenbedeckung | umgesetzt, im Spiel noch nicht geprüft |
 | Wasserflächen (Teiche, Becken, Seen, Schwimmbecken, Flussflächen): abgesenkter Grund, ebenes durchsichtiges Wasser | umgesetzt, im Spiel noch nicht geprüft |
 | Wasserläufe (Flüsse, Kanäle, Bäche, Gräben als Linie): Rinne mit Böschung, fließendes durchsichtiges Wasser | umgesetzt, im Spiel noch nicht geprüft |
+| Kartenende an Autobahnen: Sperren an der letzten Ausfahrt, von der aus man noch weiterkommt | umgesetzt, im Spiel noch nicht geprüft |
 | Stufen, die aufeinander aufbauen (L1 laden, L2 dazupacken …) | geplant, noch nicht umgesetzt |
 | Firmen (Aufträge): SCS-Depot auf Gewerbe-/Industrie-/Handelsflächen mit Gebäude, Originalfirma nach OSM-Name, sonst echter Name aus OSM (Fracht der SCS-Firma), nur am Navi-Netz | umgesetzt; Firmen laden im Spiel (v341), Aufträge noch ungeprüft |
 | Garagen (Startstadt, kaufbar) an Speditionen (`company=transport`), zum Testen auf Äckern an Orten mit Firma | umgesetzt; Startstadt im Spiel wählbar (v341), erster Auftrag scheiterte (v341) |
@@ -516,9 +517,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 163 Tests, synthetische Netze
+python3 -m pytest                                   # 164 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 138 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 140 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # nur Tests mit diesem Text im Namen
 ```
 
@@ -625,6 +626,23 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   nicht als Ausweg. Eine Firmen-Einmündung mitten in einer Straße ist nur für die Seite davor ein
   Ziel: Führt die Straße dahinter ins Nichts, steht die Sperre direkt hinter der Einmündung. Straßen mit
   der Zufahrt eines Lkw-Parkplatzes oder Firmenhofs sind Ziele.
+- Kartenende an Autobahnen und Schnellstraßen: Eine Fahrbahn, die aus der Karte hinausführt, ist schon dort gesperrt,
+  wo man zuletzt noch anders weiterkommt – wie in der SCS-Karte, nicht erst am Rand, wo man nicht mehr wenden kann.
+  „Weiter“ heißt: in Fahrtrichtung (Einbahnstraßen, Navigationskurven der Prefabs) zum größten Teil der Karte, in dem man
+  über eine Autobahn im Kreis fahren kann, oder zu einer Firma oder Garage. Gesetzt werden die Baupläne des Spiels:
+  - an der Gabelung die Richtungssperre `scheme30` („direction blocker“) von der Trenninsel schräg nach vorn zum äußeren Rand
+    der gesperrten Fahrbahn
+  - an Auffahrten zur gesperrten Fahrbahn `scheme18` („dead end“) quer über den Anfang
+  - in der Gegenrichtung `scheme18` am Ende der Fahrbahn, die vom Kartenrand kommt (gegen Falschfahrer)
+  - dazwischen unsichtbare Wände `scheme29` neben der Rampe bis zur nächsten Sperre und im Mittelstreifen
+
+  Alles dahinter, auch Rastplätze, steht nicht auf der Karte; der KI-Verkehr fährt dort weiter, die Sperren halten nur den Spieler
+  auf. Neben der Fahrbahn bleibt das Gelände befahrbar (`boundary: false`). Endet eine Ausfahrt in OSM ohne Anschluss (z. B. wegen
+  einer Baustelle), zählt sie nicht als Ausweg. Reicht die OSM-Datei bis zur nächsten Anschlussstelle, stehen die Sperren beim nächsten
+  Lauf von selbst dort. Das Protokoll nennt jede Sperre („Kartenende: …“); ohne Runde über eine Autobahn (z. B. nur eine
+  Anschlussstelle in der Karte) bleibt alles offen. `OSM2ETS_NO_MAP_ENDS=1`: keine dieser Sperren.
+- Begleitdatei `<name>.osm2ets.json`: alle Sperren mit uid, Bauplan (`scheme`), Straße und OSM-Knoten, damit eine spätere Stufe sie
+  beim Weiterbauen entfernen kann.
 - Einmündung mit Linksabbiegespur (OSM `lanes:forward`/`lanes:backward` 2/1 an einem Arm,
   Nebenstraße links): `ger r1 turn x r1 t tmpl`. Der gegenüberliegende Arm bekommt die Straße mit
   Sperrfläche `ger26` ("ger road 1 plus 1 tmpl") und nach 20 m den 60-m-Übergang

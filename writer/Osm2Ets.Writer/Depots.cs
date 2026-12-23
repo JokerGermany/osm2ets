@@ -1728,6 +1728,31 @@ public static partial class Junctions
     /// <summary>Ergebnis von <see cref="CheckReachable"/>: Meldungen und alle gefundenen Wege.</summary>
     public static readonly List<Route> Routes = [];
 
+    /// <summary>Knoten eines Prefabs, zu denen man vom Knoten k aus kommt: über die Navigationskurven der .ppd (InputLines → NextLines →
+    /// OutputLines), ohne .ppd alle anderen.</summary>
+    public static List<int> NavExits(Prefab p, int k)
+    {
+        List<int> l = [];
+        int n = p.Nodes.Count;
+        var d = PrefabFootprint.Descriptor(p);
+        if (d is null || d.Nodes.Count != n || d.NavCurves.Count == 0)
+        {
+            for (int j = 0; j < n; j++) if (j != k || n == 1) l.Add(j);
+            return l;
+        }
+        int a = (k + p.Origin) % n, nc = d.NavCurves.Count;
+        var seen = new HashSet<int>();
+        var q = new Queue<int>();
+        foreach (var c in d.Nodes[a].InputLines) if (c >= 0 && c < nc && seen.Add(c)) q.Enqueue(c);
+        while (q.Count > 0)
+            foreach (var nx in d.NavCurves[q.Dequeue()].NextLines)
+                if (nx >= 0 && nx < nc && seen.Add(nx)) q.Enqueue(nx);
+        for (int b = 0; b < n; b++)
+            if (d.Nodes[b].OutputLines.Any(c => c >= 0 && seen.Contains(c)))
+                l.Add(((b - p.Origin) % n + n) % n);
+        return l;
+    }
+
     /// <summary>
     /// Navi-Wege zwischen Firmen und Garagen, gerichtet wie im Spiel: Zustand = (Knoten, Item, aus dem man kommt);
     /// weiter geht es nur in das andere Item am Knoten (kein Wenden auf der Straße). Straßen: vorwärts immer, rückwärts
@@ -1751,31 +1776,7 @@ public static partial class Junctions
         string Label((string Name, string City, Prefab Pf, bool Garage) s) => $"{s.Name} ({s.City})";
 
         var exitCache = new Dictionary<(Prefab, int), List<int>>();
-        List<int> Exits(Prefab p, int k)
-        {
-            if (exitCache.TryGetValue((p, k), out var l)) return l;
-            l = [];
-            int n = p.Nodes.Count;
-            var d = PrefabFootprint.Descriptor(p);
-            if (d is null || d.Nodes.Count != n || d.NavCurves.Count == 0)
-            {
-                for (int j = 0; j < n; j++) if (j != k || n == 1) l.Add(j);
-            }
-            else
-            {
-                int a = (k + p.Origin) % n, nc = d.NavCurves.Count;
-                var seen = new HashSet<int>();
-                var q = new Queue<int>();
-                foreach (var c in d.Nodes[a].InputLines) if (c >= 0 && c < nc && seen.Add(c)) q.Enqueue(c);
-                while (q.Count > 0)
-                    foreach (var nx in d.NavCurves[q.Dequeue()].NextLines)
-                        if (nx >= 0 && nx < nc && seen.Add(nx)) q.Enqueue(nx);
-                for (int b = 0; b < n; b++)
-                    if (d.Nodes[b].OutputLines.Any(c => c >= 0 && seen.Contains(c)))
-                        l.Add(((b - p.Origin) % n + n) % n);
-            }
-            return exitCache[(p, k)] = l;
-        }
+        List<int> Exits(Prefab p, int k) => exitCache.TryGetValue((p, k), out var l) ? l : exitCache[(p, k)] = NavExits(p, k);
 
         var targets = new Dictionary<Prefab, (string Name, string City, Prefab Pf, bool Garage)>();
         foreach (var s in sites) targets.TryAdd(s.Pf, s);

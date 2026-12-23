@@ -21,7 +21,7 @@ internal static class DeadEnds
     /// <summary>Sperre an einer Autobahn: so weit außerhalb ihres Modellrands (m).</summary>
     public const float EdgeGap = 0.5f;
 
-    public sealed record Placed(ulong Uid, string Road, string End, long? OsmNode, List<long> OsmWays, float X, float Y, float Z);
+    public sealed record Placed(ulong Uid, string Road, string End, long? OsmNode, List<long> OsmWays, float X, float Y, float Z, string Scheme = DeadEnds.Scheme);
 
     /// <summary>Liegt die Barke (Mitte <paramref name="at"/>, quer <paramref name="n"/>, halbe Länge) auf einer fremden
     /// Fahrbahn (Abstand zur Achse kleiner als deren halbe Breite + <see cref="ClearOfRoad"/>)?</summary>
@@ -663,7 +663,7 @@ internal static class DeadEnds
     public static void WriteSidecar(string path, List<Placed> placed)
     {
         var doc = new { format = "osm2ets/sidecar", version = 1, dead_ends = placed.Select(x => new {
-            uid = x.Uid.ToString("X16"), road = x.Road, end = x.End, osm_node = x.OsmNode, osm_ways = x.OsmWays, position = new[] { x.X, x.Y, x.Z } }) };
+            uid = x.Uid.ToString("X16"), scheme = x.Scheme, road = x.Road, end = x.End, osm_node = x.OsmNode, osm_ways = x.OsmWays, position = new[] { x.X, x.Y, x.Z } }) };
         File.WriteAllText(path, JsonSerializer.Serialize(doc, new JsonSerializerOptions { WriteIndented = true }));
     }
 }

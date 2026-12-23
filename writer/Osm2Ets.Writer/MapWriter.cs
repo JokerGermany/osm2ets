@@ -1192,8 +1192,11 @@ public static class MapWriter
             if (np > 0) warnings.Add($"Info: {np} Lkw-Parkplätze (Auslöser hud_parking): {string.Join(", ", ParkingTriggers.Placed)}");
             if (ParkingTriggers.Skipped.Count > 0) warnings.Add($"Info: Parkplätze groß genug, aber ohne Straße der Karte (Zufahrt länger als industry.parking_max_m): {string.Join(", ", ParkingTriggers.Skipped)}");
         }
+        // Autobahnen, die aus der Karte hinausführen; auch diese Sperren stehen in der Begleitdatei
+        var mapEnds = MapEnds.Apply(map, valid, styles, firstItem, lastItem, input.Signs.MotorwayExits, warnings);
         DeadEndsPlaced = DeadEnds.Apply(map, valid, styles, firstItem, lastItem);
         if (DeadEndsPlaced.Count > 0) warnings.Add($"Info: {DeadEndsPlaced.Count} Sperrbaken an Straßenenden, die ins Nichts führen (davon {DeadEnds.Networks} vor Sackgassen-Netzen)");
+        DeadEndsPlaced.AddRange(mapEnds);
         var towns = new List<Cities.City>();
         // alles Gelände steht: Schilder auf den Boden stellen
         var signGround = new Ground(map);
@@ -1254,6 +1257,7 @@ public static class MapWriter
                                (ng > 0 ? ": " + string.Join(", ", gars.Where(d => d.City is not null).Select(d => $"{d.PlaceName} ({d.City})")) : ""));
             foreach (var msg in Junctions.CheckReachable(map)) warnings.Insert(2, msg);
         }
+        MapEnds.Hide();
         // ohne Geländeraster: Waldwände auf Höhe 0 (Tests)
         if (forestResult is null && Forests.Enabled && input.TerrainGrid is null &&
             (input.Forests.Count > 0 || input.TreeRows.Count > 0 || input.Trees.Count > 0 || input.Landcover.Any(e => e.Kind == "orchard")))
