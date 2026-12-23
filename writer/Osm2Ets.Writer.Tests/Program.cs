@@ -242,6 +242,15 @@ static void TrackCrossingParts()
     Check(Has(road), "Landstraße: Zusatzteile fehlen");
     Check(plain.AdditionalParts.Count == 0 && PrefabParts.Bare == 1, "Feldwegkreuzung ohne Markierung in OSM hat Zusatzteile");
     Check(Has(dashes) && Has(zebra), "Feldwegkreuzung mit Markierung in OSM ohne Zusatzteile");
+    // Einmündung in eine Rastplatz-Fahrgasse (beide Spiegelbilder): Look und Zusatzteile wie im Editor gewählt
+    foreach (var def in new[] { RestAreas.TeeR, RestAreas.TeeL })
+    {
+        using var src = FakePrefabs((def.Prefab, [(new(0, 0, 10), Vector3.UnitZ), (new(10, 0, 0), Vector3.UnitX), (new(-10, 0, 0), -Vector3.UnitX)]));
+        var m = new Map(); var tee = Prefab.Add(m, Vector3.Zero, def.Prefab.Unit, src.Get(def.Prefab.PpdPath));
+        PrefabFootprint.Register(tee, src.Get(def.Prefab.PpdPath));
+        PrefabParts.Apply(m, [], src);
+        Check(def.Prefab.Look == "asp_rough_04" && tee.AdditionalParts.Select(t => t.ToString()).Order().SequenceEqual(["_crs", "_prk"]), $"{def.Prefab.Unit}: {string.Join(" ", tee.AdditionalParts)}");
+    }
 }
 
 static void TrafficSignalSwitchesSemaphoresOn()

@@ -32,6 +32,9 @@ internal static class PrefabParts
         ["ch_42010"] = ["_cross", "_crosswalk", "_parking", "_stoplines_1", "_stoplines_2"],
         // at_r1_x_r1_t_minim_field_tmpl
         ["at_2i02y"] = ["_broken_line", "_city_at", "_exit_at", "_giveroad", "_midlines", "_parking", "_prkng_a_at"],
+        // un_cross_0-1_t_1-1_enter_mirrored (Rastplatz-Fahrgasse); un_14080 ist das Spiegelbild dazu
+        ["un_1407z"] = ["_crs", "_prk"],
+        ["un_14080"] = ["_crs", "_prk"],
     };
     public const float ZebraReach = 6f;
     /// <summary>Teile für einzelne Arme (_a/_b), die der durchgehenden Straße (Def.Through) Vorfahrt geben – im Editor
@@ -48,6 +51,9 @@ internal static class PrefabParts
         // Kette Rücken an Rücken (Test, noch nicht im Editor gewählt): Spurlinien durchgezogen, Rand gestrichelt
         ["un_cross_1-1_1-2_t_1-1"] = (["_snga", "_sngb", "_cross"], ["_snga", "_stla", "_stlb"]),
         ["un_cross_2-1_t_1-1_invis_enter"] = (["_brka", "_crs"], ["_brka", "_crs"]),
+        // im Editor gewählt: _crs gestrichelte Linie über die Einmündung in die Rastplatz-Fahrgasse
+        ["un_cross_0-1_t_1-1_enter_mirrored"] = (["_crs"], ["_crs"]),
+        ["un_cross_0-1_t_1-1_enter"] = (["_crs"], ["_crs"]),
         ["un_cross_1-2_t_1-1_mirrored"] = (["_brk", "_crs"], ["_brk", "_stla", "_stlb"]),
     };
     /// <summary>Wie <see cref="ArmParts"/>, wenn der Seitenarm die wichtigere Straße ist (Junctions.SidePriority).</summary>

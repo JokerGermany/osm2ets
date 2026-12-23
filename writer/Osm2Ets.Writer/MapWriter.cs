@@ -1181,7 +1181,7 @@ public static class MapWriter
         if (secretGps > 0) warnings.Add($"Info: {secretGps} Geheimstraßen-Stücke ohne „GPS meiden“");
         var (sigSet, sigMissing) = TrafficSignals.Apply(map, input.Areas.Where(a => a.Kind == "traffic_signals").ToList());
         var (partSet, partZebra, partPmg) = PrefabParts.Apply(map, input.Areas.Where(a => a.Kind == "zebra_crossing").ToList(), prefabs,
-            junctionPlans.Where(x => x.TrackOnly && x.Placed is not null).Select(x => x.Placed!).ToHashSet(), input.Areas.Where(a => a.Kind == "marked_crossing").ToList());
+            junctionPlans.Where(x => x.TrackOnly && !RestAreas.IsTee(x.Def) && x.Placed is not null).Select(x => x.Placed!).ToHashSet(), input.Areas.Where(a => a.Kind == "marked_crossing").ToList());
         warnings.Add($"Info: Zusatzteile (Vorfahrt, Mittellinien, Parken, Haltlinien) an {partSet} Prefabs ({partPmg} mit Teileliste aus der .pmg), {partZebra} mit Zebrastreifen, {PrefabParts.Bare} Feldwegkreuzungen ohne Zusatzteile");
         if (sigSet > 0) warnings.Add($"Info: {sigSet} Kreuzungen mit Ampel");
         foreach (var m in sigMissing) warnings.Add($"Ampel in OSM, aber Prefab ohne Ampelplätze: {m}");

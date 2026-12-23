@@ -28,8 +28,8 @@ public static class RestAreas
     public static readonly Junctions.Def JoinL = new(new("ch_42039", "/prefab2/fork_temp/ger/ger_gas1_joint_mirrored_tmpl_v02.ppd", "default", "ger_1"), [2, 0], [1]);
     public static readonly Junctions.Def Off = new(new("mod_ger_10", "/prefab2/fork_temp/ger/ger_gas1_fork_tmpl.ppd", "default", "ger_1"), [0, 1], []);
     public static readonly Junctions.Def On = new(new("mod_ger_9", "/prefab2/fork_temp/ger/ger_gas1_fork_mirrored_tmpl.ppd", "default", "ger_1"), [0, 1], []);
-    public static readonly Junctions.Def TeeR = new(new("un_1407z", "/prefab2/cross_temp/un/un_cross_0-1_t_1-1_enter_mirrored.ppd", "default", "asph_new_05"), [0, 1], [2]);
-    public static readonly Junctions.Def TeeL = new(new("un_14080", "/prefab2/cross_temp/un/un_cross_0-1_t_1-1_enter.ppd", "default", "asph_new_05"), [0, 2], [1]);
+    public static readonly Junctions.Def TeeR = new(new("un_1407z", "/prefab2/cross_temp/un/un_cross_0-1_t_1-1_enter_mirrored.ppd", "default", "asp_rough_04"), [0, 1], [2]);
+    public static readonly Junctions.Def TeeL = new(new("un_14080", "/prefab2/cross_temp/un/un_cross_0-1_t_1-1_enter.ppd", "default", "asp_rough_04"), [0, 2], [1]);
 
     /// <summary>Schnittpunkt der drei Spurmitten einer Gabel ↔ Stammknoten bzw. ↔ die beiden anderen Knoten (m).</summary>
     public const float StemArm = 4.73f, ForkArm = 10.27f;

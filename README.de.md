@@ -748,7 +748,7 @@ Rastplätze und Raststätten an Autobahnen (seit v464) entstehen aus denselben T
   `mod_ger_14` (Abzweig links) und `mod_ger_13` (rechts), Einmündungen `mod_ger_11` (von rechts) und `ch_42039` (von links), Übergänge
   zu den Rampen `mod_ger_10` und `mod_ger_9` (je 8 m). Jede Gabel wird nach allen drei Wegen eingepasst; ist zwischen zwei Gabeln kein
   Platz für eine Straße, hängen sie direkt aneinander. Mündet eine Zufahrt mit Gegenverkehr, sitzt dort die Universal-Einmündung
-  `un_1407z` bzw. `un_14080` – eine deutsche gibt es nicht, ihre Fahrbahn ist schmaler. Sind höchstens 70 m der Zufahrt befestigt, bekommt dieses Stück die volle Breite des Arms. Ecken der Fahrgassen sind innen gerundet (25 m).
+  `un_1407z` bzw. `un_14080` – eine deutsche gibt es nicht, ihre Fahrbahn ist schmaler (Look `asp_rough_04`, Zusatzteile `_crs` und `_prk`). Sind höchstens 70 m der Zufahrt befestigt, bekommt dieses Stück die volle Breite des Arms. Ecken der Fahrgassen sind innen gerundet (25 m).
 - **Höhen:** Die Fahrgassen folgen einem Geländemodell ohne Bewuchs (DGM) mit kurzem Glättungsfenster. Die Prefabs liegen in der Ebene
   durch die Fahrgassen an ihren Knoten, längs bis 8 %, quer bis 3,5 % geneigt (SCS neigt Prefabs quer bis 8 %); der Boden schließt
   daran und an den Fahrgassen bündig an (6 cm tiefer).
