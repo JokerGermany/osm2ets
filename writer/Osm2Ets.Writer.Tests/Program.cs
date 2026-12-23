@@ -189,6 +189,7 @@ var tests = new List<(string Name, Action Body)>
     ("Gesperrte Verbindung zwischen zwei Rampen: bleibt gerade, wird von ihnen nicht weggeschoben", LinkBetweenRampsStays),
     ("Abbiegespuren nur in der durchgehenden Straße: Kreuzung mit einspurigen Seitenarmen; freier Rechtsabbieger endet am Rand", TurnLanesThroughOnly),
     ("Kurze Straße läuft spitz in eine andere: führt stattdessen quer hinüber, Einmündung dort", ShortFlatLinkStraightened),
+    ("Fußweg am Haus auf einem Parkplatz: Ecke zur Fahrgasse bleibt eckig", PathCornerOnCarPark),
     ("Schotterweg geradeaus, die Straße biegt ab und läuft neben ihm weiter: durchgehend ist der Schotterweg", DirtThroughBesideRoad),
     ("Scharfe Ecke zwischen langen Geraden: enger Bogen; Zufahrt an der Ecke zweigt von der Straße ab, setzt sie nicht fort", SharpCorners),
     ("Anschlussbogen an einem Schotterweg dicht an der Hauswand: nur auf Wunsch durch die Ecke des Hauses", LeadPastHouse),
@@ -6381,4 +6382,21 @@ static void ShortFlatLinkStraightened()
     Junctions.PrepareGravelForks(l); var k = l.Single(r => r.Id == "k"); var tee = k.Start!.OsmNode == 4 ? k.End! : k.Start!; var at = k.Start!.OsmNode == 4 ? k.Points[^1] : k.Points[0];
     Check(tee.OsmNode is not (2 or 4) && Math.Abs(at[0] + 40) < 1.5 && Math.Abs(at[2]) < 0.1 && l.Count(r => r.Start!.OsmNode == tee.OsmNode || r.End!.OsmNode == tee.OsmNode) == 3 && !l.Any(r => r.Start!.OsmNode == 2 || r.End!.OsmNode == 2), $"beginnt bei ({at[0]:0.0}, {at[2]:0.0})");
     Junctions.Reset(); Junctions.PrepareGravelForks([]);
+}
+
+static void PathCornerOnCarPark()
+{
+    // Weg am Haus entlang nach Norden, dann 11 m nach Osten zur Fahrgasse; am Haus vorbeigelegt, kürzt er die Ecke ab
+    List<CarParkEntry> park = [new() { Points = [[-20, -60], [30, -60], [30, 20], [-20, 20], [-20, -60]] }];
+    foreach (bool turned in new[] { false, true })
+    {
+        var way = TwoWay("w", "footway", 1, 2, null, (0, 0), (-1, -15), (-2, -30), (9, -31)); if (turned) Connector.Reverse(way);
+        var corners = CarParks.PathCorners([way], park); Check(corners.Count == 1 && corners[0].AtStart == turned && corners[0].Corner.X == -2, $"{corners.Count} Ecken");
+        way.Points = [[0, 0, 0], [0, 0, -10], [0, 0, -18], [0, 0, -23], [0, 0, -26], [1, 0, -28.5], [4, 0, -30], [9, 0, -31]]; if (turned) way.Points.Reverse(); way.Runs[0].To = 7;
+        Check(CarParks.RestoreCorners(corners) == 1 && way.Runs[0].To == way.Points.Count - 1, "Ecke nicht hergestellt");
+        var l = turned ? Enumerable.Reverse(way.Points).ToList() : way.Points;
+        Check(l[0] is [0, _, 0] && l[^1] is [9, _, -31] && Math.Abs(l[^2][2] + 31) < 0.05 && l[^2][0] < 1.1 && Math.Abs(l[^3][0]) < 0.05 && l[^3][2] < -29.8, string.Join(" ", l.Select(p => $"({p[0]:0.0}, {p[2]:0.0})")));
+    }
+    // außerhalb des Parkplatzes bleibt er, wie er ist
+    Check(CarParks.PathCorners([TwoWay("w", "footway", 1, 2, null, (100, 0), (98, -30), (109, -31))], park).Count == 0, "Weg abseits erfasst");
 }

@@ -105,8 +105,10 @@ public static class CarParks
     public const float RoadAisle = 2f;
     /// <summary>Abstand (m) dicht gesetzter Reihen zur Spurmitte von Kreuzungs-Prefabs (halbe Spur + Rand).</summary>
     public const float AisleLaneClear = 2f;
-    /// <summary>Abstand (m) einer Reihe zur Achse eines Fußwegs, der sie quer trifft (halbe Wegbreite 1,5 + Rand).</summary>
-    public const float FootwayCross = 1.6f;
+    /// <summary>Abstand (m) einer Reihe zur Achse eines Fußwegs, der längs an ihr vorbeiführt.</summary>
+    public const float FootwayAlong = 0.4f;
+    /// <summary>Abstand (m) einer Reihe zur Achse eines Fußwegs, der sie quer trifft (halbe Wegbreite 1,1 + Rand).</summary>
+    public const float FootwayCross = 1.2f;
     /// <summary>Abstand (m) zwischen dicht gepackten Reihen an einer Zufahrt/Gasse.</summary>
     public const float PackGap = 0.3f;
     /// <summary>Halbe Breite (m) einer OSM-Fahrgasse auf dem Parkplatz (nur Asphalt, keine Straße).</summary>
@@ -364,6 +366,54 @@ public static class CarParks
         }
         double ang = Math.Atan2(sy, sx) / 4;
         return new Vector2((float)Math.Cos(ang), (float)Math.Sin(ang));
+    }
+
+    /// <summary>Enden der Fußwege, die auf einem Parkplatz um eine Ecke biegen und nach wenigen Metern an der Fahrgasse enden: Eckpunkt und Ende laut OSM.</summary>
+    public static List<(RoadEntry R, bool AtStart, Vector2 Corner, Vector2 End)> PathCorners(List<RoadEntry> roads, List<CarParkEntry> parks)
+    {
+        var rings = parks.Select(k => k.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToArray()).Where(r => r.Length >= 4).ToList();
+        var res = new List<(RoadEntry, bool, Vector2, Vector2)>();
+        foreach (var r in roads.Where(r => rings.Count > 0 && r.Points.Count >= 3 && r.Runs.All(Overlaps.IsFoot) && !r.Runs.Any(x => x.Bridge || x.Tunnel)))
+            foreach (bool st in new[] { true, false })
+            {
+                var l = (st ? r.Points : Enumerable.Reverse(r.Points)).Select(p => new Vector2((float)p[0], (float)p[2])).ToList();
+                // Zwischenpunkte auf der Geraden zählen nicht als Ecke
+                int k = 1; while (k + 1 < l.Count && Turn(l[k] - l[0], l[k + 1] - l[k]) < 20) k++;
+                if (k + 1 >= l.Count || Turn(l[k] - l[0], l[k + 1] - l[k]) is < 45 or > 120 || Vector2.Distance(l[0], l[k]) is < 5 or > 16) continue;
+                if (rings.Any(g => InRing(g, l[0]) && InRing(g, Vector2.Lerp(l[0], l[k], 0.7f)))) res.Add((r, st, l[k], l[0]));
+            }
+        return res;
+    }
+
+    static float Turn(Vector2 a, Vector2 b) => a.LengthSquared() < 1e-6f || b.LengthSquared() < 1e-6f ? 0 : MathF.Abs(MathF.Atan2(a.X * b.Y - a.Y * b.X, Vector2.Dot(a, b))) * 180 / MathF.PI;
+
+    /// <summary>Am Haus vorbeigelegt, schneiden diese Wege ihre Ecke in einem Bogen ab, und daneben fehlt ein Stellplatz. Der Weg läuft geradeaus bis auf die
+    /// Linie des letzten Stücks laut OSM und biegt dort um die Ecke.</summary>
+    public static int RestoreCorners(List<(RoadEntry R, bool AtStart, Vector2 Corner, Vector2 End)> corners)
+    {
+        const float Near = 0.92f; int n = 0;
+        foreach (var (r, st, corner, end) in corners)
+        {
+            Vector2 At(double[] p) => new((float)p[0], (float)p[2]);
+            var l = st ? [.. r.Points] : Enumerable.Reverse(r.Points).ToList(); if (Vector2.Distance(At(l[0]), end) > 1) continue;
+            var d = Vector2.Normalize(corner - end); var side = new Vector2(-d.Y, d.X);
+            // erster Punkt, der weit genug hinter der Ecke liegt, dass der Weg dort wieder gerade läuft
+            int k = l.FindIndex(p => MathF.Abs(Vector2.Dot(At(p) - end, side)) > 5); if (k < 2 || k + 1 >= l.Count) continue;
+            Vector2 a = At(l[k]), u = a - At(l[k + 1]); if (u.LengthSquared() < 0.01f) continue; u = Vector2.Normalize(u);
+            float x = u.X * d.Y - u.Y * d.X; if (MathF.Abs(x) < 0.7f) continue;
+            // fast rechtwinklig laut OSM: ganz, dann passen die Stellplätze auf beiden Seiten bis an ihn heran
+            if (MathF.Abs(Vector2.Dot(u, d)) < 0.26f) { d = Vector2.Normalize(d - u * Vector2.Dot(u, d)); x = u.X * d.Y - u.Y * d.X; }
+            float t = ((end.X - a.X) * d.Y - (end.Y - a.Y) * d.X) / x; if (t < 2 * Near || t > 12) continue;
+            var q = a + u * t; if (Vector2.Distance(q, end) < 2 * Near + 1.5f || Vector2.Dot(q - end, d) < 0) continue;
+            double y0 = l[0][1], y1 = l[k][1]; float len = Vector2.Distance(q, end) + t;
+            double[] P(Vector2 v, float s) => [v.X, y0 + (y1 - y0) * s / len, v.Y];
+            var np = new List<double[]> { l[0], P(q - d * Near, Vector2.Distance(q, end) - Near), P(q - u * Near, Vector2.Distance(q, end) + Near) }; np.AddRange(l.Skip(k));
+            int old = l.Count, gone = old - np.Count;
+            if (r.Runs.Count > 1 && (st ? r.Runs[0].To < k : r.Runs[^1].From > old - 1 - k)) continue;
+            if (st) r.Runs = [.. r.Runs.Select((z, i) => z.Span(i == 0 ? 0 : z.From - gone, z.To - gone))]; else r.Runs[^1] = r.Runs[^1].Span(r.Runs[^1].From, np.Count - 1);
+            if (!st) np.Reverse(); r.Points = np; r.LengthM = Interchanges.ArcLengthOf(r); n++;
+        }
+        return n;
     }
 
     /// <summary>Höhe des Platzes: Median des Geländes auf der freien Fläche, nahe der Depothöhe deren Höhe.</summary>
@@ -781,10 +831,10 @@ public static class CarParks
                 foreach (var s in ns)
                 {
                     if (s.Elevated) continue;
-                    // Fußweg (Half 0): längs neben der Reihe bis 0,5 m an die Achse, quer dazu die ganze Wegbreite frei
+                    // Fußweg (Half 0): längs neben der Reihe bis FootwayAlong an die Achse, quer dazu die ganze Wegbreite frei
                     bool foot = s.Half <= FootwayRowHalf && s.Minor, across = foot && Vector2.Distance(s.A, s.B) > 0.1f
                         && MathF.Abs(Vector2.Dot(Vector2.Normalize(s.B - s.A), b.U)) < 0.7f;
-                    float clear = across ? FootwayCross : foot ? 0.5f : s.Minor ? edge < 0 ? AisleRowClear : 0.5f : RoadClear;
+                    float clear = across ? FootwayCross : foot ? FootwayAlong : s.Minor ? edge < 0 ? AisleRowClear : 0.5f : RoadClear;
                     if (b.Near(s.A, s.B, s.Half + clear)) return false;
                 }
                 return true;
