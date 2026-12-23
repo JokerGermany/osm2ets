@@ -19,6 +19,11 @@ public static class Connector
     /// <summary>Straßenenden, die geradeaus aneinanderstoßen, aber wegen an Prefabs gebundener Richtungen nicht
     /// verbunden werden konnten (werden nicht als Abzweig gekürzt).</summary>
     public static readonly HashSet<(RoadEntry, bool)> Aligned = [];
+    /// <summary>Malus eines Wechsels Asphalt ↔ Schotter; größer als jeder Knick, bis zu dem verbunden wird. Aus: OSM2ETS_NO_KEEP_SURFACE=1.</summary>
+    public const double SurfaceMix = 60;
+    public static bool KeepSurface = Environment.GetEnvironmentVariable("OSM2ETS_NO_KEEP_SURFACE") != "1";
+    static RunEntry RunOf((RoadEntry Road, bool AtStart) e) => e.AtStart ? e.Road.Runs[0] : e.Road.Runs[^1];
+
     /// <summary>Paare aus <see cref="Aligned"/> (für einen zweiten Versuch mit anderem Prefab-Ursprung).</summary>
     public static readonly List<(RoadEntry, RoadEntry)> Conflicts = [];
 
@@ -64,6 +69,9 @@ public static class Connector
                 // Rampe (2+1 geht durch, die Ausfahrt zweigt ab)
                 bool oa = (a.AtStart ? a.Road.Runs[0] : a.Road.Runs[^1]).Oneway, ob = (b.AtStart ? b.Road.Runs[0] : b.Road.Runs[^1]).Oneway;
                 if (oa != ob) score += 40;
+                // Asphalt läuft in Asphalt weiter, Schotter in Schotter – auch wenn der andere Belag gerader liegt: Sonst ging die
+                // Landstraße ohne Übergang in den Feldweg über, und die befestigte Straße zweigte daneben ab
+                if (KeepSurface && Junctions.IsDirtTrack(RunOf(a)) != Junctions.IsDirtTrack(RunOf(b))) score += SurfaceMix;
                 candidates.Add((score, a, b));
             }
         }

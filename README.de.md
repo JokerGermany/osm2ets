@@ -71,6 +71,10 @@ Wie Füll- und Straßengelände zusammenpassen:
   unter der tatsächlich geschriebenen Oberfläche (beide Quad-Diagonalen geprüft). Hinter dem
   Rand des Straßengeländes setzt es diesen mit höchstens 0,7 Steigung nach oben oder unten fort,
   so dass der Rand auf das Füllgelände trifft.
+- Läge Straßengelände über der Fahrbahn einer anderen Straße, wird es dort gesenkt, bis sie frei ist (aus: `OSM2ETS_NO_TERRAIN_SETTLE=1`).
+  Am gemeinsamen Knoten zweier Straßenstücke mit verschieden breitem Gelände gilt die tiefere der beiden Höhen, sonst stand dort ein Schlitz
+  quer zur Straße (aus: `OSM2ETS_NO_TERRAIN_SEAMS=1`). Schwebt ein freier Rand danach mehr als 0,3 m über dem Boden daneben, senkt er sich auf
+  ihn, bis 4,5 m und nicht an Brückenenden (aus: `OSM2ETS_NO_TERRAIN_EDGES=1`).
 - Die Füllquads sind grob (bis 16 m); nach dem Setzen wird jedes Quad gegen die Fläche darüber
   geprüft und dort abgesenkt, wo es durchstoßen würde. Dazu zählt auch die Fahrbahn der Prefabs
   (um ihre Spurmitten, bei Kreuzungs-Prefabs 0,3 m Abstand): am Hang lag ein Quad zwischen einer
@@ -151,11 +155,12 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
   bleibt das Prefab über dem Bauwerk: Gelände darunter offen, aber ohne Geländer und Körper.
   Endstücke der Zusatzspur-Straße bis 5,5 m zwischen Prefab und Brücke gehören zur Brücke – als
   eigene Straße stand ihr Gelände als schmale Zunge neben der Unterführung.
-- Wo Straßengelände zweier deutlich verschieden hoher Straßen aneinanderstößt (dichte
-  Anschlussstellen), bleiben an wenigen Stellen Stufen von 1–3 m.
+- Neben Brückenenden und Prefabs und zwischen zwei Stücken Füllgelände am Hang bleiben an einzelnen Stellen Stufen im
+  Gelände, meist unter 1 m.
 - Kreuzungen ohne Prefab: Straßenstück zwischen zwei Kreuzungen zu kurz oder Winkel mehr als
   40° von T/X entfernt. Dort läuft ein Straßenpaar durch, die übrigen enden mit ihrer Stirnseite an seinem Fahrbahnrand (ab 60° mit
-  deren Mitte, flacher mit der näheren Ecke; `OSM2ETS_ROAD_EDGE=0`: wie früher um ihre halbe Breite davor).
+  deren Mitte, flacher mit der näheren Ecke; `OSM2ETS_ROAD_EDGE=0`: wie früher um ihre halbe Breite davor). Asphalt läuft dabei in Asphalt
+  weiter, auch wenn ein Schotterweg gerader liegt (`OSM2ETS_NO_KEEP_SURFACE=1`: nur nach dem Winkel).
 - Knotenhäufungen an Autobahndreiecken werden noch nicht als Ganzes behandelt.
 - **Überlagerungsprüfung:** Nur eine Brücke oder ein Tunnel darf eine andere Fahrbahn überlagern.
   Der Writer meldet jeden Verstoß (`<input>.overlaps.geojson`). Stücke derselben Straße, die entlang
@@ -347,7 +352,11 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      Geländemodell.
    - Bleiben an einem Knoten nur eine befestigte Straße und ein seitlich abzweigender Schotterweg übrig, kommen 60 m der
      geradeaus weiterführenden Straße dazu (`extras.visible_through_m`, 0 = aus). So kann der Writer eine Einmündung bauen,
-     sonst knickte die Straße dort in den Schotterweg ab.
+     sonst knickte die Straße dort in den Schotterweg ab. Dasselbe, wo nur zwei gleichartige Straßen übrig bleiben, die
+     dort um mehr als 60° umknicken.
+   - Lücken im Netz bis 50 m werden geschlossen (`extras.visible_link_m`, 0 = aus): Endet ein Stück so dicht vor einem
+     Knoten, an dem schon eine Straße liegt, geht es bis dorthin weiter – etwa die letzten 10 m eines asphaltierten
+     Feldwegs bis zur Landstraße.
    - Klassen: alles, was L5 zeigt (`extras.visible_highway`). An Autobahnfahrbahnen enden die
      Stücke 15 m davor (keine ebenerdige Einmündung). Im Spiel: Straßentyp wie sonst, aber nicht
      auf Karte/Navi, Navi meidet; KI-Verkehr wie sonst (`visible` in `mapping.jsonc`).
@@ -493,9 +502,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 154 Tests, synthetische Netze
+python3 -m pytest                                   # 156 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 126 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 134 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # nur Tests mit diesem Text im Namen
 ```
 
@@ -649,7 +658,18 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Übergang bleibt der Wechsel unter 20 m vor einer Brücke und wo der Schotterbogen in eine Nachbarstraße liefe
   (`OSM2ETS_NO_SURFACE_TRANS=1` schaltet ab).
 - Trifft eine befestigte Straße auf zwei Schotterwege, wird ihr Ende auf den letzten 17–20 m zu Schotter: Am Knoten sitzt die Gabelung, davor der
-  Übergang. Passen die Winkel nicht zur Gabelung, bleibt der Übergang; Straßen unter 36–42 m bleiben, wie sie sind (aus: `OSM2ETS_NO_GRAVEL_ENDS=1`).
+  Übergang. Passen die Winkel nicht zur Gabelung, bleibt der Übergang (aus: `OSM2ETS_NO_GRAVEL_ENDS=1`). Ist die Straße dafür zu kurz (unter
+  36–42 m), kommt eine kleine befestigte Einmündung mit Übergängen an beiden Schotterwegen: `mod_ger_42` an schmalen Wegen (`ger4`), sonst
+  `mod_ger_45`, mit der Straße als Seitenarm `mod_ger_47` (aus: `OSM2ETS_NO_PAVED_T=1`).
+- Schotterwege, deren Abzweig an seiner OSM-Stelle kein Prefab bekommt, rücken bis 60 m weiter: Der Weg führt dort quer hinaus und in Bögen mit
+  9 m Radius auf seine Linie zurück. Das gilt für Wege, die unter 15° abzweigen und neben der Landstraße herlaufen, und für Wege an einem
+  asphaltierten Feldweg oder Service-Weg, wenn die nächste Kreuzung unter 16 m entfernt ist oder sie zu flach abzweigen. Zweigen zwei
+  Schotterwege auf derselben Seite ab, hängt der flachere mit einer Gabelung am steileren (aus: `OSM2ETS_NO_BRANCH_MOVE=1`).
+- An versetzten und kleinen Einmündungen werden befestigte Arme, die dicht hinter dem Prefab enger als 16 m Radius biegen, auf bis zu 45 m in
+  einem weiteren Bogen geführt, höchstens 4 m neben ihrer Linie. An einem Knick der Straße rückt ein Feldweg so weit, dass der Bogen
+  Platz hat und das Stück bis zur nächsten Kreuzung höchstens 13 % steil wird (aus: `OSM2ETS_NO_EASE=1`).
+- Liefe der weite Anschlussbogen eines schrägen Kreuzungsarms durch Häuser, an denen die Straße in OSM vorbeiführt, kommt ein engerer
+  Bogen (Radius ab 9 m), der näher an ihrer Linie bleibt (aus: `OSM2ETS_NO_AVOID_HOUSES=1`).
 - Straßen, die neben einer Autobahn oder Rampe zur Seite rücken, behalten ihre Enden an Prefabs; die Verschiebung läuft dort auf 25 m aus
   (`OSM2ETS_PUSH_PREFABENDS=0`: wie früher). Bleibt am Prefab ein S-Knick ab 14°, wird er ein Bogen bis 45 m Länge (aus: `OSM2ETS_NO_ENDCURVES=1`).
   Knickt eine Straße zwischen zwei nahen Prefabs (bis 70 m) über 60° ab, liegt dort ein Bogen von Prefab zu Prefab (aus: `OSM2ETS_NO_PLAINSMOOTH=1`).
@@ -669,7 +689,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   entgegen, bis ihr Seitenarm quer auf ihn trifft (aus: `OSM2ETS_NO_FORK_MOVE=1`). Straßen, die an ihrem Anfangsknoten wieder
   enden, werden dafür in der Mitte geteilt. An jedem Asphalt-Arm, hinter dem gleich Schotter beginnt, sitzt ein Übergang (`2y01o` bzw. `ch_4202a`). Mündet ein
   asphaltierter Feldweg seitlich ein, kommt `mod_ger_47` statt `mod_ger_67`. Aus: `OSM2ETS_NO_GRAVEL_T=1`.
-- Feldwege (`highway=track`, zweirichtungs, ab 35 m) an einer durchgehenden Landstraße (zwei gegenüberliegende
+- Feldwege (`highway=track`, zweirichtungs, ab 35 m, vor einer Schotter-Gabelung ab 15 m) an einer durchgehenden Landstraße (zwei gegenüberliegende
   gewöhnliche Arme, je ab 15 m, Abzweig steiler als 40°): wie in der SCS-Karte (Deutschland) das T-Prefab
   `at_2i02y` „at r1 x r1 t minim field tmpl“ (Variante blke_2, Look ger_1; Knoten 0 = Feldweg). Alternativen:
   `OSM2ETS_FIELD_T=fr` – `fr_r1_x_ger_r1_minim_dirt_t` (`fr_42037`, nur französische Looks);

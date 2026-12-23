@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Sichtstücke: Straßen höherer Stufen, die man von der Strecke aus sieht (extras.visible_roads)."""
+import math
+
 import numpy as np
 
 from osm2ets.pipeline import build, implicit_bridges
@@ -250,9 +252,8 @@ def test_hidden_through_road_gives_a_junction(profile):
     from osm2ets.network import Network
     from osm2ets.osmread import Way
 
-    loc = {1: _pt(-300, 0), 2: _pt(0, 0), 3: _pt(300, 0), 4: _pt(0, 50), 5: _pt(0, 400), 6: _pt(200, 50)}
-
-    def run(side_tags, **kw):
+    def run(side_tags, side=(200, 50), **kw):
+        loc = {1: _pt(-300, 0), 2: _pt(0, 0), 3: _pt(300, 0), 4: _pt(0, 50), 5: _pt(0, 400), 6: _pt(*side)}
         tags = [(1, [1, 2, 3], {"highway": "secondary"}), (2, [2, 4, 5], {"highway": "unclassified"}), (3, [4, 6], side_tags)]
         net = Network([Way(id=i, nodes=array("q", n), tags=t) for i, n, t in tags], profile)
         for e in net.edges:
@@ -264,6 +265,59 @@ def test_hidden_through_road_gives_a_junction(profile):
         return max((ll[n][1] - LAT) / DY for e in shown if e.way.id == 2 for n in e.node_ids()), st["through"]
 
     gravel, paved = {"highway": "track"}, {"highway": "track", "surface": "asphalt"}
-    assert run(gravel)[0] < 55 and run(paved, through_m=60.0)[0] < 55
-    top, n = run(gravel, through_m=60.0)
-    assert 108 < top < 112 and n == 1
+    assert run(gravel)[0] < 55
+    for tags in (gravel, paved):                                   # quer abzweigend: auch zwei Straßen, die scharf umknicken
+        top, n = run(tags, through_m=60.0)
+        assert 108 < top < 112 and n == 1
+    # zwei befestigte Straßen, die sanft ineinander übergehen, sind eine Kurve
+    assert run(paved, side=(28, 100), through_m=60.0) == (run(paved, side=(28, 100))[0], 0)
+
+
+def test_short_gaps_up_to_a_shown_road_are_closed(profile):
+    """Lücken im Netz: eine 39-m-Kante zwischen zwei gezeigten Wegen und der Rest eines Wegs 40 m vor der nächsten Straße."""
+    from array import array
+
+    from osm2ets.extras import local_xy, visible_roads
+    from osm2ets.network import Network
+    from osm2ets.osmread import Way
+
+    # 1 Strecke; 2 und 3 zweigen ab (ganz in der Nähe), 4 verbindet sie im Bogen darüber, 5 führt 300 m weit weg;
+    # 6 geht vom Ende von 2 zu einer zweiten Strecke (7): nah sind die 46 m an ihr, dazwischen fehlen 40 m
+    loc = {1: _pt(-300, 0), 2: _pt(0, 0), 3: _pt(300, 0), 4: _pt(0, 45), 5: _pt(25, 45), 6: _pt(25, 0), 7: _pt(-300, 66),
+           8: _pt(12.5, 60), 9: _pt(-10, 131), 10: _pt(-200, 131), 11: _pt(200, 131)}
+
+    def run(**kw):
+        tags = [(1, [1, 2, 6, 3], "secondary"), (2, [2, 4], "track"), (3, [6, 5], "track"), (4, [4, 8, 5], "track"), (5, [4, 7], "track"),
+                (6, [4, 9], "track"), (7, [10, 9, 11], "secondary")]
+        net = Network([Way(id=i, nodes=array("q", n), tags={"highway": h}) for i, n, h in tags], profile)
+        for e in net.edges:
+            if e.way.id in (1, 7):
+                e.role = "core"
+        st = visible_roads(net, local_xy(loc), loc, frozenset({"track"}), 0.0, 46.0, min_m=10.0, tol_m=2.0, gap_m=20.0, **kw)
+        ll = {**loc, **st["locations"]}
+        length = {}
+        for e in [e for e in net.edges if e.role == "visible"] + st["partial"]:
+            pts = [ll[n] for n in e.node_ids()]
+            length[e.way.id] = length.get(e.way.id, 0) + sum(math.hypot((q[0] - p[0]) / DX, (q[1] - p[1]) / DY) for p, q in zip(pts, pts[1:]))
+        return length, st["links"]
+
+    before, n0 = run()
+    after, n1 = run(link_m=50.0)
+    assert n0 == 0 and 4 not in before and before[6] < 60
+    assert n1 == 2 and 38 < after[4] < 40 and 85 < after[6] < 88
+    assert after.get(5, 0) == before.get(5, 0) < 60                # lange Kante bleibt weg
+
+
+def test_profile_passes_the_network_settings_on(tmp_path):
+    """Die Einstellungen für Lücken und Einmündungen kommen aus dem Profil an (0 = aus)."""
+    from pathlib import Path
+
+    import osm2ets
+    from osm2ets.config import load_profile
+
+    shipped = Path(osm2ets.__file__).parent / "profiles" / "de.yaml"
+    own = tmp_path / "own.yaml"
+    own.write_text(shipped.read_text(encoding="utf-8").replace("visible_through_m: 60", "visible_through_m: 0")
+                   .replace("visible_link_m: 50", "visible_link_m: 25"), encoding="utf-8")
+    a, b = load_profile("de").extras, load_profile(str(own)).extras
+    assert (a["visible_through_m"], a["visible_link_m"]) == (60, 50) and (b["visible_through_m"], b["visible_link_m"]) == (0, 25)

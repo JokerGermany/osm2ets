@@ -1970,7 +1970,7 @@ public static partial class Junctions
     /// <summary>OSM-Knoten mit noch nicht gesetzter Kreuzung (dürfen kurze Arme „übernehmen“).</summary>
     public static readonly HashSet<long> PendingNodes = [];
 
-    public static void Reset() { Fixed.Clear(); PlacedEnds.Clear(); Dropped.Clear(); PendingNodes.Clear(); ShiftedForks.Clear(); ForksShifted = 0; HatchParent.Clear(); Dragged = 0; DraggedOn = 0; }
+    public static void Reset() { Fixed.Clear(); PlacedEnds.Clear(); Dropped.Clear(); PendingNodes.Clear(); ShiftedForks.Clear(); ForksShifted = 0; HatchParent.Clear(); Dragged = 0; DraggedOn = 0; HousesAvoided.Clear(); }
 
     /// <summary>Übergang HATCH11 → Einmündung mit Abbiegespur, an deren gegenüberliegendem Arm er liegt.</summary>
     public static readonly Dictionary<Plan, Plan> HatchParent = [];
@@ -2091,7 +2091,7 @@ public static partial class Junctions
             if (oneway > list.Count - 2) continue;  // Rampengabelung o. Ä.
 
             // kleine Prefabs an Schotterwegen (Arme unter 10 m): Richtung der ersten Meter, sonst machen kurvige Wege daneben ein S
-            bool near = gravelFork || DirtSides.Contains(node) || DirtCrossings.Contains(node);
+            bool near = gravelFork || DirtSides.Contains(node) || DirtCrossings.Contains(node) || NearTees.Contains(node);
             var arms = list.Select(e => new Arm(e.R, near ? AwayWithin(e.R, e.AtStart, SmallAway) : Away(e.R, e.AtStart))).ToArray();
             if (arms.Any(a => a.Away.LengthSquared() < 0.5f)) continue;
             // durchgehendes Paar: zweispurig in beide Richtungen, möglichst gegenüberliegend
@@ -2131,7 +2131,7 @@ public static partial class Junctions
                 bestDot = Vector2.Dot(arms[best.A].Away, arms[best.B].Away);
             }
             // drei Schotterwege und ein befestigter: durchgehend ist der befestigte mit dem Schotterweg gegenüber
-            if (OnePavedNodes.Contains(node) && runs.FindIndex(x => !IsDirtTrack(x)) is >= 0 and int pv)
+            if (list.Count == 4 && OnePavedNodes.Contains(node) && runs.FindIndex(x => !IsDirtTrack(x)) is >= 0 and int pv)
             {
                 best = (pv, Enumerable.Range(0, 4).Where(i => i != pv).MinBy(i => Vector2.Dot(arms[i].Away, arms[pv].Away)));
                 bestDot = Vector2.Dot(arms[best.A].Away, arms[best.B].Away);
@@ -2151,7 +2151,7 @@ public static partial class Junctions
                 def = Minim(best.A) && Minim(best.B) ? XMM : XMINIM;
             else if (UseMinim && def == XR1 && Enumerable.Range(0, 4).All(Minim)) def = XMM;
             else if (UseMinim && def == XR1 && Enumerable.Range(0, 4).Where(i => i != best.A && i != best.B).All(Minim)) def = XMINIM;
-            if (OnePavedNodes.Contains(node)) def = Enumerable.Range(0, 4).Any(i => !IsDirtTrack(runs[i]) && Minim(i)) ? XMM : XMINIM;   // Arm so breit wie der befestigte Weg
+            if (list.Count == 4 && OnePavedNodes.Contains(node)) def = Enumerable.Range(0, 4).Any(i => !IsDirtTrack(runs[i]) && Minim(i)) ? XMM : XMINIM;   // Arm so breit wie der befestigte Weg
             if (def == TR1 && UseEnterT)
             {
                 int side = 3 - best.A - best.B;
@@ -2161,7 +2161,13 @@ public static partial class Junctions
                 if (Environment.GetEnvironmentVariable("OSM2ETS_ENTERDBG") == "1") Console.Error.WriteLine($"ENTERDBG {node} side {runs[side].Highway} {list[side].R.Id} thru {runs[best.A].Highway}/{runs[best.B].Highway} -> {def.Prefab.Unit}");
             }
             // Feldweg-Einmündung als eigenes T-Prefab (OSM2ETS_FIELD_T=fr): fr_r1_x_ger_r1_minim_dirt_t
-            if (DirtThrough.Contains(node) && list.Count == 3) def = roadTypeAt(list[3 - best.A - best.B].R, list[3 - best.A - best.B].AtStart) is "ger4" ? TMINIM : TENTER;
+            if (OnePavedNodes.Contains(node) && list.Count == 3)
+            {
+                // ein befestigter, zwei Schotterwege: Der befestigte bestimmt die Breite der Arme (ger4 schmal, sonst wie eine Landstraße)
+                best = StraightPair(arms.Select(a => a.Away).ToArray()); int pi = runs.FindIndex(x => !IsDirtTrack(x));
+                def = Minim(pi) ? TMM : pi == best.A || pi == best.B ? TMINIM : TENTER;
+            }
+            else if (DirtThrough.Contains(node) && list.Count == 3) def = roadTypeAt(list[3 - best.A - best.B].R, list[3 - best.A - best.B].AtStart) is "ger4" ? TMINIM : TENTER;
             else if (gravelFork) def = GravelT;
             else if (list.Count == 3 && !r2 && FieldT is not null && list.Any(e => FieldArmAt(e.R, e.AtStart)))
                 def = DirtSides.Contains(node) && Minim(best.A) && Minim(best.B) ? TMM : FieldT;
@@ -2381,6 +2387,8 @@ public static partial class Junctions
 
     /// <summary>Feldwege, die als Seitenarm einer T-Einmündung angeschlossen werden (gelten nicht als Nebenweg).</summary>
     public static readonly HashSet<RunEntry> FieldRuns = [];
+    /// <summary>Knoten ihrer Einmündungen (<see cref="PrepareFieldTees"/>).</summary>
+    public static readonly HashSet<long> FieldTees = [];
     /// <summary>Straßen dieser Feldwege; ihr Kopf am Prefab bekommt den Übergang Schotter → Landstraße.</summary>
     public static readonly HashSet<RoadEntry> FieldArms = [];
     /// <summary>Übergang breiter Schotterweg → Landstraße (ger_road_dirt_x_r1_end, 10 m, Knoten 1 = Landstraßenseite).</summary>
@@ -2527,6 +2535,7 @@ public static partial class Junctions
     public static int DirtThroughTees(List<RoadEntry> roads)
     {
         DirtThrough.Clear(); DirtCrossings.Clear(); DirtSides.Clear(); OnePavedNodes.Clear();
+        BranchesRoom = MoveDirtSides(roads);
         var ends = new Dictionary<long, List<(RoadEntry R, bool AtStart)>>();
         foreach (var r in roads)
             foreach (var st in new[] { true, false })
@@ -2537,6 +2546,7 @@ public static partial class Junctions
         {
             if (l.Count == 4 && DirtCrossing(l)) { DirtCrossings.Add(node); continue; }
             if (l.Count == 4 && OnePaved(l)) { DirtCrossings.Add(node); OnePavedNodes.Add(node); continue; }
+            if (l.Count == 3 && !GravelForks.Contains(node) && OnePavedTee(l)) { DirtCrossings.Add(node); OnePavedNodes.Add(node); EaseNodes.Add(node); continue; }
             if (l.Count != 3 || l.Select(e => e.R).Distinct().Count() != 3 || l.Any(e => e.R.Closed || RunAt(e) is { Oneway: true } or { Bridge: true } or { Tunnel: true })) continue;
             var dirt = l.Where(e => IsDirtTrack(RunAt(e))).ToList(); var m = l.Where(e => Paved(RunAt(e)) && (RunAt(e).Lanes is null or <= 2)).ToList();
             if (dirt.Count != 1 || m.Count != 2 || RunAt(dirt[0]).FieldArm) continue;
@@ -2549,7 +2559,10 @@ public static partial class Junctions
             var thru = m.MinBy(e => Vector2.Dot(AwayWithin(e.R, e.AtStart, 12), d)); var side = m.First(e => e.R != thru.R);
             var s = AwayWithin(side.R, side.AtStart, 12);
             if (Vector2.Dot(AwayWithin(thru.R, thru.AtStart, 12), d) > -0.866f || MathF.Abs(Vector2.Dot(s, d)) > MathF.Cos(40 * MathF.PI / 180)) continue;
-            if (Interchanges.ArcLengthOf(dirt[0].R) < 25 + FieldTransLength || m.Any(e => Interchanges.ArcLengthOf(e.R) < 20)) continue;
+            // die Gabelung am anderen Ende eines kurzen Schotterwegs bzw. die Feldweg-Einmündung nebenan schließt direkt an
+            bool Next((RoadEntry R, bool AtStart) e, HashSet<long> at) => (e.AtStart ? e.R.End : e.R.Start) is { Kind: "node", OsmNode: long f } && at.Contains(f);
+            if (Interchanges.ArcLengthOf(dirt[0].R) < (UsePavedTee && Next(dirt[0], GravelForks) ? 10 + FieldTransLength + GravelArm - GravelShift / 2 : 25 + FieldTransLength)
+                || m.Any(e => Interchanges.ArcLengthOf(e.R) < (UsePavedTee && Next(e, FieldTees) ? 15 : 20))) continue;
             var run = RunAt(dirt[0]);
             run.FieldArm = true; FieldRuns.Add(run); FieldArms.Add(dirt[0].R); DirtThrough.Add(node);
         }
@@ -2564,9 +2577,11 @@ public static partial class Junctions
     /// </summary>
     public static int PrepareFieldTees(List<RoadEntry> roads, List<string> warnings)
     {
-        FieldRuns.Clear(); FieldArms.Clear();
+        FieldRuns.Clear(); FieldArms.Clear(); FieldTees.Clear();
         DropCutStubs(roads, warnings);
         if (Environment.GetEnvironmentVariable("OSM2ETS_NO_FIELDT") is not null) return 0;
+        BranchesParallel = 0; BranchesHung = HangSameSide(roads);
+        if (BranchesHung > 0) warnings.Add($"Info: {BranchesHung} Schotterwege, die neben einem anderen auf derselben Straßenseite abzweigen, an diesen gehängt");
         var ends = new Dictionary<long, List<(RoadEntry R, bool AtStart)>>();
         foreach (var r in roads)
             foreach (var st in new[] { true, false })
@@ -2769,16 +2784,30 @@ public static partial class Junctions
                 continue;
             }
             if (!bend && !flat) continue;
-            if (MoveTrackJunction(roads, node, tr[0], m)) moved++;
+            // hinter dem Prefab-Arm (10 m) muss der Knick der Straße noch in einem Bogen Platz haben
+            float corner = 0;
+            if (bend && UseEase)
+            {
+                float dot = Vector2.Dot(AwayWithin(m[0].R, m[0].AtStart, SmallAway), AwayWithin(m[1].R, m[1].AtStart, SmallAway));
+                corner = 10 + (EaseRadius - 1) * MathF.Tan((MathF.PI - MathF.Acos(Math.Clamp(dot, -1, 1))) / 2);
+            }
+            corner = Math.Clamp(corner, 15, 30);
+            if (corner > 15 && MoveTrackJunction(roads, node, tr[0], m, dMin: corner, ok: (arm, d) => LinkGrade(arm, m.First(e => e.R != arm.R), d, ends) <= LinkGradeMax)
+                || corner > 15 && MoveTrackJunction(roads, node, tr[0], m, dMin: corner) || MoveTrackJunction(roads, node, tr[0], m)) { moved++; if (bend) EaseNodes.Add(synthField + 1); }
+            // die Straße biegt erst hinter der Einmündung weiter ab: dort passt das Prefab nach den ersten Metern
+            else if (bend && UseBranchMoves && AwayWithin(m[0].R, m[0].AtStart, SmallAway) is var n0 && AwayWithin(m[1].R, m[1].AtStart, SmallAway) is var n1
+                     && Vector2.Dot(n0, n1) < -0.766f && MathF.Abs(Vector2.Dot(atn, Vector2.Normalize(n0 - n1))) < MathF.Cos(50 * MathF.PI / 180)) { NearTees.Add(node); EaseNodes.Add(node); }
         }
-        if (moved > 0)
+        BranchesParallel = MoveParallel(roads);
+        if (moved + BranchesParallel > 0)
         {
             ends.Clear();
             foreach (var r in roads)
                 foreach (var st in new[] { true, false })
                     if ((st ? r.Start : r.End) is { Kind: "node", OsmNode: long id })
                         (ends.TryGetValue(id, out var l) ? l : ends[id] = []).Add((r, st));
-            warnings.Add($"Info: {moved} Feldwege an Knicken/zu flachen Abzweigen: Einmündung an ein gerades Stück gerückt (bis {MoveMax:0} m), Feldweg auf den letzten {FlatBend:0} m dorthin geführt");
+            if (moved > 0) warnings.Add($"Info: {moved} Feldwege an Knicken/zu flachen Abzweigen: Einmündung an ein gerades Stück gerückt (bis {MoveMax:0} m), Feldweg auf den letzten {FlatBend:0} m dorthin geführt");
+            if (BranchesParallel > 0) warnings.Add($"Info: {BranchesParallel} Feldwege, die neben der Straße herlaufen: Einmündung weitergerückt, von dort quer hinaus und im Bogen zurück auf die eigene Linie");
         }
         int n = 0;
         long.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_FIELDDBG"), out var dbgNode);
@@ -2793,21 +2822,24 @@ public static partial class Junctions
             var a0 = Away(m[0].R, m[0].AtStart); var a1 = Away(m[1].R, m[1].AtStart); var at = Away(tr[0].R, tr[0].AtStart);
             var atNear = AwayWithin(tr[0].R, tr[0].AtStart, 12);                         // Anfang zählt (wie ArmDev)
             if (node == dbgNode) Console.Error.WriteLine($"FIELDDBG {node}: a0·a1 {Vector2.Dot(a0, a1):0.00} at·a0 {Vector2.Dot(at, a0):0.00} near·a0 {Vector2.Dot(atNear, a0):0.00} plain {string.Join(",", m.Select(e => Plain(RunAt(e))))}");
-            if (Vector2.Dot(a0, a1) > -0.7f) continue;                                    // durchgehend
+            if (Vector2.Dot(a0, a1) > -0.7f && !NearTees.Contains(node)) continue;                                    // durchgehend
             if (MathF.Min(MathF.Abs(Vector2.Dot(at, a0)), MathF.Abs(Vector2.Dot(atNear, a0))) > MathF.Cos(40 * MathF.PI / 180))
             {
                 // zu flacher Abzweig: Feldweg auf den letzten FlatBend m steiler an die Straße führen (sonst bliebe er unverbunden)
                 if (!SteepenTrack(tr[0], a0)) continue;
                 at = Away(tr[0].R, tr[0].AtStart);
             }
-            if (Interchanges.ArcLengthOf(tr[0].R) < 25 + FieldTransLength) continue;
+            // Gabelung dreier Schotterwege gleich dahinter: schließt direkt an den Schotterarm des Prefabs an
+            bool toFork = UseBranchMoves && UseGravelT && FieldT is not null && (tr[0].AtStart ? tr[0].R.End : tr[0].R.Start) is { Kind: "node", OsmNode: long fork } && ends.TryGetValue(fork, out var fl)
+                && fl.Count == 3 && Usable(fl) && fl.All(e => IsDirtTrack(RunAt(e)));
+            if (Interchanges.ArcLengthOf(tr[0].R) < (toFork ? FieldArmLength + GravelArm - GravelShift / 2 : 25 + FieldTransLength)) continue;
             // die Landstraße braucht Platz für das T-Prefab (sonst gar kein Prefab und unverbunden)
-            if (m.Any(e => Interchanges.ArcLengthOf(e.R) < (FieldT is null ? 20 : 15))) continue;
+            if (m.Any(e => Interchanges.ArcLengthOf(e.R) < (FieldT is null ? 20 : 15) - 0.1)) continue;   // 15 m weit gerückte Einmündung: gerundet 14,9999
             var run = RunAt(tr[0]);
             if (node == dbgNode) Console.Error.WriteLine($"FIELDDBG {node}: Feldweg-T geplant");
             FieldRuns.Add(run);
             run.FieldArm = true;
-            FieldArms.Add(tr[0].R);
+            FieldArms.Add(tr[0].R); FieldTees.Add(node);
             n++;
         }
         if (n > 0) warnings.Add($"Info: {n} Feldwege als T-Einmündung ({(FieldT is null ? "T + Übergang " + FieldTrans.Unit : FieldT.Prefab.Unit)}) an Landstraßen angeschlossen" +
@@ -2973,7 +3005,7 @@ public static partial class Junctions
     // unbefestigt), v376: ger_r1_minim_x_r1_minim (verengt auch die Landstraße).
     public static readonly Def XDIRT = new(new("mod_ger_44", "/prefab2/cross_temp/ger/ger_r1_narrow_x_r1_enter_tmpl.ppd", "clean", "ger_1"), [1, 3], [0, 2]);
 
-    private static bool MoveTrackJunction(List<RoadEntry> roads, long node, (RoadEntry R, bool AtStart) t, List<(RoadEntry R, bool AtStart)> m, int forceArm = -1, float dMin = 15, float rest = 30)
+    private static bool MoveTrackJunction(List<RoadEntry> roads, long node, (RoadEntry R, bool AtStart) t, List<(RoadEntry R, bool AtStart)> m, int forceArm = -1, float dMin = 15, float rest = 30, Func<(RoadEntry R, bool AtStart), float, bool>? ok = null)
     {
         if (Interchanges.ArcLengthOf(t.R) < FlatBend + 30) return false;
         var pFar0 = PointAlong(t.R, t.AtStart, FlatBend);
@@ -2987,6 +3019,7 @@ public static partial class Junctions
         if (dbgM) Console.Error.WriteLine($"MOVEDBG {node} arm {arm.R.Id} alen {alen:0} dMin {dMin} rest {rest}");
         for (float d = dMin; d <= MathF.Min(MoveMax, (float)alen - rest); d += 2)
         {
+            if (ok is not null && !ok(arm, d)) continue;
             var x = PointAlong(arm.R, arm.AtStart, d);
             var tb = x - PointAlong(arm.R, arm.AtStart, d - 8); var tf = PointAlong(arm.R, arm.AtStart, d + 8) - x;
             if (tb.LengthSquared() < 1 || tf.LengthSquared() < 1) continue;
@@ -3490,6 +3523,13 @@ public static partial class Junctions
                         rot = Wrap(rot + Math.Clamp(Off(side), MathF.Min(0, MathF.Max(Off(0), Off(1)) - lim), MathF.Max(0, MathF.Min(Off(0), Off(1)) + lim)));
                     }
                 }
+                if (ShortPaved(p) is var pv and >= 0)
+                {
+                    // kurzer befestigter Arm: nach dem Ziel an seinem anderen Ende, der Schotterweg gegenüber biegt enger
+                    var r = p.Arms[pv].Road; float far = Wrap(Ang(AwayWithin(r, StartsAt(r, p.Anchor), EaseReach)) - Ang(Out(nodes[pv])));
+                    float opp = Wrap(Ang(p.Arms[1 - pv].Away) - Ang(Out(nodes[1 - pv])));
+                    rot = Wrap(opp + Wrap(far - opp) * 0.75f);
+                }
                 float err = 0, worst = 0;
                 for (int i = 0; i < nodes.Count; i++)
                 {
@@ -3893,8 +3933,10 @@ public static partial class Junctions
                     continue;
                 }
             }
+            var was = (Points: a.Road.Points.Select(q => (double[])q.Clone()).ToList(), Runs: a.Road.Runs.Select(x => x.Span(x.From, x.To)).ToList());
             if (atStart) Interchanges.SetHead(a.Road, n, -inward, lead, p.Bend[i], fromNode: SmoothFromNode);
             else Interchanges.SetTail(a.Road, n, inward, lead, p.Bend[i], fromNode: SmoothFromNode);
+            AvoidHouses(a.Road, atStart, was, n, -inward, p.Bend[i]);
             if (atStart) a.Road.Start = new EndInfo { Kind = "prefab" };
             else a.Road.End = new EndInfo { Kind = "prefab" };
         }

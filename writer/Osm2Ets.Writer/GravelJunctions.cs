@@ -53,7 +53,7 @@ public static partial class Junctions
 
     /// <summary>Schotterweg an einer Gabelung oder an einer schmalen Straße, schmale Straße an <see cref="SmallNodes"/>: enger Anschlussbogen (<see cref="Driveways.Lead"/>),
     /// damit er auf seiner Linie bleibt.</summary>
-    public static bool TightGravel(Plan p, RoadEntry r) => p.Def == GravelT || SmallNodes.Contains(p.OsmNode) || IsSurfaceChange(p.Def) && r == p.Arms[1].Road || (DirtSides.Contains(p.OsmNode) || DirtCrossings.Contains(p.OsmNode)) && IsDirtTrack(RunAt(r, StartsAt(r, p.Anchor)));
+    public static bool TightGravel(Plan p, RoadEntry r) => p.Def == GravelT || SmallNodes.Contains(p.OsmNode) || IsSurfaceChange(p.Def) && r == p.Arms[1].Road || (DirtSides.Contains(p.OsmNode) || DirtCrossings.Contains(p.OsmNode) || NearTees.Contains(p.OsmNode)) && IsDirtTrack(RunAt(r, StartsAt(r, p.Anchor)));
 
     /// <summary>Seitenarm eines Prefabs, dessen Schotterweg so kurz ist, dass die Gabelung an seinem anderen Ende direkt angehängt
     /// wird (sonst −1): beide stehen dann in einer Linie, die Drehung des ersten bestimmt die des zweiten.</summary>

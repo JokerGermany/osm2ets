@@ -133,8 +133,12 @@ extras:
   #    Auge höchstens so weit entfernt, die Verlängerung höchstens viermal so lang. 0 = aus.
   visible_sight_m: 300
   #    Bleiben an einem Knoten nur eine befestigte Straße und ein Schotterweg übrig: so viel der geradeaus
-  #    weiterführenden Straße dazunehmen, damit dort eine Einmündung entsteht. 0 = aus.
+  #    weiterführenden Straße dazunehmen, damit dort eine Einmündung entsteht; ebenso, wo nur zwei gleichartige
+  #    Straßen übrig bleiben, die dort um mehr als 60° umknicken. 0 = aus.
   visible_through_m: 60
+  #    Lücken im Netz bis zu dieser Länge schließen: Endet ein Stück so dicht vor einem Knoten, an dem schon eine
+  #    Straße liegt, geht es bis dorthin weiter (sonst fehlte die Einmündung). 0 = aus.
+  visible_link_m: 50
   #    c) Grundstückszufahrten (highway=service, service=driveway) höchstens so weit neben einer
   #       Straße der Stufe. Eigene Liste "driveways" im Zwischenformat, kein Teil des Straßennetzes:
   #       der Writer baut nur, was man von einer befahrbaren Straße aus wirklich sieht (Sichtlinie

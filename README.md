@@ -70,6 +70,10 @@ How fill and road terrain fit together:
 - The fill runs underneath. Under asphalt it stays at least 0.3 m, under road terrain 0.1 m
   below the surface actually written (both quad diagonals checked). Beyond the edge of road
   terrain it continues the edge with at most 0.7 slope up or down, so the edge meets the fill.
+- Road terrain that would cover the carriageway of another road is lowered there until it is clear (off: `OSM2ETS_NO_TERRAIN_SETTLE=1`).
+  At the common node of two road pieces with terrain of different width the lower of the two heights counts; before, a slit stood across
+  the road there (off: `OSM2ETS_NO_TERRAIN_SEAMS=1`). A free edge that then hangs more than 0.3 m above the ground beside it is lowered onto
+  it, up to 4.5 m and not at bridge ends (off: `OSM2ETS_NO_TERRAIN_EDGES=1`).
 - The fill quads are coarse (up to 16 m); after placing them every quad is checked against the
   surface above and lowered where it would poke through. This includes the road surface of
   prefabs (around their lane centres, 0.3 m margin at junction prefabs): on slopes a quad between
@@ -147,11 +151,12 @@ Findings from editor tests that shaped this (useful if you work on it):
   prefab stays on the structure: terrain open below, but no railing and no body. End pieces of
   the extra-lane road up to 5.5 m between prefab and bridge become part of the bridge – as a road
   of their own, their terrain stood as a narrow tongue next to the underpass.
-- Where road terrain of two roads at clearly different heights meets (busy interchanges), steps
-  of 1–3 m remain in a few places.
+- Beside bridge ends and prefabs, and between two pieces of fill terrain on slopes, steps remain in the terrain in a few
+  places, mostly under 1 m.
 - Junctions without a prefab: road piece between two junctions too short, or angle more
   than 40° off T/X. There one pair of roads runs through, the others end with their end face at its carriageway edge (from 60° with
-  its middle, flatter with the nearer corner; `OSM2ETS_ROAD_EDGE=0`: half their width before it, as in the past).
+  its middle, flatter with the nearer corner; `OSM2ETS_ROAD_EDGE=0`: half their width before it, as in the past). Asphalt continues into
+  asphalt there even if a gravel track lies straighter (`OSM2ETS_NO_KEEP_SURFACE=1`: by angle only).
 - Node clusters at motorway triangles are not yet handled as a whole.
 - **Overlap check:** only a bridge or tunnel may overlap another road surface. The writer
   reports every violation (`<input>.overlaps.geojson`). Pieces of the same road that lie closer
@@ -344,6 +349,9 @@ In addition, in every level (`extras` and `industry` in the profile):
      a terrain model.
    - If only a paved road and a gravel track branching off remain at a node, 60 m of the road going straight on are added
      (`extras.visible_through_m`, 0 = off), so that the writer can build a junction instead of the road bending into the track.
+     The same where only two roads of the same kind remain that bend by more than 60° there.
+   - Gaps in the network up to 50 m are closed (`extras.visible_link_m`, 0 = off): a piece that ends that close to a node
+     which already has a road continues to it, e.g. the last 10 m of an asphalt track up to the main road.
    - Classes: everything L5 shows (`extras.visible_highway`). At motorway carriageways the pieces
      end 15 m before (no at-grade junction). In the game: road type as usual, but not on the
      map/GPS, GPS avoids; AI traffic as usual (`visible` in `mapping.jsonc`).
@@ -487,9 +495,9 @@ This is an approximation from OSM tags, not a survey.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 154 tests, synthetic networks
+python3 -m pytest                                   # 156 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 126 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 134 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # only tests with this text in their (German) name
 ```
 
@@ -637,7 +645,18 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   `ch_4202a` (5 m) on `ger4`. It follows the road; behind a bend only the gravel track makes up for the angle. No transition
   less than 20 m from a bridge or where the gravel curve would run into a neighbouring road (`OSM2ETS_NO_SURFACE_TRANS=1` = off).
 - Where a paved road meets two gravel tracks, its last 17–20 m become gravel: the fork sits at the node, the transition before it. If the angles
-  do not fit the fork, the transition stays; roads under 36–42 m are left alone (off: `OSM2ETS_NO_GRAVEL_ENDS=1`).
+  do not fit the fork, the transition stays (off: `OSM2ETS_NO_GRAVEL_ENDS=1`). If the road is too short for that (under 36–42 m), a small paved
+  junction with transitions on both gravel tracks is placed: `mod_ger_42` on narrow roads (`ger4`), otherwise `mod_ger_45`, or `mod_ger_47` with
+  the road as side arm (off: `OSM2ETS_NO_PAVED_T=1`).
+- Gravel tracks whose branch gets no prefab at its OSM position move up to 60 m along the road: there the track leads out squarely and returns to
+  its line in curves of 9 m radius. This applies to tracks that branch off at less than 15° and run beside the country road, and to tracks on a
+  paved track or service road if the next junction is less than 16 m away or they branch off too flat. If two gravel tracks branch off
+  on the same side, the flatter one is attached to the steeper one with a fork (off: `OSM2ETS_NO_BRANCH_MOVE=1`).
+- At moved and small junctions, paved arms that turn tighter than 16 m radius right behind the prefab are laid in a wider curve over up to 45 m,
+  at most 4 m off their line. At a bend of the road a track moves so far that the curve fits and the piece up to the next junction gets
+  at most 13 % steep (off: `OSM2ETS_NO_EASE=1`).
+- If the wide curve onto a slanting junction arm would run through houses that the road passes by in OSM, a tighter curve (radius from 9 m)
+  that stays closer to its line is used (off: `OSM2ETS_NO_AVOID_HOUSES=1`).
 - Roads moved sideways next to a motorway or ramp keep their ends at prefabs; the shift fades out over 25 m there (`OSM2ETS_PUSH_PREFABENDS=0`: as
   before). An S-bend of 14° or more left at a prefab becomes a curve of up to 45 m (off: `OSM2ETS_NO_ENDCURVES=1`). Where a road between two
   close prefabs (up to 70 m) bends by more than 60°, one curve runs from prefab to prefab (off: `OSM2ETS_NO_PLAINSMOOTH=1`).
@@ -656,7 +675,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   (off: `OSM2ETS_NO_FORK_MOVE=1`). Roads that end at their own start node are split in the middle for this. Every paved arm with gravel right behind it gets a
   transition (`2y01o` or `ch_4202a`). A paved track joining from the side gets `mod_ger_47` instead of `mod_ger_67`.
   `OSM2ETS_NO_GRAVEL_T=1` disables this.
-- Tracks (`highway=track`, two-way, from 35 m) at a through country road (two opposite ordinary arms, each from
+- Tracks (`highway=track`, two-way, from 35 m, before a gravel fork from 15 m) at a through country road (two opposite ordinary arms, each from
   15 m, branch steeper than 40 degrees): as in the SCS map (Germany) the T prefab `at_2i02y` "at r1 x r1 t minim
   field tmpl" (variant blke_2, look ger_1; node 0 = track). Alternatives: `OSM2ETS_FIELD_T=fr` -
   `fr_r1_x_ger_r1_minim_dirt_t` (`fr_42037`, French looks only); `OSM2ETS_FIELD_T=trans` - T junction

@@ -33,6 +33,7 @@ internal static class Driveways
     /// <summary>Anschlussbogen am Prefab: kleinster gewünschter Radius, kürzester und längster ersetzter Teil der Zufahrt (m).</summary>
     public const float LeadRadius = 12f, LeadMin = 10f, LeadMax = 45f, HugMin = 5f, WetCost = 3f;
     static List<BuildingEntry> _buildings = [];
+    internal static List<BuildingEntry> Houses { get => _buildings; set => _buildings = value; }
     static List<Vector2[]> _water = [];
     public const float JunctionArm = 18f;    // Arm eines Landstraßen-Prefabs an der nächsten Kreuzung
     public const float MergeMax = 25f;       // höchstens so weit neben einer Einmündung der Gegenseite: Arm von deren Kreuzung
@@ -453,10 +454,30 @@ internal static class Driveways
         return worst;
     }
 
-    static bool NearHouse(BuildingEntry b, Vector2 q)
+    static bool NearHouse(BuildingEntry b, Vector2 q) => InHouse(b, q, Half);
+
+    /// <summary>So viele Häuser stehen auf den ersten <paramref name="reach"/> m einer Straße in der Fahrbahn (3 m um ihre Mitte).</summary>
+    public static int HousesHit(List<double[]> points, bool atStart, float reach)
+    {
+        var hit = new HashSet<int>(); double acc = 0; int n = points.Count;
+        for (int k = 1; k < n && acc < reach; k++)
+        {
+            Vector2 a = new((float)points[atStart ? k - 1 : n - k][0], (float)points[atStart ? k - 1 : n - k][2]), b = new((float)points[atStart ? k : n - 1 - k][0], (float)points[atStart ? k : n - 1 - k][2]);
+            float len = Vector2.Distance(a, b); int m = Math.Max(1, (int)(len / 2));
+            for (int i = 0; i <= m && acc + len * i / m <= reach; i++)
+            {
+                var q = Vector2.Lerp(a, b, i / (float)m);
+                for (int h = 0; h < _buildings.Count; h++) if (InHouse(_buildings[h], q, 3)) hit.Add(h);
+            }
+            acc += len;
+        }
+        return hit.Count;
+    }
+
+    static bool InHouse(BuildingEntry b, Vector2 q, float margin)
     {
         float a = (float)(b.Angle * Math.PI / 180); var d = q - V2(b.Center); var u = new Vector2(MathF.Cos(a), MathF.Sin(a));
-        return MathF.Abs(Vector2.Dot(d, u)) < b.Length / 2 + Half && MathF.Abs(Vector2.Dot(d, new(-u.Y, u.X))) < b.Width / 2 + Half;
+        return MathF.Abs(Vector2.Dot(d, u)) < b.Length / 2 + margin && MathF.Abs(Vector2.Dot(d, new(-u.Y, u.X))) < b.Width / 2 + margin;
     }
 
     static bool CanNarrow(RoadEntry r) => r.Role == MappingConfig.VisibleRole && r.Runs.All(x => x is { Oneway: false, Lanes: null, Width: null, Bridge: false, Tunnel: false }

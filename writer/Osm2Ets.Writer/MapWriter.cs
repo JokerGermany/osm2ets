@@ -117,7 +117,8 @@ public static class MapWriter
             int dt = Junctions.DirtThroughTees(valid);
             if (Junctions.DirtSides.Count > 0) warnings.Add($"Info: {Junctions.DirtSides.Count} Einmündungen von Schotterwegen in Service-Wege und asphaltierte Feldwege: {string.Join(", ", Junctions.DirtSides)}");
             if (dt > 0) warnings.Add($"Info: {dt} Einmündungen mit einem Schotterweg geradeaus: {string.Join(", ", Junctions.DirtThrough)}");
-            if (Junctions.DirtCrossings.Count > 0) warnings.Add($"Info: {Junctions.DirtCrossings.Count} kleine Kreuzungen mit Schotterwegen als Seitenarm: {string.Join(", ", Junctions.DirtCrossings)}");
+            if (Junctions.DirtCrossings.Count > 0) warnings.Add($"Info: {Junctions.DirtCrossings.Count} kleine Kreuzungen und Einmündungen mit Übergängen an den Schotterwegen: {string.Join(", ", Junctions.DirtCrossings)}");
+            if (Junctions.BranchesRoom > 0) warnings.Add($"Info: {Junctions.BranchesRoom} Einmündungen von Schotterwegen eine schmale Straße entlang gerückt (dort zu wenig Platz oder zu flach)");
             // Grundstückszufahrten mit Kreuzung (Depots stehen fest, Kreuzungen noch nicht)
             Driveways.InNetwork.Clear();
             if (input.TerrainGrid is { Nx: > 1, Nz: > 1 } tge && Driveways.Join(input, valid, mapping.Resolve, (x, z) => tge.HeightAt(x, z)) > 0)
@@ -233,6 +234,7 @@ public static class MapWriter
             int reached = Junctions.ReachPrefabs(junctionPlans, run => mapping.Resolve(run).Width / 2);
             if (reached > 0) warnings.Add($"Info: {reached} gelöste Feld-/Fußwege bis an den Rand des Kreuzungs-Prefabs verlängert");
             Junctions.TuckAtSide50(junctionPlans, run => mapping.Resolve(run).Width / 2);
+            if (Junctions.HousesAvoided.Count > 0) warnings.Add($"Info: {Junctions.HousesAvoided.Count} Kreuzungsarme enger angeschlossen, der weite Bogen lief durch Häuser: {string.Join(", ", Junctions.HousesAvoided)}");
             int smooth = Junctions.SmoothPlainChains(valid);
             Junctions.SmoothShortEnds(junctionPlans);
             if (smooth > 0) warnings.Add($"Info: {smooth} kurze Verbindungen zwischen zwei Prefabs (Wechsel 2+1 ↔ Landstraße oder scharfer Knick) als ein glatter Bogen gelegt");
@@ -419,6 +421,7 @@ public static class MapWriter
         if (EndCurves.Apply(valid, junctionPlans.SelectMany(jp => jp.NodePos.Select((q, k) => (new Vector2(q.X, q.Z), Vector2.Normalize(-new Vector2(jp.Inward[k].X, jp.Inward[k].Z))))).Concat(transHeads).ToList(),
                             run => mapping.Resolve(run).Width / 2, curves) is > 0 and var ec)
             warnings.Add($"Info: {ec} Straßenenden an Kreuzungen ohne S-Knick geführt: {string.Join("; ", curves)}");
+        if (Junctions.EaseArms(valid, junctionPlans) is > 0 and var eased) warnings.Add($"Info: {eased} befestigte Arme kleiner oder versetzter Einmündungen in weiterem Bogen geführt");
         // Steilstücke an waagrechten Prefabs auf die Strecke davor verteilen (bevor Abzweige und Zufahrten sich nach den Höhen richten)
         var levels = placed.SelectMany(pl => new[] { pl.First, pl.Last, pl.RampPrefab }).OfType<Prefab>().SelectMany(pf => pf.Nodes.Select(n => n.Position))
                            .Concat(junctionPlans.SelectMany(jp => jp.NodePos)).ToList();
@@ -453,6 +456,7 @@ public static class MapWriter
         if (Overlaps.TrimStubs(valid, pairs, run => mapping.Resolve(run).Width / 2, warnings) > 0)
         {
             styles.Clear();
+            Junctions.EaseArms(valid, junctionPlans, stubs: true);
             foreach (var entry in valid)
             {
                 Overlaps.CloseRunGaps(entry);
@@ -1074,6 +1078,10 @@ public static class MapWriter
                     }
                 }
                 warnings.Insert(0, $"Info: Straßengelände an Höhenraster angepasst: {shaped} Stücke, Raster unpassend: {bad}, wegen Faltung verschmälert: {folded}, im Zwickel schneller ins Raster: {RoadCap.RoadTerrainLowered} Punkte, als Rampe zur Nachbarfahrbahn: {TerrainFill.GapRamped} Punkte, als Rampe ans Prefab: {TerrainFill.PrefabRamped} Punkte, Spalten vor fremder Fahrbahn gekürzt: {TerrainFill.ColumnsClamped}, Spaltenpaare vor dem Umklappen begrenzt: {TerrainFill.FoldLimited}, Neigung begrenzt: {TerrainFill.SlopeLimited} Punkte");
+                var settled = TerrainSettle.Apply(valid, firstItem, lastItem, styles);
+                if (settled.Points > 0)
+                    warnings.Insert(0, $"Info: Straßengelände über fremden Fahrbahnen gesenkt: {settled.Points} Punkte an {settled.Quads} Quads (bis {settled.Max:0.00} m darüber), {settled.Left} Dreiecke am eigenen Fahrbahnrand bleiben");
+                if (settled.Seams > 0) warnings.Insert(0, $"Info: Straßengelände an {settled.Seams} gemeinsamen Punkten zweier Straßenstücke auf eine Höhe gelegt (Stufen bis {settled.Step:0.0} m)");
                 if (underpasses is { Count: > 0 })
                 {
                     int paved = underpasses.Pave(valid, firstItem, lastItem);
@@ -1094,6 +1102,8 @@ public static class MapWriter
             }
             var tf = TerrainFill.Build(map, tg2, valid, styles, obstacles, lanes, cover);
             TerrainFill.Hidden = null;
+            if (TerrainEdges.Close(map, valid, firstItem, lastItem, styles) is { Points: > 0 } edges)
+                warnings.Insert(0, $"Info: Rand des Straßengeländes an {edges.Points} Punkten auf den Boden daneben gesenkt (bis {edges.Max:0.0} m)");
             if (Yards.Any)
             {
                 warnings.Add($"Info: Firmenhöfe: Straßengelände bis an Hof/Zufahrt ganz ins Raster: {TerrainFill.FlatRamped} Punkte, davor gekürzt: {Yards.RaysClamped} Spalten");

@@ -617,7 +617,8 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                   min_m: float = 30.0, keep_off_m: float = 15.0, height=None, slope: float = 0.67,
                   tol_h: float = 1.0, id_start: int = -2_000_000_000, role: str | None = None,
                   cut_nodes=frozenset(), cut_m: float = 0.0, label: str = "Sichtstücke",
-                  bend_gap: float = BEND_GAP, in_sight=None, sight_m: float = 0.0, through_m: float = 0.0) -> dict:
+                  bend_gap: float = BEND_GAP, in_sight=None, sight_m: float = 0.0, through_m: float = 0.0,
+                  link_m: float = 0.0) -> dict:
     """5. Straßen, die man von der Strecke aus sieht oder die unmittelbar daneben liegen.
 
     Straßen, die nicht zur Auswahl gehören (Klasse in ``classes``), werden mit aufgenommen:
@@ -643,6 +644,9 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
 
     - Mit ``through_m``: Bleiben an einem Knoten nur eine befestigte Straße und ein Schotterweg
       und führt einer von beiden dort geradeaus weiter, kommen die ersten ``through_m`` davon dazu.
+
+    - Mit ``link_m``: Lücken im Netz bis zu dieser Länge – vom Ende eines aufgenommenen Stücks bis zum nächsten
+      Knoten mit einer aufgenommenen Straße, oder eine ganze Kante zwischen zwei solchen Knoten.
 
     An Knoten einer Autobahn-/Kraftfahrstraßenfahrbahn (z. B. Betriebszufahrten) enden die
     Stücke ``keep_off_m`` davor – ebenerdige Einmündungen in die Fahrbahn gibt es im Spiel nicht.
@@ -1002,6 +1006,39 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                 stats["sight_ends"] += 1
         stats["sight_m"] = round(stats["sight_m"])
 
+    # --- kurze Lücken im Netz: Endet ein gezeigtes Stück höchstens link_m vor einem Knoten, an dem schon eine gezeigte Straße
+    # liegt, geht es bis dorthin weiter; ebenso ganze Kanten zwischen zwei solchen Knoten (die letzten 10 m eines asphaltierten
+    # Feldwegs bis zur Landstraße). Sonst hörte die Straße dicht vor der nächsten auf, und die Einmündung fehlte.
+    stats["links"] = 0
+    if link_m > 0:
+        def shown_nodes() -> set:
+            out: set = set()
+            for ei, ivs in cover.items():
+                if net.edges[ei].highway in FOOT_ONLY:
+                    continue
+                ids, _, cum = geo(ei)
+                m = _merge(ivs, gap_m)
+                if min(a for a, _ in m) <= tol_m:
+                    out.add(ids[0])
+                if max(b for _, b in m) >= cum[-1] - tol_m:
+                    out.add(ids[-1])
+            return out
+
+        at = shown_nodes()
+        for e in net.edges:
+            if not usable(e) or e.highway in FOOT_ONLY or is_tunnel(e.way.tags) or geo(e.idx) is None:
+                continue
+            ids, _, cum = geo(e.idx)
+            length = cum[-1]
+            have = _merge(cover[e.idx], gap_m) if e.idx in cover else []
+            # Lücken der Kante: vor dem ersten, hinter dem letzten Stück, ohne Stück die ganze Kante – nur, wenn der Knoten
+            # dort (bei der ganzen Kante beide) schon an einer gezeigten Straße liegt
+            holes = [(0.0, have[0][0], ids[0] in at), (have[-1][1], length, ids[-1] in at)] if have else [(0.0, length, ids[0] in at and ids[-1] in at)]
+            for a, b, ok in holes:
+                if ok and tol_m < b - a <= link_m and not any(ids[k] in cut_nodes and a - cut_m <= cum[k] <= b + cut_m for k in range(len(ids))):
+                    add(e.idx, a, b, False)
+                    stats["links"] += 1
+
     # --- Einmündungen: Bleiben an einem Knoten nur eine Straße und ein abzweigender Schotterweg übrig, fehlt die Einmündung
     # (Landstraße knickt in einen Schotterweg). Dann ein kurzes Stück der geradeaus weiterführenden Straße dazunehmen.
     stats["through"] = 0
@@ -1026,11 +1063,13 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             if node in sel_nodes or len(sh) != 2 or any(net.edges[ei].highway in FOOT_ONLY for ei, _ in sh):
                 continue
             (e1, h1), (e2, h2) = sh
-            if e1 == e2 or kind(net.edges[e1]) == kind(net.edges[e2]):
+            # zwei gleichartige Straßen: nur, wenn sie dort scharf umknicken (über 60°) – dann sind es zwei Straßen, die an der
+            # weiterführenden zusammentreffen, und keine Kurve
+            if e1 == e2 or kind(net.edges[e1]) == kind(net.edges[e2]) and bend(h1, h2) < math.radians(60):
                 continue
             best = None
             for ej, end in net.adjacency.get(node, ()):
-                if ej in cover or geo(ej) is None or not usable(net.edges[ej]) or is_tunnel(net.edges[ej].way.tags):
+                if ej in cover or geo(ej) is None or not usable(net.edges[ej]) or is_tunnel(net.edges[ej].way.tags) or net.edges[ej].highway in FOOT_ONLY:
                     continue
                 _, p, cum = geo(ej)
                 if cum[-1] < min_m:             # zu kurz für einen Kreuzungsarm
