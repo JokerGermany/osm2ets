@@ -28,13 +28,26 @@ public static class TwinSeparation
 
     private static bool IsTwinCandidate(RoadEntry r) =>
         r.Runs.Count > 0 && r.Runs.All(x => x.Oneway && x.Highway is "motorway" or "trunk");
+    /// <summary>Getrennte Fahrbahnen anderer klassifizierter Straßen: in der Stadt liegen sie nur eine Verkehrsinsel auseinander. Sie rücken nur so
+    /// weit ab, dass die Modelle nebeneinander passen, und laufen auf kurzer Strecke aus.</summary>
+    private static bool IsCityTwin(RoadEntry r) =>
+        r.Runs.Count > 0 && r.Runs.All(x => x.Oneway && x.Roundabout != true && x.Highway is "primary" or "secondary" or "tertiary");
+    public const float CityGap = 1.5f, CityMaxGap = 15f, CityTaper = 40f;
 
     private static Vector2 P(double[] p) => new((float)p[0], (float)p[2]);
 
     public static void Apply(List<RoadEntry> roads, Func<RunEntry, float> halfWidth, List<string> warnings)
     {
         Moved = 0; MaxShift = 0;
-        var cand = roads.Where(IsTwinCandidate).Where(r => r.Points.Count >= 2).ToList();
+        Separate(roads, roads.Where(IsTwinCandidate).Where(r => r.Points.Count >= 2).ToList(), halfWidth, Gap, MaxGap, Taper, PrefabExtra);
+        if (Moved > 0) warnings.Add($"Info: Richtungsfahrbahnen auseinandergerückt: {Moved} Straßen, höchstens {MaxShift:0.0} m");
+        Moved = 0; MaxShift = 0;
+        Separate(roads, roads.Where(IsCityTwin).Where(r => r.Points.Count >= 2).ToList(), halfWidth, CityGap, CityMaxGap, CityTaper, 0);
+        if (Moved > 0) warnings.Add($"Info: getrennte Fahrbahnen anderer Straßen auseinandergerückt: {Moved} Straßen, höchstens {MaxShift:0.0} m");
+    }
+
+    private static void Separate(List<RoadEntry> roads, List<RoadEntry> cand, Func<RunEntry, float> halfWidth, float gap, float maxGap, float taper, float extra)
+    {
         if (cand.Count < 2) return;
         var orig = roads.ToDictionary(r => r, r => r.Points.Select(P).ToArray());
 
@@ -55,7 +68,7 @@ public static class TwinSeparation
             {
                 rampNodes.Add(P(r.Points[0])); rampNodes.Add(P(r.Points[^1]));
             }
-        float Extra(Vector2 q) => rampNodes.Any(m => Vector2.Distance(m, q) < PrefabReach) ? PrefabExtra : 0f;
+        float Extra(Vector2 q) => rampNodes.Any(m => Vector2.Distance(m, q) < PrefabReach) ? extra : 0f;
 
         // je Punkt nötige Verschiebung entlang der eigenen Normalen (vorzeichenbehaftet)
         var shift = new Dictionary<RoadEntry, float[]>();
@@ -80,8 +93,8 @@ public static class TwinSeparation
                     var c = g.A + ab * u;
                     if (MathF.Abs(Vector2.Dot(p - c, g.T)) > 1f) continue;   // nur echtes Nebeneinander
                     float d = Vector2.Distance(p, c);
-                    if (d > MaxGap || d < 1e-3f) continue;
-                    float need = hw + g.Hw + Extra(c) + Gap - d;
+                    if (d > maxGap || d < 1e-3f) continue;
+                    float need = hw + g.Hw + Extra(c) + gap - d;
                     if (need <= 0) continue;
                     float side = MathF.Sign(Vector2.Dot(p - c, nrm));
                     float v = side * need / 2;
@@ -99,7 +112,7 @@ public static class TwinSeparation
                 for (int j = 0; j < n; j++)
                 {
                     if (push[j] == 0) continue;
-                    float f = 1 - MathF.Abs((float)(s[i] - s[j])) / Taper;
+                    float f = 1 - MathF.Abs((float)(s[i] - s[j])) / taper;
                     if (f <= 0) continue;
                     float c = push[j] * f;
                     if (MathF.Abs(c) > MathF.Abs(v)) v = c;
@@ -209,7 +222,6 @@ public static class TwinSeparation
                     o.Points[i][0] += dv.X; o.Points[i][2] += dv.Y;
                 }
             }
-        warnings.Add($"Info: Richtungsfahrbahnen auseinandergerückt: {Moved} Straßen, höchstens {MaxShift:0.0} m");
     }
 
     private static RunEntry RunAt(RoadEntry r, int seg) =>

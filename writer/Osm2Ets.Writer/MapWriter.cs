@@ -112,8 +112,11 @@ public static class MapWriter
                 warnings.Add($"Info: kurze Auffahrten als Bogen neben die Fahrbahn gelegt: {string.Join(", ", Interchanges.DownShift.Select(kv => $"Knoten {kv.Key} (Einmündung {kv.Value:0} m stromab)"))}");
             int ra = RestAreas.Prepare(valid);
             if (ra > 0) warnings.Add($"Info: Rastplätze: {ra} Fahrgassen, {RestAreas.Tees.Count} Einmündungen von Zufahrten, {RestAreas.Transitions.Count} Übergänge zu Rampen");
+            TwinMerge.Apply(valid, warnings);
+            OneWayForks.Prepare(valid);
+            if (SmallRounds.Prepare(valid) is > 0 and var rounds) warnings.Add($"Info: {rounds} kleine Kreisverkehre als Prefab gebaut: Knoten {string.Join(", ", SmallRounds.Nodes)}");
         }
-        else { RestAreas.Tees.Clear(); RestAreas.Transitions.Clear(); }
+        else { RestAreas.Tees.Clear(); RestAreas.Transitions.Clear(); OneWayForks.Nodes.Clear(); SmallRounds.Nodes.Clear(); TwinMerge.Splits.Clear(); TwinMerge.Tight.Clear(); TwinMerge.Changes.Clear(); }
         if (prefabs is not null) { Junctions.PrepareSlips(valid, warnings); Junctions.PrepareFuel(valid, warnings); Junctions.PrepareDepots(valid, prefabs.Get, input.TerrainGrid, warnings); }
         if (OsmBuildings.EndsBeforeWalls(valid, input.Buildings) is var (wallEnds, wallDrops) && wallEnds + wallDrops > 0)
             warnings.Add($"Info: {wallEnds} Straßen, die in einem Gebäude enden, bis vor die Wand gekürzt, {wallDrops} kurze weggelassen");
@@ -141,7 +144,7 @@ public static class MapWriter
             Driveways.InNetwork.Clear();
             if (input.TerrainGrid is { Nx: > 1, Nz: > 1 } tge && Driveways.Join(input, valid, mapping.Resolve, (x, z) => tge.HeightAt(x, z)) > 0)
                 warnings.Add($"Info: Grundstückszufahrten im Straßennetz: {Driveways.NetBuilt} Wege, {Driveways.Joined} Einmündungen/Gabelungen, {Driveways.Merged} als vierter Arm einer nahen Kreuzung");
-            Junctions.DetachMinorWays(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.PrepareFork21(valid, warnings); int lc = Junctions.SplitLaneChanges21(valid); if (lc > 0) warnings.Add($"Info: {lc} Wechsel 2+1 ↔ Landstraße innerhalb einer OSM-Linie geteilt (Übergangs-Prefab)"); Junctions.PrepareUnT(valid, warnings); Junctions.PrepareT12(valid); plain21 = Junctions.PlainLaneChanges(valid, warnings); int s50 = Junctions.PrepareSide50(valid); if (s50 > 0) warnings.Add($"Info: {s50} kurze 2+1-Abschnitte vor einer Kreuzung: Übergang (50 m) liegt ganz auf der Landstraße davor"); }
+            Junctions.DetachMinorWays(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.Detached.AddRange(SmallRounds.Rest.Where(e => valid.Contains(e.R))); Junctions.PrepareFork21(valid, warnings); int lc = Junctions.SplitLaneChanges21(valid); if (lc > 0) warnings.Add($"Info: {lc} Wechsel 2+1 ↔ Landstraße innerhalb einer OSM-Linie geteilt (Übergangs-Prefab)"); Junctions.PrepareUnT(valid, warnings); Junctions.PrepareT12(valid); plain21 = Junctions.PlainLaneChanges(valid, warnings); int s50 = Junctions.PrepareSide50(valid); if (s50 > 0) warnings.Add($"Info: {s50} kurze 2+1-Abschnitte vor einer Kreuzung: Übergang (50 m) liegt ganz auf der Landstraße davor"); }
         if (Environment.GetEnvironmentVariable("OSM2ETS_NOCENTER") is null) LaneCentering.Apply(valid, mapping.Resolve, plain21);
         if (LaneCentering.Shifted > 0) warnings.Add($"Info: {LaneCentering.Shifted} Straßen seitlich versetzt (Modell mittig auf OSM-Linie)");
         if (plain21.Count > 0) warnings.Add($"Info: {plain21.Count} Wechsel 2+1 ↔ Landstraße ohne Übergangs-Prefab (kein Platz, Knick oder Brückenende); an {LaneCentering.Kept} davon mit kurzer Landstraße läuft die Linie gerade durch, die zusätzliche Spur kommt außen hinzu");
@@ -202,7 +205,8 @@ public static class MapWriter
         RProbe("pre-split", valid);
         TightSplits.Apply(valid, run => ParallelClearance.Reach(mapping.Resolve(run)), warnings);
         RProbe("split", valid);
-        var (bent, squeezed) = ParallelClearance.Bend(valid, run => run.Service == RestAreas.Lane ? RestAreas.LaneReach : ParallelClearance.Reach(mapping.Resolve(run)));
+        var (bent, squeezed) = ParallelClearance.Bend(valid, run => run.Service == RestAreas.Lane ? RestAreas.LaneReach : ParallelClearance.Reach(mapping.Resolve(run)),
+            run => mapping.Resolve(run) is var st ? (st.Width / 2 - st.ModelCenter, st.Width / 2 + st.ModelCenter) : default);
         if (bent > 0) warnings.Add($"Info: {bent} Straßen in größerem Bogen um dicht daneben laufende Straßen höherer Klasse geführt" +
                                    (squeezed > 0 ? $" ({squeezed:0} m zwischen zwei Straßen eingeklemmt, unverändert)" : ""));
         RProbe("bend", valid);
@@ -222,12 +226,17 @@ public static class MapWriter
                 warnings.Add($"Info: {spread.Count} Gabelungen dicht neben ihrer Straße in zwei Einmündungen aufgeteilt: Knoten {string.Join(", ", spread)}");
             int collapsed = Junctions.CollapseShortLinks(valid);
             if (collapsed > 0) warnings.Add($"Info: {collapsed} Kreuzungen dicht nebeneinander (Verbindung unter {Junctions.CollapseMax:0} m) zu einer zusammengefasst");
+            Junctions.MergeSameSide(valid, run => mapping.Resolve(run).Width / 2, warnings);
+            Junctions.ExtendStubs(valid, warnings);
+            Junctions.FreeSlips(valid, run => mapping.Resolve(run).Width / 2, warnings);
             var pending = Junctions.Find(valid, TypeAt, warnings).OrderBy(p => Junctions.FuelTees.Contains(p.OsmNode) ? 0 : 1).ToList();
             pending.RemoveAll(p => Overlaps.NoPrefabNodes.Contains(p.OsmNode));
+            pending = Junctions.OrderPairs(pending, prefabs);
             valid.RemoveAll(Junctions.BypassDrops.Contains);
             var lastReason = new Dictionary<Junctions.Plan, string>();
             foreach (var jp in pending) Junctions.PendingNodes.Add(jp.OsmNode);
-            RestAreas.SetPlans(pending);
+            OneWayForks.Edges = run => mapping.Resolve(run) is var st ? (st.Width / 2 - st.ModelCenter, st.Width / 2 + st.ModelCenter) : default;
+            RestAreas.SetPlans(pending, prefabs);
             if (pending.Any(p => RestAreas.Is(p.Def))) pending = pending.OrderBy(p => RestAreas.Order(p, prefabs)).ToList();
             // Gabelungen von Schotterwegen zuletzt: sie richten sich nach den Kreuzungen der Straßen
             foreach (bool gravel in new[] { false, true })
@@ -248,13 +257,23 @@ public static class MapWriter
             if (Junctions.SurfaceChanges(valid, junctionPlans, run => mapping.Resolve(run).RoadType, prefabs) is var (sc, noTrans) && sc + noTrans.Count > 0)
                 warnings.Add($"Info: {sc} Wechsel zwischen Asphalt und Schotter mit Übergang, {noTrans.Count} ohne: {string.Join(", ", noTrans)}");
             foreach (var (jp, reason) in lastReason.Where(kv => !junctionPlans.Contains(kv.Key)))
+            {
                 warnings.Add($"Knoten {jp.OsmNode} (Kreuzung): kein Prefab – {reason}");
+                if (Environment.GetEnvironmentVariable("OSM2ETS_NODEDBG") is not null) Console.Error.WriteLine($"JFAIL {jp.OsmNode} {reason}");
+            }
+            if (Junctions.PairFitted.Count > 0)
+                warnings.Add($"Info: {Junctions.PairFitted.Count} Kreuzungen dicht hinter einer anderen nach dem kurzen Stück dazwischen eingepasst: {string.Join(", ", Junctions.PairFitted.Select(x => x.Node))}");
             int dropped = valid.RemoveAll(Junctions.Dropped.Contains);
             if (dropped > 0) warnings.Add($"Info: {dropped} kurze Verbindungsstraßen durch direkt verbundene Kreuzungs-Prefabs ersetzt");
+            if (Environment.GetEnvironmentVariable("OSM2ETS_NODEDBG") is not null)
+                foreach (var jp in junctionPlans) Console.Error.WriteLine($"JNODE {jp.OsmNode} {jp.Def.Prefab.Unit} {jp.NodePos.Average(q => q.X):0.0} {jp.NodePos.Average(q => q.Z):0.0} {string.Join(' ', jp.Arms.Select(q => q.Road.Id))}");
             int reached = Junctions.ReachPrefabs(junctionPlans, run => mapping.Resolve(run).Width / 2);
             if (reached > 0) warnings.Add($"Info: {reached} gelöste Feld-/Fußwege bis an den Rand des Kreuzungs-Prefabs verlängert");
             Junctions.TuckAtSide50(junctionPlans, run => mapping.Resolve(run).Width / 2);
             if (Junctions.HousesAvoided.Count > 0) warnings.Add($"Info: {Junctions.HousesAvoided.Count} Kreuzungsarme enger angeschlossen, der weite Bogen lief durch Häuser: {string.Join(", ", Junctions.HousesAvoided)}");
+            int asideOf = OneWayForks.Clear(valid, junctionPlans, p => [.. JunctionLowerRoads([p], prefabs, true).Where((_, i) => i % 3 == 0).Select(l => l.Points.Select(q => new Vector2((float)q[0], (float)q[2])).ToList())],
+                run => mapping.Resolve(run) is var st ? (st.Width / 2 - st.ModelCenter, st.Width / 2 + st.ModelCenter) : default);
+            if (asideOf > 0) warnings.Add($"Info: {asideOf} Einbahnstraßen neben einer Gabelung zur Seite gerückt");
             int smooth = Junctions.SmoothPlainChains(valid);
             Junctions.SmoothShortEnds(junctionPlans);
             if (smooth > 0) warnings.Add($"Info: {smooth} kurze Verbindungen zwischen zwei Prefabs (Wechsel 2+1 ↔ Landstraße oder scharfer Knick) als ein glatter Bogen gelegt");
@@ -460,6 +479,11 @@ public static class MapWriter
         RProbe("curves", valid);
         if (Junctions.EaseArms(valid, junctionPlans) is > 0 and var eased) warnings.Add($"Info: {eased} befestigte Arme kleiner oder versetzter Einmündungen in weiterem Bogen geführt");
         RProbe("ease", valid);
+        var relaxed = new List<string>();
+        if (Relax.Apply(valid, junctionPlans.SelectMany((jp, i) => jp.NodePos.Select((q, k) => (new Vector2(q.X, q.Z), Vector2.Normalize(-new Vector2(jp.Inward[k].X, jp.Inward[k].Z)), i))).Concat(transHeads.Select((h, i) => (h.P, h.Out, -1 - i))).ToList(),
+                        run => mapping.Resolve(run) is var st ? (st.Width / 2 - st.ModelCenter, st.Width / 2 + st.ModelCenter) : default, relaxed) is > 0 and var rx)
+            warnings.Add($"Info: {rx} Straßen hinter Kreuzungen ohne enge S-Bögen geführt (engster Radius vorher → nachher): {string.Join("; ", relaxed)}");
+        RProbe("relax", valid);
         // Steilstücke an waagrechten Prefabs auf die Strecke davor verteilen (bevor Abzweige und Zufahrten sich nach den Höhen richten)
         var levels = placed.SelectMany(pl => new[] { pl.First, pl.Last, pl.RampPrefab }).OfType<Prefab>().SelectMany(pf => pf.Nodes.Select(n => n.Position))
                            .Concat(junctionPlans.SelectMany(jp => jp.NodePos)).Concat(transNodes).ToList();
@@ -470,6 +494,7 @@ public static class MapWriter
         Overlaps.FootEnds = 0;
         Overlaps.FlatMerges.Clear();
         int branchesTrimmed = Overlaps.TrimBranches(valid, pairs, run => mapping.Resolve(run).Width / 2, warnings);
+        Junctions.ClearSlipEnds(valid, junctionPlans);
         if (Overlaps.FlatMerges.Count > 0) warnings.Add($"Info: {Overlaps.FlatMerges.Count} flache Abzweige ohne Kreuzungs-Prefab laufen in die andere Straße aus: {string.Join(", ", Overlaps.FlatMerges)}");
         if (Overlaps.FootEnds > 0) warnings.Add($"Info: {Overlaps.FootEnds} Fußwegenden bis an den Fahrbahnrand geführt");
         if (Overlaps.FootUnderRoads(valid, pairs, run => mapping.Resolve(run).Width / 2) is > 0 and var under)
@@ -951,8 +976,6 @@ public static class MapWriter
         // Neigung aller Prefab-Knoten aus der Prefab-Ebene (das Spiel setzt Prefabs nach dem Ursprungsknoten)
         PrefabFootprint.FixPitch(map);
         if (prefabs is not null) Junctions.FinishDepots(map, prefabs.Get, junctionPlans, warnings);
-        if (Environment.GetEnvironmentVariable("OSM2ETS_NODEDBG") is not null)
-            foreach (var jp in junctionPlans) Console.Error.WriteLine($"JNODE {jp.OsmNode} {jp.Def.Prefab.Unit} {jp.NodePos.Average(q => q.X):0.0} {jp.NodePos.Average(q => q.Z):0.0} {string.Join(' ', jp.Arms.Select(q => q.Road.Id))}");
         // Firmenhöfe auf den OSM-Flächen: vor Gebäuden, Bäumen und Gelände (die halten Abstand, das Gelände wird eben)
         if (prefabs is not null && Yards.Enabled)
         {
@@ -1777,10 +1800,12 @@ public static class MapWriter
             foreach (var atStart in new[] { true, false })
             {
                 var end = atStart ? r.Start : r.End;
-                if (end?.Kind != "node" || end.OsmNode is not long id || ends.GetValueOrDefault(id) < 3 || r.Runs.Count < 2) continue;
+                if (end?.Kind != "node" || end.OsmNode is not long id || ends.GetValueOrDefault(id) < 3) continue;
                 var run = atStart ? r.Runs[0] : r.Runs[^1];
-                var before = atStart ? r.Runs[1] : r.Runs[^2];
-                if (run.Oneway || run.Lanes != 3 || before.Lanes is not (null or <= 2)) continue;
+                var before = r.Runs.Count < 2 ? null : atStart ? r.Runs[1] : r.Runs[^2];
+                // Sichtstück, das noch vor dem schmaleren Abschnitt abgeschnitten ist: ebenso
+                bool sight = before is null && r.Role == MappingConfig.VisibleRole && (atStart ? r.End : r.Start)?.Kind == "cut";
+                if (run.Oneway || run.Lanes != 3 || !(sight || before is { Lanes: null or <= 2 })) continue;
                 double len = 0;
                 for (int i = run.From; i < run.To; i++)
                 {

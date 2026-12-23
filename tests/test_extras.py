@@ -528,3 +528,24 @@ def test_steep_trim_keeps_the_way_to_a_junction_and_under_bridges():
     assert cut(-14, 60) == 80                                   # zu lang und zu steil
     assert cut(-22, 60) == 0 and cut(-22, 100) == 110           # flachere Böschung: bis 80 m
     assert cut(-14, 100) == 120 and cut(-14, 100, tags={"bridge": "yes"}) == 0
+
+
+def test_driveway_between_street_and_service_road_is_part_of_the_net(profile):
+    from array import array
+    from osm2ets.extras import driveway_links, split_edges
+    from osm2ets.network import ROLE_CONNECTOR, ROLE_VISIBLE, Network
+    from osm2ets.osmread import Way
+    w = lambda i, n, **t: Way(i, array("q", n), {"highway": "service", **t})  # noqa: E731
+    loc = {1: _pt(-200, 0), 2: _pt(0, 0), 3: _pt(200, 0), 4: _pt(0, 30), 5: _pt(0, 200), 6: _pt(100, 0), 7: _pt(100, 40)}
+    edges = Network([w(1, [1, 2, 6, 3], highway="tertiary"), w(2, [4, 5])], profile).edges
+    for e in edges:
+        e.role = ROLE_CONNECTOR
+    drives = [w(3, [2, 4], service="driveway"), w(4, [6, 7], service="driveway")]
+    got = driveway_links(drives, edges, loc, profile)
+    assert [(e.way.id, e.role, e.way.tags.get("service")) for e in got] == [(3, ROLE_CONNECTOR, None)]
+    assert driveway_links(drives, edges, loc, profile, max_m=20) == []
+    edges[-1].role = ROLE_VISIBLE
+    assert driveway_links(drives, edges, loc, profile)[0].role == ROLE_VISIBLE
+    out = split_edges(edges + got, {2, 4}, got)
+    assert sorted((e.u, e.v) for e in out if e.way.id == 1) == [(1, 2), (2, 3)]
+    assert len({e.idx for e in out}) == len(out) == 4

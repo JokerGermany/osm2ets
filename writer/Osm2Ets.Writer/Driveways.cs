@@ -67,6 +67,10 @@ internal static class Driveways
 
     static float Length(List<Vector2> p) => Enumerable.Range(1, p.Count - 1).Sum(i => Vector2.Distance(p[i - 1], p[i]));
 
+    /// <summary>So lang (m) ist das Ende einer Zufahrt jenseits der Straße höchstens, das entfällt (aus: OSM2ETS_NO_DRIVE_BEYOND=1).</summary>
+    const float BeyondMax = 25f;
+    static readonly bool UseBeyond = Environment.GetEnvironmentVariable("OSM2ETS_NO_DRIVE_BEYOND") != "1";
+
     /// <summary>Zufahrten, die in OSM Ende an Ende liegen (genau zwei, Knick unter 60°), zu einer Linie verbinden.</summary>
     static List<Line> Merge(List<DrivewayEntry> src)
     {
@@ -275,6 +279,8 @@ internal static class Driveways
                     int a = i, b = i; while (b + 1 < s.Count && free[b + 1]) b++;
                     i = b;
                     bool ra = a > 0 && road[a - 1], rb = b < s.Count - 1 && road[b + 1];
+                    // kurzes Stück jenseits der Straße, an der die Zufahrt in OSM endet: Die Straße verläuft in der Karte weiter außen
+                    if (UseBeyond && line.Ways.Count == 1 && (b - a) * Step <= BeyondMax && (ra && road.Skip(b + 1).All(x => x) && free.Take(a).Count(x => x) > b - a + 1 || rb && road.Take(a).All(x => x) && free.Skip(b + 1).Count(x => x) > b - a + 1)) continue;
                     // läuft dicht neben der Straße her (mehr als die ersten Meter): der Teil gehört nicht dazu
                     int along = Enumerable.Range(a, b - a + 1).Count(k => nr[k].Edge < Half);
                     if (along > 12 && along > (b - a + 1) / 2) continue;

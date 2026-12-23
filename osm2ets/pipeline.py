@@ -447,25 +447,19 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     if stub_stats and stub_stats["partial"]:
         # Stummel, die auf einer Straße der Karte enden (z. B. Zufahrt von der Autobahn zur
         # Staatsstraße): dort die Straße teilen, damit eine Einmündung entsteht
-        from dataclasses import replace as _replace
-        sends = set()
-        for e in stub_stats["partial"]:
-            sends.update(n for n in (e.u, e.v) if n > 0)
-        split = []
-        for e in selected:
-            if e in stub_stats["partial"]:
-                split.append(e)
-                continue
-            cuts = [i for i in range(e.i0 + 1, e.i1) if e.way.nodes[i] in sends]
-            if not cuts:
-                split.append(e)
-                continue
-            b = [e.i0] + cuts + [e.i1]
-            split.extend(_replace(e, i0=b[k], i1=b[k + 1]) for k in range(len(b) - 1))
-        top = max(x.idx for x in split) + 1
-        for k, e in enumerate(split):
-            e.idx = k + top
-        selected = split
+        from .extras import split_edges
+        selected = split_edges(selected, {n for e in stub_stats["partial"] for n in (e.u, e.v) if n > 0}, stub_stats["partial"])
+    # 5b. Zufahrten zwischen einer Straße und einem Service-Weg der Karte, der sonst offen davor endet
+    drive_links = []
+    if float((profile.extras or {}).get("visible_driveway_m", 0)) > 0:
+        from .extras import driveway_links, split_edges
+        dw = [w for w in read_ways(input_path, frozenset({"service"}), excl_access, frozenset()) if w.tags.get("service") == "driveway"]
+        known = {n for e in selected for n in e.node_ids()}
+        dw = [w for w in dw if w.nodes[0] in known and w.nodes[-1] in known]
+        drive_links = driveway_links(dw, selected, read_node_locations(input_path, {n for w in dw for n in w.nodes}), profile)
+        if drive_links:
+            log.info("%d Zufahrten verbinden einen Service-Weg der Karte mit einer Straße", len(drive_links))
+            selected = split_edges(selected + drive_links, {n for e in drive_links for n in (e.u, e.v)}, drive_links)
     # 6. Gleise nahe der Strecke (eigenes Netz; nach allen Straßen, die Bahnübergänge bestimmen)
     rail_stats = None
     if (profile.railway or {}).get("enabled"):

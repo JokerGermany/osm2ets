@@ -34,7 +34,7 @@ public static class TightSplits
         int n = 0;
         foreach (var (node, list) in ends)
         {
-            if (list.Count != 3) continue;
+            if (list.Count != 3 || TwinMerge.Splits.Contains(node)) continue;      // dort liegt die Teilung schon fest
             var two = list.Where(e => !(e.AtStart ? e.R.Runs[0] : e.R.Runs[^1]).Oneway).ToList();
             var one = list.Where(e => (e.AtStart ? e.R.Runs[0] : e.R.Runs[^1]).Oneway).ToList();
             if (two.Count != 1 || one.Count != 2) continue;

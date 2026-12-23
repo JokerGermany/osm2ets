@@ -36,7 +36,7 @@ public static partial class Junctions
     /// <summary>Kleinster Radius (m) des Anschlussbogens eines Schotterwegs.</summary>
     public const float GravelRadius = 8f;
     /// <summary>So viel Fläche (m²) der drei Wege darf eine Gabelung zusätzlich in ein Gewässer schieben; sonst kein Prefab.</summary>
-    public const float MaxWet = 30f;
+    public const float MaxWet = 55f;
     /// <summary>So stark (Grad) darf die durchgehende Straße vom Prefab abweichen, wenn es sich nach dem Schotterweg zu einer
     /// nahen Gabelung dreht (<see cref="TurnToFork"/>).</summary>
     public const float ForkTurnDeg = 10f;

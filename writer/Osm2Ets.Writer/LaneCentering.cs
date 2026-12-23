@@ -125,6 +125,8 @@ public static class LaneCentering
         {
             var e = atStart ? r.Start : r.End;
             if (!EndTarget(e, node, out t)) return false;
+            // Gabelung mehrspuriger Einbahnstraßen: jeder Prefab-Arm hat den Versatz seines Straßenmodells
+            if (OneWayForks.Nodes.Contains(e!.OsmNode!.Value)) { t = Seg(r, atStart ? 0 : r.Points.Count - 2); return true; }
             if (shift.TryGetValue(e!.OsmNode!.Value, out var v)) t = Vector2.Dot(v, Right(r, atStart));
             return true;
         }

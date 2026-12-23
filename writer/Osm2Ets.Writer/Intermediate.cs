@@ -400,6 +400,8 @@ public sealed class RunEntry
     public bool? Markings { get; set; }
     /// <summary>OSM overtaking=no: "no", sonst null.</summary>
     public string? Overtaking { get; set; }
+    /// <summary>Teil eines Kreisverkehrs (OSM junction=roundabout/circular), sonst null.</summary>
+    public bool? Roundabout { get; set; }
     /// <summary>Kfz-Zugang gesperrt: "private" oder "no" (nur in L5 enthalten), sonst null.</summary>
     public string? Access { get; set; }
     /// <summary>OSM shoulder=* (yes, both, left, right, no), sonst null.</summary>

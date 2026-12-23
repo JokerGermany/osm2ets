@@ -398,7 +398,8 @@ In addition, in every level (`extras` and `industry` in the profile):
      end 15 m before (no at-grade junction). In the game: road type as usual, but not on the
      map/GPS, GPS avoids; AI traffic as usual (`visible` in `mapping.jsonc`).
    - Driveways (`service=driveway`) at most 150 m next to a drivable road of the level
-     (`extras.visible_driveway_m`, 0 = off) are a separate list `driveways[]` in the intermediate format, not part
+     (`extras.visible_driveway_m`, 0 = off; driveways up to 90 m that link a service road of the map to a street become
+     ordinary roads) are a separate list `driveways[]` in the intermediate format, not part
      of the road network. The writer builds only the parts that can be seen
      from a drivable road (eye 2.5 m above the road; terrain, houses and forest hide), as a narrow way without
      traffic, not on the map or GPS; with an unpaved `surface` as a gravel way. They reach under the road edge and
@@ -526,7 +527,7 @@ This is an approximation from OSM tags, not a survey.
 
 - `roads[]`: `points` (game coordinates), `runs` (attribute runs: `highway`, `role`,
   `oneway`, `lanes`, `bridge`, `tunnel`, `layer`, `ref`, `maxspeed`, `maxheight` in m, `markings` = lane markings yes/no or null,
-  `overtaking` = `no` or null, `osm_ways`),
+  `overtaking` = `no` or null, `roundabout` = true or null, `osm_ways`),
   `start`/`end` (OSM node or `cut` at the boundary). Tracks: `highway` = `railway`, `role` =
   `rail`, `lanes` = number of tracks.
 - `buildings[]`: `osm` (e.g. `w123`, `r45`), `building`, `kind`, `landuse`, `center` [x, z],
@@ -772,6 +773,20 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - If two junctions are at most 36 m apart and the link is a residential or minor road that is only a visible piece, the roads of that kind there are built narrow
   (`ger4`), each up to its next junction: there is no room for two wide junctions.
 - Two junctions less than 9 m apart with at most four arms in total become one (off: `OSM2ETS_NO_COLLAPSE=1`).
+- Where three one-way roads meet (entries and exits of large roundabouts, bypasses, ramps of a main road), the writer picks a fork prefab by lane count and
+  angle; the ring stays round and neighbouring roads give way (off: `OSM2ETS_NO_ONEWAY_FORKS=1`). The pipeline marks the ring with `roundabout` per run.
+- A roundabout with a radius of 7–13 m and exactly three roads becomes the prefab `un_14099` (off: `OSM2ETS_NO_SMALL_ROUNDS=1`).
+- Two carriageways of a classified road at most 9.5 m apart with crossings between them become one four-lane road (`ger29`) with the split `ch_4201a`, the
+  transition `2i03b` and T junctions `un_1409t` (off: `OSM2ETS_NO_TWINMERGE=1`).
+- Two junctions close together: the one with the more important road is placed first, the other turns and slides until the curve between them is wide enough
+  (off: `OSM2ETS_NO_PAIRFIT=1`). Behind junctions the road gives like a band for up to 70 m so that no tight S-curve remains, without getting closer to
+  houses or other roads (off: `OSM2ETS_NO_RELAX=1`).
+- Two narrow accesses on the same side of a node become one, or the second branches off further on, or it ends beside it at the road edge. Cut-off road
+  remainders under 15 m are extended to 18 m if there is room. Slip lanes arriving at a sharp angle end at the road edge
+  (all off: `OSM2ETS_NO_SAMESIDE=1`).
+- Two roads meeting at a corner become one (off: `OSM2ETS_NO_CORNERJOIN=1`). Foot ways and tracks are also detached from junctions whose roads are only
+  in sight (off: `OSM2ETS_NO_VISIBLEDETACH=1`).
+- If the through road has a turn lane in both directions but the side roads have none, `14bv0` is used.
 - If a narrow paved access forks less than 9 m from its road into two branches to the left and right (loop around a pond), both
   branches join separately, 10 m to either side of the old junction. Merged into one, two of the four arms would lie on the same side, and there is
   no prefab for that (off: `OSM2ETS_NO_FORK_SPREAD=1`).
@@ -788,7 +803,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   track branches off a service road or a paved track (from 20 degrees to the road, from 35 m long), narrow roads (`ger4`) get
   `mod_ger_42` with the transition `ch_4202a`, others `at_2i02y`. If both are so close that no road piece fits in between, the
   prefabs are attached directly to each other; the fork moves at most 8 m for that. Behind it the tracks turn tightly (radius
-  from 8 m if possible) back onto their OSM line. A fork that would put more than 30 m² extra into water is left out. Where the
+  from 8 m if possible) back onto their OSM line. A fork that would put more than 55 m² extra into water is left out. Where the
   third track branches off at less than 45°, the fork moves up to 45 m towards it until its side arm meets it squarely
   (off: `OSM2ETS_NO_FORK_MOVE=1`). Roads that end at their own start node are split in the middle for this. Every paved arm with gravel right behind it gets a
   transition (`2y01o` or `ch_4202a`), also where the track runs along the wall of a house (which then moves aside a little). A wide paved track (`ger3`) joining from the side gets `mod_ger_47` instead of `mod_ger_67`.
@@ -1444,7 +1459,7 @@ anywhere (crests, bridges, free camera).
 ## Roadmap
 
 1. Close remaining terrain gaps (gores, prefab edges), cut slopes next to lowered roads.
-2. Remaining junctions: Y prefabs, roundabouts; level crossings (e.g. `ger rail1 x r1 y v01`,
+2. Remaining junctions: Y prefabs; level crossings (e.g. `ger rail1 x r1 y v01`,
    `ger rail2 x road1 narrow 01`) and switches, overhead wires, sidings.
 3. 3-lane interchanges, left-hand ramps, motorway interchanges.
 4. Bridge models, terrain material/vegetation from OSM land use, higher-resolution DGM1;
