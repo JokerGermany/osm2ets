@@ -137,6 +137,7 @@ var tests = new List<(string Name, Action Body)>
     ("Nebenstraße neben der Autobahn wegschieben: Enden an Prefabs bleiben liegen", PushKeepsPrefabEnds),
     ("Durchfahrtshöhe: Straße unter einer Brücke gesenkt, Enden an Prefabs bleiben; maxheight, Fußweg, zu kurze Straße", HeadroomUnderBridges),
     ("Durchfahrtshöhe: Zeichen 265 vor der Brücke, eins je Richtung, keins ohne maxheight oder am Fußweg", HeightSigns),
+    ("Gabelung dicht neben der Straße: zwei Einmündungen statt vier Armen; nicht bei breiten Wegen, Schotter oder gegenüberliegenden Armen", ForkBesideRoad),
     ("Zeichen 265: Modell und Definition lesbar, Bildseite nach +z, Bild mit Verkleinerungsstufen", HeightSignFiles),
     ("Fuß-/Radwege liegen unter der Straße: Ende am Rand, Querung geteilt, Straßenende auf dem Weg", FootWaysUnderRoads),
     ("Fußweg neben einer Straße: wechselt nur auf die andere Seite, wo dort mehr Platz ist", PushStaysOnItsSide),
@@ -4871,6 +4872,33 @@ static void HeightSigns()
         Check(h.Single(x => SignFacing(x).X > 0.9f).Node.Position.X < 21 && MathF.Abs(h.Single(x => SignFacing(x).X < -0.9f).Node.Position.X - 28) < 2, $"an der Kreuzung: {string.Join(" ", h.Select(x => x.Node.Position))}");
     }
     finally { PrefabFootprint.Reset(); }
+}
+
+static void ForkBesideRoad()
+{
+    // Weg entlang x, 6 m nördlich gabelt sich die Zufahrt nach links und rechts (Runde um einen Teich)
+    RoadEntry Way(string id, string hw, long? a, long? b, params double[][] p)
+    {
+        var r = MakeRoad(id, p, new RunEntry { From = 0, To = p.Length - 1, Highway = hw, Surface = hw == "track" ? "asphalt" : null });
+        r.Start = new() { Kind = "node", OsmNode = a }; r.End = new() { Kind = "node", OsmNode = b }; return r;
+    }
+    List<RoadEntry> Net(double side = -1) =>
+    [
+        Way("w", "track", 1, 2, [0, 5, 0], [-6, 5, 0], [-80, 5, 0]), Way("e", "track", 3, 1, [80, 6, 0], [30, 5, 0], [0, 5, 0]), Way("l", "service", 4, 1, [0, 5, -6], [0, 5, 0]),
+        Way("a", "service", 4, 5, [0, 5, -6], [-14, 5, -16], [-40, 5, -30]), Way("b", "service", 6, 4, [40, 5, 30 * side], [12, 5, 12 * side], [0, 5, -6]),
+    ];
+    var net = Net();
+    Check(ForkSpread.Apply(net, _ => 4.5f) is [4] && net.Count == 5 && net.All(r => r.Id != "l"), $"{net.Count} Straßen: {string.Join(" ", net.Select(r => r.Id))}");
+    foreach (var r in net) Check(r.Runs[0].From == 0 && r.Runs[^1].To == r.Points.Count - 1, $"{r.Id}: Läufe");
+    // links und rechts je eine Einmündung mit drei Armen, 20 m auseinander
+    var ends = net.SelectMany(r => new[] { (r.Start!.OsmNode, P: r.Points[0]), (r.End!.OsmNode, P: r.Points[^1]) }).GroupBy(x => x.OsmNode).Where(g => g.Count() > 1).ToList();
+    Check(ends.Count == 2 && ends.All(g => g.Count() == 3 && g.All(x => x.P.SequenceEqual(g.First().P))) && ends.Select(g => Math.Round(g.First().P[0], 3)).Order().SequenceEqual([-10d, 10d]), string.Join(" ", ends.Select(g => $"{g.Count()} bei {g.First().P[0]}")));
+    double X(string id, bool start) => Math.Round(net.Single(r => r.Id == id).Points[start ? 0 : ^1][0], 3);
+    Check(X("a", true) == -10 && X("b", false) == 10 && X("w", true) == -10 && X("e", false) == 10, "Äste vertauscht");
+    Check(ForkSpread.Apply(net, _ => 4.5f).Count == 0, "zweiter Lauf teilt noch einmal");
+    // breite Straße, Schotter, ein Ast auf der anderen Seite
+    var dirt = Net(); dirt[0].Runs[0].Surface = "gravel";
+    Check(ForkSpread.Apply(Net(), _ => 7f).Count + ForkSpread.Apply(dirt, _ => 4.5f).Count + ForkSpread.Apply(Net(1), _ => 4.5f).Count == 0, "breit, Schotter oder gegenüber aufgeteilt");
 }
 
 static void HeightSignFiles()

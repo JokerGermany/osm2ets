@@ -743,6 +743,9 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   seine Enden reichen 0,5 m weit und 12 cm tiefer unter den Fahrbahnrand. Endet die Straße selbst auf dem Weg, läuft er durch und ist nur dort
   abgesenkt. Das gilt auch für eigene Gehwege an Einmündungen ohne Prefab (aus: `OSM2ETS_FOOT_EDGE=0`).
 - Zwei Kreuzungen mit weniger als 9 m Abstand und zusammen höchstens vier Armen werden eine (aus: `OSM2ETS_NO_COLLAPSE=1`).
+- Gabelt sich eine schmale, befestigte Zufahrt weniger als 9 m neben ihrem Weg in zwei Äste nach links und rechts (Runde um einen Teich), münden
+  beide Äste einzeln, je 10 m neben der alten Einmündung. Zusammengefasst lägen zwei der vier Arme auf derselben Seite, dafür gibt es
+  kein Prefab (aus: `OSM2ETS_NO_FORK_SPREAD=1`).
 - Stücke über 12 % Steigung (Feld- und Fußwege 16 %) verteilen ihre Höhe auf bis zu 250 m Strecke davor: höchstens 10 % (15 %), zwischen festen
   Enden so flach, wie es geht. Prefabs bleiben auf ihrer Höhe, Brücken sinken nicht (aus: `OSM2ETS_NO_GRADES=1`).
 - Einmündungen dreier schmaler Straßen (`ger4`) richten sich nach den ersten 10 m ihrer Arme, wenn dort ein anderes Paar gegenüberliegt als

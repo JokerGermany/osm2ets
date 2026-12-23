@@ -200,6 +200,8 @@ public static class MapWriter
             // Durchgang direkt an das inzwischen gesetzte Nachbar-Prefab angeschlossen werden
             // Tankstellen-Einmündungen zuerst: ihre Lage ist auf die Tankstelle abgestimmt, eine Kreuzung
             // daneben schließt direkt an sie an (stabile Sortierung, sonst Reihenfolge wie gefunden)
+            if (ForkSpread.Apply(valid, run => mapping.Resolve(run).Width) is { Count: > 0 } spread)
+                warnings.Add($"Info: {spread.Count} Gabelungen dicht neben ihrer Straße in zwei Einmündungen aufgeteilt: Knoten {string.Join(", ", spread)}");
             int collapsed = Junctions.CollapseShortLinks(valid);
             if (collapsed > 0) warnings.Add($"Info: {collapsed} Kreuzungen dicht nebeneinander (Verbindung unter {Junctions.CollapseMax:0} m) zu einer zusammengefasst");
             var pending = Junctions.Find(valid, TypeAt, warnings).OrderBy(p => Junctions.FuelTees.Contains(p.OsmNode) ? 0 : 1).ToList();

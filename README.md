@@ -727,6 +727,9 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   its ends reach 0.5 m under the edge and 12 cm lower. If the road itself ends on the way, the way runs through and is only lowered there.
   This also holds for separate sidewalks at junctions without a prefab (off: `OSM2ETS_FOOT_EDGE=0`).
 - Two junctions less than 9 m apart with at most four arms in total become one (off: `OSM2ETS_NO_COLLAPSE=1`).
+- If a narrow paved access forks less than 9 m from its road into two branches to the left and right (loop around a pond), both
+  branches join separately, 10 m to either side of the old junction. Merged into one, two of the four arms would lie on the same side, and there is
+  no prefab for that (off: `OSM2ETS_NO_FORK_SPREAD=1`).
 - Pieces steeper than 12 % (tracks and paths 16 %) spread their height over up to 250 m of road before them: at most 10 % (15 %), between fixed
   ends as flat as possible. Prefabs keep their height, bridges do not sink (off: `OSM2ETS_NO_GRADES=1`).
 - Junctions of three narrow roads (`ger4`) follow the first 10 m of their arms if a different pair is opposite there than over 40 m
