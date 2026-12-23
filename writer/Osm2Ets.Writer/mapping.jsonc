@@ -240,6 +240,8 @@
     "ger16": { "railing": "dlc_no_4", "side": "left", "offset": 0, "half_width": 10.3 },
     "ger17": { "railing": "dlc_no_4", "side": "left", "offset": 0, "half_width": 10.3 },
     "ger2": { "railing": "dlc_no_14", "side": "right", "offset": 0, "half_width": 6.9 },
+    // schmale Straße: Modell genau dafür (balt_road_1_minim_deep_01); so 30-mal in der SCS-Karte an ger4, links, Versatz 0
+    "ger4": { "railing": "dlc_balt_38", "side": "left", "offset": 0 },
     "*": { "railing": "dlc_no_6", "side": "right", "offset": 0, "max_width": 11, "half_width": 6.6,
            "edge": "ger_sh_as_15", "edge_types": ["ger1", "ger3"],
            "surface": { "un11_sw": { "road_type": "ger3", "width": 10 } },

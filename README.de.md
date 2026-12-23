@@ -114,7 +114,7 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
   Widerlagern und Brüstung (`bridge_bodies` in `mapping.jsonc`; dann ohne `mod_ger_3`):
   `ger13` → `dlc_no_5` (`shared_2lanes_x_1way`), `ger16`/`ger17` → `dlc_no_4`
   (`shared_3lanes_x_1way`), jeweils links mit Versatz 0; `ger2` → `dlc_no_14` (`shared_hw_exit`)
-  rechts; alle anderen bis 11 m Breite → `dlc_no_6` (`shared_simple`, damit baut auch das
+  rechts; `ger4` → `dlc_balt_38` (`balt_road_1_minim_deep_01`, wie in der SCS-Karte) links; alle anderen bis 11 m Breite → `dlc_no_6` (`shared_simple`, damit baut auch das
   SCS-Editor-Tutorial seine Brücke). Dort schließt der Asphaltrand `ger_sh_as_15` (`edge`, 1 m) bei `ger1` und `ger3` die
   Lücke zwischen Fahrbahn und Brüstung. Straßen mit Gehweg bekommen `143` (`shared_simple_sidewalk_3m`,
   `sidewalk`; Maße nur aus dem Namen geschlossen). Fuß- und Radwege führen auf der Brücke über eine 10 m breite

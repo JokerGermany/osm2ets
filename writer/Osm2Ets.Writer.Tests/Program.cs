@@ -1783,6 +1783,9 @@ static void BridgeBodySingle()
     var by = MakeRoad("by", new[] { new[] { 0.0, 6, 8 }, new[] { 40.0, 6, 8 } }, MakeRun(0, 1, "unclassified", bridge: true));
     Check(BridgeBodies.PlanSingle([foot, by], cfg.Resolve, cfg.BodyFor, [], 200, []).Single().Road == by, "Fußweg neben Straßenbrücke: ohne Körper");
     Check(Edge("track").Right is not { LeftEdge: not null } && Edge("motorway").Right!.LeftEdge == "ger_sh_15", "Rand nur für edge_types");
+    // schmale Straße: eigenes Modell statt des 10-m-Körpers, Fahrbahn und Ränder bleiben
+    var minim = cfg.Resolve(new RunEntry { From = 0, To = 1, Highway = "track", Role = "visible", Bridge = true }) with { RoadType = "ger4", Width = 4.5f };
+    Check(cfg.BodyFor(minim) is { Railing: "dlc_balt_38", Side: "left", Offset: 0 } mb && mb.OnBridge(minim).RoadType == "ger4", "ger4: schmaler Körper");
     // breite Straße (über max_width) bekommt keinen Körper
     var wide = cfg.Resolve(new RunEntry { From = 0, To = 1, Highway = "primary", Role = "core", Lanes = 4 });
     Check(wide.RoadType == "ger29" && cfg.BodyFor(wide) is null, $"Körper für zu breite Straße ({wide.RoadType}, {wide.Width} m)");

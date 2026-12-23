@@ -110,7 +110,7 @@ Findings from editor tests that shaped this (useful if you work on it):
 - Bridge bodies: every bridge gets an SCS bridge model per road type with deck, abutments and
   parapets (`bridge_bodies` in `mapping.jsonc`; then without `mod_ger_3`): `ger13` → `dlc_no_5`
   (`shared_2lanes_x_1way`), `ger16`/`ger17` → `dlc_no_4` (`shared_3lanes_x_1way`), both on the
-  left with offset 0; `ger2` → `dlc_no_14` (`shared_hw_exit`) on the right; all others up to 11 m
+  left with offset 0; `ger2` → `dlc_no_14` (`shared_hw_exit`) on the right; `ger4` → `dlc_balt_38` (`balt_road_1_minim_deep_01`, as in the SCS map) on the left; all others up to 11 m
   wide → `dlc_no_6` (`shared_simple`, also used by the SCS editor tutorial for its bridge). There the asphalt edge
   `ger_sh_as_15` (`edge`, 1 m) closes the gap between carriageway and parapet for `ger1` and `ger3`. Roads with a sidewalk
   get `143` (`shared_simple_sidewalk_3m`, `sidewalk`; dimensions only inferred from the name). Foot and cycle paths
