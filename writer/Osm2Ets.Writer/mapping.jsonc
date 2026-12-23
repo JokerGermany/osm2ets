@@ -57,8 +57,12 @@
     { "name": "Feldweg asphaltiert, Einbahn (oneway=yes)", "match": { "highway": ["track"], "surface": ["asphalt", "concrete", "paved"], "oneway": true },
       "road_type": "ger5", "width": 6.5, "terrain_left": 6, "terrain_right": 6,
       "secret": true, "gps_avoid": true, "ai_vehicles": true },
+    { "name": "Feldweg asphaltiert, schmal: ohne lanes > 1 / width > 5 m", "match": { "highway": ["track"], "surface": ["asphalt", "concrete", "paved"], "narrow_max_width": 5 },
+      "road_type": "ger4", "width": 4.5, "terrain_left": 6, "terrain_right": 6,
+      "right": { "look": "ger_1", "variant": "no_lanes" },
+      "secret": true, "gps_avoid": true, "ai_vehicles": false },
     // ger3: Modellrand 5 m neben der Mitte wie bei der Landstraße (Seitenarm von mod_ger_47: ±5,0 m)
-    { "name": "Feldweg asphaltiert", "match": { "highway": ["track"], "surface": ["asphalt", "concrete", "paved"] },
+    { "name": "Feldweg asphaltiert, breit", "match": { "highway": ["track"], "surface": ["asphalt", "concrete", "paved"] },
       "road_type": "ger3", "width": 8, "terrain_left": 6, "terrain_right": 6,
       "right": { "look": "ger_1", "variant": "no_lanes" },
       "secret": true, "gps_avoid": true, "ai_vehicles": false },

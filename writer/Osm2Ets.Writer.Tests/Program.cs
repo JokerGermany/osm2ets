@@ -3783,7 +3783,7 @@ static void NarrowArms()
     foreach (var (way, def) in new[] { ("service", Junctions.XMINIM), ("track", Junctions.XDIRT) })
     {
         var t = Build(100)[..2]; t.Add(R("n", "track", "visible", N(2), N(4), [0, 0, 0], [0, 0, -100])); t.Add(R("s", way, "visible", N(2), N(5), [0, 0, 0], [0, 0, 100]));
-        t[2].Runs[0].Surface = "gravel"; t[3].Runs[0].Surface = "asphalt"; Junctions.PrepareFieldTees(t, []); Junctions.DirtThroughTees(t);
+        t[2].Runs[0].Surface = "gravel"; t[3].Runs[0].Surface = "asphalt"; if (way == "track") t[3].Runs[0].Width = 6; Junctions.PrepareFieldTees(t, []); Junctions.DirtThroughTees(t);
         var w = new List<string>(); var p = Junctions.Find(t, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, w).SingleOrDefault(q => q.OsmNode == 2);
         Check(p is not null, $"{way}: {string.Join(" | ", w)}"); if (p is null) continue;
         Check(p.Def == def, $"{way}: Prefab {p.Def.Prefab.Unit}");
@@ -3799,9 +3799,9 @@ static void DirtThroughTee()
 {
     var cfg = MappingConfig.Load(ShippedMapping());
     EndInfo N(long id) => new() { Kind = "node", OsmNode = id };
-    RunEntry U(int a, int b, string hw, string? surface = null) => new() { From = a, To = b, Highway = hw, Surface = surface, Role = "visible" };
+    RunEntry U(int a, int b, string hw, string? surface = null) => new() { From = a, To = b, Highway = hw, Surface = surface, Width = surface == "asphalt" ? 6 : null, Role = "visible" };
     RoadEntry R(string id, EndInfo a, EndInfo b, List<double[]> pts, params RunEntry[] runs) => new() { Id = id, Role = "visible", Start = a, End = b, Points = pts, Runs = [.. runs] };
-    // Osten: 22 m track ohne surface, dann Wohnstraße; Westen: Schotterweg; Nordwesten: asphaltierter Feldweg
+    // Osten: 22 m track ohne surface, dann Wohnstraße; Westen: Schotterweg; Nordwesten: breiter asphaltierter Feldweg
     List<RoadEntry> Build(double gap, string? surface = null) =>
     [
         R("e", N(1), N(2), [[0, 0, 0], [gap, 0, 0], [300, 0, 0]], U(0, 1, "track", surface), U(1, 2, "residential")),
@@ -3874,9 +3874,9 @@ static void DirtCrossingSmall()
     RoadEntry R(string id, long far, double x, double z, string hw, string? surface = null) => new()
     {
         Id = id, Role = "visible", Start = N(1), End = N(far), Points = [[0, 0, 0], [x, 0, z]],
-        Runs = [new RunEntry { From = 0, To = 1, Highway = hw, Surface = surface, Role = "visible" }],
+        Runs = [new RunEntry { From = 0, To = 1, Highway = hw, Surface = surface, Width = surface == "asphalt" ? 6 : null, Role = "visible" }],
     };
-    // asphaltierter Feldweg leicht geknickt durchgehend, Schotterweg und Service-Weg genau gegenüber (gerader als das Asphaltpaar)
+    // breiter asphaltierter Feldweg leicht geknickt durchgehend, Schotterweg und Service-Weg genau gegenüber (gerader als das Asphaltpaar)
     List<RoadEntry> Build(double gravelZ) =>
         [R("a", 2, 100, 5, "track", "asphalt"), R("b", 3, -100, 5, "track", "asphalt"), R("g", 4, 0, gravelZ, "track", "gravel"), R("s", 5, 0, -100, "service")];
     var roads = Build(100);
@@ -4021,8 +4021,8 @@ static void GravelArms()
     var cfg = MappingConfig.Load(ShippedMapping());
     EndInfo N(long id) => new() { Kind = "node", OsmNode = id };
     RoadEntry R(string id, long a, long b, double[][] pts, params RunEntry[] runs) => new() { Id = id, Role = "visible", Start = N(a), End = N(b), Points = [.. pts], Runs = [.. runs] };
-    RunEntry U(int a, int b, string? surface) => new() { From = a, To = b, Highway = "track", Surface = surface, Role = "visible" };
-    // drei asphaltierte Feldwege; einer davon ist am anderen Ende Schotter und dort Arm einer Feldweg-Einmündung
+    RunEntry U(int a, int b, string? surface) => new() { From = a, To = b, Highway = "track", Surface = surface, Width = surface is null ? null : 6, Role = "visible" };
+    // drei breite asphaltierte Feldwege; einer davon ist am anderen Ende Schotter und dort Arm einer Feldweg-Einmündung
     var s = R("s", 1, 4, [[0, 0, 0], [0, 0, 60], [0, 0, 160]], U(0, 1, "asphalt"), U(1, 2, null));
     var roads = new List<RoadEntry> { R("w", 2, 1, [[-100, 0, 0], [0, 0, 0]], U(0, 1, "asphalt")), R("e", 1, 3, [[0, 0, 0], [100, 0, 0]], U(0, 1, "asphalt")), s };
     Junctions.Reset(); Junctions.GravelForks.Clear(); Junctions.DirtSides.Clear(); Junctions.DirtThrough.Clear(); Junctions.DirtCrossings.Clear();
@@ -4414,6 +4414,9 @@ static void ServiceWithoutLanes()
             var r = Road.Add(new Map(), Vector3.Zero, new Vector3(10, 0, 0), s.RoadType, 1, 1); s.Right!.ApplyTo(r.Right);
             Check(r.Right.Variant.ToString() == "no_lanes" && r.Left.AdditionalParts.Count + r.Right.AdditionalParts.Count == 0, "Variante/Zusatzteile");
         }
+    // asphaltierter Feldweg: schmal, außer lanes > 1 oder width > 5 m
+    foreach (var (width, lanes, surface, type) in new (double?, int?, string, string)[] { (3, null, "asphalt", "ger4"), (5, 1, "concrete", "ger4"), (5.5, null, "asphalt", "ger3"), (null, null, "asphalt", "ger4"), (3, 2, "asphalt", "ger3"), (3, null, "gravel", "blke27") })
+        Check(cfg.Resolve(new() { Highway = "track", Width = width, Lanes = lanes, Surface = surface }).RoadType == type, $"Feldweg {surface} {width} m, {lanes} Spuren");
     // andere Straßen behalten ihre Markierung
     Check(cfg.Resolve(new() { Highway = "unclassified", Role = "connector" }).Right?.Variant is null, "Landstraße ohne Markierung");
 }
@@ -4843,11 +4846,12 @@ static void PavedTee()
     var cfg = MappingConfig.Load(ShippedMapping());
     string Type(RoadEntry r, bool st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType;
     // befestigter Weg von Westen (28 m bis zur nächsten Kreuzung), Schotter nach Osten und Süden – bzw. der befestigte als Seitenarm
-    foreach (var (hw, surface, side, len, unit) in new[] { ("service", (string?)null, false, 28.0, "mod_ger_42"), ("track", "asphalt", false, 28, "mod_ger_45"), ("track", "asphalt", true, 28, "mod_ger_47"), ("track", "asphalt", false, 120, "dlc_blke_173") })
+    foreach (var (hw, surface, side, len, unit) in new[] { ("service", (string?)null, false, 28.0, "mod_ger_42"), ("track", "paved", false, 28, "mod_ger_42"), ("track", "asphalt", false, 28, "mod_ger_45"), ("track", "asphalt", true, 28, "mod_ger_47"), ("track", "asphalt", false, 120, "dlc_blke_173") })
     {
         Junctions.Reset(); Junctions.PrepareFieldTees([], []);
         double[] far = side ? [0, -len] : [-len, 0];
         RoadEntry p = FromNode("p", 5, true, hw, surface, 7, [0, 0], far), a = FromNode("a", 5, false, "track", null, 0, [0, 0], [60, 4]), b = FromNode("b", 5, false, "track", null, 0, [0, 0], side ? [-70, 0] : [5, 70]);
+        if (surface == "asphalt") p.Runs[0].Width = 6;     // breit
         var roads = new List<RoadEntry> { p, a, b };
         Junctions.PrepareGravelForks(roads); Junctions.DirtThroughTees(roads);
         string what = $"{hw} {surface}{(side ? " seitlich" : "")} {len:0} m";

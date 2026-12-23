@@ -416,6 +416,7 @@ In L5 kommen alle Wege dazu. Wege ohne Lkw-Verkehr bekommen im Spiel eigene Scha
 | Weg | ETS2-Straßentyp | Schalter |
 |---|---|---|
 | `track` (Feld-/Waldweg) | `blke27` „blke road 1 dirt minim tmpl“, Look 2_blke/no_lanes (wie in der SCS-Karte in Deutschland) | Geheimstraße, Navi meidet, kein KI-Verkehr |
+| `track`, asphaltiert (`surface` asphalt/concrete/paved) | `ger4` (knapp 5 m), breitere (`lanes` > 1, `width` > 5 m) `ger3` (10 m); Einbahn `ger5` | wie oben, Einbahn mit KI-Verkehr |
 | `path`, `footway`, `cycleway`, `bridleway`, `pedestrian` | `ger4` „ger road 1 minim“ | nicht auf Karte/Navi, Navi meidet, kein KI-Verkehr |
 | `service` = `parking_aisle`, `driveway`, `drive-through`, `emergency_access` | `ger4` | wie Fußwege |
 | übrige `service`-Wege | `ger4`, breitere (`lanes` > 1, `width` > 5 m, kurze Rastplatz-Zufahrt) `ger1` | wie Straßen |
@@ -685,7 +686,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Treffen drei Schotterwege auf einen asphaltierten Feld- oder Service-Weg, kommt an schmalen Wegen (`ger4`) `ger_14006`, sonst
   `mod_ger_46`, dessen breiter Arm ohne Breitensprung an den Feldweg (`ger3`) passt; dazu drei Übergänge zum Schotter.
 - Landstraße mit Schotterweg und befestigtem Weg gegenüber: `mod_ger_46` (schmale Seitenarme), wenn dieser schmal ist (`ger4`); ein
-  asphaltierter Feldweg (`ger3`, 10 m Modellbreite) bekommt `mod_ger_44`, dessen Seitenarme ebenso breit sind.
+  breiter asphaltierter Feldweg (`ger3`, 10 m Modellbreite) bekommt `mod_ger_44`, dessen Seitenarme ebenso breit sind.
 - Wechselt eine Straße ohne Kreuzung zwischen Asphalt und Schotter, sitzt dort ein Übergang: `2y01o` (10 m) an `ger1`/`ger3`,
   `ch_4202a` (5 m) an `ger4`. Er liegt in Richtung der Straße, hinter einem Knick gleicht der Schotterweg allein aus. Ohne
   Übergang bleibt der Wechsel unter 20 m vor einer Brücke und wo der Schotterbogen in eine Nachbarstraße liefe
@@ -723,7 +724,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   30 m² zusätzlich in einem Gewässer, entfällt sie. Zweigt der dritte Weg flacher als 45° ab, rückt die Gabelung ihm bis 45 m
   entgegen, bis ihr Seitenarm quer auf ihn trifft (aus: `OSM2ETS_NO_FORK_MOVE=1`). Straßen, die an ihrem Anfangsknoten wieder
   enden, werden dafür in der Mitte geteilt. An jedem Asphalt-Arm, hinter dem gleich Schotter beginnt, sitzt ein Übergang (`2y01o` bzw. `ch_4202a`). Mündet ein
-  asphaltierter Feldweg seitlich ein, kommt `mod_ger_47` statt `mod_ger_67`. Aus: `OSM2ETS_NO_GRAVEL_T=1`.
+  breiter asphaltierter Feldweg (`ger3`) seitlich ein, kommt `mod_ger_47` statt `mod_ger_67`. Aus: `OSM2ETS_NO_GRAVEL_T=1`.
 - Feldwege (`highway=track`, zweirichtungs, ab 35 m, vor einer Schotter-Gabelung ab 15 m) an einer durchgehenden Landstraße (zwei gegenüberliegende
   gewöhnliche Arme, je ab 15 m, Abzweig steiler als 40°): wie in der SCS-Karte (Deutschland) das T-Prefab
   `at_2i02y` „at r1 x r1 t minim field tmpl“ (Variante blke_2, Look ger_1; Knoten 0 = Feldweg). Alternativen:

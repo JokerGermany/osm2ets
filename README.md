@@ -411,6 +411,7 @@ L5 adds all ways. Ways without truck traffic get their own flags in the game
 | Way | ETS2 road type | Flags |
 |---|---|---|
 | `track` (farm/forest track) | `blke27` "blke road 1 dirt minim tmpl", look 2_blke/no_lanes (as in the SCS map in Germany) | secret road, GPS avoids, no AI traffic |
+| `track`, paved (`surface` asphalt/concrete/paved) | `ger4` (just under 5 m), wider ones (`lanes` > 1, `width` > 5 m) `ger3` (10 m); one-way `ger5` | as above, one-way with AI traffic |
 | `path`, `footway`, `cycleway`, `bridleway`, `pedestrian` | `ger4` "ger road 1 minim" | not on map/GPS, GPS avoids, no AI traffic |
 | `service` = `parking_aisle`, `driveway`, `drive-through`, `emergency_access` | `ger4` | as footways |
 | other `service` ways | `ger4`, wider ones (`lanes` > 1, `width` > 5 m, short rest area access) `ger1` | as roads |
@@ -670,7 +671,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   the small crossing `mod_ger_46` is placed with the transition `ch_4202a` to the gravel; the paved pair is the through road.
   Where three gravel tracks meet a paved track or service road, narrow roads (`ger4`) get `ger_14006`, others `mod_ger_46`,
   whose wide arm matches the paved track (`ger3`) without a step in width; plus three transitions to the gravel.
-- Main road with a gravel track and a paved way opposite: `mod_ger_46` (narrow side arms) if that way is narrow (`ger4`); a paved track
+- Main road with a gravel track and a paved way opposite: `mod_ger_46` (narrow side arms) if that way is narrow (`ger4`); a wide paved track
   (`ger3`, model 10 m wide) gets `mod_ger_44`, whose side arms are equally wide.
 - Where a road changes between asphalt and gravel without a junction, a transition is placed: `2y01o` (10 m) on `ger1`/`ger3`,
   `ch_4202a` (5 m) on `ger4`. It follows the road; behind a bend only the gravel track makes up for the angle. No transition
@@ -706,7 +707,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   from 8 m if possible) back onto their OSM line. A fork that would put more than 30 m² extra into water is left out. Where the
   third track branches off at less than 45°, the fork moves up to 45 m towards it until its side arm meets it squarely
   (off: `OSM2ETS_NO_FORK_MOVE=1`). Roads that end at their own start node are split in the middle for this. Every paved arm with gravel right behind it gets a
-  transition (`2y01o` or `ch_4202a`). A paved track joining from the side gets `mod_ger_47` instead of `mod_ger_67`.
+  transition (`2y01o` or `ch_4202a`). A wide paved track (`ger3`) joining from the side gets `mod_ger_47` instead of `mod_ger_67`.
   `OSM2ETS_NO_GRAVEL_T=1` disables this.
 - Tracks (`highway=track`, two-way, from 35 m, before a gravel fork from 15 m) at a through country road (two opposite ordinary arms, each from
   15 m, branch steeper than 40 degrees): as in the SCS map (Germany) the T prefab `at_2i02y` "at r1 x r1 t minim
