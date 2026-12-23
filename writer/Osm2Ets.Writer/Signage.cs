@@ -11,7 +11,7 @@ namespace Osm2Ets.Writer;
 /// <list type="bullet">
 /// <item>„Vorfahrt achten“/Stopp (highway=give_way/stop) am Ende des Arms, mit SignSpec.Derive auch nach der Straßenklasse: Straßen, die in eine
 /// höhere (ab tertiary) münden, und Einfahrten der Autobahn – nur an Armen, denen auch das Prefab keine Vorfahrt gibt;
-/// an der durchgehenden Straße „Vorfahrt“ (Zeichen 301). „Einfahrt verboten“ am falschen Ende von Einbahnstraßen,
+/// an jeder Zufahrt, die dort Vorfahrt hat, „Vorfahrt“ (Zeichen 301). „Einfahrt verboten“ am falschen Ende von Einbahnstraßen,
 /// „Autobahn“/„Ende der Autobahn“ an Anschlussstellen.</item>
 /// <item>Ausfahrten (highway=motorway_junction, Rastplätze): Ankündigung 1000 m (Kreuze/Dreiecke auch 2000 m), Vorwegweiser 500 m,
 /// Baken 300/200/100 m, Wegweiser am Beginn des Ausfahrtstreifens, „Ausfahrt“ bzw. Tafelpaar auf der Trenninsel. Entfernungen
@@ -39,7 +39,7 @@ public static class Signage
     public const float RightOfWayReach = 30f, RightOfWayInside = 5f;
     /// <summary>„Autobahn“ hinter bzw. „Ende der Autobahn“ vor der Kreuzung (m; SCS: im Mittel 21 bzw. 56).</summary>
     public const float MotorwayStartAt = 6f, MotorwayEndAt = 30f;
-    /// <summary>„Vorfahrt“ vor der Kreuzung (m): innerorts (bis 50 km/h) nah, außerorts weiter weg.</summary>
+    /// <summary>„Vorfahrt“ vor der Kreuzung (m): innerorts (bis 50 km/h), auf Service-Wegen, Wohnstraßen und Rampen nah, außerorts weiter weg.</summary>
     public const float PriorityUrban = 10f, PriorityRural = 100f;
     /// <summary>Längster Ausfahrtstreifen (m), von dessen Beginn an Entfernungen zählen.</summary>
     public const float MaxExitLane = 400f;
@@ -493,15 +493,17 @@ public static class Signage
             if (Debug)
                 Console.Error.WriteLine($"SIGN Vorfahrt {arms[0].Pf.Model} ({arms[0].P.X:0},{arms[0].P.Y:0}): " + string.Join("; ", arms.Select(a =>
                     $"{a.Run.Highway}{(a.Run.Oneway ? a.Leaves ? " →" : " ←" : "")}{(yields.Contains(a) ? " ACHTEN" : "")} {PrefabMajor(a)}")));
-            if (spec.Priority is not { } prio || yields.Count == 0 || main is < 1 or > 5) continue;
-            foreach (var a in through.Where(a => a.Enters && !yields.Contains(a)))
+            if (spec.Priority is not { } prio || yields.Count == 0 || main < 1) continue;
+            // jede Zufahrt, der das Prefab Vorfahrt gibt, gleich welcher Klasse (sagt es nichts: mindestens so wichtig wie die wartende)
+            float minor = yields.Min(a => Rank(a.Run.Highway));
+            foreach (var a in arms.Where(a => a.Enters && !yields.Contains(a) && (PrefabMajor(a) ?? Rank(a.Run.Highway) <= minor)))
             {
-                float want = a.Run is { SpeedForward: > 0 and <= 50 } or { SpeedBackward: > 0 and <= 50 } ? PriorityUrban : PriorityRural;
+                float want = Rank(a.Run.Highway) > 5 || a.Run is { SpeedForward: > 0 and <= 50 } or { SpeedBackward: > 0 and <= 50 } ? PriorityUrban : PriorityRural;
                 var path = cx.Walk(a.Node, a.Pf, want + 20);
-                if (path.Count == 0) continue;
-                // höchstens auf halbem Weg zur vorigen Kreuzung
-                want = MathF.Min(want, MathF.Max(PriorityUrban, path[^1].S / 2));
-                if (cx.Spot(path, want, 4, want + 20, true, spec.Clearance, 0, 3f) is not { } at) { res.NoSpace++; continue; }
+                // höchstens auf halbem Weg zur vorigen Kreuzung; grenzt dort gleich das nächste Prefab an, neben dem gemeinsamen Knoten
+                if (path.Count > 0) want = MathF.Min(want, MathF.Max(PriorityUrban, path[^1].S / 2));
+                if ((cx.Spot(path, want, 4, want + 20, true, spec.Clearance, 0, 3f) ?? cx.Beside(a, spec.Clearance)) is not { } at) { res.NoSpace++; continue; }
+                if (Debug) Console.Error.WriteLine($"SIGN 301 {a.Pf.Model}/{a.Index} {a.Run.Highway} ({at.P.X:0},{at.P.Z:0}), {Vector2.Distance(V2(at.P), a.P):0} m vor dem Knoten");
                 cx.Small(prio, at.P, at.D, false);
                 res.Priority++;
             }

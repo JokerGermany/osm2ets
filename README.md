@@ -1131,7 +1131,8 @@ the text fields were measured in the German sectors of the SCS map; TruckLib wri
 They are not verified in game yet.
 
 - **Give way/stop:** from `highway=give_way|stop` (`direction=forward|backward`, else the direction of the one-way road) on the arm the node leads
-  to (within 30 m), nowhere else. The through road then gets "priority" (sign 301), 10 m before the junction in towns, up to 100 m outside.
+  to (within 30 m), nowhere else. Every approach that has priority there then gets "priority" (sign 301), 10 m before the junction in towns and on
+  service roads, up to 100 m outside, at most half way to the previous junction.
   `"derive": true` under `signs` in `mapping.jsonc` adds signs by road class where OSM says nothing: roads joining a higher one from `tertiary`
   up, ramps and motorway entries – unless the prefab itself gives that arm priority.
 - **No entry** on both sides at the end of one-way roads, **motorway/end of motorway** at interchanges.

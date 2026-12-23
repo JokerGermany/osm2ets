@@ -4369,6 +4369,15 @@ static void RightOfWaySigns()
             Check(no.Count == 2 && no.All(s => SignFacing(s).Y > 0.99f) && no.Min(s => s.Node.Position.X) < -2 && no.Max(s => s.Node.Position.X) > 2, $"Einfahrt verboten: {string.Join(" ", no.Select(s => s.Node.Position))}");
             Check(Of(spec.MotorwayEnd).Count == 1 && Of(spec.MotorwayStart).Count == 0, "Ende der Autobahn");
         }
+        // „Vorfahrt“ auch an Service-Wegen und an beiden Zufahrten verschiedener Klasse, dort nah an der Kreuzung
+        {
+            var (map, info, roads, styles, spec) = SignTee(new() { Highway = "service", Lanes = 2, Width = 6, OsmWays = [1] }, new() { Highway = "service", Lanes = 2, Width = 6, OsmWays = [2] });
+            var west = info.Keys.Single(r => r.Node.Position.X < -100); info[west] = info[west] with { Run = new() { Highway = "unclassified", Lanes = 2, SpeedForward = 50, OsmWays = [3] } };
+            var input = new IntermediateFile(); input.Signs.RightOfWay.Add(new() { Osm = 7, Position = [0, 14], Heading = [0, -1], Ways = [2] });
+            var r = Signage.Apply(map, info, spec, input, roads, styles, new Ground(map));
+            var prio = map.MapItems.Values.OfType<Sign>().Where(s => s.Model.ToString() == spec.Priority).ToList();
+            Check(r.GiveWay == 1 && prio.Count == 2 && prio.All(s => MathF.Abs(s.Node.Position.X) is > 10 and < 35 && s.Node.Position.X * SignFacing(s).X < 0), $"{r.GiveWay} Vorfahrt achten, Vorfahrt: {string.Join(" ", prio.Select(s => s.Node.Position))}");
+        }
         // Vorgabe: ohne highway=give_way/stop kein „Vorfahrt achten“ und auch kein „Vorfahrt“ an der Straße
         {
             var (map, info, roads, styles, spec) = SignTee(new() { Highway = "tertiary", Lanes = 2, OsmWays = [1] }, new() { Highway = "motorway_link", Oneway = true, Lanes = 1, OsmWays = [2] });
