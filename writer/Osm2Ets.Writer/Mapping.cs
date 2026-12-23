@@ -254,6 +254,34 @@ public sealed class SignSpec
     }
 }
 
+/// <summary>Geländer einer Brücke (Railing-Token) und Versatz ab der Straßenlinie (m).</summary>
+public sealed class BridgeRail
+{
+    public string Model { get; set; } = "";
+    public float Offset { get; set; }
+}
+
+/// <summary>Stützen einer Brücke (Schildmodell der Kategorie „Pillar“), Maße in m.</summary>
+public sealed class BridgePillar
+{
+    public string Model { get; set; } = "";
+    /// <summary>Längeres Modell, wenn die Fahrbahn mehr als <see cref="MaxHeight"/> über dem Boden liegt.</summary>
+    public string? Tall { get; set; }
+    public float MaxHeight { get; set; } = 12f;
+    /// <summary>Höhe des Stützenknotens über der Fahrbahn.</summary>
+    public float Height { get; set; }
+    /// <summary>So weit liegt der Stützenkopf (ohne Lager) unter dem Stützenknoten.</summary>
+    public float Top { get; set; } = 1.6f;
+    /// <summary>Ausdehnung quer zur Brücke und längs.</summary>
+    public float Width { get; set; } = 5.4f;
+    public float Depth { get; set; } = 1.4f;
+    /// <summary>Platz bis zum Modellrand der unteren Straßen.</summary>
+    public float Clear { get; set; } = 1f;
+    /// <summary>Weitere Stützen, wo ein Feld länger wäre.</summary>
+    public float MaxSpan { get; set; } = 40f;
+    public ushort ViewDistance { get; set; } = 400;
+}
+
 /// <summary>Brückenkörper (Railing mit Überbau, Widerlagern, Brüstung) für einen Straßentyp.</summary>
 public sealed class BridgeBodyType
 {
@@ -284,6 +312,14 @@ public sealed class BridgeBodyType
     /// Körper. Liegt der Weg dicht neben einer anderen Brücke, bleibt er ohne Körper (er ragte in deren Fahrbahn).</summary>
     public Dictionary<string, BridgeSurface>? Surface { get; set; }
 
+    /// <summary>So weit unter der Fahrbahn liegt der Körper, an einem eigenen Straßenstück ohne Verkehr (m): für Körper mit hoher
+    /// Brüstung, in der <see cref="Rail"/> sonst halb verschwände. 0 = Körper an der Straße selbst.</summary>
+    public float Drop { get; set; }
+    /// <summary>Geländer auf der Brücke, beiderseits der Fahrbahn (nur mit <see cref="Drop"/>).</summary>
+    public BridgeRail? Rail { get; set; }
+    /// <summary>Stützen unter dem Körper; ohne Angabe keine.</summary>
+    public BridgePillar? Pillar { get; set; }
+
     /// <summary>Stil des Brückenstücks: Fahrbahn nach <see cref="Surface"/>, Rand nach <see cref="Edge"/>.</summary>
     public ResolvedStyle OnBridge(ResolvedStyle s) => WithEdge(Surface?.TryGetValue(s.RoadType, out var f) == true
         ? s with { RoadType = f.RoadType, Width = f.Width, EdgeLeftRaw = -1f, ModelCenter = 0f, Offset = 0f, AiVehicles = false } : s);
@@ -303,6 +339,19 @@ public sealed class BridgeBodyType
         }
         if (Railing.Length > 0) StyleSpec.CheckToken(Railing, $"{name}.railing", errors);
         if (HalfWidth is < 0 or > 40) errors.Add($"{name}.half_width: 0–40 erwartet");
+        if (Drop is < 0 or > 5) errors.Add($"{name}.drop: 0–5 erwartet");
+        if (Rail is { } r)
+        {
+            StyleSpec.CheckToken(r.Model, $"{name}.rail.model", errors);
+            if (Drop <= 0) errors.Add($"{name}.rail: nur mit drop");
+        }
+        if (Pillar is { } p)
+        {
+            StyleSpec.CheckToken(p.Model, $"{name}.pillar.model", errors);
+            StyleSpec.CheckToken(p.Tall, $"{name}.pillar.tall", errors);
+            if (p.Width <= 0 || p.Depth <= 0) errors.Add($"{name}.pillar: width und depth größer 0 erwartet");
+            if (p.MaxSpan < 5) errors.Add($"{name}.pillar.max_span: mindestens 5 erwartet");
+        }
         if (Side is not ("left" or "right")) errors.Add($"{name}.side: left oder right erwartet");
         if (Offset is < -30 or > 30) errors.Add($"{name}.offset: −30–30 erwartet");
     }
@@ -556,7 +605,8 @@ public sealed record ResolvedStyle(
     float BodyOffset = 0f,
     bool RailingLeft = true,
     bool BodyRight = false,
-    bool BodyParapet = false)
+    bool BodyParapet = false,
+    BridgeBodyType? Deck = null)
 {
     /// <summary>Linker Modellrand ab OSM-Linie; ohne Angabe halbe Breite.</summary>
     public float EdgeLeft => EdgeLeftRaw >= 0 ? EdgeLeftRaw : Width / 2;

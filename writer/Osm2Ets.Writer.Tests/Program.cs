@@ -29,6 +29,7 @@ var tests = new List<(string Name, Action Body)>
     ("Unterführung: unter der Brücke Höhe der unteren Straße, Böschung zu den Enden, Damm daneben bleibt", UnderpassLowersTerrainUnderBridge),
     ("Brückenkörper: an der tieferen von zwei Autobahnbrücken über eine Straße, Brücke als ein Stück", BridgeBodyOnTwinBridges),
     ("Brückenkörper je Straßentyp: gerade Brücke ein Stück, Kuppe mehrere Stücke, Rampe rechts", BridgeBodySingle),
+    ("Schmale Brücke: Körper an eigenem Stück unter der Fahrbahn, Geländer beiderseits, Stützen neben den unteren Straßen", NarrowBridgeDeck),
     ("Brückenkörper: Brücke über schräg kreuzende Straße wird verlängert, rechtwinklige nicht", BridgeExtendedOverSkewedRoad),
     ("Unterführung: Sohle bei schräger Kreuzung um den Versatz an den Brückenkanten breiter", UnderpassSoleWiderWhenSkewed),
     ("Anschlussstelle: inneres Prefab rückt vom Bauwerk weg (Zusatzspur-Straße darüber)", InterchangeShiftAwayFromStructure),
@@ -1789,6 +1790,52 @@ static void BridgeBodySingle()
     // breite Straße (über max_width) bekommt keinen Körper
     var wide = cfg.Resolve(new RunEntry { From = 0, To = 1, Highway = "primary", Role = "core", Lanes = 4 });
     Check(wide.RoadType == "ger29" && cfg.BodyFor(wide) is null, $"Körper für zu breite Straße ({wide.RoadType}, {wide.Width} m)");
+}
+
+static void NarrowBridgeDeck()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    static RunEntry Track(int from, int to, bool bridge = false) { var r = MakeRun(from, to, "track", "visible", bridge: bridge); r.Surface = "asphalt"; return r; }
+    // Feldwegbrücke entlang z (Steigung 1 m auf 2·half) über zwei Richtungsfahrbahnen bei z = ±gap (Rechtsverkehr)
+    (Road Main, Road Deck, List<Sign> Pillars) Make(double half, double? gap)
+    {
+        var roads = new List<RoadEntry> { MakeRoad("weg", new[] { new[] { 0.0, 9, -half - 90 }, new[] { 0.0, 9, -half }, new[] { 0.0, 10, half }, new[] { 0.0, 10, half + 90 } },
+            Track(0, 1), Track(1, 2, bridge: true), Track(2, 3)) };
+        if (gap is { } g)
+        {
+            roads.Add(MakeRoad("ost", new[] { new[] { -200.0, 0, g }, new[] { 200.0, 0, g } }, MakeRun(0, 1, "motorway", oneway: true)));
+            roads.Add(MakeRoad("west", new[] { new[] { 200.0, 0, -g }, new[] { -200.0, 0, -g } }, MakeRun(0, 1, "motorway", oneway: true)));
+        }
+        var (map, _) = MapWriter.Build(new IntermediateFile
+        {
+            Format = IntermediateFile.ExpectedFormat, Version = 1, Projection = new ProjectionInfo { Scale = 1, VerticalScale = 1 }, Roads = roads,
+        }, cfg);
+        var all = map.MapItems.Values.OfType<Road>().ToList();
+        bool Has(RoadSide s, string t) => s.Railings.Models.Any(m => m.Model.ToString() == t);
+        var main = all.Where(r => Has(r.Left, "blkw_1") && Has(r.Right, "blkw_1")).ToList();
+        var deck = all.Where(r => Has(r.Left, "dlc_balt_38") || Has(r.Right, "dlc_balt_38")).ToList();
+        Check(main.Count == 1 && deck.Count == 1 && main[0] != deck[0], $"{main.Count} Fahrbahnen mit Geländer, {deck.Count} Körper statt je 1");
+        return (main[0], deck[0], map.MapItems.Values.OfType<Sign>().Where(s => s.Model.ToString() is "dlc_no_262" or "dlc_no_90").OrderBy(s => s.Node.Position.Z).ToList());
+    }
+    var (m, d, p) = Make(33, 7.6);
+    var spec = cfg.BridgeBodies!["ger4"];
+    var down = new Vector3(0, -spec.Drop, 0);
+    Check(spec.Drop > 0.4f && Vector3.Distance(d.Node.Position, m.Node.Position + down) < 1e-3f && Vector3.Distance(d.ForwardNode.Position, m.ForwardNode.Position + down) < 1e-3f,
+        $"Körper liegt nicht unter der Fahrbahn: {d.Node.Position} zu {m.Node.Position}");
+    Check(d.Node.Rotation == m.Node.Rotation && d.ForwardNode.Rotation == m.ForwardNode.Rotation && d.Length == m.Length, "Körper mit anderer Richtung oder Länge als die Fahrbahn");
+    Check(!d.AiVehicles && !d.ShowInUiMap && !d.Secret && d.Node.BackwardItem is null && d.ForwardNode.ForwardItem is null, "Körperstück mit Verkehr, auf der Karte oder angeschlossen");
+    Check(MathF.Abs(m.Left.Railings.Models.First(x => x.Model.ToString() == "blkw_1").Offset - spec.Rail!.Offset) < 0.01f, "Versatz des Geländers");
+    // Stützen: außen neben den Fahrbahnen (rechter Modellrand 8 m + 1 m Platz + halbe Tiefe), im Mittelstreifen keine
+    Check(p.Count == 2 && p.All(s => MathF.Abs(MathF.Abs(s.Node.Position.Z) - 17.45f) < 0.2f && MathF.Abs(s.Node.Position.X) < 0.05f),
+        $"Stützen bei {string.Join(", ", p.Select(s => $"{s.Node.Position.Z:0.0}"))} statt ±17,3–17,6");
+    Check(p.All(s => MathF.Abs(s.Node.Position.Y - (9.5f + s.Node.Position.Z / 66 + spec.Pillar!.Height)) < 0.06f), "Höhe der Stützen");
+    Check(p.All(s => s.Model.ToString() == "dlc_no_262"), "kurze Stütze bei 9,8 m Höhe");
+    // weit auseinander liegende Fahrbahnen: Feld über max_span, dritte Stütze im Mittelstreifen
+    var (_, _, p3) = Make(40, 14);
+    Check(p3.Count == 3 && MathF.Abs(p3[1].Node.Position.Z) < 0.3f, $"Mittelstreifen: Stützen bei {string.Join(", ", p3.Select(s => $"{s.Node.Position.Z:0.0}"))}");
+    // Talbrücke ohne Straße darunter: Felder höchstens max_span
+    var (_, _, pv) = Make(50, null);
+    Check(pv.Count == 2 && MathF.Abs(pv[0].Node.Position.Z + 16.7f) < 0.3f, $"Talbrücke: Stützen bei {string.Join(", ", pv.Select(s => $"{s.Node.Position.Z:0.0}"))}");
 }
 
 static void BridgeExtendedOverSkewedRoad()

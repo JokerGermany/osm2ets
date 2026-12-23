@@ -129,6 +129,14 @@ Findings from editor tests that shaped this (useful if you work on it):
   the lower road has 3 m to the abutment at all four corners. Test area L1: 9 bridges, 61 m in
   total. The flat floor below is widened by the same shift; the slopes stay parallel to the
   abutments (and get steeper there).
+- Narrow bridges (`ger4`, `BridgeDecks.cs`): the parapet of the body `dlc_balt_38` is 0.65 m high, a railing would stand
+  half inside it. The body therefore sits on a road item of its own, without traffic and hidden on the map, 0.47 m below
+  the carriageway (`drop`); the carriageway only carries the railing `blkw_1` on both sides
+  (`railing_bridge_01_mk_blkw`, `rail`; the SCS map uses it only in the West Balkans, whether it exists without that DLC
+  is unverified). Pillars (`pillar`, `dlc_no_262` = "Pillar box 01 lowbase", as in the SCS map under this body): one on
+  the outer side of the lower roads with 1 m to their model edge, more only where a span would exceed 40 m. They are
+  items of their own because road models (tab "Model") are tied to the height of the road. All dimensions come from
+  editor screenshots with the camera position solved from the road nodes (±2 cm).
 - One body for both carriageways of a bridge pair (`bridge_body`: railing `dlc_it_8`,
   `/model2/railing/bridge/it_hw3_lanes_2m_offset_deep_it.pmd`, **Italia DLC**, offset towards the
   other carriageway by half the distance + 2 m as in the SCS map) is off since v89: under the

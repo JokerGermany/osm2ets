@@ -500,6 +500,7 @@ public static class MapWriter
                     if (!ReferenceEquals(s.Road.Runs[segRun[s.Road][k]], s.Run)) continue;
                     else styles[s.Road][k] = s.Type.OnBridge(styles[s.Road][k]) with
                     {
+                        Deck = s.Type.Drop > 0 || s.Type.Pillar is not null ? s.Type : null,
                         Body = s.Type.Railing, BodyOffset = s.Type.Offset, BodyRight = s.Type.Side == "right", BodyParapet = s.Type.Parapet,
                     };
             if (bodies.Count > 0)
@@ -1260,6 +1261,13 @@ public static class MapWriter
             foreach (var msg in Junctions.CheckReachable(map)) warnings.Insert(2, msg);
         }
         MapEnds.Hide();
+        // schmale Brücken: Körper unter der Fahrbahn und Stützen (auf der fertigen Lage der Straßen)
+        {
+            var dk = BridgeDecks.Apply(map, speedInfo.ToDictionary(kv => kv.Key, kv => kv.Value.Style),
+                valid.Select(e => (e, (Func<int, ResolvedStyle>)(i => styles[e][Math.Min(i, styles[e].Length - 1)])))
+                     .Concat(PrefabLowerRoads(placed).Concat(JunctionLowerRoads(junctionPlans, prefabs)).Select(e => (e, (Func<int, ResolvedStyle>)(_ => mapping.Resolve(e.Runs[0]))))), signGround);
+            if (dk.Bridges > 0) warnings.Add($"Info: {dk.Bridges} schmale Brücken: Körper in {dk.Decks} eigenen Stücken unter der Fahrbahn, {dk.Pillars} Stützen");
+        }
         // ohne Geländeraster: Waldwände auf Höhe 0 (Tests)
         if (forestResult is null && Forests.Enabled && input.TerrainGrid is null &&
             (input.Forests.Count > 0 || input.TreeRows.Count > 0 || input.Trees.Count > 0 || input.Landcover.Any(e => e.Kind == "orchard")))
@@ -1472,7 +1480,7 @@ public static class MapWriter
     /// <summary>Böschung neben Prefabs auch im Straßengelände (aus: OSM2ETS_NO_PREFAB_BANKS).</summary>
     public static bool PrefabBanks = Environment.GetEnvironmentVariable("OSM2ETS_NO_PREFAB_BANKS") is null;
 
-    private static void ApplyStyle(Road road, ResolvedStyle style)
+    internal static void ApplyStyle(Road road, ResolvedStyle style)
     {
         // flaches Gelände neben der Straße (Standard wäre 100 % Rauschen)
         road.Left.Terrain.Noise = TerrainNoise.Percent0;
@@ -1493,6 +1501,13 @@ public static class MapWriter
         // Plätze immer setzen – Append übernimmt die Einstellungen des vorigen Stücks
         for (int k = 0; k < road.Left.Railings.Models.Length; k++) road.Left.Railings.Models[k] = default;
         for (int k = 0; k < road.Right.Railings.Models.Length; k++) road.Right.Railings.Models[k] = default;
+        // Körper liegt tiefer an einem eigenen Stück (BridgeDecks): hier nur das Geländer
+        if (style.Deck is { Drop: > 0 } deck)
+        {
+            if (deck.Rail is { } dr)
+                road.Left.Railings.Models[0] = road.Right.Railings.Models[0] = new Railing { Model = new Token(dr.Model), Offset = dr.Offset };
+            style = style with { Railing = null, Body = null };
+        }
         // Körper mit eigener Brüstung: kein zusätzliches Geländer
         if (style.Railing is { } rail && !(style.Body is not null && style.BodyParapet))
         {

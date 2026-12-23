@@ -240,8 +240,18 @@
     "ger16": { "railing": "dlc_no_4", "side": "left", "offset": 0, "half_width": 10.3 },
     "ger17": { "railing": "dlc_no_4", "side": "left", "offset": 0, "half_width": 10.3 },
     "ger2": { "railing": "dlc_no_14", "side": "right", "offset": 0, "half_width": 6.9 },
-    // schmale Straße: Modell genau dafür (balt_road_1_minim_deep_01); so 30-mal in der SCS-Karte an ger4, links, Versatz 0
-    "ger4": { "railing": "dlc_balt_38", "side": "left", "offset": 0 },
+    // schmale Straße: Modell genau dafür (balt_road_1_minim_deep_01), in der SCS-Karte 32-mal an ger4, Versatz 0. Maße aus
+    // Editorbildern (±2 cm, ab Straßenlinie bzw. Fahrbahn): Brüstung 2,38…2,59 m, oben +0,65, unten −0,99.
+    // drop: Körper 0,47 m tiefer an einem eigenen Straßenstück, sonst stünde das Geländer in der Brüstung.
+    // rail: blkw_1 = railing_bridge_01_mk_blkw, Sockel 0,19 m breit um den Versatz, −0,09…+0,21, Handlauf +0,92. Mit 2,53 m
+    // liegt keine Sockelfläche auf einer Brüstungsfläche (sie würden flimmern).
+    // pillar: dlc_no_262 = Pillar box 01 lowbase, Kopf 1,60 m unter dem Knoten, Lager bis 1,27 m darunter; height so, dass die
+    // Lager 6 cm im Körper stecken. In der SCS-Karte bis rund 12 m Höhe, darüber dlc_no_90 (box 01).
+    "ger4": {
+      "railing": "dlc_balt_38", "side": "left", "offset": 0, "half_width": 2.7, "drop": 0.47,
+      "rail": { "model": "blkw_1", "offset": 2.53 },
+      "pillar": { "model": "dlc_no_262", "tall": "dlc_no_90", "max_height": 12, "height": -0.13, "top": 1.6, "width": 5.4, "depth": 1.4, "clear": 1, "max_span": 40 }
+    },
     "*": { "railing": "dlc_no_6", "side": "right", "offset": 0, "max_width": 11, "half_width": 6.6,
            "edge": "ger_sh_as_15", "edge_types": ["ger1", "ger3"],
            "surface": { "un11_sw": { "road_type": "ger3", "width": 10 } },

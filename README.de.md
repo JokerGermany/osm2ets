@@ -114,7 +114,7 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
   Widerlagern und Brüstung (`bridge_bodies` in `mapping.jsonc`; dann ohne `mod_ger_3`):
   `ger13` → `dlc_no_5` (`shared_2lanes_x_1way`), `ger16`/`ger17` → `dlc_no_4`
   (`shared_3lanes_x_1way`), jeweils links mit Versatz 0; `ger2` → `dlc_no_14` (`shared_hw_exit`)
-  rechts; `ger4` → `dlc_balt_38` (`balt_road_1_minim_deep_01`, wie in der SCS-Karte) links; alle anderen bis 11 m Breite → `dlc_no_6` (`shared_simple`, damit baut auch das
+  rechts; `ger4` → `dlc_balt_38` (`balt_road_1_minim_deep_01`, siehe unten); alle anderen bis 11 m Breite → `dlc_no_6` (`shared_simple`, damit baut auch das
   SCS-Editor-Tutorial seine Brücke). Dort schließt der Asphaltrand `ger_sh_as_15` (`edge`, 1 m) bei `ger1` und `ger3` die
   Lücke zwischen Fahrbahn und Brüstung. Straßen mit Gehweg bekommen `143` (`shared_simple_sidewalk_3m`,
   `sidewalk`; Maße nur aus dem Namen geschlossen). Fuß- und Radwege führen auf der Brücke über eine 10 m breite
@@ -133,6 +133,14 @@ Erkenntnisse aus Editor-Tests (nützlich für Weiterarbeit):
   Straße an allen vier Ecken 3 m Platz bis zum Widerlager hat. Im Testgebiet L1: 9 Brücken,
   zusammen 61 m. Die flache Sohle darunter ist um denselben Versatz breiter; die Böschungen bleiben
   parallel zu den Widerlagern (werden dort aber steiler).
+- Schmale Brücken (`ger4`, `BridgeDecks.cs`): Der Körper `dlc_balt_38` hat eine 0,65 m hohe Brüstung, ein Geländer
+  stünde halb darin. Er hängt deshalb an einem eigenen Straßenstück ohne Verkehr und ohne Karteneintrag, das 0,47 m
+  unter der Fahrbahn liegt (`drop`); die Fahrbahn trägt beiderseits nur das Geländer `blkw_1`
+  (`railing_bridge_01_mk_blkw`, `rail`; in der SCS-Karte nur auf dem Westbalkan, ob es ohne dieses DLC vorhanden ist,
+  ist ungeprüft). Dazu Stützen (`pillar`, `dlc_no_262` = „Pillar box 01 lowbase“, wie in der SCS-Karte unter
+  diesem Körper): je eine außen neben den unteren Straßen mit 1 m Platz bis zu deren Modellrand, weitere nur, wo ein
+  Feld länger als 40 m wäre. Sie sind eigene Objekte, weil Modelle an der Straße (Reiter „Model“) fest an der
+  Fahrbahnhöhe hängen. Alle Maße stammen aus Editorbildern mit zurückgerechneter Kameralage (±2 cm).
 - Ein Körper für beide Richtungsfahrbahnen eines Brückenpaars (`bridge_body`: Railing `dlc_it_8`,
   `/model2/railing/bridge/it_hw3_lanes_2m_offset_deep_it.pmd`, **Italia-DLC**, zur Gegenfahrbahn
   hin um den halben Abstand + 2 m versetzt wie in der SCS-Karte) ist seit v89 aus: unter den
