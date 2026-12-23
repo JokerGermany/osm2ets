@@ -138,6 +138,7 @@ var tests = new List<(string Name, Action Body)>
     ("Durchfahrtshöhe: Straße unter einer Brücke gesenkt, Enden an Prefabs bleiben; maxheight, Fußweg, zu kurze Straße", HeadroomUnderBridges),
     ("Durchfahrtshöhe: Zeichen 265 vor der Brücke, eins je Richtung, keins ohne maxheight oder am Fußweg", HeightSigns),
     ("Gabelung dicht neben der Straße: zwei Einmündungen statt vier Armen; nicht bei breiten Wegen, Schotter oder gegenüberliegenden Armen", ForkBesideRoad),
+    ("Feldweg endet spitz auf einem Radweg: rechtwinklig an dessen Rand, der Radweg läuft ohne Senke durch", RoadEndsAtFootWay),
     ("Zeichen 265: Modell und Definition lesbar, Bildseite nach +z, Bild mit Verkleinerungsstufen", HeightSignFiles),
     ("Fuß-/Radwege liegen unter der Straße: Ende am Rand, Querung geteilt, Straßenende auf dem Weg", FootWaysUnderRoads),
     ("Fußweg neben einer Straße: wechselt nur auf die andere Seite, wo dort mehr Platz ist", PushStaysOnItsSide),
@@ -4874,6 +4875,34 @@ static void HeightSigns()
     finally { PrefabFootprint.Reset(); }
 }
 
+static void RoadEndsAtFootWay()
+{
+    RoadEntry Way(string id, string hw, params double[][] p) => MakeRoad(id, p, new RunEntry { From = 0, To = p.Length - 1, Highway = hw });
+    float Half(RunEntry x) => x.Highway == "path" ? 1.5f : 2.25f;
+    Overlaps.CenterOf = _ => 0f;
+    foreach (bool atStart in new[] { true, false })
+    {
+        // Radweg entlang x bei z = 0; der Feldweg kommt von Norden im Winkel von 33° und endet auf der Mitte
+        double k = Math.Tan(33 * Math.PI / 180); double[][] line = [[0, 5, 0], [-20, 4.8, -20 * k], [-100, 4, -100 * k]];
+        var track = Way("t", "track", atStart ? line : line.Reverse().ToArray()); var path = Way("p", "path", [-80, 5, 0], [60, 5, 0]);
+        var roads = new List<RoadEntry> { track, path };
+        Overlaps.FootUnderRoads(roads, [], Half);
+        Check(Overlaps.FootTeesPlaced == 1 && roads.Count == 2 && path.Points.All(p => p[1] == 5), "Radweg geteilt oder abgesenkt");
+        var p = atStart ? track.Points : Enumerable.Reverse(track.Points).ToList(); var d = new Vector2((float)(p[0][0] - p[1][0]), (float)(p[0][2] - p[1][2]));
+        Check(Math.Abs(p[0][2] + 1.5 - FootTees.Reach) < 0.01 && p[0][1] is < 5 and > 4.9, $"Ende bei z {p[0][2]:0.00}, Höhe {p[0][1]:0.00}");
+        Check(MathF.Abs(d.X) < 0.01f * d.Length() && d.Y > 0, $"Ende nicht rechtwinklig: {d}");
+        Check(track.Runs[0].From == 0 && track.Runs[^1].To == track.Points.Count - 1 && p[^1][0] == -100, "Läufe oder anderes Ende");
+        for (int i = 1; i + 1 < p.Count; i++)
+        {
+            Vector2 a = new((float)(p[i][0] - p[i - 1][0]), (float)(p[i][2] - p[i - 1][2])), b = new((float)(p[i + 1][0] - p[i][0]), (float)(p[i + 1][2] - p[i][2]));
+            Check(a.Length() > 1.3f && Vector2.Dot(Vector2.Normalize(a), Vector2.Normalize(b)) > 0.85f, $"Knick bei Punkt {i}");
+        }
+    }
+    // Straße geht hinter dem Radweg weiter: kein Ende
+    var on = new List<RoadEntry> { Way("a", "track", [0, 5, 0], [-40, 5, -30]), Way("b", "track", [0, 5, 0], [40, 5, 30]), Way("p", "path", [-80, 5, 0], [60, 5, 0]) };
+    Check(FootTees.Apply(on, Half).Count == 0, "durchgehende Straße gekürzt");
+}
+
 static void ForkBesideRoad()
 {
     // Weg entlang x, 6 m nördlich gabelt sich die Zufahrt nach links und rechts (Runde um einen Teich)
@@ -4956,8 +4985,8 @@ static void FootWaysUnderRoads()
     // Brücke 6 m darüber und ein Weg, der die Straße geradeaus fortsetzt: unverändert
     roads = [road, Way("b", "path", Along(10, 11, -40, 40)), Way("f", "path", [50, 5, 0], [90, 5, 0])];
     Check(Overlaps.FootUnderRoads(roads, [], Half) == 0 && roads.Count == 3, "Weg über der Straße oder in ihrer Fortsetzung verändert");
-    // Straße endet auf dem Weg: er läuft durch, dort abgesenkt
-    roads = [Way("s", "track", [-50, 5, 0], [0.5, 5, 0]), Way("d", "path", Along(0, 5, -40, 40))];
+    // Straße, zu kurz zum Umlegen (FootTees), endet auf dem Weg: er läuft durch, dort abgesenkt
+    roads = [Way("s", "track", [-25, 5, 0], [0.5, 5, 0]), Way("d", "path", Along(0, 5, -40, 40))];
     Check(Overlaps.FootUnderRoads(roads, [], Half) == 1 && roads.Count == 2, "Weg am Straßenende geteilt");
     Check(roads[1].Points.Where(p => Math.Abs(p[2]) < 1.5).All(p => Math.Abs(p[1] - 5 + Overlaps.FootDrop) < 0.01) && roads[1].Points[0][1] == 5, "Weg am Straßenende nicht abgesenkt");
 }

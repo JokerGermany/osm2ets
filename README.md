@@ -724,8 +724,9 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   Ways only move to the other side of a road if it is less tight there and at least a
   quarter of the stretch beside the road is tight (not because of a single narrow spot).
 - Foot and cycle ways lie below the road, never on it: where one ends in the middle of a road or crosses it, it is interrupted between the edges;
-  its ends reach 0.5 m under the edge and 12 cm lower. If the road itself ends on the way, the way runs through and is only lowered there.
-  This also holds for separate sidewalks at junctions without a prefab (off: `OSM2ETS_FOOT_EDGE=0`).
+  its ends reach 0.5 m under the edge and 12 cm lower. If the road itself ends at a way that
+  continues, it turns square to it over the last metres and only reaches under its edge, the way runs through unchanged (off: `OSM2ETS_NO_FOOT_TEES=1`; stubs
+  under 30 m stay, there the way is lowered). The interruption also holds for separate sidewalks at junctions without a prefab (off: `OSM2ETS_FOOT_EDGE=0`).
 - Two junctions less than 9 m apart with at most four arms in total become one (off: `OSM2ETS_NO_COLLAPSE=1`).
 - If a narrow paved access forks less than 9 m from its road into two branches to the left and right (loop around a pond), both
   branches join separately, 10 m to either side of the old junction. Merged into one, two of the four arms would lie on the same side, and there is

@@ -244,6 +244,8 @@ public static class Overlaps
         return y;
     }
 
+    public static int FootTeesPlaced;
+
     /// <summary>Fuß- und Radwege liegen nie auf einer Straße: Wo einer auf ihr endet oder sie quert (in OSM ein Punkt mitten in der Straße,
     /// kein Straßenende), wird er zwischen den Rändern herausgeschnitten; die Enden reichen <see cref="FootReach"/> m und
     /// <see cref="FootDrop"/> m tiefer unter den Rand. Sonst schienen er und sein Geländestreifen durch die Fahrbahn.</summary>
@@ -253,13 +255,16 @@ public static class Overlaps
         if (!FootToEdge) return 0;
         const float step = 0.1f;
         int places = 0;
+        // Straßen, die an einem Weg enden, reichen nur unter dessen Rand
+        var tees = FootTees.Apply(roads, halfWidth); FootTeesPlaced = tees.Count;
         var streets = roads.Where(o => !o.Runs.All(IsFoot) && !MapWriter.IsRail(o)).Select(o => (R: o,
             Lo: new Vector2((float)o.Points.Min(p => p[0]) - 12, (float)o.Points.Min(p => p[2]) - 12), Hi: new Vector2((float)o.Points.Max(p => p[0]) + 12, (float)o.Points.Max(p => p[2]) + 12))).ToList();
         foreach (var r in roads.Where(x => !x.Closed && x.Points.Count >= 2 && x.Runs.All(IsFoot)).ToList())
         {
             Vector2 lo = new((float)r.Points.Min(p => p[0]), (float)r.Points.Min(p => p[2])), hi = new((float)r.Points.Max(p => p[0]), (float)r.Points.Max(p => p[2]));
             var near = streets.Where(o => o.Lo.X < hi.X && o.Hi.X > lo.X && o.Lo.Y < hi.Y && o.Hi.Y > lo.Y
-                                          && !pairs.Any(p => p.From == r && p.To == o.R || p.From == o.R && p.To == r)).Select(o => o.R).ToList();
+                                          && !pairs.Any(p => p.From == r && p.To == o.R || p.From == o.R && p.To == r)
+                                          && !tees.Any(t => t.Street == o.R && t.Way == r)).Select(o => o.R).ToList();
             if (near.Count == 0) continue;
             float len = ArcLength(r), s0 = 0;
             var spans = new List<(float A, float B, HashSet<RoadEntry> On)>();

@@ -443,6 +443,7 @@ public static class MapWriter
         if (Overlaps.FootEnds > 0) warnings.Add($"Info: {Overlaps.FootEnds} Fußwegenden bis an den Fahrbahnrand geführt");
         if (Overlaps.FootUnderRoads(valid, pairs, run => mapping.Resolve(run).Width / 2) is > 0 and var under)
             warnings.Add($"Info: Fuß-/Radwege an {under} Stellen unter der Fahrbahn unterbrochen");
+        if (Overlaps.FootTeesPlaced > 0) warnings.Add($"Info: {Overlaps.FootTeesPlaced} Straßen und Feldwege enden rechtwinklig am Rand eines durchlaufenden Fuß-/Radwegs");
 
         // lange Abschnitte teilen, damit die Geländebreite nicht über hunderte Meter
         // an der engsten Stelle hängt

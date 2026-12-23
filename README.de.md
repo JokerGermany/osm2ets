@@ -740,8 +740,9 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Wege weichen auf die andere Seite einer Straße nur aus, wenn es dort weniger eng ist und mindestens ein
   Viertel der Strecke daneben eingeengt ist (nicht wegen einer einzelnen Engstelle).
 - Fuß- und Radwege liegen unter der Straße, nie darauf: Wo einer mitten auf ihr endet oder sie quert, ist er zwischen den Rändern unterbrochen;
-  seine Enden reichen 0,5 m weit und 12 cm tiefer unter den Fahrbahnrand. Endet die Straße selbst auf dem Weg, läuft er durch und ist nur dort
-  abgesenkt. Das gilt auch für eigene Gehwege an Einmündungen ohne Prefab (aus: `OSM2ETS_FOOT_EDGE=0`).
+  seine Enden reichen 0,5 m weit und 12 cm tiefer unter den Fahrbahnrand. Endet die Straße selbst an einem Weg, der weiterläuft, biegt sie auf den
+  letzten Metern rechtwinklig ein und reicht nur unter dessen Rand, der Weg läuft unverändert durch (aus: `OSM2ETS_NO_FOOT_TEES=1`; Stichwege unter 30 m bleiben,
+  dort ist der Weg abgesenkt). Das Unterbrechen gilt auch für eigene Gehwege an Einmündungen ohne Prefab (aus: `OSM2ETS_FOOT_EDGE=0`).
 - Zwei Kreuzungen mit weniger als 9 m Abstand und zusammen höchstens vier Armen werden eine (aus: `OSM2ETS_NO_COLLAPSE=1`).
 - Gabelt sich eine schmale, befestigte Zufahrt weniger als 9 m neben ihrem Weg in zwei Äste nach links und rechts (Runde um einen Teich), münden
   beide Äste einzeln, je 10 m neben der alten Einmündung. Zusammengefasst lägen zwei der vier Arme auf derselben Seite, dafür gibt es
