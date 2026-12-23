@@ -1094,7 +1094,7 @@ roadside forest medium“, „slim birches“), Mischwald (Birke/Lärche/Fichte,
 `leafless` halbtrockene junge Bäume („sparse young trees semidry“). Jede Reihe ist eine Kette von
 Curve-Items; ihre Knoten liegen auf dem Gelände, ein Stück ist höchstens 60 m lang und so kurz, dass die
 Linie zwischen den Knoten höchstens 0,3 m über bzw. 1 m unter dem Gelände liegt. Frei bleiben 6 m neben
-Fahrbahnen (2 m neben Wegen), 12 m um Prefab-Spuren und 4 m um Gebäude. Baumreihen werden als eine Reihe
+Fahrbahnen (4 m neben Wegen), 12 m um Prefab-Spuren und 4 m um Gebäude. Baumreihen werden als eine Reihe
 gesetzt (Buche, Fichte oder Mischung).
 
 Einzelbäume werden Baummodelle des Grundspiels (vermessen aus den Spieldateien): Buche (13,4 m hoch, für

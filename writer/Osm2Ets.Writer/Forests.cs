@@ -30,7 +30,8 @@ public static class Forests
     public static Func<Vector2, float>? WaterDistance;
     /// <summary>Abstand der ersten Reihe vom Fahrbahnrand (samt Modellversatz) – Straßen; Wege: <see cref="PathClear"/>.</summary>
     public const float RoadClear = 6f;
-    public const float PathClear = 2f;
+    /// <summary>Wege: Büsche und Bäume streuen laut curve_model bis 1,5 m um die Reihe, dazu etwa 2,5 m Radius eines Buschs.</summary>
+    public const float PathClear = 4f;
     public const float PrefabClear = 12f;
     public const float BuildingClear = 4f;
     /// <summary>Einzelbäume: Stamm mindestens so weit neben der Fahrbahn (samt Modellversatz) bzw. Prefab-Spuren.</summary>
@@ -367,20 +368,31 @@ public static class Forests
             int n = 0;
             foreach (var p in Clean(all).Append(new Vector2(float.NaN)))
             {
-                if (!float.IsNaN(p.X) && (heightAt is null || float.IsFinite(heightAt(p.X, p.Y)))) { part.Add(p); continue; }
+                bool ok = !float.IsNaN(p.X) && (heightAt is null || float.IsFinite(heightAt(p.X, p.Y)));
+                // Sprung über einen Weg (Ecke des Waldrands): ebenfalls teilen
+                bool jump = ok && part.Count > 0 && Vector2.Distance(part[^1], p) > 1.2f * Step && !Free(part[^1], p);
+                if (ok && !jump) { part.Add(p); continue; }
                 if (part.Count >= 2)
                 {
                     float len = 0;
                     for (int i = 0; i + 1 < part.Count; i++) len += Vector2.Distance(part[i], part[i + 1]);
                     if (len >= 8f)
                     {
-                        items += Chain(map, part, kind, seed + "/" + n++, heightAt);
+                        items += Chain(map, part, kind, seed + "/" + n++, heightAt, Free);
                         rowsN++;
                         length += len;
                     }
                 }
                 part = [];
+                if (jump) part.Add(p);
             }
+        }
+        // Gerade zwischen zwei Punkten frei von Fahrbahnen, Gebäuden usw.?
+        bool Free(Vector2 a, Vector2 b)
+        {
+            int m = (int)(Vector2.Distance(a, b) / 2) + 1;
+            for (int i = 1; i < m; i++) if (ix.Blocked(Vector2.Lerp(a, b, i / (float)m))) return false;
+            return true;
         }
 
         // 1) Waldränder
@@ -618,8 +630,9 @@ public static class Forests
     }
 
     /// <summary>Kurvenkette über die Punkte: Stücke so lang wie möglich (bis <see cref="MaxPiece"/>), solange die Gerade
-    /// zwischen den Knoten höchstens <see cref="MaxFloat"/> über und <see cref="MaxSink"/> unter dem Gelände liegt.</summary>
-    public static int Chain(Map map, List<Vector2> run, Kind kind, string seed, Func<float, float, float>? heightAt)
+    /// zwischen den Knoten höchstens <see cref="MaxFloat"/> über und <see cref="MaxSink"/> unter dem Gelände liegt und
+    /// <paramref name="free"/> sie zulässt (sonst schnitte sie in Bögen die Fahrbahn).</summary>
+    public static int Chain(Map map, List<Vector2> run, Kind kind, string seed, Func<float, float, float>? heightAt, Func<Vector2, Vector2, bool>? free = null)
     {
         var h = run.Select(p => heightAt is null ? 0f : heightAt(p.X, p.Y) - 0.1f).ToArray();
         var idx = new List<int> { 0 };
@@ -640,7 +653,7 @@ public static class Forests
                     float lin = h[start] + (h[end] - h[start]) * s / tot;
                     if (lin - h[i] > MaxFloat || h[i] - lin > MaxSink) ok = false;
                 }
-                if (!ok) break;
+                if (!ok || free is not null && !free(run[start], run[end])) break;
                 best = end;
             }
             idx.Add(best);

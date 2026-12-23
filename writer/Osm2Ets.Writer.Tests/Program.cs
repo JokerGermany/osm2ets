@@ -465,6 +465,12 @@ static void ForestWallsAlongRoadThroughForest()
 
 static void TreeRowAsCurve()
 {
+    // Kurvenkette in einem Bogen um ein Hindernis: Stücke kürzen nicht darüber ab
+    var arc = Enumerable.Range(0, 19).Select(i => new Vector2(20 * MathF.Cos(i * MathF.PI / 18), 20 * MathF.Sin(i * MathF.PI / 18))).ToList();
+    bool Clear(Vector2 a, Vector2 b) => Enumerable.Range(0, 21).All(i => Vector2.Lerp(a, b, i / 20f).Length() > 18);
+    var ma = new Map(); int plain = Forests.Chain(ma, arc, Forests.Undergrowth, "a", null); var mb = new Map(); int kept = Forests.Chain(mb, arc, Forests.Undergrowth, "b", null, Clear);
+    static bool All(Map m, Func<Vector2, Vector2, bool> f) => m.MapItems.Values.OfType<Curve>().All(c => f(new(c.Node.Position.X, c.Node.Position.Z), new(c.ForwardNode.Position.X, c.ForwardNode.Position.Z)));
+    Check(!All(ma, Clear) && All(mb, Clear) && kept > plain && kept < 18, $"Bogen: {plain} bzw. {kept} Stücke");
     // Laubbaum-Reihe quer über die Autobahn: eine Reihe Buchen, an der Fahrbahn unterbrochen
     var input = Sample();
     input.TreeRows.Add(new TreeRowEntry { Osm = "w3", Leaf = "broadleaved", Points = [[900, 1700], [1100, 1700]] });

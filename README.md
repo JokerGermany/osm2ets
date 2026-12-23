@@ -1064,7 +1064,7 @@ the edge: undergrowth in front ("BI N - roadside forest undergrowth"), behind it
 roadside forest medium", "slim birches"), mixed forest (birch/larch/spruce, beech, spruce) or, for
 `leafless`, semi-dry young trees ("sparse young trees semidry"). Each row is a chain of Curve items whose
 nodes lie on the terrain; a piece is at most 60 m long and short enough that the line between its nodes
-stays at most 0.3 m above or 1 m below the terrain. Kept free: 6 m beside carriageways (2 m beside paths),
+stays at most 0.3 m above or 1 m below the terrain. Kept free: 6 m beside carriageways (4 m beside paths),
 12 m around prefab lanes, 4 m around buildings. Tree rows become one row (beech, spruce or mixed).
 Single trees become base-game tree models (measured from the game files): beech (13.4 m high, for
 `genus=Fagus`/`Carpinus`), oak (19.6 m, `Quercus`), large broadleaved tree (29.3 m), fir (28 m,
