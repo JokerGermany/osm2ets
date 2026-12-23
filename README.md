@@ -406,7 +406,10 @@ L5 adds all ways. Ways without truck traffic get their own flags in the game
 | `track` (farm/forest track) | `blke27` "blke road 1 dirt minim tmpl", look 2_blke/no_lanes (as in the SCS map in Germany) | secret road, GPS avoids, no AI traffic |
 | `path`, `footway`, `cycleway`, `bridleway`, `pedestrian` | `ger4` "ger road 1 minim" | not on map/GPS, GPS avoids, no AI traffic |
 | `service` = `parking_aisle`, `driveway`, `drive-through`, `emergency_access` | `ger4` | as footways |
+| other `service` ways | `ger4`, wider ones (`lanes` > 1, `width` > 5 m, short rest area access) `ger1` | as roads |
 | anything with `access=private`/`no` (no motor vehicle exception), e.g. company premises | usual type | secret road (on the map once driven), not in GPS, no AI traffic (`restricted`) |
+
+Two-way service roads have no lane markings (variant `no_lanes`). The writer sets no additional parts (`parking_at`, `parking_de`) on any road.
 
 The writer places no junction prefabs on tracks, foot and cycle paths or parking aisles.
 The model width of `ger4` and `blke27` (4.5 m) is estimated, not measured. Never included:
@@ -497,7 +500,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 156 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 134 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 135 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # only tests with this text in their (German) name
 ```
 

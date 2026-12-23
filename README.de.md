@@ -411,7 +411,11 @@ In L5 kommen alle Wege dazu. Wege ohne Lkw-Verkehr bekommen im Spiel eigene Scha
 | `track` (Feld-/Waldweg) | `blke27` „blke road 1 dirt minim tmpl“, Look 2_blke/no_lanes (wie in der SCS-Karte in Deutschland) | Geheimstraße, Navi meidet, kein KI-Verkehr |
 | `path`, `footway`, `cycleway`, `bridleway`, `pedestrian` | `ger4` „ger road 1 minim“ | nicht auf Karte/Navi, Navi meidet, kein KI-Verkehr |
 | `service` = `parking_aisle`, `driveway`, `drive-through`, `emergency_access` | `ger4` | wie Fußwege |
+| übrige `service`-Wege | `ger4`, breitere (`lanes` > 1, `width` > 5 m, kurze Rastplatz-Zufahrt) `ger1` | wie Straßen |
 | alles mit `access=private`/`no` (ohne Kfz-Freigabe), z. B. Firmengelände | Typ wie sonst | Geheimstraße (nach dem Befahren auf der Karte), nicht im Navi, kein KI-Verkehr (`restricted`) |
+
+Service-Wege in beide Richtungen haben keine Fahrbahnmarkierung (Variante `no_lanes`). Zusatzteile (`parking_at`, `parking_de`) setzt der Writer an
+keiner Straße.
 
 An Feld-, Fuß- und Radwegen sowie Parkplatzgassen setzt der Writer keine Kreuzungs-Prefabs.
 Die Modellbreite von `ger4` und `blke27` (4,5 m) ist geschätzt, nicht vermessen. Nie dabei:
@@ -504,7 +508,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ```sh
 python3 -m pytest                                   # 156 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 134 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 135 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # nur Tests mit diesem Text im Namen
 ```
 

@@ -121,6 +121,7 @@ var tests = new List<(string Name, Action Body)>
     ("Prefab, dessen Ursprungsknoten rückwärts schaut, wird gemeldet", TurnedOrigin),
     ("Schildtext: passt in die Breite, lange Namen schmal oder in zwei Zeilen", SignTextFits),
     ("Schildtafeln: Ziele und Nummern in ihren Feldern, unbenutzte Felder ausgeblendet; übersteht Speichern/Laden", SignBoardFields),
+    ("Service-Wege ohne Fahrbahnmarkierung und Zusatzteile, schmal wie breit; Landstraßen behalten ihre", ServiceWithoutLanes),
     ("Schilder am T: Vorfahrt achten an der Rampe, Vorfahrt an der Straße, Einfahrt verboten, Autobahnende; Stopp aus OSM geht vor", RightOfWaySigns),
     ("Wegweiser nach destination: Tafel gegenüber der endenden Straße, Pfeile an der Ecke, nichts auf der Fahrbahn", DirectionSigns),
     ("Schilder am Hang: auf dem Gelände, bei Böschung auf Fahrbahnhöhe", SignsOnGround),
@@ -4324,6 +4325,22 @@ static (Map Map, Dictionary<Road, SpeedLimits.Info> Info, List<RoadEntry> Roads,
 }
 
 static Vector2 SignFacing(Sign s) { var f = Vector3.Transform(-Vector3.UnitZ, s.Node.Rotation); return new(f.X, f.Z); }
+
+static void ServiceWithoutLanes()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    foreach (var (service, lanes, width, access, type) in new (string?, int?, double?, string?, string)[] {
+        (null, null, null, null, "ger4"), ("driveway", null, null, null, "ger4"), (null, null, null, "private", "ger4"), ("car_park_road", null, null, null, "ger4"), (null, null, 6, null, "ger1"), (null, 2, null, null, "ger1") })
+        foreach (var role in new[] { "visible", "connector" })
+        {
+            var s = cfg.Resolve(new() { Highway = "service", Service = service, Lanes = lanes, Width = width, Access = access, Role = role });
+            Check(s.RoadType == type && s.Right?.Variant == "no_lanes", $"{role} {service} {lanes} {width}: {s.RoadType}/{s.Right?.Variant}");
+            var r = Road.Add(new Map(), Vector3.Zero, new Vector3(10, 0, 0), s.RoadType, 1, 1); s.Right!.ApplyTo(r.Right);
+            Check(r.Right.Variant.ToString() == "no_lanes" && r.Left.AdditionalParts.Count + r.Right.AdditionalParts.Count == 0, "Variante/Zusatzteile");
+        }
+    // andere Straßen behalten ihre Markierung
+    Check(cfg.Resolve(new() { Highway = "unclassified", Role = "connector" }).Right?.Variant is null, "Landstraße ohne Markierung");
+}
 
 static void RightOfWaySigns()
 {
