@@ -376,14 +376,13 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
    - Offene Enden gehen weiter, solange man sie von einer befahrbaren Straße der Stufe
      aus sieht (`extras.visible_sight_m`, Vorgabe 300 m Sichtweite, 0 = aus): Sichtlinie von 2,5 m über der Fahrbahn,
      verdeckt durch Gelände, OSM-Gebäude und Wald (mehr als 10 m unterhalb der Wipfel, 15 m über dem Boden). Verdeckte Lücken bis 40 m zählen mit, an Knoten geht es geradeaus,
-     sonst in alle Abzweige, höchstens viermal die Sichtweite. Fuß- und Radwege gehen nur geradeaus
-     in einen anderen Fuß- oder Radweg weiter, an anderen Knoten enden sie. An zu steilen Stellen bleibt das Ende offen. Nur mit
+     sonst in alle Abzweige, höchstens viermal die Sichtweite. Für Fuß- und Radwege gilt dasselbe. An zu steilen Stellen bleibt das Ende offen. Nur mit
      Geländemodell.
-   - Dazu kommen alle Straßen und Feldwege, die man auf diese Entfernung sieht, auch wenn kein Stück davon in
+   - Dazu kommen alle Straßen, Feld-, Fuß- und Radwege, die man auf diese Entfernung sieht, auch wenn kein Stück davon in
      `visible_near_m` liegt (`extras.visible_stretch_m`, Vorgabe 50 m, 0 = aus): die Wohnstraße 70 m neben der Autobahn mit
      ihren Zufahrten, Abzweige gezeigter Wege, Umfahrungen von Hallen. Geprüft wird alle 10 m. Freistehende Stücke, von
      denen man weniger als `visible_stretch_m` sieht, entfallen. Wo die Stufe eine Straße 50 m hinter der letzten Kreuzung
-     abschneidet (`end_extension_m`), geht sie als Sichtstück weiter. Fuß- und Radwege bleiben bei den 60 m, ebenso Wege auf
+     abschneidet (`end_extension_m`), geht sie als Sichtstück weiter. Nur bei den 60 m bleiben Wege auf
      Firmenflächen mit Zufahrt (dort baut der Writer Depot und Hof).
    - Eine befahrbare Straße, die als Sichtstück weitergeht, steht im Zwischenformat als zwei Straßen mit gemeinsamem Knoten
      (`osm_node`, am Schnitt negativ). Depots und Garage suchen nur befahrbare; danach fügt der Writer beide zusammen. Der Schnittpunkt
@@ -557,7 +556,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ```sh
 python3 -m pytest                                   # 164 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 159 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 160 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # nur Tests mit diesem Text im Namen
 ```
 
@@ -757,6 +756,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   seine Enden reichen 0,5 m weit und 12 cm tiefer unter den Fahrbahnrand. Endet die Straße selbst an einem Weg, der weiterläuft, biegt sie auf den
   letzten Metern rechtwinklig ein und reicht nur unter dessen Rand, der Weg läuft unverändert durch (aus: `OSM2ETS_NO_FOOT_TEES=1`; Stichwege unter 30 m bleiben,
   dort ist der Weg abgesenkt). Das Unterbrechen gilt auch für eigene Gehwege an Einmündungen ohne Prefab (aus: `OSM2ETS_FOOT_EDGE=0`).
+- Quert ein Fuß- oder Radweg eine Nebenstraße weniger als 40 m vor ihrer Einmündung, bleibt sie dort ein Stück: Sonst wäre der Arm zu kurz für
+  das Kreuzungs-Prefab. Über die Fläche einer Kreuzung läuft ein Weg darunter hindurch (12 cm tiefer).
 - Endet eine Straße frei neben einer Fahrbahn, die 0,5 bis 4,5 m höher oder tiefer liegt, hört sie so weit davor auf, dass eine Böschung
   1 : 1,5 dazwischen passt, höchstens 40 m (aus: `OSM2ETS_NO_STEP_ENDS=1`).
 - Zwei Kreuzungen mit weniger als 9 m Abstand und zusammen höchstens vier Armen werden eine (aus: `OSM2ETS_NO_COLLAPSE=1`).

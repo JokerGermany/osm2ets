@@ -132,14 +132,14 @@ extras:
   #       Abzweige an Knoten des Netzes, Wege bis an die Strecke heran). Etwa die Breite von
   #       Fahrbahn und Straßengelände einer Autobahn. 0 = aus.
   visible_near_m: 60
-  #    Offene Enden von a) und b) (außer Fuß- und Radwege) gehen weiter, solange man sie von einer
+  #    Offene Enden von a) und b) gehen weiter, solange man sie von einer
   #    befahrbaren Straße der Stufe aus sieht: Sichtlinie mit Geländemodell, Gebäuden und Wald, das
   #    Auge höchstens so weit entfernt, die Verlängerung höchstens viermal so lang. 0 = aus.
   visible_sight_m: 300
-  #    Dazu alle Straßen und Feldwege, die man aus dieser Entfernung sieht, auch ohne ein Stück in visible_near_m
+  #    Dazu alle Straßen, Feld-, Fuß- und Radwege, die man aus dieser Entfernung sieht, auch ohne ein Stück in visible_near_m
   #    (Wohnstraßen und Zufahrten hinter einem Feld, Abzweige der gezeigten Wege, die Fortsetzung hinter dem Ende einer
-  #    Straße der Stufe). Freistehende Stücke, von denen man weniger als so viel sieht, entfallen. Fuß- und Radwege
-  #    nur in visible_near_m. 0 = aus: nur Stücke von a) und b) und ihre offenen Enden.
+  #    Straße der Stufe). Freistehende Stücke, von denen man weniger als so viel sieht, entfallen.
+  #    0 = aus: nur Stücke von a) und b) und ihre offenen Enden.
   visible_stretch_m: 50
   #    Bleiben an einem Knoten nur eine befestigte Straße und ein Schotterweg übrig: so viel der geradeaus
   #    weiterführenden Straße dazunehmen, damit dort eine Einmündung entsteht; ebenso, wo nur zwei gleichartige

@@ -112,6 +112,8 @@ public static class MapWriter
         if (OsmBuildings.EndsBeforeWalls(valid, input.Buildings) is var (wallEnds, wallDrops) && wallEnds + wallDrops > 0)
             warnings.Add($"Info: {wallEnds} Straßen, die in einem Gebäude enden, bis vor die Wand gekürzt, {wallDrops} kurze weggelassen");
         Junctions.JoinSight(valid);
+        if (Junctions.JoinAcrossFoot(valid) is > 0 and var footJoins)
+            warnings.Add($"Info: {footJoins} kurze Straßenstücke zwischen Kreuzung und querendem Fuß-/Radweg mit der Straße dahinter verbunden");
         if (Junctions.Culverts(valid) is > 0 and var culverts)
             warnings.Add($"Info: {culverts} Brücken bis {Junctions.CulvertMax:0} m über Bäche dicht an einer Kreuzung als Durchlass gebaut (Straße auf dem Boden)");
         if (prefabs is not null)
@@ -299,6 +301,8 @@ public static class MapWriter
                 for (int q = 1; q < pts.Count; q++) cum.Add(cum[^1] + Vector3.Distance(ToVector(pts[q - 1]) with { Y = 0 }, ToVector(pts[q]) with { Y = 0 }));
                 var others = valid.Where(r => r != ar).SelectMany(r => r.Points).Select(q => new Vector2((float)q[0], (float)q[2])).ToList();
                 List<double[]>? np = null; int jFar = -1;
+                // Läuft der Bogen durch Häuser, einen kürzeren nehmen, der weniger davon trifft
+                int fewest = int.MaxValue; float usedBend = 0;
                 transHeads.Add((new(head.X, head.Z), new(dOut.X, dOut.Z))); transNodes.Add(head with { Y = pk.Y });
                 if (narrowing && Driveways.Is(ar) || dirtArm && Junctions.TightGravel(jp, ar))
                 {
@@ -310,7 +314,7 @@ public static class MapWriter
                     fieldCuts[(jp, i)] = (pk, dOut, transDef, turn);
                     continue;
                 }
-                for (float bend = TransBendMax; bend >= (narrowing ? L + 10 : TransBendMin) && np is null; bend -= 5)
+                for (float bend = TransBendMax; bend >= (narrowing ? L + 10 : TransBendMin) && fewest > 0; bend -= 5)
                 {
                     int jj = cum.FindIndex(c => c >= bend);
                     if (jj < 1 || jj >= pts.Count - 1 || cum[^1] - cum[jj] < 15) continue;
@@ -326,13 +330,16 @@ public static class MapWriter
                     var pk2 = new Vector2(pk.X, pk.Z);
                     bool clear = curve.All(c => others.All(o => Vector2.DistanceSquared(o, c) > TransClear * TransClear || Vector2.DistanceSquared(o, pk2) < 20 * 20));
                     if (!clear && bend - 5 >= TransBendMin) continue;
+                    int hit = Driveways.HousesHit([[head.X, 0, head.Z], .. curve.Select(c => new double[] { c.X, 0, c.Y }), .. pts.Skip(jj)], true, 60);
+                    if (hit >= fewest) continue;
+                    fewest = hit; usedBend = bend;
                     np = [new double[] { head.X, p0.Y, head.Z }];
                     for (int q = 0; q < curve.Count; q++)
                         np.Add([curve[q].X, p0.Y + (pFar.Y - p0.Y) * (q + 1) / 8f, curve[q].Y]);
                     np.AddRange(pts.Skip(jj));
                     jFar = jj;
-                    TransBends.Add(bend);
                 }
+                if (np is not null) TransBends.Add(usedBend);
                 if (np is null)
                 {
                     // zu kurz für einen Bogen: wie bisher Punkte bis L+2 m entfernen, Kopf in L m
@@ -450,6 +457,8 @@ public static class MapWriter
         if (Overlaps.FootEnds > 0) warnings.Add($"Info: {Overlaps.FootEnds} Fußwegenden bis an den Fahrbahnrand geführt");
         if (Overlaps.FootUnderRoads(valid, pairs, run => mapping.Resolve(run).Width / 2) is > 0 and var under)
             warnings.Add($"Info: Fuß-/Radwege an {under} Stellen unter der Fahrbahn unterbrochen");
+        if (Overlaps.FootUnderPrefabs(valid, [.. junctionPlans.Select(jp => jp.NodePos)]) is > 0 and var sunk)
+            warnings.Add($"Info: Fuß-/Radwege an {sunk} Stellen unter ein Kreuzungs-Prefab gesenkt");
         if (Overlaps.FootTeesPlaced > 0) warnings.Add($"Info: {Overlaps.FootTeesPlaced} Straßen und Feldwege enden rechtwinklig am Rand eines durchlaufenden Fuß-/Radwegs");
         if (Overlaps.StepEnds(valid, run => mapping.Resolve(run).Width / 2) is > 0 and var steps)
             warnings.Add($"Info: {steps} freie Straßenenden neben einer höheren oder tieferen Straße gekürzt (Platz für die Böschung)");

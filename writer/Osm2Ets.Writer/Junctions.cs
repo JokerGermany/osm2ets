@@ -1137,6 +1137,69 @@ public static partial class Junctions
         return n;
     }
 
+    /// <summary>Benachbarte Abschnitte mit denselben Eigenschaften zusammenfassen: Bögen an Kreuzungen reichen nur bis zum Ende des ersten.</summary>
+    static void MergeRuns(RoadEntry r)
+    {
+        static string Key(RunEntry x) { var c = x.Span(0, 0); c.OsmWays = []; return System.Text.Json.JsonSerializer.Serialize(c); }
+        for (int i = r.Runs.Count - 2; i >= 0; i--)
+        {
+            if (Key(r.Runs[i]) != Key(r.Runs[i + 1])) continue;
+            r.Runs[i].To = r.Runs[i + 1].To; r.Runs[i].OsmWays = [.. r.Runs[i].OsmWays.Union(r.Runs[i + 1].OsmWays)];
+            r.Runs.RemoveAt(i + 1);
+        }
+    }
+
+    /// <summary>Kürzer als das (m) zählt eine Straße zwischen Fußweg und Kreuzung als zu kurzer Arm.</summary>
+    public const float FootSplitMax = 40;
+
+    /// <summary>Ein Fuß- oder Radweg, der eine Nebenstraße dicht vor ihrer Einmündung quert, teilt sie in OSM: Übrig bliebe ein Arm von
+    /// wenigen Metern, für den kein Kreuzungs-Prefab passt. Beide Teile werden wieder eine Straße, der Weg endet am Fahrbahnrand.</summary>
+    public static int JoinAcrossFoot(List<RoadEntry> roads)
+    {
+        static RunEntry At((RoadEntry R, bool AtStart) e) => e.AtStart ? e.R.Runs[0] : e.R.Runs[^1];
+        static bool Foot((RoadEntry R, bool AtStart) e) => Overlaps.IsFoot(At(e)) || At(e).Highway == "steps";
+        int n = 0;
+        for (bool again = true; again;)
+        {
+            again = false;
+            foreach (var all in EndsOf(roads).Values)
+            {
+                var l = all.Where(e => !Foot(e)).ToList();
+                if (l.Count != 2 || all.Count == 2 || l[0].R == l[1].R || l.Any(e => e.R.Closed || MapWriter.IsRail(e.R)) || l.All(e => Interchanges.ArcLengthOf(e.R) >= FootSplitMax)
+                    || (At(l[0]).Highway == "track") != (At(l[1]).Highway == "track") || Ring(l[0].AtStart ? l[0].R.End : l[0].R.Start, l[1].AtStart ? l[1].R.End : l[1].R.Start)) continue;
+                var (a, b) = l[0].R.Role != MappingConfig.VisibleRole ? (l[0], l[1]) : (l[1], l[0]);
+                var (id, role) = (a.R.Id, a.R.Role);
+                if (l.Any(e => e.R.Runs.Any(x => x.Oneway)))
+                {
+                    if (a.AtStart == b.AtStart) continue;
+                    if (a.AtStart) (a, b) = (b, a);
+                }
+                DropJoint(a.R, JoinPair(roads, a, b));
+                MergeRuns(a.R);
+                (a.R.Id, a.R.Role) = (id, role);
+                n++; again = true;
+                break;
+            }
+        }
+        // Der Weg selbst läuft an solchen Knoten durch: Als zwei Stücke bliebe er dort festgehalten, während er daneben von der Straße
+        // wegrückt, an der er entlangläuft – er schlängelte sich
+        for (bool again = true; again;)
+        {
+            again = false;
+            foreach (var all in EndsOf(roads).Values)
+            {
+                var l = all.Where(Foot).ToList();
+                if (l.Count != 2 || all.Count is not (2 or 4) || l[0].R == l[1].R || At(l[0]).Highway != At(l[1]).Highway || l.Any(e => e.R.Closed || e.R.Runs.Any(x => x.Oneway || x.Service == "sidewalk"))
+                    || Ring(l[0].AtStart ? l[0].R.End : l[0].R.Start, l[1].AtStart ? l[1].R.End : l[1].R.Start)) continue;
+                JoinPair(roads, l[0], l[1]);
+                MergeRuns(l[0].R);
+                again = true;
+                break;
+            }
+        }
+        return n;
+    }
+
     /// <summary>
     /// Wo die Stufe eine Straße abschneidet, liegt der gemeinsame Punkt meist mitten in einer Geraden der OSM-Linie. Bliebe er nach dem Verbinden
     /// stehen, liefe die Kurve dort auf der Sehne und böge danach enger ab, auch in der Höhe (Zufahrt am Bindlacher Berg). Deshalb entfällt er,

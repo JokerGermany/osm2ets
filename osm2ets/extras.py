@@ -640,13 +640,13 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
     - Mit ``in_sight`` ((lon, lat) → sichtbar?, siehe sight.py): Wo so ein Stück mitten auf einer Straße
       oder einem Fuß-/Radweg enden würde, geht es weiter, solange man es von der Strecke aus
       sieht – das Vierfache von ``sight_m`` am Stück höchstens, verdeckte Lücken bis ``gap_m`` eingeschlossen, an Knoten
-      geradeaus, sonst in alle Abzweige; ein Fuß-/Radweg nur geradeaus in einen anderen, eine Straße nie in ihn.
+      geradeaus, sonst in alle Abzweige; Fuß- und Radwege ebenso.
       Steile Abschnitte bleiben offen.
 
-    - Mit ``in_sight`` und ``stretch_m`` dazu alle Straßen und Feldwege, die man von der Strecke aus sieht, auch wenn kein
+    - Mit ``in_sight`` und ``stretch_m`` dazu alle Straßen, Feld-, Fuß- und Radwege, die man von der Strecke aus sieht, auch wenn kein
       Stück in ``near_m`` liegt oder sie von einem gezeigten Stück nur seitlich abzweigen (eine Wohnstraße mit ihren
       Zufahrten 70 m neben der Autobahn). Freistehende Stücke, von denen man weniger als ``stretch_m`` sieht, entfallen.
-      Fuß- und Radwege nicht: Auf die Entfernung fallen sie nicht auf. Kanten in ``near_only`` auch nicht (Wege auf Firmenflächen,
+      Kanten in ``near_only`` nicht (Wege auf Firmenflächen,
       auf denen der Writer ein Depot baut).
 
     - Mit ``rests`` ({Kante aus ``blocked``: [(Schnittknoten, Knoten am Anfang des vergebenen Stücks)]}): Hinter einem angeschnittenen
@@ -967,9 +967,6 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                 cache[key] = bool(in_sight(*lonlat(ei, s)))
             return cache[key]
 
-        def foot(ei):
-            return net.edges[ei].highway in FOOT_ONLY
-
         def open_air(ei):
             e = net.edges[ei]
             return (usable(e) or ei in remain) and not is_tunnel(e.way.tags) and geo(ei) is not None
@@ -979,15 +976,14 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             return remain[ei][:2] if ei in remain else (0.0, geo(ei)[2][-1])
 
         def onward(ei, forward):
-            """Weiterführende Kanten derselben Art (Straße bzw. Fuß-/Radweg) am Ende von ei: die geradeste bis 45°,
-            sonst bei Straßen alle."""
+            """Weiterführende Kanten am Ende von ei: die geradeste bis 45°, sonst alle."""
             ids, pts, cum = geo(ei)
             node, p, q = (ids[-1], pts[-2], pts[-1]) if forward else (ids[0], pts[1], pts[0])
             if node in sel_nodes or bounds(ei)[1 if forward else 0] != (cum[-1] if forward else 0.0):
                 return []
             h0, out = heading(p, q), []
             for ej, end in net.adjacency.get(node, ()):
-                if ej == ei or not open_air(ej) or foot(ej) != foot(ei) or ej in remain:
+                if ej == ei or not open_air(ej) or ej in remain:
                     continue
                 f = geo(ej)[1]
                 h1 = heading(f[0], f[1]) if end == 0 else heading(f[-1], f[-2])
@@ -995,7 +991,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             out.sort()
             if any(ej in cover for _, ej, _ in out):
                 return []                       # dort geht schon ein Stück weiter
-            return [o[1:] for o in (out[:1] if out and out[0][0] <= math.radians(45) else [] if foot(ei) else out)]
+            return [o[1:] for o in (out[:1] if out and out[0][0] <= math.radians(45) else out)]
 
         SIGHT_STEP, SIGHT_HIDE, SIGHT_PATH = 5.0, 10.0, 4.0   # Länge höchstens das Vierfache der Sichtweite
 
@@ -1015,7 +1011,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
         if stretch_m > 0:
             for e in net.edges:
                 ei = e.idx
-                if e.highway in FOOT_ONLY or ei in near_only or not open_air(ei):
+                if ei in near_only or not open_air(ei):
                     continue
                 lo, hi = bounds(ei)
                 have = _merge(cover.get(ei, []), 0.0)
@@ -1093,10 +1089,10 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
     # Feldwegs bis zur Landstraße). Sonst hörte die Straße dicht vor der nächsten auf, und die Einmündung fehlte.
     stats["links"] = 0
     if link_m > 0:
-        def shown_nodes() -> set:
+        def shown_nodes(roads_only: bool) -> set:
             out: set = set()
             for ei, ivs in cover.items():
-                if net.edges[ei].highway in FOOT_ONLY:
+                if roads_only and net.edges[ei].highway in FOOT_ONLY:
                     continue
                 ids, _, cum = geo(ei)
                 m = _merge(ivs, gap_m)
@@ -1106,12 +1102,14 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                     out.add(ids[-1])
             return out
 
-        at = shown_nodes()
+        # eine Straße braucht dort eine andere Straße (sonst bliebe ein Stummel bis zum Fußweg), ein Fußweg irgendeine
+        at_road, at_any = shown_nodes(True), shown_nodes(False)
         for e in net.edges:
-            if not (usable(e) or e.idx in remain and e.idx in cover) or e.highway in FOOT_ONLY or is_tunnel(e.way.tags) or geo(e.idx) is None:
+            if not (usable(e) or e.idx in remain and e.idx in cover) or is_tunnel(e.way.tags) or geo(e.idx) is None:
                 continue
             ids, _, cum = geo(e.idx)
             lo, hi = remain[e.idx][:2] if e.idx in remain else (0.0, cum[-1])
+            at = at_any if e.highway in FOOT_ONLY else at_road
             at0, at1 = lo > 0.0 or ids[0] in at, hi < cum[-1] or ids[-1] in at
             have = _merge(cover[e.idx], gap_m) if e.idx in cover else []
             # Lücken der Kante: vor dem ersten, hinter dem letzten Stück, ohne Stück die ganze Kante – nur, wenn der Knoten
@@ -1132,6 +1130,8 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
 
         shown: dict[int, list] = {}         # Knoten → gezeigte Kanten, die dort enden: (Kante, Richtung weg vom Knoten)
         for ei, ivs in cover.items():
+            if net.edges[ei].highway in FOOT_ONLY:      # bilden keine Einmündung mit
+                continue
             ids, pts, cum = geo(ei)
             m = _merge(ivs, gap_m)
             if min(a for a, _ in m) <= tol_m:
@@ -1143,7 +1143,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             return abs(math.pi - abs((h1 - h0 + math.pi) % (2 * math.pi) - math.pi))
 
         for node, sh in shown.items():
-            if node in sel_nodes or len(sh) != 2 or any(net.edges[ei].highway in FOOT_ONLY for ei, _ in sh):
+            if node in sel_nodes or len(sh) != 2:
                 continue
             (e1, h1), (e2, h2) = sh
             # zwei gleichartige Straßen: nur, wenn sie dort scharf umknicken (über 60°) – dann sind es zwei Straßen, die an der
@@ -1246,18 +1246,22 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
         ids, _, cum = geo(ei)
         return (ids[0] if a <= 0.0 else None), (ids[-1] if b >= cum[-1] else None)
 
+    foot = [net.edges[ei].highway in FOOT_ONLY for ei, _, _, _ in pieces]
     for _ in range(3):
         use: dict[int, int] = {}
+        use_road: dict[int, int] = {}           # ohne Fuß- und Radwege: Eine Straße, die nur zu einem führt, ist auch ein Stummel
         for i in range(len(pieces)):
             if keep[i]:
                 for n in ends(i):
                     if n is not None:
                         use[n] = use.get(n, 0) + 1
+                        if not foot[i]:
+                            use_road[n] = use_road.get(n, 0) + 1
         changed = False
         for i, (ei, a, b, _) in enumerate(pieces):
             if not keep[i] or entry[i] or b - a >= min_m or any(x < b and y > a for x, y in anchors.get(ei, [])):
                 continue
-            free = [n is None or (use.get(n, 0) <= 1 and n not in sel_nodes) for n in ends(i)]
+            free = [n is None or ((use if foot[i] else use_road).get(n, 0) <= 1 and n not in sel_nodes) for n in ends(i)]
             if any(free) and not all(free):
                 keep[i] = False
                 stats["stubs"] = stats.get("stubs", 0) + 1

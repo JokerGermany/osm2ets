@@ -372,14 +372,13 @@ In addition, in every level (`extras` and `industry` in the profile):
    - Open ends continue as long as they can be seen from a drivable road of the level
      (`extras.visible_sight_m`, default 300 m sight distance, 0 = off): line of sight from 2.5 m above the road, blocked
      by terrain, OSM buildings and forest (more than 10 m below the treetops, 15 m above the ground). Hidden gaps up to 40 m are bridged; at nodes it goes straight on, otherwise
-     into all branches, at most four times the sight distance. Foot and cycle ways only go
-     straight on into another foot or cycle way and end at other nodes. Where the terrain is too steep the end stays open. Needs
+     into all branches, at most four times the sight distance. The same holds for foot and cycle ways. Where the terrain is too steep the end stays open. Needs
      a terrain model.
-   - In addition, all roads and tracks that can be seen from that distance, even if no part of them lies within
+   - In addition, all roads, tracks, foot and cycle ways that can be seen from that distance, even if no part of them lies within
      `visible_near_m` (`extras.visible_stretch_m`, default 50 m, 0 = off): the residential street 70 m beside the motorway with
      its access roads, branches of shown ways, loops around halls. Checked every 10 m. Free-standing pieces of which less than
      `visible_stretch_m` can be seen are dropped. Where the level cuts off a road 50 m after the last junction
-     (`end_extension_m`), it goes on as a visible piece. Foot and cycle ways keep to the 60 m, as do ways on company areas with
+     (`end_extension_m`), it goes on as a visible piece. Only ways on company areas keep to the 60 m if they have
      an access road (the writer builds depot and yard there).
    - A drivable road that goes on as a visible piece is two roads with a common node in the intermediate format (`osm_node`,
      negative at a cut). Depots and garage only look for drivable ones; after that the writer joins the two and drops
@@ -548,7 +547,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 164 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 159 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 160 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # only tests with this text in their (German) name
 ```
 
@@ -741,6 +740,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   its ends reach 0.5 m under the edge and 12 cm lower. If the road itself ends at a way that
   continues, it turns square to it over the last metres and only reaches under its edge, the way runs through unchanged (off: `OSM2ETS_NO_FOOT_TEES=1`; stubs
   under 30 m stay, there the way is lowered). The interruption also holds for separate sidewalks at junctions without a prefab (off: `OSM2ETS_FOOT_EDGE=0`).
+- If a foot or cycle way crosses a side road less than 40 m before its junction, the side road stays one piece there: otherwise the arm would be
+  too short for the junction prefab. Across the surface of a junction a way runs underneath it (12 cm lower).
 - A road with a free end beside a carriageway that lies 0.5 to 4.5 m higher or lower stops far enough away for a slope of 1 : 1.5
   in between, at most 40 m (off: `OSM2ETS_NO_STEP_ENDS=1`).
 - Two junctions less than 9 m apart with at most four arms in total become one (off: `OSM2ETS_NO_COLLAPSE=1`).

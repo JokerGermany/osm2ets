@@ -221,7 +221,7 @@ def test_line_of_sight_buildings_terrain_and_forest():
 
 def test_visible_piece_goes_on_while_in_sight(profile):
     """Abzweig an einer Straße der Stufe: ohne Sichtprüfung 60 m, mit ihr bis hinter den letzten sichtbaren Punkt –
-    über den nächsten Knoten hinweg; ein Fußweg ebenso, aber nur geradeaus und nicht in die Straße."""
+    über den nächsten Knoten hinweg; ein Fußweg ebenso."""
     from osm2ets.extras import local_xy, visible_roads
     from osm2ets.network import Network
     from osm2ets.osmread import Way
@@ -251,7 +251,7 @@ def test_visible_piece_goes_on_while_in_sight(profile):
     assert 55 < plain["track"] < 70 and 55 < plain["footway"] < 70
     seen = run(in_sight=lambda lon, lat: (lat - LAT) / DY < 250, sight_m=300.0)
     assert 250 < seen["track"] < 270 and 250 < seen["footway"] < 270
-    # Fußweg endet an einem Knoten mit Quer-Fußweg und geradeaus einem Feldweg: dort ist Schluss
+    # Fußweg endet an einem Knoten mit Quer-Fußweg und geradeaus einem Feldweg: der Feldweg zählt als Fortsetzung
     side[:] = [way(5, [8, 9], "path"), way(6, [9, 10], "path"), way(7, [9, 11], "path"), way(8, [9, 12], "track")]
     stop = run(in_sight=lambda lon, lat: (lat - LAT) / DY < 250, sight_m=300.0)
     assert 115 < stop["path"] < 125
@@ -366,7 +366,7 @@ def _shown(net, st, loc):
 
 def test_roads_seen_from_afar_are_shown(profile):
     """Wohnstraße mit einer Zufahrt 100 m neben der Strecke, dazu eine Runde um eine Halle: nirgends in visible_near_m, aber zu
-    sehen. Ohne visible_stretch_m fehlten sie samt allen Abzweigen; Fußwege und kurze freistehende Stücke bleiben weg."""
+    sehen, ebenso ein Fußweg. Ohne visible_stretch_m fehlten sie samt allen Abzweigen; kurze freistehende Stücke bleiben weg."""
     from osm2ets.extras import local_xy, visible_roads
 
     road, track, foot = {"highway": "residential"}, {"highway": "track"}, {"highway": "footway"}
@@ -384,14 +384,14 @@ def test_roads_seen_from_afar_are_shown(profile):
 
     assert run()[0] == {}
     far, st = run(stretch_m=50.0)
-    assert sorted(far) == [2, 3, 6, 7]
+    assert sorted(far) == [2, 3, 4, 6, 7] and abs(far[4] - 400) < 2
     assert abs(far[2] - 400) < 2 and abs(far[3] - 60) < 1 and abs(far[6] - 60) < 1 and abs(far[7] - 160) < 2
-    assert abs(st["seen_m"] - 720) < 5          # samt dem weggelassenen 40-m-Stück
+    assert abs(st["seen_m"] - 1120) < 5          # samt dem weggelassenen 40-m-Stück
     # nur bis x = 50 zu sehen: dort endet die Wohnstraße, ihre Zufahrt bleibt ganz
     half = run(in_sight=lambda lon, lat: (lon - 11.5) / DX < 50, stretch_m=50.0)[0]
     assert 245 < half[2] < 265 and abs(half[3] - 60) < 1 and 6 not in half
     # Wege einer Firmenfläche mit Depot nur, wenn sie nah an der Strecke liegen
-    assert sorted(run(skip=(3, 7), stretch_m=50.0)[0]) == [2, 6]
+    assert sorted(run(skip=(3, 7), stretch_m=50.0)[0]) == [2, 4, 6]
 
 
 def test_short_far_pieces_leave_nothing_behind(profile):
@@ -407,6 +407,21 @@ def test_short_far_pieces_leave_nothing_behind(profile):
     net = _net(loc, ways, profile)
     st = visible_roads(net, local_xy(loc), loc, frozenset({"residential"}), 0.0, 60.0, in_sight=lambda lon, lat: True, sight_m=300.0, stretch_m=50.0)
     assert st["seen_m"] > 50 and _shown(net, st, loc) == {}
+
+
+def test_no_stub_between_a_road_and_a_footway(profile):
+    """5 m Zufahrt zwischen Straße und Radweg daneben, dahinter nicht mehr zu sehen: kein Stummel. Sieht man sie weiter, kommt sie ganz."""
+    from osm2ets.extras import local_xy, visible_roads
+
+    loc = {1: _pt(-300, 0), 2: _pt(300, 0), 3: _pt(-100, 100), 4: _pt(0, 100), 5: _pt(100, 100), 6: _pt(-100, 105), 7: _pt(0, 105),
+           8: _pt(100, 105), 9: _pt(0, 200)}
+    ways = [(1, [1, 2], {"highway": "secondary"}), (2, [3, 4, 5], {"highway": "tertiary"}), (3, [6, 7, 8], {"highway": "path"}),
+            (4, [4, 7], {"highway": "service"}), (5, [7, 9], {"highway": "service"})]
+    for far, want in ((106, [2, 3]), (300, [2, 3, 4, 5])):
+        net = _net(loc, ways, profile)
+        st = visible_roads(net, local_xy(loc), loc, frozenset({"tertiary", "service", "path"}), 0.0, 60.0,
+                           in_sight=lambda lon, lat: (lat - LAT) / DY < far, sight_m=300.0, stretch_m=50.0, link_m=50.0)
+        assert sorted(_shown(net, st, loc)) == want
 
 
 def test_road_goes_on_behind_its_cut_end(profile):

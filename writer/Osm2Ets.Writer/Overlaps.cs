@@ -300,6 +300,44 @@ public static class Overlaps
         return y;
     }
 
+    /// <summary>Fuß- und Radwege auf der Fläche eines Kreuzungs-Prefabs unter sie senken (sein Rand liegt nur ungefähr fest: herausgeschnitten
+    /// bliebe davor leicht eine Lücke). <paramref name="nodes"/>: Knoten je Kreuzung.</summary>
+    public static int FootUnderPrefabs(List<RoadEntry> roads, List<Vector3[]> nodes)
+    {
+        if (!FootToEdge) return 0;
+        const float half = 3.5f, step = 0.5f;
+        var arms = nodes.Where(n => n.Length >= 3).SelectMany(n => from i in Enumerable.Range(0, n.Length) from j in Enumerable.Range(0, n.Length) where i < j
+            select new RoadEntry { Id = "prefab", Points = [[n[i].X, n[i].Y, n[i].Z], [n[j].X, n[j].Y, n[j].Z]], Runs = [new RunEntry { From = 0, To = 1, Highway = "service" }] }).ToList();
+        int places = 0;
+        foreach (var r in roads.Where(x => !x.Closed && x.Points.Count >= 2 && x.Runs.All(u => IsFoot(u) && u.Service != "sidewalk" && !u.Bridge && !u.Tunnel)))
+        {
+            Vector2 lo = new((float)r.Points.Min(p => p[0]) - half, (float)r.Points.Min(p => p[2]) - half), hi = new((float)r.Points.Max(p => p[0]) + half, (float)r.Points.Max(p => p[2]) + half);
+            var near = arms.Where(o => o.Points.Min(p => p[0]) < hi.X && o.Points.Max(p => p[0]) > lo.X && o.Points.Min(p => p[2]) < hi.Y && o.Points.Max(p => p[2]) > lo.Y).ToList();
+            if (near.Count == 0) continue;
+            var spans = new List<(float A, float B, HashSet<RoadEntry> On)>(); float len = ArcLength(r);
+            for (float s = 0; s <= len; s += step)
+            {
+                var p = MapWriter.ToVector(PointAt(r, s));
+                foreach (var o in near.Where(o => DistToRoad(o, new(p.X, p.Z)) < half && MathF.Abs(RoadHeight(o, new(p.X, p.Z)) - p.Y) < 3))
+                    if (spans.Count > 0 && s - spans[^1].B < 8) { spans[^1].On.Add(o); spans[^1] = (spans[^1].A, s, spans[^1].On); }
+                    else spans.Add((s, s, [o]));
+            }
+            foreach (var x in spans.Where(x => x.B - x.A >= FootTouch)) { Dip(r, x.A, x.B, [.. x.On]); places++; }
+        }
+        return places;
+
+        static double[] PointAt(RoadEntry r, float s)
+        {
+            for (int i = 0; i + 1 < r.Points.Count; i++)
+            {
+                double l = Dist(r.Points[i], r.Points[i + 1]);
+                if (s <= l || i + 2 == r.Points.Count) { double t = l > 0 ? Math.Min(1, s / l) : 0; return [.. Enumerable.Range(0, 3).Select(k => r.Points[i][k] + t * (r.Points[i + 1][k] - r.Points[i][k]))]; }
+                s -= (float)l;
+            }
+            return r.Points[^1];
+        }
+    }
+
     public static int FootTeesPlaced;
 
     /// <summary>Fuß- und Radwege liegen nie auf einer Straße: Wo einer auf ihr endet oder sie quert (in OSM ein Punkt mitten in der Straße,

@@ -22,6 +22,7 @@ var tests = new List<(string Name, Action Body)>
     ("Sichtstück: hinter dem befahrbaren Teil wieder eine Straße, Rollen und Einbahnrichtung bleiben", SightRestJoined),
     ("Straßen, die im Gebäude enden: bis 1 m vor die Wand, kurze Sichtstücke entfallen", RoadEndsInBuilding),
     ("Gebäude: Abstand zur Fläche einer Kreuzung, sonst zur Seite; am Ende einer Straße bleibt das Haus stehen", BuildingsBesideJunction),
+    ("Fußweg quert dicht vor der Einmündung: Nebenstraße bleibt ein Stück", RoadJoinedAcrossFootway),
     ("Straßenende neben einer tieferen oder höheren Fahrbahn: für die Böschung gekürzt", EndsBesideStep),
     ("Kurze Brücke über einen Bach an der Kreuzung: Durchlass, über eine Straße bleibt sie Brücke", CulvertAtJunction),
     ("Kreuzungen: Ursprung der Nachbarn umlegen, wenn alle Arme einer Kreuzung schon vergeben sind", OriginMovedAlongChain),
@@ -5667,6 +5668,23 @@ static void BuildingsBesideJunction()
         Check(PrefabFootprint.SurfaceReach("mod_ger_42") == 2f, "schmale Kreuzung");
     }
     finally { PrefabFootprint.Reset(); }
+}
+
+static void RoadJoinedAcrossFootway()
+{
+    // Einmündung bei z = 0, 5 m dahinter quert ein Fußweg
+    List<RoadEntry> Net(double at, params RoadEntry[] more) => [NodeRoad("a", "service", "visible", 1, 2, [0, 5, 0], [0, 5, at]), NodeRoad("b", "service", "visible", 2, 3, [0, 5, at], [0, 5, 150]),
+        NodeRoad("m", "tertiary", "visible", 1, 4, [0, 5, 0], [90, 5, 0]), NodeRoad("f", "path", "visible", 2, 5, [0, 5, at], [50, 5, at]), .. more];
+    var l = Net(5, NodeRoad("g", "path", "visible", 6, 2, [-50, 5, 5], [0, 5, 5]));
+    Check(Junctions.JoinAcrossFoot(l) == 1 && l.Count == 3 && l.Single(r => r.Runs[0].Highway == "path").LengthM is > 99.9 and < 100.1 && l.Single(r => r.Runs[0].Highway == "service") is { } s && Math.Abs(s.LengthM - 150) < 0.1 && s.Runs is [{ From: 0 }] && s.Runs[0].To == s.Points.Count - 1, "nicht verbunden");
+    Check(Junctions.JoinAcrossFoot(Net(60)) == 0, "langer Arm verbunden");
+    Check(Junctions.JoinAcrossFoot(Net(5, NodeRoad("x", "service", "visible", 2, 7, [0, 5, 5], [-60, 5, 5]))) == 0, "Kreuzung zugedeckt");
+    var plain = Net(5); plain.RemoveAt(3); Check(Junctions.JoinAcrossFoot(plain) == 0, "ohne Fußweg verbunden");
+    // Weg über die Fläche einer Einmündung (Knoten auf 5 m): liegt dort darunter, weiter weg nicht
+    var way = NodeRoad("w", "path", "visible", 1, 2, [-60, 5.1, 8], [60, 5.1, 8]); var far = NodeRoad("v", "path", "visible", 3, 4, [-60, 5.1, 60], [60, 5.1, 60]);
+    int sunk = Overlaps.FootUnderPrefabs([way, far], [[new(-15, 5, 0), new(15, 5, 0), new(0, 5, 15)]]);
+    Check(sunk == 1 && far.Points.All(p => p[1] == 5.1), $"{sunk} Stellen: {string.Join(" ", way.Points.Select(p => $"{p[0]:0}:{p[1]:0.00}"))}");
+    Check(way.Points.Where(p => Math.Abs(p[0]) < 5).All(p => p[1] <= 4.89) && way.Points[0][1] == 5.1 && way.Points[^1][1] == 5.1, $"Weg auf der Kreuzung: {string.Join(" ", way.Points.Select(p => $"{p[0]:0}:{p[1]:0.00}"))}");
 }
 
 static void EndsBesideStep()
