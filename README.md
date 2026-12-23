@@ -673,6 +673,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   whose wide arm matches the paved track (`ger3`) without a step in width; plus three transitions to the gravel.
 - Main road with a gravel track and a paved way opposite: `mod_ger_46` (narrow side arms) if that way is narrow (`ger4`); a wide paved track
   (`ger3`, model 10 m wide) gets `mod_ger_44`, whose side arms are equally wide.
+- On tracks and service roads the transition `ch_4203b` and the crossing `ger_14006` use the variant `no_lines` (no lane markings).
+  The other small junctions only exist as `clean`; their markings are additional parts.
 - Where a road changes between asphalt and gravel without a junction, a transition is placed: `2y01o` (10 m) on `ger1`/`ger3`,
   `ch_4202a` (5 m) on `ger4`. It follows the road; behind a bend only the gravel track makes up for the angle. No transition
   less than 20 m from a bridge or where the gravel curve would run into a neighbouring road (`OSM2ETS_NO_SURFACE_TRANS=1` = off).

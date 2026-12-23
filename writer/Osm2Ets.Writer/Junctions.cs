@@ -2017,6 +2017,8 @@ public static partial class Junctions
         public Vector2 Slope;
         /// <summary>Feldwegkreuzung: nur Feld- und Service-Wege, mindestens ein Feldweg (<see cref="PrefabParts"/>).</summary>
         public bool TrackOnly;
+        /// <summary>Nur Feld- und Service-Wege: Variante ohne Fahrbahnmarkierung, wenn das Modell sie hat (<see cref="Plain"/>).</summary>
+        public bool NoLines;
         public Vector3 Displace;               // Prefab-Mitte gegenüber dem OSM-Knoten verschoben (waagrecht)
     }
 
@@ -2244,7 +2246,8 @@ public static partial class Junctions
             var order = new List<int> { best.A, best.B };
             order.AddRange(Enumerable.Range(0, arms.Length).Where(i => i != best.A && i != best.B));
             plans.Add(new Plan { OsmNode = node, Anchor = anchor, Def = def, Arms = order.Select(i => arms[i]).ToArray(),
-                                 TrackOnly = runs.All(x => x.Highway is "track" or "service") && runs.Any(x => x.Highway == "track") });
+                                 TrackOnly = runs.All(x => x.Highway is "track" or "service") && runs.Any(x => x.Highway == "track"),
+                                 NoLines = runs.All(x => x.Highway is "track" or "service") });
         }
         // Freie Rechtsabbieger an 2+1-Kreuzungen: einspurige Einbahnstraße, beide Enden an Knoten ohne
         // passendes Prefab (2+1) und nahe derselben Abbiegespur-Kreuzung – ETS2 hat kein Prefab, um sie
@@ -2413,6 +2416,9 @@ public static partial class Junctions
     /// Knoten 1 = breite Seite (10,5 m), Knoten 0 = schmale (4,8 m).</summary>
     public static readonly Interchanges.PrefabDef MinimTrans = new("ch_4203b", "/prefab2/fork_temp/ger/ger_fork_r1_narrow_x_r1_minim_tmpl.ppd", "default", "ger_1");
     public const float MinimTransLength = 20f;
+    /// <summary>Prefab ohne Fahrbahnmarkierung. Von den Kreuzungen schmaler Wege haben laut .pmd nur ch_4203b und ger_14006 diese Variante;
+    /// bei den übrigen (mod_ger_42 … 47, nur „clean“) sind die Markierungen Zusatzteile (<see cref="PrefabParts"/>).</summary>
+    public static Interchanges.PrefabDef Plain(Interchanges.PrefabDef d) => d == MinimTrans || d == XMM.Prefab ? d with { Variant = "no_lines" } : d;
     public static bool UseMinimTrans = Environment.GetEnvironmentVariable("OSM2ETS_NO_MINIM_TRANS") != "1";
     /// <summary>Ist der Arm am Prefab-Knoten <paramref name="node"/> so breit wie eine Landstraße?</summary>
     public static bool WideArm(Def d, ushort node) => RestAreas.IsTee(d) && node == d.Side[0] || d == TR1 || d == XR1 || d == XDIRT || d == TENTER

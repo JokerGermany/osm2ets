@@ -687,6 +687,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   `mod_ger_46`, dessen breiter Arm ohne Breitensprung an den Feldweg (`ger3`) passt; dazu drei Übergänge zum Schotter.
 - Landstraße mit Schotterweg und befestigtem Weg gegenüber: `mod_ger_46` (schmale Seitenarme), wenn dieser schmal ist (`ger4`); ein
   breiter asphaltierter Feldweg (`ger3`, 10 m Modellbreite) bekommt `mod_ger_44`, dessen Seitenarme ebenso breit sind.
+- An Feld- und Service-Wegen haben der Übergang `ch_4203b` und die Kreuzung `ger_14006` die Variante `no_lines` (ohne
+  Fahrbahnmarkierung). Die anderen kleinen Kreuzungen gibt es nur als `clean`; dort sind die Markierungen Zusatzteile.
 - Wechselt eine Straße ohne Kreuzung zwischen Asphalt und Schotter, sitzt dort ein Übergang: `2y01o` (10 m) an `ger1`/`ger3`,
   `ch_4202a` (5 m) an `ger4`. Er liegt in Richtung der Straße, hinter einem Knick gleicht der Schotterweg allein aus. Ohne
   Übergang bleibt der Wechsel unter 20 m vor einer Brücke und wo der Schotterbogen in eine Nachbarstraße liefe

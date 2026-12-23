@@ -272,6 +272,7 @@ public static class MapWriter
                 // Feldweg-Arm) Übergang setzen
                 if (jp.Def == Junctions.GravelT || (narrowing ? (Junctions.MinimTrans, Junctions.MinimTransLength)
                     : dirtArm ? Junctions.GravelTransition(jp.Def, jp.NodeOf[i]) : null) is not var (transDef, L)) continue;
+                if ((st ? ar.Runs[0] : ar.Runs[^1]).Highway is "track" or "service") transDef = Junctions.Plain(transDef);
                 var pts = st ? ar.Points : Enumerable.Reverse(ar.Points).ToList();
                 var p0 = ToVector(pts[0]);
                 var u = ToVector(pts[1]) - p0; u.Y = 0;
@@ -824,6 +825,7 @@ public static class MapWriter
             try
             {
                 var pf = Junctions.Build(map, jp, prefabs!);
+                if (jp.NoLines) pf.Variant = Junctions.Plain(jp.Def.Prefab).Variant;
                 try
                 {
                     // Knoten 0 zuerst, damit ein Fehler dort nichts halb verbunden zurücklässt

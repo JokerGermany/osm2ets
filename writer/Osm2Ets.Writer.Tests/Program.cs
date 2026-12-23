@@ -3799,8 +3799,15 @@ static void NarrowArms()
         var w = new List<string>(); var p = Junctions.Find(t, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, w).SingleOrDefault(q => q.OsmNode == 2);
         Check(p is not null, $"{way}: {string.Join(" | ", w)}"); if (p is null) continue;
         Check(p.Def == def, $"{way}: Prefab {p.Def.Prefab.Unit}");
+        Check(p.NoLines == false, "Landstraße gilt als Weg ohne Markierung");
         if (way == "track") Check(cfg.Resolve(t[3].Runs[0]) is { RoadType: "ger3", Width: 8 } && Junctions.WideArm(def, 0), "Breite des asphaltierten Feldwegs");
     }
+    // drei Feld-/Service-Wege: ohne Markierung; die Variante no_lines haben nur ch_4203b und ger_14006
+    List<RoadEntry> minor = [R("a", "track", "visible", N(1), N(2), [-100, 0, 0], [0, 0, 0]), R("b", "track", "visible", N(2), N(3), [0, 0, 0], [100, 0, 0]), R("c", "service", "visible", N(2), N(4), [0, 0, 0], [0, 0, 100]), R("d", "service", "visible", N(2), N(5), [0, 0, 0], [0, 0, -100])];
+    foreach (var m in minor) m.Runs[0].Surface = "asphalt";
+    var pm = Junctions.Find(minor, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []).Single(q => q.OsmNode == 2);
+    Check(pm.Def == Junctions.XMM && pm.NoLines && Junctions.Plain(pm.Def.Prefab).Variant == "no_lines" && Junctions.Plain(Junctions.MinimTrans).Variant == "no_lines"
+          && Junctions.Plain(Junctions.TMM.Prefab).Variant == "clean", $"{pm.Def.Prefab.Unit}, ohne Markierung {pm.NoLines}");
     // der Übergang breit → schmal gehört an Landstraßen-Arme, nicht an die schmalen Seitenarme
     Check(Junctions.WideArm(Junctions.XR1, 0) && Junctions.WideArm(Junctions.TR1, 1) && !Junctions.WideArm(Junctions.XMINIM, 0)
           && Junctions.WideArm(Junctions.XMINIM, 1) && !Junctions.WideArm(Junctions.TMM, 1), "breite Arme falsch erkannt");
