@@ -4,7 +4,7 @@ using System.Numerics;
 namespace Osm2Ets.Writer;
 
 /// <summary>
-/// Kurze Steilstücke ausgleichen. Die Höhen aus osm2ets steigen höchstens mit terrain_max_grade (6 %); waagrechte
+/// Kurze Steilstücke ausgleichen. Die Höhen aus osm2ets steigen höchstens mit 6 % (Nebenstraßen 10 %, Wege 15 %); waagrechte
 /// Kreuzungs-Prefabs, Übergänge und verschobene Enden drängen die Steigung danach auf wenige Meter zusammen (gemessen:
 /// 26 % auf 11 m an einer schmalen Einmündung). Straßen mit einem Stück über Trigger verteilen sie auf die Strecke davor:
 /// jedes Stück höchstens Target steil, Stücke, die schon steiler waren, höchstens so steil wie vorher. Knoten an
@@ -144,8 +144,18 @@ internal static class RoadGrades
             n.Checked = true;
             if (!grid.TryGetValue(((int)MathF.Floor(n.P.X / Cell), (int)MathF.Floor(n.P.Z / Cell)), out var l)) return;
             var p = new Vector2(n.P.X, n.P.Z);
+            // die eigene Straße auf den nächsten Metern zählt nicht: ein steiles Stück daneben ist keine Brücke darüber
+            var near = new HashSet<int>(n.Edges); var open = new List<(Node N, float D)> { (n, 0) };
+            for (int q = 0; q < open.Count; q++)
+                foreach (int k in open[q].N.Edges)
+                {
+                    near.Add(k);
+                    var o = ReferenceEquals(edges[k].A, open[q].N) ? edges[k].B : edges[k].A; float at2 = open[q].D + edges[k].Len;
+                    if (at2 < 2 * CrossReach && !open.Any(x => ReferenceEquals(x.N, o))) open.Add((o, at2));
+                }
             foreach (int i in l)
             {
+                if (near.Contains(i)) continue;
                 var (a, b, _, _, _, _, _) = edges[i];
                 Vector2 pa = new(a.P.X, a.P.Z), d = new Vector2(b.P.X, b.P.Z) - pa;
                 float t = Math.Clamp(Vector2.Dot(p - pa, d) / d.LengthSquared(), 0, 1);

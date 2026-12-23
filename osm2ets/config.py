@@ -77,6 +77,8 @@ class Profile:
     bridge_clearance_m: float
     max_ramp_grade: float
     terrain_max_grade: float
+    terrain_max_grade_minor: float
+    terrain_max_grade_track: float
     max_bridge_levels: int
     min_bridge_length_m: float
     implied_oneway: frozenset
@@ -324,6 +326,8 @@ def parse_profile(data: dict, source: str = "<profil>") -> Profile:
         bridge_clearance_m=_float(ele, "bridge_clearance_m", "elevation", default=6.5),
         max_ramp_grade=_float(ele, "max_ramp_grade", "elevation", default=0.05),
         terrain_max_grade=_float(ele, "terrain_max_grade", "elevation", default=0.06),
+        terrain_max_grade_minor=_float(ele, "terrain_max_grade_minor", "elevation", default=0.10),
+        terrain_max_grade_track=_float(ele, "terrain_max_grade_track", "elevation", default=0.15),
         max_bridge_levels=int(_float(ele, "max_bridge_levels", "elevation", default=4)),
         min_bridge_length_m=_float(ele, "min_bridge_length_m", "elevation", default=8.0, positive=False),
         dtm_terrain_sigma_m=_float(ele, "dtm_terrain_sigma_m", "elevation", default=8.0, positive=False),

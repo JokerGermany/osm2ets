@@ -108,6 +108,7 @@ def read_sight(input_path: str, height, projector, range_m: float) -> Sight:
     Gebäude aus geschlossenen Wegen."""
     from . import buildings as B
     from . import forests as F
+    from .multipolygon import read_areas
 
     def fwd(ll):
         a = np.asarray(ll, float)
@@ -115,7 +116,7 @@ def read_sight(input_path: str, height, projector, range_m: float) -> Sight:
 
     rd = B._AreaReader(frozenset())
     try:
-        rd.apply_file(input_path, locations=True)
+        read_areas(rd, input_path)
     except RuntimeError:
         rd = B._Reader(frozenset(), closed_ways=True)
         rd.apply_file(input_path, locations=True)
@@ -125,7 +126,7 @@ def read_sight(input_path: str, height, projector, range_m: float) -> Sight:
         blds.append((fwd(ll), h if h is not None else levels * 3 + 2 if levels is not None else 8.0))
     fr = F._Reader()
     try:
-        fr.apply_file(input_path, locations=True)
+        read_areas(fr, input_path)
     except RuntimeError:
         fr.forests = []
     return Sight(height, range_m, blds, [(fwd(o), [fwd(r) for r in inner if len(r) >= 4]) for _, _, o, inner in fr.forests])

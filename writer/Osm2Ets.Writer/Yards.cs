@@ -102,13 +102,14 @@ public static class Yards
             var la = Local(a); var lb = Local(b);
             float hx = HL + m, hy = HW + m;
             float t0 = 0, t1 = 1; var d = lb - la;
-            foreach (var (p, q) in new[] { (-d.X, la.X + hx), (d.X, hx - la.X), (-d.Y, la.Y + hy), (d.Y, hy - la.Y) })
-            {
-                if (MathF.Abs(p) < 1e-9f) { if (q < 0) return false; continue; }
-                float r = q / p;
-                if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
-                else { if (r < t0) return false; if (r < t1) t1 = r; }
-            }
+            return Clip(-d.X, la.X + hx, ref t0, ref t1) && Clip(d.X, hx - la.X, ref t0, ref t1) && Clip(-d.Y, la.Y + hy, ref t0, ref t1) && Clip(d.Y, hy - la.Y, ref t0, ref t1);
+        }
+        static bool Clip(float p, float q, ref float t0, ref float t1)
+        {
+            if (MathF.Abs(p) < 1e-9f) return q >= 0;
+            float r = q / p;
+            if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+            else { if (r < t0) return false; if (r < t1) t1 = r; }
             return true;
         }
     }

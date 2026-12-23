@@ -26,6 +26,8 @@ import re
 import numpy as np
 import osmium
 
+from .multipolygon import read_areas
+
 log = logging.getLogger(__name__)
 
 # Arten, auf die der Writer Modelle verteilt
@@ -301,7 +303,7 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
         return [], stats
     rd = _AreaReader(frozenset(cfg["exclude"]))
     try:
-        rd.apply_file(input_path, locations=True)
+        read_areas(rd, input_path)
     except RuntimeError as e:          # „Way IDs out of order“: Multipolygone brauchen sortierte Dateien
         log.warning("Gebäude: %s – OSM-Datei nicht nach IDs sortiert (osmium sort), lese nur geschlossene "
                     "Wege, Gebäude und Flächen aus Multipolygonen fehlen", e)

@@ -201,8 +201,12 @@ Länder- und Bundeslanddateien gibt es z. B. bei Geofabrik (download.geofabrik.d
 Für den Anfang einen kleinen Ausschnitt nehmen:
 
 ```sh
-osmium extract -b 11.48,50.02,11.62,50.06 bayern-latest.osm.pbf -o test.osm.pbf
+osmium extract -s smart -b 11.48,50.02,11.62,50.06 bayern-latest.osm.pbf -o test.osm.pbf
 ```
+
+`-s smart` nimmt Wälder, Felder und Gewässer am Rand ganz mit. Downloads über Overpass („map“) oder JOSM und Ausschnitte ohne
+diese Option enthalten von solchen Multipolygonen nur die Wege, die den Ausschnitt berühren. Eine Fläche, der nur
+Innenringe weit draußen fehlen, setzt osm2ets aus dem Rest zusammen; fehlt ein Teil des Außenrings, entfällt sie mit einer Warnung.
 
 ### 2. Zwischenformat erzeugen
 
@@ -339,8 +343,10 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      freistehende Reste unter 30 m entfallen, ebenso Abschnitte, die so viel höher oder tiefer
      liegen, dass keine Böschung 1 : 1,5 dazwischen passt – außer rund um eine höhenfreie
      Kreuzung (30 m längs des Wegs, bei schräger Kreuzung 30 m / sin α), an Brücken samt 60 m davor
-     und dahinter und bei Lücken bis 40 m mitten in einem Stück (sonst fehlte z. B. ein 16-m-Stück
-     der St 2183 neben der A-70-Brücke). Läuft der Weg fast parallel (≤ 30°) neben einer Straße
+     und dahinter, neben und unter Brücken der Stufe (Wege im Tal) und bei Lücken bis 40 m mitten in einem Stück
+     oder vor einem Knoten mit weiteren Stücken (sonst fehlte z. B. ein 16-m-Stück der St 2183 neben der
+     A-70-Brücke oder eine Einmündung); bis 80 m, wo eine Böschung 1 : 1 reicht.
+     Läuft der Weg fast parallel (≤ 30°) neben einer Straße
      höherer Klasse und höchstens 3 m höher oder tiefer, zählen mindestens 3 m Abstand: Dort führt
      ihn der Writer in größerem Bogen (sonst fehlten 40 m der Fuhrmannshöhe neben der Rampe am
      Bindlacher Berg, nur 1,3 m höher). Ganze Kanten bleiben auch, wenn sie kurz sind: Sie
@@ -446,8 +452,12 @@ Berechnet auf einem gemeinsamen Graphen aller Straßen; an einem OSM-Knoten habe
 
 1. Gelände entlang der Straße aus dem Höhenmodell (`--dem`/`--dtm`, GeoTIFF/VRT): bei Oberflächen-
    modellen bodennahes Perzentil (25 %), dann geglättet (Geländemodelle nur geglättet) (120 m; Autobahn 200 m, Kraftfahrstraße 180 m, Rampen 140 m; unter
-   Brücken wird überbrückt, damit die Enden nicht ins Tal gezogen werden). Steigung netzweit
-   auf `terrain_max_grade` (6 %) begrenzt. Ohne Modell liegt alles auf Höhe 0. Fahrgassen von Rastplätzen folgen einem
+   Brücken wird überbrückt, damit die Enden nicht ins Tal gezogen werden). Steigung höchstens
+   `terrain_max_grade` (6 %), auf Wohn- und Nebenstraßen und Service-Wegen `terrain_max_grade_minor` (10 %), auf Feld-, Fuß- und
+   Radwegen `terrain_max_grade_track` (15 %). Die Höhen entstehen der Reihe nach: erst Autobahnen, Kraftfahrstraßen und Gleise,
+   dann Rampen und Bundes- bis Kreisstraßen, dann Nebenstraßen, zuletzt die Wege. Jede Gruppe schließt an die schon festen an und
+   zieht sie nicht mit – eine Kette von Feldwegen hinunter ins Tal hatte die A 9 stellenweise bis 8,7 m unter das Gelände gezogen.
+   Ohne Modell liegt alles auf Höhe 0. Fahrgassen von Rastplätzen folgen einem
    Geländemodell mit 30 m Fenster (ihre Rampen 60 m) und bestimmen die Höhe ihrer Knoten; dort gibt es keine waagerechte Kreuzungsfläche.
 2. Parallele Richtungsfahrbahnen von Autobahnen/Kraftfahrstraßen bis 25 m Abstand liegen gleich
    hoch (keine Stufe im Mittelstreifen).
@@ -506,9 +516,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 157 Tests, synthetische Netze
+python3 -m pytest                                   # 163 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 135 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 138 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # nur Tests mit diesem Text im Namen
 ```
 
@@ -677,6 +687,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
 - Straßen, die neben einer Autobahn oder Rampe zur Seite rücken, behalten ihre Enden an Prefabs; die Verschiebung läuft dort auf 25 m aus
   (`OSM2ETS_PUSH_PREFABENDS=0`: wie früher). Bleibt am Prefab ein S-Knick ab 14°, wird er ein Bogen bis 45 m Länge (aus: `OSM2ETS_NO_ENDCURVES=1`).
   Knickt eine Straße zwischen zwei nahen Prefabs (bis 70 m) über 60° ab, liegt dort ein Bogen von Prefab zu Prefab (aus: `OSM2ETS_NO_PLAINSMOOTH=1`).
+  Wege weichen auf die andere Seite einer Straße nur aus, wenn es dort weniger eng ist.
+- Zwei Kreuzungen mit weniger als 9 m Abstand und zusammen höchstens vier Armen werden eine (aus: `OSM2ETS_NO_COLLAPSE=1`).
 - Stücke über 12 % Steigung (Feld- und Fußwege 16 %) verteilen ihre Höhe auf bis zu 250 m Strecke davor: höchstens 10 % (15 %), zwischen festen
   Enden so flach, wie es geht. Prefabs bleiben auf ihrer Höhe, Brücken sinken nicht (aus: `OSM2ETS_NO_GRADES=1`).
 - Einmündungen dreier schmaler Straßen (`ger4`) richten sich nach den ersten 10 m ihrer Arme, wenn dort ein anderes Paar gegenüberliegt als
@@ -807,7 +819,8 @@ Firmen-Item, damit dort Fracht abgeholt und abgeliefert werden kann:
   in OSM, wenn auf der Fläche ein benanntes Objekt zur Art des Depots passt – für einen Lebensmittelmarkt der
   Supermarkt (`shop=supermarket|convenience` oder Supermarktkette), für übrigen Handel der erste Laden, für Bau,
   Chemie und Lager ein Name dieser Branche, sonst (nicht bei Handel) das erste benannte Firmengebäude oder
-  -objekt. Gezeigt wird die Marke, sonst der Name, sonst der Betreiber, ohne „Fa.“/„Firma“ davor. Nicht als
+  -objekt. Gezeigt wird die Marke, sonst der Name, sonst der Betreiber, ohne „Fa.“/„Firma“ davor und
+  „Niederlassung …“ dahinter; mehrere Marken (`brand=Volvo;Renault`) nur, wenn ein Name fehlt, und dann die erste. Nicht als
   Firma zählen Flächennamen, die einen Ort nennen (Gewerbegebiet …, Fachmarktzentrum …), Gebäudebezeichnungen
   (Halle 3, Lager, Verwaltung …), Tankstellen, Ladesäulen, Imbisse und Ähnliches; die Python-Stufe gibt dafür
   die Namen je Objekt mit dessen Tags aus (`companies[].named`). Die Firma bekommt ein eigenes Token
@@ -1045,7 +1058,8 @@ Wälder (`landuse=forest`, `natural=wood`, `landcover=trees`, auch Multipolygone
 Baumreihen (`natural=tree_row`) und Einzelbäume (`natural=tree`) kommen ins Zwischenformat (`forests[]`,
 `tree_rows[]`, `trees[]`, dazu `forest_near_m`), soweit sie höchstens `forests.near_m` (300 m) neben einer
 Straße der Karte liegen (Gleise zählen nicht) – Wälder auch, wenn eine Straße der Karte durch sie führt.
-Umrisse werden auf 5 m vereinfacht, Wälder unter 500 m² entfallen. Blattwerk aus `leaf_type`
+Umrisse werden auf 5 m vereinfacht, Wälder unter 500 m² entfallen; zu unvollständigen Relationen am Rand der Datei siehe Ablauf, Schritt 1.
+Blattwerk aus `leaf_type`
 (`broadleaved`, `needleleaved`, `mixed`, `leafless`); fehlt es, aus der Gattung (`genus`) bzw.
 `leaf_cycle=evergreen`, sonst Mischwald (Wald) bzw. Laubbaum (Baum).
 

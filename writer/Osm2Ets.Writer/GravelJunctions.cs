@@ -337,7 +337,7 @@ public static partial class Junctions
             foreach (var o in t.R.Runs) { if (o.From > 0) o.From += shift; o.To += shift; }
             // Höhenunterschied der beiden Wege dort auf ForkGrade verteilen
             double all = 0; for (int k = 1; k < head.Count; k++) all += Vector2.Distance(head[k - 1], head[k]);
-            double blend = Math.Clamp(Math.Abs(yp - yq) / ForkGrade, all, Interchanges.ArcLengthOf(t.R) / 2), done = 0;
+            double blend = Math.Clamp(Math.Abs(yp - yq) / ForkGrade, all, Math.Max(all, Interchanges.ArcLengthOf(t.R) / 2)), done = 0;
             if (blend > all + 1) InsertPoint(t.R, blend);
             for (int k = 0; k < t.R.Points.Count && done < blend; k++)
             {

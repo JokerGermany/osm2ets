@@ -104,16 +104,29 @@ public static class MinorPush
             // einzelne Punkte auf die andere Seite gedrückt und der Weg kreuzte die Straße
             var sideSum = new Dictionary<object, float>();
             // Durchgang 1 prüft, ob die gewählte Seite in ein anderes Hindernis drückt (Weg im
-            // Spalt zwischen zwei Rampen); dann weicht er dieser Straße auf die andere Seite aus
+            // Spalt zwischen zwei Rampen); dann weicht er dieser Straße auf die andere Seite aus – aber nur, wenn
+            // Durchgang 2 dort weniger Engstellen findet (ein Fußweg neben einer Straße mit zwei Fahrbahnen lief sonst
+            // wegen einer einzigen Engstelle auf ganzer Länge zwischen oder hinter den Fahrbahnen)
             var conflict = new Dictionary<object, int>();
             var flipped = new HashSet<object>();
-            for (int pass = 0; pass < 3; pass++)
+            Dictionary<object, int>? before = null;
+            for (int pass = 0; pass < 4; pass++)
             {
             if (pass == 2)
+            {
                 foreach (var (id, c) in conflict)
                     // nie über ein Gleis hinweg auf dessen andere Seite (der Weg kreuzte es sonst)
                     if (c > 0 && sideSum.TryGetValue(id, out var sv0) && sv0 != 0 && !(id is RoadEntry rr && MapWriter.IsRail(rr)))
                     { sideSum[id] = -sv0; flipped.Add(id); }
+                if (flipped.Count == 0) continue;
+                before = conflict; conflict = [];
+            }
+            if (pass == 3 && before is not null)
+                foreach (var id in flipped.ToList())
+                {
+                    if (conflict.GetValueOrDefault(id) < before[id]) continue;
+                    sideSum[id] = -sideSum[id]; flipped.Remove(id);
+                }
             for (int i = 0; i < n; i++)
             {
                 var p = P(r.Points[i]);
@@ -156,7 +169,7 @@ public static class MinorPush
                     if (v.Length() > best.Length()) { best = v; bestId = id; }
                 }
                 if (pass == 0) continue;
-                if (pass == 1)
+                if (pass < 3)
                 {
                     if (bestId is null) continue;
                     var np = p + best;

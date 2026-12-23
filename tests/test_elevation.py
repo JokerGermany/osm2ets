@@ -287,3 +287,41 @@ def test_major_worst_oblique_grades():
               for x in np.linspace(-40, 40, 801) for y in (-hwl, 0, hwl) if abs(float((x * dl + y * nl) @ nu)) <= hwu)
     assert gap == pytest.approx(ref, abs=0.05)
     assert gap < hu - hl - 0.3
+
+
+def test_steep_track_does_not_pull_the_motorway_down():
+    """Höhen nach Straßenrang: Autobahn (Rang 0) am Hang, daran über eine Zufahrt (Rang 2) eine Kette von Feldwegen (Rang 3),
+    die mit 30 % ins Tal führt. Die Autobahn bleibt, wo sie ist; Zufahrt und Feldweg schließen dort an und fallen
+    höchstens so steil wie erlaubt. Früher galt eine Hülle für alle: Die Autobahn lag meterweit unter dem Gelände."""
+    from osm2ets.elevation import settle_grades
+    # 0–20 Autobahn, 21–23 Zufahrt ab Punkt 10, 24–43 Feldweg
+    z = np.concatenate([np.full(21, 100.0), [98.0, 96.0, 94.0], 94.0 - 3.0 * np.arange(1, 21)])
+    chain = [10] + list(range(21, 44))
+    ea = list(range(20)) + chain[:-1]
+    eb = list(range(1, 21)) + chain[1:]
+    erank = np.array([0] * 20 + [2] * 3 + [3] * 20)
+    grade = np.array([0.06] * 20 + [0.10] * 3 + [0.15] * 20)
+    vrank = np.array([0] * 21 + [2] * 3 + [3] * 20)
+    out = settle_grades(z, ea, eb, grade * 10.0, erank, vrank)
+    assert np.allclose(out[:21], 100.0)
+    drop = np.abs(out[np.array(ea)] - out[np.array(eb)])
+    assert np.all(drop <= grade * 10.0 + 1e-6), drop
+    assert out[43] < 75.0, "der Weg folgt dem Gelände, soweit er darf"
+    # allein in der Hülle für alle läge die Autobahn deutlich tiefer
+    one = settle_grades(z, ea, eb, np.full(43, 0.6), np.zeros(43, int), np.zeros(44, int))
+    assert one[10] < 90.0
+
+
+def test_less_important_road_reaches_two_fixed_ones():
+    """Nebenstraße zwischen zwei festen Straßen 9 m übereinander: Sie steigt gleichmäßig auf ganzer Länge (100 m, höchstens
+    10 %), die beiden festen bleiben; mit nur 60 m reicht die Grenze nicht – dann trägt sie den Rest in der Mitte."""
+    from osm2ets.elevation import settle_grades
+    for n, ok in ((10, True), (6, False)):
+        z = np.concatenate([np.full(n, 0.0), [9.0]])
+        ea, eb = np.arange(n), np.arange(1, n + 1)
+        vrank = np.full(n + 1, 2)
+        vrank[[0, n]] = 0
+        out = settle_grades(z, ea, eb, np.full(n, 1.0), np.full(n, 2), vrank)
+        assert out[0] == 0.0 and out[n] == 9.0
+        assert (np.abs(np.diff(out)).max() <= 1.0 + 1e-9) == ok
+        assert np.all(np.diff(out) >= -1e-9)

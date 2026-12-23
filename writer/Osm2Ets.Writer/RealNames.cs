@@ -33,6 +33,8 @@ public static partial class Junctions
         "car_wash", "atm", "bank", "pharmacy", "post_box", "vending_machine", "waste_basket", "waste_disposal", "recycling", "shelter",
         "bench", "telephone", "drinking_water", "compressed_air", "water_point", "charging_point"];
     private static readonly Regex FirmaRe = R(@"^(fa\.|firma)\s+");
+    /// <summary>Zusatz hinter dem Firmennamen: „… Zweigniederlassung Bayreuth“, „… Filiale Süd“.</summary>
+    private static readonly Regex BranchRe = R(@"(?<=\S)[\s,–-]+((zweig)?niederlassung|filiale|zweigstelle|betriebsst(ä|ae)tte)\b.*$");
     /// <summary>Gebäudebezeichnungen statt Firmennamen (Halle 3, Lager, Verwaltung …).</summary>
     private static readonly Regex DescriptiveRe = R(@"^(\w*halle|\w*gebäude|\w*lager|werk|werkstatt|büro|verwaltung|produktion|anbau|neubau|altbau|silo|tank|tor|pforte|wache|kantine|trafo\w*|umspannwerk|block|bau|haus|teil|hof)([\s\-]*[0-9a-z]{0,3})?$|^[\d\s\-.]*$");
     private static readonly Regex LegalRe = R(@"[\s,]+(gmbh\s*&\s*co\.?\s*kg(aa)?|gmbh|mbh|ag|se|kg|ohg|e\.\s?k\.?|ug(\s*\(haftungsbeschränkt\))?|ltd\.?|inc\.?|s\.\s?a\.?|b\.\s?v\.?|s\.\s?r\.\s?l\.?)$");
@@ -44,7 +46,8 @@ public static partial class Junctions
     /// (Fläche, Gebäude nach Größe, Punkte) das erste, das zur Art passt – Supermarkt für einen Lebensmittel-
     /// markt, Laden für übrigen Handel, Baufirma, Chemie, Logistik; sonst (nicht bei Handel) das erste
     /// benannte Firmengebäude oder -objekt. Angezeigt wird die Marke, sonst der Name, sonst der Betreiber,
-    /// ohne „Fa.“/„Firma“ davor. Flächennamen, die einen Ort nennen (Gewerbegebiet …), und Tankstellen,
+    /// ohne „Fa.“/„Firma“ davor und „Niederlassung …“ dahinter. Mehrere Marken (brand=Volvo;Renault) sind die Waren eines Händlers,
+    /// nicht sein Name: Dann gilt der Name, nur ohne ihn die erste Marke. Flächennamen, die einen Ort nennen (Gewerbegebiet …), und Tankstellen,
     /// Ladesäulen, Imbisse u. Ä. zählen nicht. null: kein passender Name.
     /// </summary>
     public static (string Name, string Why)? RealName(CompanyEntry site, string kind, string flavor)
@@ -52,7 +55,8 @@ public static partial class Junctions
         (string Name, int Score, string Why)? best = null;
         foreach (var f in site.Named)
         {
-            var shown = Clean(f.Brand) ?? Clean(f.Name) ?? Clean(f.Operator);
+            string?[] names = [f.Brand, f.Name, f.Operator];
+            var shown = names.Where(s => s?.Contains(';') != true).Concat(names.Select(s => s?.Split(';')[0])).Select(Clean).FirstOrDefault(s => s is not null);
             if (shown is null) continue;
             var all = string.Join(" | ", new[] { f.Brand, f.Name, f.Operator }.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct());
             string[] Vals(string k) => f.Tags.TryGetValue(k, out var v) ? v.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) : [];
@@ -79,7 +83,7 @@ public static partial class Junctions
         static string? Clean(string? s)
         {
             if (string.IsNullOrWhiteSpace(s)) return null;
-            s = Regex.Replace(FirmaRe.Replace(s.Trim(), ""), @"\s+", " ");
+            s = Regex.Replace(BranchRe.Replace(FirmaRe.Replace(s.Trim(), ""), ""), @"\s+", " ");
             return s.Length is > 0 and <= MaxNameLength ? s : null;
         }
     }

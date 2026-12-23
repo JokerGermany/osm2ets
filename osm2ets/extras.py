@@ -951,6 +951,18 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             return [o[1:] for o in (out[:1] if out and out[0][0] <= math.radians(45) else out)]
 
         SIGHT_STEP, SIGHT_HIDE, SIGHT_PATH = 5.0, 10.0, 4.0   # Länge höchstens das Vierfache der Sichtweite
+
+        def soon(ej, fw, hidden):
+            """Wird die Kante ej nach so viel verdeckter Strecke (Lücke zusammen höchstens gap_m) wieder sichtbar?"""
+            length = geo(ej)[2][-1]
+            for d in np.arange(SIGHT_STEP, max(gap_m - hidden, SIGHT_STEP) + 1e-6, SIGHT_STEP):
+                d = min(d, length)
+                if visible(ej, d if fw else length - d):
+                    return True
+                if d >= length:
+                    break
+            return False
+
         todo = []
         for ei, ivs in list(cover.items()):
             if not roadlike(ei):
@@ -993,8 +1005,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             # verdeckter Rest bis zum nächsten Knoten zählt mit, wenn es dahinter sichtbar weitergeht
             if ok:
                 nexts = onward(ei, forward)
-                if hidden > 0 and not any(visible(ej, min(SIGHT_STEP, geo(ej)[2][-1]) if fw else max(geo(ej)[2][-1] - SIGHT_STEP, 0.0))
-                                          for ej, fw in nexts):
+                if hidden > 0 and not any(soon(ej, fw, hidden) for ej, fw in nexts):
                     nexts = []
                 else:
                     last = pos
@@ -1221,6 +1232,10 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
     return stats
 
 
+#: Neigung (Höhe je m), bis zu der eine längere Lücke neben einer hohen oder tiefen Straße geschlossen bleibt
+STEEP_BANK = 1.0
+
+
 def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float = 0.67,
                        tol_h: float = 1.0, half_near: float = 3.0, min_m: float = 30.0,
                        cross_keep_m: float = 30.0, bridge_keep_m: float = 60.0,
@@ -1234,8 +1249,9 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
     höhenfreie Kreuzung mit einer Straße der Stufe: Unterführung und Brückenrampen gehören dazu –
     ebenso jede Brücke samt ``bridge_keep_m`` davor und dahinter (sonst hing z. B. eine Feldwegbrücke
     über dem Einschnitt der A 70 an einem Ende in der Luft, weil ihre Zufahrt an der Einschnittkante
-    fehlte). Lücken bis ``gap_keep_m`` mitten in einem Stück bleiben geschlossen: Eine Straße mit
-    16 m Loch (St 2183 unter der A 70) sieht schlimmer aus als eine kurze steile Böschung. Fast parallel
+    fehlte). Lücken bis ``gap_keep_m`` mitten in einem Stück oder vor einer Kreuzung bleiben geschlossen: Eine Straße mit
+    16 m Loch (St 2183 unter der A 70) sieht schlimmer aus als eine kurze steile Böschung; bis zur doppelten Länge, wo
+    STEEP_BANK als Neigung reicht. Neben und unter einer Brücke der Stufe zählt der Höhenunterschied nicht. Fast parallel
     neben einer Straße höherer Klasse und höchstens BEND_DY m höher oder tiefer zählt mindestens ``bend_gap``
     (Spielmeter) als Abstand: Dort führt der Writer den Weg in größerem Bogen (ParallelClearance). Die Stücke
     werden an den verdichteten Punkten geteilt; Reste unter ``min_m`` ohne Anschluss an ein anderes Stück entfallen.
@@ -1257,7 +1273,7 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
         for n in {int(v) for v in p.dense.node_ids if v != NO_NODE}:
             uses[n] = uses.get(n, 0) + 1
 
-    la, lb, lza, lzb, lh, lr = [], [], [], [], [], []
+    la, lb, lza, lzb, lh, lr, lbr = [], [], [], [], [], [], []
     for p in pieces:
         d = p.dense
         for j, part_idx in enumerate(d.seg_part):
@@ -1268,11 +1284,13 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
             lza.append(d.z[j]); lzb.append(d.z[j + 1])
             lh.append(8.0 if part.edge.highway in ("motorway", "trunk") else 4.0)
             lr.append(road_rank(part.edge.highway))
+            lbr.append(is_bridge(part.edge.way.tags))
     stats = {"pieces_split": 0, "removed_m": 0.0}
     if not la:
         return stats
     LA, LB = np.array(la), np.array(lb)
     LZA, LZB, LH, LR = np.array(lza), np.array(lzb), np.array(lh), np.array(lr)
+    LBR = np.array(lbr, bool)
     LAB = LB - LA
     LL2 = np.maximum((LAB ** 2).sum(axis=1), 1e-9)
     lmin = np.minimum(LA, LB)
@@ -1310,6 +1328,7 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
         sel = np.flatnonzero((lmax[:, 0] >= lo[0]) & (lmin[:, 0] <= hi[0]) &
                              (lmax[:, 1] >= lo[1]) & (lmin[:, 1] <= hi[1]))
         bad = np.zeros(m - 1, bool)
+        need = np.zeros(m - 1)      # nötige Neigung der Böschung
         if len(sel):
             A, AB, L2 = LA[sel], LAB[sel], LL2[sel]
             ZA, ZB, H, RK = LZA[sel], LZB[sel], LH[sel], LR[sel]
@@ -1328,7 +1347,10 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
                     keep = cross_keep_m / max(sin, 0.3)
                     mid = (d.s_game[:-1] + d.s_game[1:]) / 2
                     check &= ~(np.abs(mid - sc) < keep)
-            for j in np.flatnonzero(check):
+            # neben und unter einer Brücke gibt es keine Böschung (Wege im Tal unter einer Talbrücke)
+            solid = ~LBR[sel]
+            A, AB, L2, ZA, ZB, H, RK = A[solid], AB[solid], L2[solid], ZA[solid], ZB[solid], H[solid], RK[solid]
+            for j in np.flatnonzero(check) if len(A) else ():
                 p0, p1 = d.xy_game[j], d.xy_game[j + 1]
                 n = max(2, int(np.ceil(np.hypot(*(p1 - p0)) / 5.0)) + 1)
                 t = np.linspace(0.0, 1.0, n)
@@ -1347,8 +1369,12 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
                 rank = road_rank(p.chain.parts[d.seg_part[j]].edge.highway)
                 room = bend_room(gap, zq - zl, rank, RK[k], cos, bend_gap)
                 bad[j] = bool(np.any(near & (np.abs(zq - zl) > tol_h + slope * room)))
-        # kurze Lücken mitten im Stück wieder schließen
+                need[j] = float(np.max(np.where(near, (np.abs(zq - zl) - tol_h) / np.maximum(room, 0.1), 0.0)))
+        # kurze Lücken mitten im Stück wieder schließen, ebenso am Ende vor einem Knoten, an dem andere Stücke hängen: Dort fehlte
+        # sonst die Einmündung, und die Straße hörte ein paar Meter davor auf
         seg_len = np.diff(d.s_game)
+        joined0 = not p.start_cut and uses.get(int(d.node_ids[0]), 0) > 1
+        joined1 = not p.end_cut and uses.get(int(d.node_ids[-1]), 0) > 1
         j = 0
         while j < m - 1:
             if not bad[j]:
@@ -1357,7 +1383,8 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
             k = j
             while k + 1 < m - 1 and bad[k + 1]:
                 k += 1
-            if j > 0 and k + 1 < m - 1 and float(seg_len[j:k + 1].sum()) <= gap_keep_m:
+            if (j > 0 or joined0) and (k + 1 < m - 1 or joined1) and \
+                    float(seg_len[j:k + 1].sum()) <= gap_keep_m * (2 if need[j:k + 1].max() <= STEEP_BANK else 1):
                 bad[j:k + 1] = False
             j = k + 1
         if not bad.any():
@@ -1378,8 +1405,7 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
             j = k + 1
         for n_sub, (i0, i1) in enumerate(keep_runs):
             length = float(d.s_game[i1] - d.s_game[i0])
-            at_end = (i0 == 0 and not p.start_cut and uses.get(int(d.node_ids[0]), 0) > 1) or \
-                (i1 == m - 1 and not p.end_cut and uses.get(int(d.node_ids[-1]), 0) > 1)
+            at_end = i0 == 0 and joined0 or i1 == m - 1 and joined1
             if length < min_m / scale_h and not at_end:
                 stats["removed_m"] += length
                 continue

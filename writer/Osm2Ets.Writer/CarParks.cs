@@ -252,7 +252,8 @@ public static class CarParks
             float sh;
             if (dl + dr >= 2 * need) sh = towardLeft ? dl - need : need - dr;
             else sh = dl >= dr ? Math.Min(0, dl - need) : Math.Max(0, need - dr);
-            sh = Math.Clamp(sh, -(dr - keep), dl - keep);
+            // zwischen zwei Hindernissen, die näher als 2 · keep beieinander liegen (Häuser, Fußweg): in der Mitte hindurch
+            sh = dl + dr < 2 * keep ? (dl - dr) / 2 : Math.Clamp(sh, -(dr - keep), dl - keep);
             sh = Math.Clamp(sh, -ParkRoadShift, ParkRoadShift);
             float taper = Math.Clamp((Math.Min(arc[k] - a0, a1 - arc[k]) - ParkFixedLen) / ParkTaper, 0, 1);
             shifts[k] = nn * sh * taper;
@@ -815,7 +816,7 @@ public static class CarParks
                         var box = new Yards.Box(c, u, rl / 2, depth / 2);
                         var aisle = new Yards.Box(c + n * (depth / 2 + Aisle / 2), u, rl / 2, Aisle / 2);
                         // liegt eine schmale Zufahrt in der Gasse, ist sie die Gasse: Reihen dahinter stören nicht
-                        bool viaRoad = !roadAisle && segs.Any(g => g.Minor && g.Half > 1 && !g.Elevated && aisle.Hits(g.A, g.B, 0));
+                        bool viaRoad = !roadAisle && ns.Any(g => g.Minor && g.Half > 1 && !g.Elevated && aisle.Hits(g.A, g.B, 0));
                         if (tight && !viaRoad) return false;
                         var need = viaRoad ? new Yards.Box(c + n * (depth / 2 + RoadAisle / 2), u, rl / 2, RoadAisle / 2) : aisle;
                         string? why = taken.Any(o => box.Overlaps(o, RowGap / 2) || !roadAisle && need.Overlaps(o, 0)) ? "belegt"
@@ -836,7 +837,7 @@ public static class CarParks
                         // zwischen Weg und Fläche ein Grasstreifen unter den Autos)
                         {
                             var back = new Yards.Box(c - n * (depth / 2 + PathStrip / 2), u, rl / 2, PathStrip / 2);
-                            bool path = segs.Any(g => g.Minor && g.Half <= FootwayRowHalf && back.Hits(g.A, g.B, 1.5f));
+                            bool path = ns.Any(g => g.Minor && g.Half <= FootwayRowHalf && back.Hits(g.A, g.B, 1.5f));
                             float grow = path ? PathStrip : 0.2f;
                             var under = new Yards.Box(c - n * (grow / 2), u, rl / 2 + 0.3f, (depth + grow) / 2).Corners().ToArray();
                             rowGround.Add(under);
@@ -930,6 +931,7 @@ public static class CarParks
                 foreach (var rd in roads.Where(rr => rr.Runs.Any(x => x.Service == "car_park_road")))
                 {
                     var pts = rd.Points.Select(q => new Vector2((float)q[0], (float)q[2])).ToList();
+                    if (!Enumerable.Range(1, pts.Count - 1).Any(k => nearBox.Hits(pts[k - 1], pts[k], 0))) continue;      // Zufahrt eines anderen Platzes
                     var acc0 = new List<float> { 0 };
                     for (int k = 1; k < pts.Count; k++) acc0.Add(acc0[^1] + Vector2.Distance(pts[k - 1], pts[k]));
                     RowsAlong(pts, d =>
@@ -984,7 +986,7 @@ public static class CarParks
                         if (len < RowL) continue;
                         // Fußweg an der Kante: dort bestimmt er die Lage, die Reihen folgen besser der Zufahrt
                         var strip = new Yards.Box((a + b) / 2, (b - a) / len, len / 2, 2f);
-                        if (segs.Any(g => g.Minor && g.Half <= FootwayRowHalf && strip.Hits(g.A, g.B, 0))) continue;
+                        if (ns.Any(g => g.Minor && g.Half <= FootwayRowHalf && strip.Hits(g.A, g.B, 0))) continue;
                         var u = (b - a) / len;
                         var n = ar > 0 ? new Vector2(-u.Y, u.X) : new Vector2(u.Y, -u.X);
                         if (!InRing(ring, (a + b) / 2 + n * 3)) n = -n;

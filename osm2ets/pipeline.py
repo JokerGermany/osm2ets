@@ -150,6 +150,9 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
             stub_ways.append(w)
             for n in w.nodes:
                 todo.extend(by_node.get(n, ()))
+    # Wege, die schon zur Detailstufe selbst gehören, bleiben dort (Service-Wege mit vehicle=no in den höheren Stufen)
+    own_ids = {e.way.id for e in selected}
+    stub_ways = [w for w in stub_ways if w.id not in own_ids]
     # Gesperrte Zufahrten bekommen keine Verbindung zur Autobahn/Rampe: der Anschlussknoten wird
     # durch einen eigenen Knoten an derselben Stelle ersetzt. Sonst entstünde dort eine Kreuzung,
     # die Fahrbahn würde geteilt (Sperrlinien, Rampenführung); der Stummel endet frei mit Sperre.
@@ -197,9 +200,10 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
                 all_ways = all_ways + list(gate_ways.values())
         # alle Wege, damit an Einmündungen ins Netz geteilt wird; Netzwege selbst sind gesperrt
         # gesperrte Zufahrten nicht in diesem Netz: sonst würden ihre Anschlussknoten andere Wege
-        # teilen und die übrigen Regeln dort neue Enden/Starts sehen (Unterführung verschwand)
-        net2 = Network(all_ways, profile)
+        # teilen und die übrigen Regeln dort neue Enden/Starts sehen (Unterführung verschwand).
+        # read_ways lässt nur access=no|private weg; Wege mit vehicle=no stünden sonst doppelt in der Karte
         stub_ids = {w.id for w in stub_ways}
+        net2 = Network([w for w in all_ways if w.id not in stub_ids], profile)
         spans: dict = {}
         for e in selected:
             spans.setdefault(e.way.id, []).append((e.i0, e.i1, e.role))

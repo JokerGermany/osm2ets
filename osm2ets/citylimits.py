@@ -8,6 +8,8 @@ import math
 import numpy as np
 import osmium
 
+from .multipolygon import read_areas
+
 PLACE_KINDS = ("city", "town", "village", "hamlet", "suburb", "quarter", "neighbourhood", "isolated_dwelling")
 PLACE_REACH_M = 10000.0
 RESIDENTIAL_REACH_M = 300.0
@@ -126,7 +128,7 @@ def city_limit_entries(input_path: str, profile, projector) -> tuple[list, dict]
     if raw:
         rd = _Residential()
         try:
-            rd.apply_file(input_path, locations=True)
+            read_areas(rd, input_path)
         except RuntimeError:
             rd.rings = []
         extra = _relation_outers(input_path)

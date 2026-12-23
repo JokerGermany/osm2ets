@@ -242,6 +242,11 @@ def test_visible_piece_goes_on_while_in_sight(profile):
     assert 55 < plain["track"] < 70 and 55 < plain["footway"] < 70
     seen = run(in_sight=lambda lon, lat: (lat - LAT) / DY < 250, sight_m=300.0)
     assert 250 < seen["track"] < 270 and 55 < seen["footway"] < 70
+    # 30 m verdeckt um den Knoten bei 100 m: dahinter geht es weiter, bei 60 m Verdecktem nicht
+    dip = run(in_sight=lambda lon, lat: not 80 < (lat - LAT) / DY < 110 and (lat - LAT) / DY < 250, sight_m=300.0)
+    assert 250 < dip["track"] < 270
+    far = run(in_sight=lambda lon, lat: not 80 < (lat - LAT) / DY < 140 and (lat - LAT) / DY < 250, sight_m=300.0)
+    assert 80 < far["track"] < 100
 
 
 def test_hidden_through_road_gives_a_junction(profile):

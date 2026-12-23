@@ -367,10 +367,12 @@ def low_percentile_along(s: np.ndarray, h: np.ndarray, window: float, q: float) 
 
 
 def clamp_grade(z: np.ndarray, ea, eb, elen, grade: float, iterations: int = 200,
-                fixed: Optional[np.ndarray] = None, only: Optional[np.ndarray] = None) -> int:
+                fixed: Optional[np.ndarray] = None, only: Optional[np.ndarray] = None,
+                ranks: Optional[tuple[np.ndarray, np.ndarray]] = None) -> int:
     """Begrenzt die Steigung jeder Kante auf grade, indem beide Enden aufeinander zu
     rücken (Relaxation über den gemeinsamen Graphen). `fixed` hält Punkte fest; `only`
-    erlaubt je Punkt nur eine Richtung (+1 nur anheben, −1 nur absenken, 0 beide).
+    erlaubt je Punkt nur eine Richtung (+1 nur anheben, −1 nur absenken, 0 beide);
+    `ranks` = (Rang je Punkt, Rang je Kante): Eine Kante bewegt nur Punkte, die nicht wichtiger sind als sie.
     Gibt die Zahl der Durchläufe zurück."""
     a = np.asarray(ea, np.int64)
     b = np.asarray(eb, np.int64)
@@ -380,6 +382,8 @@ def clamp_grade(z: np.ndarray, ea, eb, elen, grade: float, iterations: int = 200
         return 0
     fa = fixed[a] if fixed is not None else np.zeros(len(a), bool)
     fb = fixed[b] if fixed is not None else np.zeros(len(b), bool)
+    if ranks is not None:
+        fa, fb = fa | (ranks[0][a] < ranks[1]), fb | (ranks[0][b] < ranks[1])
     oa = only[a] if only is not None else np.zeros(len(a), np.int8)
     ob = only[b] if only is not None else np.zeros(len(b), np.int8)
     for it in range(iterations):
@@ -417,6 +421,15 @@ GRADE_BY_HIGHWAY = {"motorway": 0.06, "trunk": 0.06}
 # Gleisbrücken werden nicht pauschal angehoben, unter Straßenbrücken bleibt das Gleis liegen
 # (außer unter Autobahnen/Kraftfahrstraßen), über Straßen ebenso (die Straße wird abgesenkt)
 RAIL = "railway"
+# Rang der Straßenklassen für die Höhe, klein = wichtig (alle anderen: MINOR_RANK). Wichtigere Straßen folgen dem Gelände,
+# ohne sich nach den unwichtigeren zu richten; diese schließen an deren Höhe an (settle_grades)
+RANK_BY_HIGHWAY = {"motorway": 0, "trunk": 0, RAIL: 0, "motorway_link": 1, "trunk_link": 1, "primary": 1, "primary_link": 1,
+                   "secondary": 1, "secondary_link": 1, "tertiary": 1, "tertiary_link": 1,
+                   "track": 3, "path": 3, "footway": 3, "cycleway": 3, "bridleway": 3, "steps": 3}
+MINOR_RANK = 2
+FOOT_WAYS = frozenset({"path", "footway", "cycleway", "bridleway", "steps", "pedestrian"})
+# Steigung der Bindungen (0,5 m lang) zwischen Fahrbahnen, die sich überdecken: praktisch gleiche Höhe
+TIE_GRADE = 0.06
 # Glättungsfenster der Geländehöhe längs der Straße (m): Autobahnen weiträumiger
 WINDOW_BY_HIGHWAY = {"motorway": 200.0, "trunk": 180.0, "motorway_link": 140.0, "trunk_link": 140.0}
 
@@ -845,30 +858,54 @@ def junction_plateaus(pieces, offsets, canon, adj, degree, movable, radius: floa
     return ties
 
 
-def lipschitz_envelope(z: np.ndarray, adj: dict, grade: float) -> np.ndarray:
-    """Mittel aus oberer und unterer Steigungs-Hülle (beide höchstens grade steil,
-    also auch ihr Mittel). Dijkstra auf dem Punktgraphen."""
-    import heapq
+def _reach(val: np.ndarray, adj: dict) -> np.ndarray:
+    """Kleinster Wert val[u] + Weg(u, v) über alle Punkte u (Dijkstra; Kantenwert = erlaubter Höhenunterschied)."""
+    heap = [(float(v), i) for i, v in enumerate(val) if v < math.inf]
+    heapq.heapify(heap)
+    while heap:
+        v, i = heapq.heappop(heap)
+        if v > val[i]:
+            continue
+        for j, w in adj.get(i, ()):
+            if v + w < val[j]:
+                val[j] = v + w
+                heapq.heappush(heap, (v + w, j))
+    return val
 
-    def envelope(sign: float) -> np.ndarray:
-        # sign=+1: obere Hülle min_j(z_j + g·d), sign=-1: untere max_j(z_j - g·d)
-        val = sign * z.copy()  # minimieren in transformierter Form
-        heap = [(v, i) for i, v in enumerate(val)]
-        heapq.heapify(heap)
-        done = np.zeros(len(z), bool)
-        while heap:
-            v, i = heapq.heappop(heap)
-            if done[i] or v > val[i]:
+
+def settle_grades(z: np.ndarray, ea, eb, drop, erank, vrank: np.ndarray, up_only: Optional[np.ndarray] = None,
+                  down_only: Optional[np.ndarray] = None) -> np.ndarray:
+    """Steigungsgrenzen nach Straßenrang einhalten (`drop`: größter Höhenunterschied je Kante). Die wichtigsten Straßen
+    zuerst und nur unter sich: Mittel aus oberer und unterer Hülle, höchstens so steil wie erlaubt. Dann Rang für Rang die
+    nächsten ebenso, wo nötig so weit angehoben oder abgesenkt, dass sie die schon festen erreichen. So zieht eine Kette von
+    Feldwegen hinunter ins Tal keine Autobahn mit, an der sie über eine Betriebszufahrt hängt."""
+    ea, eb, erank = np.asarray(ea, np.int64), np.asarray(eb, np.int64), np.asarray(erank)
+    drop = np.asarray(drop, float)
+    out = z.copy()
+    for level in np.unique(vrank):
+        own = vrank == level
+        inner: dict[int, list[tuple[int, float]]] = {}
+        near = np.full(len(z), math.inf)    # Kegel um die festen Punkte: höchstens …
+        far = np.full(len(z), math.inf)     # … und (negativ) mindestens so hoch
+        for e in np.flatnonzero((erank == level) & (own[ea] | own[eb])):
+            a, b, w = int(ea[e]), int(eb[e]), float(drop[e])
+            if own[a] and own[b]:
+                inner.setdefault(a, []).append((b, w))
+                inner.setdefault(b, []).append((a, w))
                 continue
-            done[i] = True
-            for j, w in adj.get(i, ()):
-                nv = v + grade * w
-                if nv < val[j]:
-                    val[j] = nv
-                    heapq.heappush(heap, (nv, j))
-        return sign * val
-
-    return (envelope(1.0) + envelope(-1.0)) / 2
+            v, u = (a, b) if own[a] else (b, a)
+            near[v] = min(near[v], out[u] + w)
+            far[v] = min(far[v], w - out[u])
+        hi, lo = _reach(near, inner), -_reach(far, inner)
+        with np.errstate(invalid="ignore"):     # Punkte anderer Ränge (unendlich) zählen hier nicht
+            mid = (_reach(np.where(own, out, math.inf), inner) - _reach(np.where(own, -out, math.inf), inner)) / 2
+            new = np.where(lo > hi, (lo + hi) / 2, np.clip(mid, lo, np.maximum(lo, hi)))
+        if up_only is not None:
+            new = np.where(up_only, np.maximum(out, new), new)
+        if down_only is not None:
+            new = np.where(down_only, np.minimum(out, new), new)
+        out[own] = new[own]
+    return out
 
 
 def pin_ends(s: np.ndarray, h: np.ndarray, start: float, end: float) -> np.ndarray:
@@ -1084,7 +1121,7 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
         base[canon[off:off + len(d.xy)]] = pinned / profile.scale_v
 
     # --- Kanten
-    ea_l, eb_l, elen_l, flags_l, egrade_l, rail_l = [], [], [], [], [], []
+    ea_l, eb_l, elen_l, flags_l, egrade_l, rail_l, erank_l, foot_l = [], [], [], [], [], [], [], []
     flags_by_piece = []
     for p, off in zip(pieces, offsets):
         flags = _segment_flags(p)
@@ -1096,12 +1133,20 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
             elen_l.append(float(seg_len[j]))
             flags_l.append(flags[j])
             hw = _highway(p, j)
+            rank = RANK_BY_HIGHWAY.get(hw, MINOR_RANK)
             gmax = rail_grade if hw == RAIL and rail_grade > 0 else GRADE_BY_HIGHWAY.get(hw, profile.terrain_max_grade)
-            egrade_l.append(min(gmax, profile.terrain_max_grade))
+            egrade_l.append(max(profile.terrain_max_grade_track if rank > MINOR_RANK else profile.terrain_max_grade_minor, profile.terrain_max_grade)
+                            if rank >= MINOR_RANK else min(gmax, profile.terrain_max_grade))
             rail_l.append(hw == RAIL)
+            erank_l.append(rank)
+            foot_l.append(hw in FOOT_WAYS)
     ea = np.array(ea_l, np.int64)
     eb = np.array(eb_l, np.int64)
     elen = np.array(elen_l, float)
+    erank = np.array(erank_l, np.int64)
+    vrank = np.full(total, 9, np.int64)     # Rang eines Punkts: der der wichtigsten Straße dort
+    np.minimum.at(vrank, ea, erank)
+    np.minimum.at(vrank, eb, erank)
     adj: dict[int, list[tuple[int, float]]] = {}
     incident: dict[int, list[int]] = {}
     for e, (a, b, w) in enumerate(zip(ea_l, eb_l, elen_l)):
@@ -1120,9 +1165,8 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
         adj_ramp.setdefault(b, []).append((a, w2))
     if dem is not None:
         # Kanten in Bauwerken nicht begrenzen – dort liegt das Tal unter der Brücke
-        keep = [e for e, f in enumerate(flags_l) if not (f[0] or f[1])]
-        clamp_grade(base, [ea_l[e] for e in keep], [eb_l[e] for e in keep], [elen_l[e] for e in keep],
-                    np.array([egrade_l[e] for e in keep]), iterations=800)
+        keep = np.array([e for e, f in enumerate(flags_l) if not (f[0] or f[1])], np.int64)
+        base = settle_grades(base, ea[keep], eb[keep], (elen * np.array(egrade_l))[keep], erank[keep], vrank)
 
     # --- Bauwerke
     bridge_edges = [e for e, f in enumerate(flags_l) if f[0]]
@@ -1288,7 +1332,6 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
         for e, f in enumerate(flags_l):
             if f[0] or f[1]:
                 fixed[ea[e]] = fixed[eb[e]] = True
-        g = max(profile.terrain_max_grade, grade)
         # Überlagerungsregel: Fahrbahnen, die sich in der Draufsicht überdecken, müssen
         # gleich hoch liegen – außer eine davon ist Brücke/Tunnel (oder wurde an einer
         # höhenfreien Kreuzung angehoben). Dafür kurze Hilfskanten zwischen den Punkten.
@@ -1296,29 +1339,29 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
         ties = overlap_ties(pieces, offsets, canon, movable)
         twins = twin_ties(pieces, offsets, canon, movable)
         ties += twins
-        ties += junction_plateaus(pieces, offsets, canon, adj, degree, movable, sloped=lane_ends)
-        # Kantenlänge so skalieren, dass die Hülle je Kante deren eigene Grenze einhält
-        adj2: dict = {}
-        for e, (a, b, w) in enumerate(zip(ea_l, eb_l, elen_l)):
-            ge = g if (flags_l[e][0] or flags_l[e][1]) else egrade_l[e]
-            w2 = w * ge / g
-            adj2.setdefault(a, []).append((b, w2))
-            adj2.setdefault(b, []).append((a, w2))
-        for a, b, w in ties:
-            adj2.setdefault(a, []).append((b, w))
-            adj2.setdefault(b, []).append((a, w))
+        # auch an Kreuzungen, die neben einer Brücke angehoben oder abgesenkt sind: up_only/down_only halten den Lichtraum
+        # (ohne Fuß- und Radwege: an ihren Abzweigen steht kein Prefab)
+        adj_road: dict[int, list[tuple[int, float]]] = {}
+        for a, b, w, foot in zip(ea_l, eb_l, elen_l, foot_l):
+            if not foot:
+                adj_road.setdefault(a, []).append((b, w))
+                adj_road.setdefault(b, []).append((a, w))
+        ties += junction_plateaus(pieces, offsets, canon, adj_road, {v: len(n) for v, n in adj_road.items()}, ~fixed, sloped=lane_ends)
+        # alle Kanten samt Bindungen; eine Bindung bewegt die unwichtigere der beiden Straßen
+        ta, tb = np.array([t[0] for t in ties], np.int64), np.array([t[1] for t in ties], np.int64)
+        all_a, all_b = np.concatenate([ea, ta]), np.concatenate([eb, tb])
+        all_len = np.concatenate([elen, np.array([t[2] for t in ties], float)])
+        all_grade = np.array(egrade_l + [TIE_GRADE] * len(ties))
+        ranks = (vrank, np.concatenate([erank, np.maximum(vrank[ta], vrank[tb])]))
         before = sum(1 for a, b, _ in ties if abs(z[a] - z[b]) > 0.3)
-        env = lipschitz_envelope(z, adj2, g)
         # Bauwerke nur festhalten, wo die Hülle sie absenken würde (Lichtraum bleibt);
         # anheben darf sie sie, damit kurze Brücken nicht steiler sind als ihre Rampen.
         # Ebenso an Kreuzungen angehobene Strecken (nicht absenken) und abgesenkte (nicht
         # wieder anheben) – sonst glättete die Hülle den Lichtraum zum Teil wieder weg.
         up_only = fixed | (lift > 0.05)
         down_only = ~up_only & (sink > 0.05)
-        z = np.where(up_only, np.maximum(z, env), np.where(down_only, np.minimum(z, env), env))
-        eg = [g if (f[0] or f[1]) else ge for f, ge in zip(flags_l, egrade_l)]
-        clamp_grade(z, ea_l + [t[0] for t in ties], eb_l + [t[1] for t in ties],
-                    elen_l + [t[2] for t in ties], np.array(eg + [g] * len(ties)), iterations=800)
+        z = settle_grades(z, all_a, all_b, all_len * all_grade, ranks[1], vrank, up_only, down_only)
+        clamp_grade(z, all_a, all_b, all_len, all_grade, iterations=800, ranks=ranks)
         overlap_stats = (len(ties), before, sum(1 for a, b, _ in ties if abs(z[a] - z[b]) > 0.3))
         # Hülle und Steigungsgrenze verschieben auch Punkte an Kreuzungen (eine abgesenkte
         # Straße unter einer Autobahnbrücke hob die Hülle bis 0,75 m wieder an): Lichtraum
@@ -1347,9 +1390,7 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
                 break
             clearance_repaired += int(np.count_nonzero(fix))
             z = z + fix
-            clamp_grade(z, ea_l + [t[0] for t in ties], eb_l + [t[1] for t in ties],
-                        elen_l + [t[2] for t in ties], np.array(eg + [g] * len(ties)),
-                        iterations=800, fixed=crit_fixed, only=crit_only)
+            clamp_grade(z, all_a, all_b, all_len, all_grade, iterations=800, fixed=crit_fixed, only=crit_only, ranks=ranks)
     else:
         overlap_stats = (0, 0, 0)
     for p, off in zip(pieces, offsets):

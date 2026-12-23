@@ -197,8 +197,12 @@ Country and state extracts are available e.g. from Geofabrik (download.geofabrik
 Start with a small extract:
 
 ```sh
-osmium extract -b 11.48,50.02,11.62,50.06 bayern-latest.osm.pbf -o test.osm.pbf
+osmium extract -s smart -b 11.48,50.02,11.62,50.06 bayern-latest.osm.pbf -o test.osm.pbf
 ```
+
+`-s smart` keeps forests, fields and water at the edge complete. Downloads via Overpass ("map") or JOSM and extracts without this
+option contain only those ways of such multipolygons that touch the extract. An area that only lacks inner rings far outside is
+assembled by osm2ets from what is there; if part of the outer ring is missing, the area is left out with a warning.
 
 ### 2. Build the intermediate format
 
@@ -335,8 +339,10 @@ In addition, in every level (`extras` and `industry` in the profile):
      branches at nodes of the network. Gaps up to 40 m are closed, isolated remains below 30 m
      dropped, as are sections so much higher or lower that no 1 : 1.5 slope fits in between –
      except around a grade-separated crossing (30 m along the way, 30 m / sin α at a skewed
-     crossing), at bridges including 60 m before and after, and for gaps up to 40 m within a piece
-     (otherwise e.g. 16 m of the St 2183 next to the A 70 bridge went missing). Where the way runs
+     crossing), at bridges including 60 m before and after, beside and below bridges of the level (ways in the valley), and for
+     gaps up to 40 m within a piece or before a node with further pieces (otherwise e.g. 16 m of the St 2183 next to the
+     A 70 bridge or a junction went missing); up to 80 m where a 1 : 1 slope is enough.
+     Where the way runs
      almost parallel (≤ 30°) to a road of a higher class and at most 3 m higher or lower, at least
      3 m of distance count: the writer leads it in a wider arc there (otherwise 40 m of the
      Fuhrmannshöhe next to the Bindlacher Berg ramp, only 1.3 m higher, went missing). Whole edges stay
@@ -440,8 +446,12 @@ Computed on a shared graph of all roads; at an OSM node all roads have the same 
 
 1. Terrain along the road from the elevation model (`--dem`/`--dtm`, GeoTIFF/VRT): for surface
    models a ground-biased percentile (25 %), then smoothed (bare-earth models smoothing only) (120 m; motorway 200 m, trunk 180 m, ramps 140 m;
-   bridges are bridged over so their ends are not pulled into the valley). Grade limited
-   network-wide to `terrain_max_grade` (6 %). Without a model everything is at height 0. Lanes of rest areas follow a bare-earth
+   bridges are bridged over so their ends are not pulled into the valley). Grade at most
+   `terrain_max_grade` (6 %), on residential, minor and service roads `terrain_max_grade_minor` (10 %), on tracks, foot and cycle
+   ways `terrain_max_grade_track` (15 %). Heights are settled in turn: motorways, trunk roads and rails first, then ramps and
+   primary to tertiary roads, then minor roads, tracks and paths last. Each group joins the ones already settled and does not
+   pull them along – a chain of tracks down into the valley had pulled the A 9 up to 8.7 m below the terrain.
+   Without a model everything is at height 0. Lanes of rest areas follow a bare-earth
    model with a 30 m window (their ramps 60 m) and decide the height of their nodes; there is no level junction area there.
 2. Parallel carriageways of motorways/trunk roads within 25 m are tied to the same height
    (no step in the median).
@@ -498,9 +508,9 @@ This is an approximation from OSM tags, not a survey.
 ## Tests
 
 ```sh
-python3 -m pytest                                   # 157 tests, synthetic networks
+python3 -m pytest                                   # 163 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 135 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 138 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # only tests with this text in their (German) name
 ```
 
@@ -663,6 +673,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - Roads moved sideways next to a motorway or ramp keep their ends at prefabs; the shift fades out over 25 m there (`OSM2ETS_PUSH_PREFABENDS=0`: as
   before). An S-bend of 14° or more left at a prefab becomes a curve of up to 45 m (off: `OSM2ETS_NO_ENDCURVES=1`). Where a road between two
   close prefabs (up to 70 m) bends by more than 60°, one curve runs from prefab to prefab (off: `OSM2ETS_NO_PLAINSMOOTH=1`).
+  Ways only move to the other side of a road if it is less tight there.
+- Two junctions less than 9 m apart with at most four arms in total become one (off: `OSM2ETS_NO_COLLAPSE=1`).
 - Pieces steeper than 12 % (tracks and paths 16 %) spread their height over up to 250 m of road before them: at most 10 % (15 %), between fixed
   ends as flat as possible. Prefabs keep their height, bridges do not sink (off: `OSM2ETS_NO_GRADES=1`).
 - Junctions of three narrow roads (`ger4`) follow the first 10 m of their arms if a different pair is opposite there than over 40 m
@@ -788,7 +800,8 @@ company item, so cargo can be picked up and delivered there:
   named as in OSM when a named object on the area fits the kind of depot – for a grocery store the supermarket
   (`shop=supermarket|convenience` or a supermarket chain), for other retail the first shop, for construction,
   chemicals and warehouses a name of that trade, otherwise (not for retail) the first named company building or
-  object. Shown is the brand, else the name, else the operator, without a leading "Fa."/"Firma". Area names that
+  object. Shown is the brand, else the name, else the operator, without a leading "Fa."/"Firma" and a trailing "Niederlassung …";
+  several brands (`brand=Volvo;Renault`) count only without a name, and then the first one. Area names that
   name a place (Gewerbegebiet …, Fachmarktzentrum …), building labels (Halle 3, Lager, Verwaltung …), fuel
   stations, charging points, fast food and the like do not count as a company; the Python stage exports the names
   per object with its tags for this (`companies[].named`). The company gets its own token (`o2_` + name without

@@ -57,6 +57,10 @@ elevation:
   # Größte Steigung des Geländeprofils entlang der Straßen (vor Brückenrampen).
   # Bundesautobahnen haben meist ≤ 4 %, Landstraßen selten > 8 %.
   terrain_max_grade: 0.06
+  # Dasselbe für Nebenstraßen und Service-Wege bzw. für Feld-, Fuß- und Radwege: Sie folgen dem Gelände auch, wo es steiler
+  # ist, und ziehen wichtigere Straßen nicht mit (Reihenfolge: Autobahn, Rampen und Bundes- bis Kreisstraßen, dann diese).
+  terrain_max_grade_minor: 0.10
+  terrain_max_grade_track: 0.15
   # Höchstens so viele Brückenebenen übereinander (begrenzt das automatische
   # Anheben an Kreuzungen; was darüber hinaus nötig wäre, meldet der Bericht).
   max_bridge_levels: 4

@@ -471,3 +471,60 @@ def test_steep_trim_drops_rest_with_free_end():
         rest = [p for p in pieces if p.chain.id == 2]
         assert st["pieces_split"] == 1
         assert len(rest) == (1 if joined else 0), [p.dense.xy.tolist() for p in rest]
+
+
+def test_closed_way_between_two_ramps_is_used_once(tmp_path, profile):
+    """Gesperrter Weg (vehicle=no, ohne access) von der Aus- zur Einfahrt: ein Stummel mit offenen Enden, nicht zusätzlich eine
+    Verbindung der beiden Rampen auf derselben Linie (Bayreuth-Süd)."""
+    nodes = {1: _pt(-1500, 0), 2: _pt(-300, 0), 3: _pt(300, 0), 4: _pt(1500, 0), 5: _pt(-60, -25), 6: _pt(60, -25),
+             7: _pt(0, -120), 8: _pt(400, -120), 9: _pt(-400, -120)}
+    ways = [(1, [1, 2, 3, 4], {"highway": "motorway", "oneway": "yes", "ref": "A 9"}),
+            (2, [2, 5, 7], {"highway": "motorway_link", "oneway": "yes"}),
+            (3, [7, 6, 3], {"highway": "motorway_link", "oneway": "yes"}),
+            (4, [9, 7, 8], {"highway": "primary", "ref": "B 2"}),
+            (5, [5, 6], {"highway": "service", "oneway": "yes", "vehicle": "no", "traffic_sign": "DE:250"})]
+    model = build(str(write_osm(tmp_path / "s.osm", nodes, ways)), profile, "L1")
+    closed = [r for r in model["roads"] if any(5 in run["osm_ways"] for run in r["runs"])]
+    assert len(closed) == 1, [r["id"] for r in closed]
+    assert abs(closed[0]["length_m"] - 120) < 3
+    assert closed[0]["start"]["kind"] != "node" and closed[0]["end"]["kind"] != "node"
+
+
+def test_steep_trim_keeps_the_way_to_a_junction_and_under_bridges():
+    """Feldweg am Fuß eines 10 m hohen Damms, der nach 20 m an einem Knoten mit einem weiteren Weg endet: Er bleibt bis zum
+    Knoten (sonst fehlte dort die Einmündung). Nach 60 m bleibt er nur, wo die Böschung höchstens 1 : 1 steil sein muss. Neben
+    einer Brücke zählt der Höhenunterschied nicht."""
+    from types import SimpleNamespace as NS
+
+    import numpy as np
+
+    from osm2ets.extras import trim_steep_visible
+    from osm2ets.geometry import NO_NODE, Dense, Piece
+
+    def piece(cid, highway, role, pts, first, last, z, tags=()):
+        xy = np.array(pts, float)
+        ids = np.full(len(xy), NO_NODE, np.int64)
+        ids[0], ids[-1] = first, last
+        d = Dense(xy=xy, s=np.r_[0.0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))], seg_part=np.zeros(len(xy) - 1, np.int64),
+                  node_ids=ids, z=np.full(len(xy), float(z)))
+        d.set_scale(1.0)
+        p = Piece(chain=NS(id=cid, parts=[NS(edge=NS(role=role, highway=highway, way=NS(tags=dict(tags))))]), index=0,
+                  lonlat=np.zeros((2, 2)), node_ids=ids, seg_part=d.seg_part)
+        p.xy, p.dense = xy, d
+        return p
+
+    def cut(y, reach, joined=True, tags=()):
+        """Länge, die vom Weg entfällt: an den Damm heran, dann ``reach`` m im Abstand y daneben her bis zum Knoten 4."""
+        track = [(x, y - 60) for x in range(-100, 100, 10)] + [(100, y - 60 + k) for k in range(0, 60, 10)] + \
+                [(100 + k, y) for k in range(0, reach + 1, 10)]
+        pieces = [piece(1, "motorway", "road", [(x, 0) for x in range(-200, 401, 10)], 1, 2, 10, tags),
+                  piece(2, "track", "visible", track, 3, 4, 0)]
+        if joined:
+            pieces.append(piece(3, "track", "visible", [(100 + reach, y), (100 + reach, y - 160)], 4, 5, 0))
+        trim_steep_visible(pieces, 60, 1.0)
+        return 260 + reach - sum(p.dense.s_game[-1] for p in pieces if p.chain.id == 2)
+
+    assert cut(-14, 20) == 0 and cut(-14, 20, joined=False) == 40
+    assert cut(-14, 60) == 80                                   # zu lang und zu steil
+    assert cut(-22, 60) == 0 and cut(-22, 100) == 110           # flachere Böschung: bis 80 m
+    assert cut(-14, 100) == 120 and cut(-14, 100, tags={"bridge": "yes"}) == 0

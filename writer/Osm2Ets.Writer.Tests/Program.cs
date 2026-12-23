@@ -100,6 +100,8 @@ var tests = new List<(string Name, Action Body)>
     ("Zusatzteile: Feldwegkreuzung nur mit crossing:markings in OSM", TrackCrossingParts),
     ("Wechsel Asphalt/Schotter auf einer Straße: Übergang, Kreuzung am hinteren Teil, Nachbarstraße, Brücke", SurfaceChangeOnRoad),
     ("Kleine Kreuzung mit Schotterweg als Seitenarm, befestigtes Paar durchgehend", DirtCrossingSmall),
+    ("Parkplatz-Zufahrt zwischen zwei dicht stehenden Häusern läuft in der Mitte hindurch", ParkRoadBetweenHouses),
+    ("Service-Runde, die an ihrer Kreuzung wieder endet: bleibt geteilt, jedes Ende an seinem Prefab-Knoten", ServiceLoop),
     ("Schotterweg an einer schmalen Straße und Gabelung 22 m dahinter: zwei Prefabs in einer Kette, Runde geteilt", GravelForkChain),
     ("Schotterwege: Übergang je nach Arm, Straßenmodell „enter“ an schmaler Einmündung, Zufahrt an der 2+1-Straße schmal", GravelArms),
     ("Schotterweg: enger Bogen auf seine Linie, am Prefab bleibt er liegen", GravelLeadHugsLine),
@@ -128,6 +130,7 @@ var tests = new List<(string Name, Action Body)>
     ("Steilstück an waagrechtem Prefab: Höhe auf die Strecke davor verteilt; Brücke sinkt nicht, Stufe an ihrem Ende weg", SteepPieces),
     ("Straßenende am Prefab: Versatz als Bogen statt S-Knick; Kurven aus OSM bleiben", EndKinks),
     ("Nebenstraße neben der Autobahn wegschieben: Enden an Prefabs bleiben liegen", PushKeepsPrefabEnds),
+    ("Fußweg neben einer Straße: wechselt nur auf die andere Seite, wo dort mehr Platz ist", PushStaysOnItsSide),
     ("Asphalt trifft auf zwei Schotterwege: Ende wird Schotter für Gabelung und Übergang, kurze Zufahrt bleibt", PavedMeetsGravel),
     ("Unterführung: Gelände bleibt unter der durchhängenden Fahrbahn der Brücke", TerrainBelowSaggingDeck),
     ("Flach abzweigender Schotterweg: Gabelung rückt ihm entgegen, bis der Arm quer auf ihn trifft; steile bleiben", FlatGravelFork),
@@ -3028,6 +3031,9 @@ static void RealCompanyNames()
     Check(Junctions.RealName(lager, "warehouse", "")?.Name == "Metallbau Schmitt", $"Lager ohne Spedition: {Junctions.RealName(lager, "warehouse", "")}");
     Check(Junctions.RealName(new CompanyEntry { Named = [F("building", "OBI", "OBI", null, ("shop", "doityourself"))] }, "retail", "")?.Name == "OBI", "kurzer Markenname");
     Check(Junctions.RealName(new CompanyEntry { Named = [F("area", "Gewerbegebiet Nord")] }, "warehouse", "") is null, "Ortsname als Firma");
+    // mehrere Marken: der Händler heißt nach seinem Namen (ohne „Niederlassung …“), ohne Namen nach der ersten Marke
+    string? Dealer(string? name) => Junctions.RealName(new CompanyEntry { Named = [F("building", name, "Volvo;Renault", null, ("shop", "truck_repair"))] }, "retail", "")?.Name;
+    Check(Dealer("Popp Fahrzeugbau GmbH Zweigniederlassung Bayreuth") == "Popp Fahrzeugbau GmbH" && Dealer(null) == "Volvo", $"Händler: {Dealer("Popp Fahrzeugbau GmbH Zweigniederlassung Bayreuth")} / {Dealer(null)}");
     // Token: o2_ + Name ohne Rechtsform (höchstens 12 Zeichen); vergeben → Ziffer
     var taken = new Dictionary<string, (string Name, string Source)>();
     Check(Junctions.Plain("Müller GmbH & Co. KG") == "mueller" && Junctions.Plain("Strabag AG") == "strabag", Junctions.Plain("Müller GmbH & Co. KG"));
@@ -3898,6 +3904,49 @@ static (List<RoadEntry> Roads, List<Junctions.Plan> Plans) GravelPond(double lin
     return (roads, Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []));
 }
 
+static void ParkRoadBetweenHouses()
+{
+    // Zufahrt nach Süden über einen Parkplatz (x −30…30, z 10…90), dort zwischen zwei Häusern hindurch, die näher beieinander stehen, als
+    // Fahrbahn und Abstand brauchen: Sie liegt danach in der Mitte zwischen ihnen
+    foreach (var (west, east) in new[] { (-3.5, 5.5), (-2.5, 2.5) })
+    {
+        var road = MakeRoad("s", [[0, 0, 0], [0, 0, 50], [0, 0, 100]], new RunEntry { From = 0, To = 2, Highway = "service", Role = "connector" });
+        var lot = new CarParkEntry { OsmWay = 5, Points = [[-30, 10], [30, 10], [30, 90], [-30, 90], [-30, 10]] };
+        var houses = new List<BuildingEntry> { new() { Osm = "w1", Center = [west - 10, 50], Length = 20, Width = 60, Angle = 0 }, new() { Osm = "w2", Center = [east + 10, 50], Length = 20, Width = 60, Angle = 0 } };
+        Check(CarParks.MarkParkRoads([road], [lot], houses) == 1, "Zufahrt nicht als Parkplatz-Zufahrt erkannt");
+        double x = road.Points.MinBy(p => Math.Abs(p[2] - 50))![0];
+        Check(Math.Abs(x - (west + east) / 2) < 0.25, $"Häuser bei {west}/{east}: Zufahrt bei x {x:0.00}");
+        Check(road.Points[0][0] == 0 && road.Points[^1][0] == 0, "Enden verschoben");
+    }
+}
+
+static void ServiceLoop()
+{
+    // Zufahrt nach Osten, an ihrem Ende eine Runde über den Hof (beide Enden an derselben Kreuzung): zwei Arme, jeder an seinem Knoten
+    var cfg = MappingConfig.Load(ShippedMapping());
+    using var src = FakePrefabs((Junctions.TMM.Prefab, [(new(-8.94f, 0, 0), Vector3.UnitX), (new(0, 0, -8), Vector3.UnitZ), (new(0, 0, 8), -Vector3.UnitZ)]));
+    EndInfo N(long id) => new() { Kind = "node", OsmNode = id };
+    RoadEntry R(string id, long a, long b, params double[][] pts) => new()
+    {
+        Id = id, Role = "connector", Start = N(a), End = N(b), Points = [.. pts], Closed = a == b, Runs = [new RunEntry { From = 0, To = pts.Length - 1, Highway = "service", Role = "connector" }],
+    };
+    var roads = new List<RoadEntry>
+    {
+        R("access", 1, 2, [40, 0, 0], [0, 0, 0]),
+        R("loop", 2, 2, [0, 0, 0], [0, 0, -10], [-86, 0, -10], [-99, 0, -3], [-100, 0, 12], [-91, 0, 26], [-72, 0, 34], [-54, 0, 38], [-28, 0, 38], [3, 0, 35], [0, 0, 0]),
+    };
+    Junctions.Reset(); Driveways.Join(new IntermediateFile(), [], cfg.Resolve, (_, _) => 0f);
+    Junctions.PrepareFieldTees(roads, []); Junctions.PrepareGravelForks(roads); Junctions.DirtThroughTees(roads);
+    var p = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []).Single(q => q.OsmNode == 2);
+    Check(roads.Count == 3 && p.Def == Junctions.TMM && p.Arms.All(a => roads.Contains(a.Road)) && p.Arms.Select(a => a.Road).Distinct().Count() == 3, $"{roads.Count} Straßen: {string.Join(" ", p.Arms.Select(a => a.Road.Id))}");
+    Check(Junctions.Prepare(p, src, out var why), why ?? "?");
+    for (int i = 0; i < 3; i++)
+    {
+        var r = p.Arms[i].Road; var n = p.NodePos[p.NodeOf[i]]; var e = Junctions.StartsAt(r, p.Anchor) ? r.Points[0] : r.Points[^1];
+        Check(Math.Abs(e[0] - n.X) < 0.01 && Math.Abs(e[2] - n.Z) < 0.01 && Vector2.Dot(p.Arms[i].Away, new(-p.Inward[p.NodeOf[i]].X, -p.Inward[p.NodeOf[i]].Z)) > 0.9f, $"{r.Id} endet bei {e[0]:0.0}/{e[2]:0.0}, Knoten {n}");
+    }
+}
+
 static void GravelForkChain()
 {
     var cfg = MappingConfig.Load(ShippedMapping());
@@ -4461,6 +4510,13 @@ static void SteepPieces()
     var e = MakeRoad("e", [[0, 0, 0], [40, 0, 0], [48, 2, 0], [80, 2, 0]], Road("service", 0, 2), Road("service", 2, 3, true));
     RoadGrades.Apply([e], []);
     Check(e.Points[2][1] >= 1.999 && e.Points[3][1] >= 1.999 && Steepest(e) <= 0.101 && e.Points[1][1] > 1, $"Brücke auf {e.Points[2][1]:0.00}, davor {e.Points[1][1]:0.00}");
+    // 3 m auf 10 m: das Steilstück der eigenen Straße ist keine Brücke neben ihr, eine andere Straße 3 m höher schon
+    foreach (bool under in new[] { false, true })
+    {
+        var h = MakeRoad("h", [[0, 0, 0], [40, 0, 0], [50, 3, 0], [100, 3, 0]], Road("service", 0, 3));
+        RoadGrades.Apply(under ? [h, MakeRoad("o", [[40, 3, -30], [40, 3, 30]], Road("secondary", 0, 1))] : [h], []);
+        Check(under ? h.Points[1][1] < 0.001 : Steepest(h) <= 0.101 && h.Points[1][1] > 0.5, $"Steilstück {(under ? "unter einer Straße" : "allein")}: {Steepest(h):P1}, davor {h.Points[1][1]:0.00}");
+    }
     // Weg auf der Brücke abgeschnitten, der Feldweg dahinter beginnt 1,6 m tiefer am selben Punkt
     var f = MakeRoad("f", [[0, 4, 0], [30, 4, 0]], Road("path", 0, 1, true)); var g = MakeRoad("g", [[30, 2.4, 0], [37, 2.4, 0], [60, 2.4, 0]], Road("track", 0, 2));
     RoadGrades.Apply([f, g], []);
@@ -4503,6 +4559,28 @@ static void PushKeepsPrefabEnds()
     MinorPush.Apply([mw, r], run => run.Highway == "motorway" ? (8f, 0f) : (5f, 0f), [], []);
     Check(r.Points[0][2] == 12 && r.Points[^1][2] == 12, $"Enden verschoben: {r.Points[0][2]:0.0}/{r.Points[^1][2]:0.0}");
     Check(r.Points[6][2] > 13 && r.Points.Zip(r.Points.Skip(1), (p, q) => Math.Abs(q[2] - p[2])).Max() < 2, $"Mitte bei {r.Points[6][2]:0.0}, größter Sprung {r.Points.Zip(r.Points.Skip(1), (p, q) => Math.Abs(q[2] - p[2])).Max():0.0}");
+}
+
+static void PushStaysOnItsSide()
+{
+    // Fußweg 8 m neben einer Fahrbahn bei z = 0 (nötig: 10,25 m), ein kurzer Weg dahinter macht die Stelle eng
+    RoadEntry Line(string id, string hw, double z, double from, double to)
+    {
+        int n = (int)((to - from) / 5);
+        return MakeRoad(id, Enumerable.Range(0, n + 1).Select(i => new double[] { from + i * 5, 0, z }).ToArray(), new RunEntry { From = 0, To = n, Highway = hw });
+    }
+    List<double> Push(params RoadEntry[] roads)
+    {
+        var way = Line("w", "path", -8, -100, 100);
+        MinorPush.Apply([way, .. roads], run => (run.Highway == "secondary" ? 5.5f : 2.25f, 0f), [], [], tracks: true);
+        return way.Points.Select(p => p[2]).ToList();
+    }
+    // zweite Fahrbahn bei z = 12: drüben wäre es auf ganzer Länge eng – der Weg bleibt, wo er ist
+    var two = Push(Line("a", "secondary", 0, -100, 100), Line("b", "secondary", 12, -100, 100), Line("c", "service", -16, -10, 10));
+    Check(two.Max() < -8, $"Weg auf der anderen Seite (z bis {two.Max():0.0})");
+    // nur eine Fahrbahn, dahinter auf ganzer Länge ein Weg: die andere Seite ist frei
+    var one = Push(Line("a", "secondary", 0, -100, 100), Line("c", "service", -16, -100, 100));
+    Check(one.Min() > 8, $"Weg nicht auf die freie Seite gewechselt (z ab {one.Min():0.0})");
 }
 
 static void PavedMeetsGravel()

@@ -255,6 +255,7 @@ public static class MapWriter
         // Flip: die Straße beginnt am Übergang (ihre Richtung liegt am anderen Ende fest) – sein Ursprung kommt an die Kreuzung
         var fieldCuts = new Dictionary<(Junctions.Plan, int), (Vector3 P, Vector3 U, Interchanges.PrefabDef T, bool Flip)>();
         var transHeads = new List<(Vector2 P, Vector2 Out)>();   // straßenseitige Enden der Übergänge
+        var transNodes = new List<Vector3>();                    // … mit ihrer Höhe: waagrecht am Kreuzungs-Prefab
         foreach (var jp in junctionPlans)
             for (int i = 0; i < jp.Arms.Length; i++)
             {
@@ -288,7 +289,7 @@ public static class MapWriter
                 for (int q = 1; q < pts.Count; q++) cum.Add(cum[^1] + Vector3.Distance(ToVector(pts[q - 1]) with { Y = 0 }, ToVector(pts[q]) with { Y = 0 }));
                 var others = valid.Where(r => r != ar).SelectMany(r => r.Points).Select(q => new Vector2((float)q[0], (float)q[2])).ToList();
                 List<double[]>? np = null; int jFar = -1;
-                transHeads.Add((new(head.X, head.Z), new(dOut.X, dOut.Z)));
+                transHeads.Add((new(head.X, head.Z), new(dOut.X, dOut.Z))); transNodes.Add(head with { Y = pk.Y });
                 if (narrowing && Driveways.Is(ar) || dirtArm && Junctions.TightGravel(jp, ar))
                 {
                     if (!Driveways.Lead(ar, st, head, dOut, narrowing ? 0 : Junctions.GravelRadius)) continue;
@@ -424,7 +425,7 @@ public static class MapWriter
         if (Junctions.EaseArms(valid, junctionPlans) is > 0 and var eased) warnings.Add($"Info: {eased} befestigte Arme kleiner oder versetzter Einmündungen in weiterem Bogen geführt");
         // Steilstücke an waagrechten Prefabs auf die Strecke davor verteilen (bevor Abzweige und Zufahrten sich nach den Höhen richten)
         var levels = placed.SelectMany(pl => new[] { pl.First, pl.Last, pl.RampPrefab }).OfType<Prefab>().SelectMany(pf => pf.Nodes.Select(n => n.Position))
-                           .Concat(junctionPlans.SelectMany(jp => jp.NodePos)).ToList();
+                           .Concat(junctionPlans.SelectMany(jp => jp.NodePos)).Concat(transNodes).ToList();
         var grades = RoadGrades.Apply(valid, levels);
 
         // Abzweige ohne Prefab bis an den Fahrbahnrand der anderen Straße zurücknehmen

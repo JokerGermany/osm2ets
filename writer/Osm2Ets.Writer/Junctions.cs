@@ -487,6 +487,7 @@ public static partial class Junctions
                 var others = roads.Where(o => o != r && (o.Start?.OsmNode == node || o.End?.OsmNode == node)).ToList();
                 if (others.Count != 1 || others[0].Start?.OsmNode != node || others[0].End?.OsmNode == node) continue;
                 var f = others[0];
+                if (Ring(r.Start, f.End)) continue;
                 if (Class21(r.Runs[^1]) != Class21(f.Runs[0]) || Class21(r.Runs[^1]) == 0) continue;
                 int off = r.Points.Count - 1;
                 r.Points = r.Points.Concat(f.Points.Skip(1)).ToList();
@@ -1087,6 +1088,10 @@ public static partial class Junctions
         return detached;
     }
 
+    /// <summary>Verbunden endeten die beiden Straßen dort, wo sie beginnen: zwei Hälften einer geteilten Runde (<see cref="SplitLoops"/>). Ihre
+    /// Kreuzung braucht sie als zwei Arme.</summary>
+    private static bool Ring(EndInfo? a, EndInfo? b) => a is { Kind: "node", OsmNode: long x } && b is { Kind: "node", OsmNode: long y } && x == y;
+
     /// <summary>Verbindet die beiden Zweirichtungsstraßen an einem Knoten zu einer.</summary>
     private static void JoinAt(List<RoadEntry> roads, long node)
     {
@@ -1095,6 +1100,7 @@ public static partial class Junctions
             foreach (var st in new[] { true, false })
                 if ((st ? r.Start : r.End) is { Kind: "node" } e && e.OsmNode == node) l.Add((r, st));
         if (l.Count != 2 || l[0].R == l[1].R || l.Any(e => e.R.Closed || e.R.Runs.Any(x => x.Oneway))) return;
+        if (Ring(l[0].AtStart ? l[0].R.End : l[0].R.Start, l[1].AtStart ? l[1].R.End : l[1].R.Start)) return;
         JoinPair(roads, l[0], l[1]);
     }
 
@@ -1759,7 +1765,7 @@ public static partial class Junctions
         "unclassified" or "residential" or "living_street" or "road" => 4, "service" => 3, "track" => 2, _ => 1,
     };
     /// <summary>Kürzeste Verbindung (m) zwischen zwei Kreuzungsknoten, die zu einem Knoten zusammengefasst werden.</summary>
-    public const float CollapseMax = 8f;
+    public const float CollapseMax = 9f;
     /// <summary>Zwei Kreuzungen, die nur eine sehr kurze Straße verbindet (z. B. Drive-in-Ausfahrt 6 m neben einer
     /// Parkplatzeinfahrt), passen nicht mit zwei Prefabs: die Verbindung entfällt, die Straßen des einen Knotens
     /// enden am anderen – eine Kreuzung mit höchstens vier Armen. OSM2ETS_NO_COLLAPSE=1 schaltet ab.</summary>
