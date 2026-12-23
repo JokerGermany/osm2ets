@@ -42,6 +42,62 @@ public static class Overlaps
 
     // ------------------------------------------------------------------ Abzweige kürzen
 
+    /// <summary>Ab dieser Stufe (m) zwischen einem freien Straßenende und der Straße daneben braucht es eine Böschung; ab
+    /// <see cref="StepBridge"/> m führt eine über die andere. Höchstens <see cref="StepReach"/> m werden weggenommen.</summary>
+    public const float StepMin = 0.5f, StepBridge = 4.5f, StepReach = 40f, StepSlope = 1.5f;
+
+    /// <summary>
+    /// Freie Straßenenden (Sackgasse in OSM, Ende der Stufe), die auf oder dicht neben einer anderen Straße liegen, aber höher oder
+    /// tiefer: so weit zurücknehmen, dass eine Böschung 1 : 1,5 dazwischenpasst. Sonst hängt das Ende als offene Stufe über ihr
+    /// (die neue Rampe der B 2 hört in OSM 4 m neben einem Feldweg auf, 1,8 m über ihm). Aus: OSM2ETS_NO_STEP_ENDS=1.
+    /// </summary>
+    public static int StepEnds(List<RoadEntry> roads, Func<RunEntry, float> halfWidth)
+    {
+        if (Environment.GetEnvironmentVariable("OSM2ETS_NO_STEP_ENDS") == "1") return 0;
+        var use = roads.SelectMany(r => new[] { r.Start, r.End }).Where(e => e is { Kind: "node", OsmNode: not null }).GroupBy(e => e!.OsmNode!.Value).ToDictionary(g => g.Key, g => g.Count());
+        int n = 0;
+        foreach (var r in roads)
+        {
+            if (r.Closed || r.Points.Count < 2 || MapWriter.IsRail(r)) continue;
+            foreach (bool atStart in new[] { true, false })
+            {
+                var run = atStart ? r.Runs[0] : r.Runs[^1];
+                if ((atStart ? r.Start : r.End) is not ({ Kind: "cut" } or { Kind: "node" }) || (atStart ? r.Start : r.End) is { OsmNode: long id } && use.GetValueOrDefault(id) > 1
+                    || run.Bridge || run.Tunnel || IsFoot(run)) continue;
+                var pts = (atStart ? r.Points : Enumerable.Reverse(r.Points)).Select(MapWriter.ToVector).ToList();
+                float hw = halfWidth(run), reach = MathF.Min(StepReach, ArcLength(r) - 15);
+                var near = roads.Where(o => o != r && !IsFoot(o.Runs[0])).SelectMany(o => Enumerable.Range(0, o.Points.Count - 1).Select(k => (A: MapWriter.ToVector(o.Points[k]), B: MapWriter.ToVector(o.Points[k + 1]), O: o, K: k)))
+                    .Where(q => DistSeg(new(pts[0].X, pts[0].Z), q.A, q.B).D < StepReach + 30).ToList();
+                bool Clear(Vector3 p) => near.All(q =>
+                {
+                    var (d, t) = DistSeg(new(p.X, p.Z), q.A, q.B);
+                    float dh = MathF.Abs(p.Y - (q.A.Y + (q.B.Y - q.A.Y) * t));
+                    if (dh < StepMin || dh > StepBridge) return true;
+                    var x = q.O.Runs.FirstOrDefault(u => u.From <= q.K && q.K < u.To) ?? q.O.Runs[^1];
+                    return x.Bridge || x.Tunnel || d >= hw + halfWidth(x) + MathF.Abs(CenterOf(x)) + StepSlope * dh;
+                });
+                float s = 0, acc = 0; int i = 0; bool ok = Clear(pts[0]);
+                while (!ok && s < reach)
+                {
+                    s += 0.5f;
+                    while (i + 2 < pts.Count && acc + Vector3.Distance(pts[i], pts[i + 1]) < s) { acc += Vector3.Distance(pts[i], pts[i + 1]); i++; }
+                    float len = Vector3.Distance(pts[i], pts[i + 1]);
+                    ok = Clear(Vector3.Lerp(pts[i], pts[i + 1], len > 0 ? Math.Clamp((s - acc) / len, 0, 1) : 1));
+                }
+                if (!ok || s == 0) continue;
+                CutEnd(r, atStart, s); r.LengthM = ArcLength(r); n++;
+            }
+        }
+        return n;
+
+        static (float D, float T) DistSeg(Vector2 p, Vector3 a3, Vector3 b3)
+        {
+            var a = new Vector2(a3.X, a3.Z); var ab = new Vector2(b3.X, b3.Z) - a; float l2 = ab.LengthSquared();
+            float t = l2 < 1e-8f ? 0 : Math.Clamp(Vector2.Dot(p - a, ab) / l2, 0, 1);
+            return (Vector2.Distance(p, a + ab * t), t);
+        }
+    }
+
     /// <summary>Modellmitte rechts der Straßenlinie je Lauf (für asymmetrische Modelle).</summary>
     public static Func<RunEntry, float> CenterOf = _ => 0f;
 

@@ -186,6 +186,16 @@ public static class PrefabFootprint
         return res;
     }
 
+    /// <summary>So weit (m) reicht die Fläche der kleinen Kreuzungen und Übergänge neben ihre Spurmitten (gemessen an den Modellen,
+    /// auf 0,1 m aufgerundet); große Kreuzungen, Ampeln und Universal-Prefabs bis 7,6 m, meist unter 6 m.</summary>
+    static readonly Dictionary<TruckLib.Token, float> SmallReach = new Dictionary<string, float>
+    {
+        ["mod_ger_42"] = 2.0f, ["ger_14006"] = 2.3f, ["ch_4202a"] = 2.4f, ["dlc_blke_173"] = 2.8f, ["mod_ger_46"] = 3.2f, ["ch_4203b"] = 3.3f,
+        ["ch_42029"] = 3.4f, ["2y01o"] = 3.9f, ["mod_ger_63"] = 4.0f, ["mod_ger_45"] = 4.3f, ["mod_ger_47"] = 4.3f, ["at_2i02y"] = 4.4f,
+    }.ToDictionary(e => (TruckLib.Token)e.Key, e => e.Value);
+    public const float DefaultReach = 6f;
+    public static float SurfaceReach(TruckLib.Token model) => SmallReach.GetValueOrDefault(model, DefaultReach);
+
     /// <summary>Je Prefab die Spurmitten und die Punkte <paramref name="side"/> m links und rechts davon (ohne Höhe).</summary>
     public static List<(Prefab Pf, List<Vector2> Points)> Beside(Map map, float side, Func<Prefab, bool> where) =>
         [.. Ppd.ToList().Where(e => map.MapItems.ContainsKey(e.Key.Uid) && where(e.Key))

@@ -108,7 +108,14 @@ public static class MapWriter
             if (ra > 0) warnings.Add($"Info: Rastplätze: {ra} Fahrgassen, {RestAreas.Tees.Count} Einmündungen von Zufahrten, {RestAreas.Transitions.Count} Übergänge zu Rampen");
         }
         else { RestAreas.Tees.Clear(); RestAreas.Transitions.Clear(); }
-        if (prefabs is not null) { Junctions.PrepareSlips(valid, warnings); Junctions.PrepareFuel(valid, warnings); Junctions.PrepareDepots(valid, prefabs.Get, input.TerrainGrid, warnings); 
+        if (prefabs is not null) { Junctions.PrepareSlips(valid, warnings); Junctions.PrepareFuel(valid, warnings); Junctions.PrepareDepots(valid, prefabs.Get, input.TerrainGrid, warnings); }
+        if (OsmBuildings.EndsBeforeWalls(valid, input.Buildings) is var (wallEnds, wallDrops) && wallEnds + wallDrops > 0)
+            warnings.Add($"Info: {wallEnds} Straßen, die in einem Gebäude enden, bis vor die Wand gekürzt, {wallDrops} kurze weggelassen");
+        Junctions.JoinSight(valid);
+        if (Junctions.Culverts(valid) is > 0 and var culverts)
+            warnings.Add($"Info: {culverts} Brücken bis {Junctions.CulvertMax:0} m über Bäche dicht an einer Kreuzung als Durchlass gebaut (Straße auf dem Boden)");
+        if (prefabs is not null)
+        {
             int pg = Junctions.PaveGaps(valid);
             if (pg > 0) warnings.Add($"Info: {pg} kurze Feldwegstücke ohne surface zwischen befestigten Straßen als Straße gebaut");
             Junctions.PrepareFieldTees(valid, warnings);
@@ -444,6 +451,8 @@ public static class MapWriter
         if (Overlaps.FootUnderRoads(valid, pairs, run => mapping.Resolve(run).Width / 2) is > 0 and var under)
             warnings.Add($"Info: Fuß-/Radwege an {under} Stellen unter der Fahrbahn unterbrochen");
         if (Overlaps.FootTeesPlaced > 0) warnings.Add($"Info: {Overlaps.FootTeesPlaced} Straßen und Feldwege enden rechtwinklig am Rand eines durchlaufenden Fuß-/Radwegs");
+        if (Overlaps.StepEnds(valid, run => mapping.Resolve(run).Width / 2) is > 0 and var steps)
+            warnings.Add($"Info: {steps} freie Straßenenden neben einer höheren oder tieferen Straße gekürzt (Platz für die Böschung)");
 
         // lange Abschnitte teilen, damit die Geländebreite nicht über hunderte Meter
         // an der engsten Stelle hängt
@@ -567,7 +576,7 @@ public static class MapWriter
         foreach (var jp in junctionPlans) obstacles.Add((jp.NodePos, jp.Def == Junctions.GravelT || Junctions.IsSurfaceChange(jp.Def) ? 2.65f : 6f));
         Driveways.Forks.Clear();
         Driveways.Forks.AddRange(junctionPlans.Where(p => p.NodePos.Length >= 3 && (p.Arms.All(a => Driveways.Is(a.Road))
-            || p.Arms.All(a => a.Road.Role == MappingConfig.VisibleRole) && (p.Def == Junctions.TMM || p.Def == Junctions.TMINIM || p.Def == Junctions.XMM || p.Def == Junctions.XMINIM)))
+            || p.Arms.All(a => (Junctions.StartsAt(a.Road, p.Anchor) ? a.Road.Runs[0] : a.Road.Runs[^1]).Role == MappingConfig.VisibleRole) && (p.Def == Junctions.TMM || p.Def == Junctions.TMINIM || p.Def == Junctions.XMM || p.Def == Junctions.XMINIM)))
             .Select(p => p.NodePos.Aggregate(Vector2.Zero, (a, v) => a + new Vector2(v.X, v.Z)) / p.NodePos.Length));
         // Grundstückszufahrten, die man von der Strecke aus sieht (Straßen und Prefabs liegen jetzt fest)
         if (input.TerrainGrid is { Nx: > 1, Nz: > 1 } tgd && Driveways.Enabled && input.Driveways.Count > 0)
@@ -1004,7 +1013,7 @@ public static class MapWriter
             // Gebäude vor dem Gelände: am Hang wird das Raster unter ihnen eingeebnet
             if (OsmBuildings.Enabled && buildings is not null && input.Buildings.Count > 0)
             {
-                buildingResult = OsmBuildings.Apply(map, input, valid, styles, buildings, PrefabFootprint.All(map, pf => !Junctions.IsNarrowPart(pf)), (x, z) => tg2.HeightAt(x, z), PrefabFootprint.All(map, Junctions.IsNarrowPart));
+                buildingResult = OsmBuildings.Apply(map, input, valid, styles, buildings, OsmBuildings.PrefabRoom(map), (x, z) => tg2.HeightAt(x, z), firstItem);
                 if (buildingResult.Pads.Count > 0) tg2.Post = OsmBuildings.PadPost(buildingResult.Pads, post);
             }
             if (RestParking.Pave(input) is > 0 and var restPaved) warnings.Add($"Info: Rastplätze: {restPaved} gepflasterte Flächen um WC-Häuser");
@@ -1323,12 +1332,13 @@ public static class MapWriter
                                    $"; {lr.Rotated} Quads mit gedrehtem Material (Reihen an der Längsseite)");
         }
         if (buildingResult is null && OsmBuildings.Enabled && buildings is not null && input.Buildings.Count > 0)
-            buildingResult = OsmBuildings.Apply(map, input, valid, styles, buildings, PrefabFootprint.All(map, pf => !Junctions.IsNarrowPart(pf)),
-                input.TerrainGrid is { Nx: > 1, Nz: > 1 } tgb ? (x, z) => tgb.HeightAt(x, z) : null, PrefabFootprint.All(map, Junctions.IsNarrowPart));
+            buildingResult = OsmBuildings.Apply(map, input, valid, styles, buildings, OsmBuildings.PrefabRoom(map),
+                input.TerrainGrid is { Nx: > 1, Nz: > 1 } tgb ? (x, z) => tgb.HeightAt(x, z) : null);
         if (buildingResult is { } br)
         {
             if (Junctions.ParkRowsRemoved > 0) warnings.Add($"Info: {Junctions.ParkRowsRemoved} Stellplatz-Reihen einem Gebäude gewichen");
-            if (OsmBuildings.Shifted > 0) warnings.Add($"Info: {OsmBuildings.Shifted} Gebäude bis {OsmBuildings.MaxShift:0} m von einer Fahrbahn weggerückt, {OsmBuildings.Shrunk} dafür bis auf 80 % verkleinert");
+            if (OsmBuildings.Shifted + OsmBuildings.Cut > 0)
+                warnings.Add($"Info: Platz für Fahrbahnen: {OsmBuildings.Shifted} Gebäude bis {OsmBuildings.FarShift:0} m weggerückt, {OsmBuildings.Shrunk} bis auf 80 % verkleinert, {OsmBuildings.Cut} an der Seite zur Straße gekürzt");
             warnings.Add($"Info: Gebäude: {br.Placed} von {input.Buildings.Count} gesetzt ({br.Items} Modelle, {br.Tiled} aus mehreren zusammengesetzt, {br.Pads.Count} am Hang eingeebnet); " +
                          $"weggelassen: {br.NoModel} ohne passendes Modell, {br.OnRoad} zu nah an Fahrbahn oder Böschung, {br.OnPrefab} an Prefabs, {br.Steep} zu steiles Gelände; " +
                          "Arten: " + string.Join(", ", br.ByKind.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key} {kv.Value}")) +

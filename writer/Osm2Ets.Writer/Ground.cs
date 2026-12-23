@@ -169,7 +169,8 @@ public sealed class Ground
         return low.Count;
     }
 
-    /// <summary>Höhe für ein Schild: der Boden, solange er nicht zu weit unter oder über der Fahrbahn liegt.</summary>
+    /// <summary>Höhe für ein Schild: der Boden, solange er nicht zu weit unter oder über der Fahrbahn liegt. Bis zum Doppelten von MaxBelow
+    /// steht es an dieser Grenze, sonst schwebte der Pfosten bei 1,21 m Unterschied um 1,21 m und bei 1,19 m gar nicht.</summary>
     public static float Stand(float? ground, float road) =>
-        ground is { } g && g >= road - MaxBelow && g <= road + MaxAbove ? g : road;
+        ground is { } g && g >= road - 2 * MaxBelow && g <= road + MaxAbove ? MathF.Max(g, road - MaxBelow) : road;
 }

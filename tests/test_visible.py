@@ -3,6 +3,7 @@
 import math
 
 import numpy as np
+import pytest
 
 from osm2ets.pipeline import build, implicit_bridges
 from osm2ets.qa import crossing_clearances
@@ -210,6 +211,12 @@ def test_line_of_sight_buildings_terrain_and_forest():
     hill = Sight(lambda xy: np.where(np.abs(xy[:, 1] - 80) < 15, 6.0, 0.0), 300.0)
     hill.add_eyes(road)
     assert hill.seen((0, 50)) and not hill.seen((0, 150))
+    # Waldhang gegenüber: Die Sichtlinie läuft über den Wipfeln und taucht erst vor dem Ziel in sie ein
+    slope = lambda xy: np.interp(xy[:, 1], [30, 50, 120, 220], [0, -40, -40, 10])  # noqa: E731
+    bare, wood = Sight(slope, 300.0), Sight(slope, 300.0, [], [(box(-50, 60, 60, 300), [])])
+    bare.add_eyes(road)
+    wood.add_eyes(road)
+    assert bare.seen((0, 180)) and not wood.seen((0, 180))
 
 
 def test_visible_piece_goes_on_while_in_sight(profile):
@@ -330,6 +337,118 @@ def test_profile_passes_the_network_settings_on(tmp_path):
     shipped = Path(osm2ets.__file__).parent / "profiles" / "de.yaml"
     own = tmp_path / "own.yaml"
     own.write_text(shipped.read_text(encoding="utf-8").replace("visible_through_m: 60", "visible_through_m: 0")
-                   .replace("visible_link_m: 50", "visible_link_m: 25"), encoding="utf-8")
+                   .replace("visible_link_m: 50", "visible_link_m: 25").replace("visible_stretch_m: 50", "visible_stretch_m: 0"), encoding="utf-8")
     a, b = load_profile("de").extras, load_profile(str(own)).extras
-    assert (a["visible_through_m"], a["visible_link_m"]) == (60, 50) and (b["visible_through_m"], b["visible_link_m"]) == (0, 25)
+    assert (a["visible_through_m"], a["visible_link_m"], a["visible_stretch_m"]) == (60, 50, 50)
+    assert (b["visible_through_m"], b["visible_link_m"], b["visible_stretch_m"]) == (0, 25, 0)
+
+
+def _net(loc, ways, profile, core=(1,)):
+    from array import array
+
+    from osm2ets.network import Network
+    from osm2ets.osmread import Way
+    net = Network([Way(id=i, nodes=array("q", n), tags=t) for i, n, t in ways], profile)
+    for e in net.edges:
+        if e.way.id in core:
+            e.role = "core"
+    return net
+
+
+def _shown(net, st, loc):
+    """Gezeigte Länge (m) je OSM-Weg."""
+    ll, out = {**loc, **st["locations"]}, {}
+    for e in [e for e in net.edges if e.role == "visible"] + st["partial"]:
+        pts = [ll[n] for n in e.node_ids()]
+        out[e.way.id] = out.get(e.way.id, 0) + sum(math.hypot((q[0] - p[0]) / DX, (q[1] - p[1]) / DY) for p, q in zip(pts, pts[1:]))
+    return out
+
+
+def test_roads_seen_from_afar_are_shown(profile):
+    """Wohnstraße mit einer Zufahrt 100 m neben der Strecke, dazu eine Runde um eine Halle: nirgends in visible_near_m, aber zu
+    sehen. Ohne visible_stretch_m fehlten sie samt allen Abzweigen; Fußwege und kurze freistehende Stücke bleiben weg."""
+    from osm2ets.extras import local_xy, visible_roads
+
+    road, track, foot = {"highway": "residential"}, {"highway": "track"}, {"highway": "footway"}
+    loc = {1: _pt(-300, 0), 2: _pt(300, 0), 3: _pt(-200, 100), 4: _pt(0, 100), 5: _pt(200, 100), 6: _pt(0, 160),
+           7: _pt(-200, 130), 8: _pt(200, 130), 11: _pt(-280, -150), 12: _pt(-240, -150), 13: _pt(100, -150), 14: _pt(160, -150),
+           21: _pt(-150, -100), 22: _pt(-110, -100), 23: _pt(-110, -140), 24: _pt(-150, -140)}
+    ways = [(1, [1, 2], {"highway": "secondary"}), (2, [3, 4, 5], road), (3, [4, 6], {"highway": "service"}), (4, [7, 8], foot),
+            (5, [11, 12], track), (6, [13, 14], track), (7, [21, 22, 23, 24, 21], {"highway": "service"})]
+
+    def run(in_sight=lambda lon, lat: True, skip=(), **kw):
+        net = _net(loc, ways, profile)
+        st = visible_roads(net, local_xy(loc), loc, frozenset({"residential", "service", "track", "footway"}), 0.0, 60.0, in_sight=in_sight,
+                           sight_m=300.0, near_only=frozenset(e.idx for e in net.edges if e.way.id in skip), **kw)
+        return _shown(net, st, loc), st
+
+    assert run()[0] == {}
+    far, st = run(stretch_m=50.0)
+    assert sorted(far) == [2, 3, 6, 7]
+    assert abs(far[2] - 400) < 2 and abs(far[3] - 60) < 1 and abs(far[6] - 60) < 1 and abs(far[7] - 160) < 2
+    assert abs(st["seen_m"] - 720) < 5          # samt dem weggelassenen 40-m-Stück
+    # nur bis x = 50 zu sehen: dort endet die Wohnstraße, ihre Zufahrt bleibt ganz
+    half = run(in_sight=lambda lon, lat: (lon - 11.5) / DX < 50, stretch_m=50.0)[0]
+    assert 245 < half[2] < 265 and abs(half[3] - 60) < 1 and 6 not in half
+    # Wege einer Firmenfläche mit Depot nur, wenn sie nah an der Strecke liegen
+    assert sorted(run(skip=(3, 7), stretch_m=50.0)[0]) == [2, 6]
+
+
+def test_short_far_pieces_leave_nothing_behind(profile):
+    """Ein Stern aus kurzen Stücken, zusammen gerade lang genug: Seine Arme entfallen als Stummel, das 2-m-Stück dazwischen bleibt
+    nicht allein in der Wiese stehen."""
+    from osm2ets.extras import local_xy, visible_roads
+
+    loc = {1: _pt(-300, 0), 2: _pt(300, 0), 31: _pt(-100, 200), 32: _pt(-98, 200), 33: _pt(-100, 213), 34: _pt(-112, 200),
+           35: _pt(-98, 196), 36: _pt(-78, 200)}
+    road = {"highway": "residential"}
+    ways = [(1, [1, 2], {"highway": "secondary"}), (8, [31, 32], road), (9, [31, 33], road), (10, [31, 34], road), (11, [32, 35], road),
+            (12, [32, 36], road)]
+    net = _net(loc, ways, profile)
+    st = visible_roads(net, local_xy(loc), loc, frozenset({"residential"}), 0.0, 60.0, in_sight=lambda lon, lat: True, sight_m=300.0, stretch_m=50.0)
+    assert st["seen_m"] > 50 and _shown(net, st, loc) == {}
+
+
+def test_road_goes_on_behind_its_cut_end(profile):
+    """Eine Straße, die die Stufe nach 50 m abschneidet (extend_ends), geht ab dem Schnittknoten als Sichtstück weiter, solange man
+    sie sieht – auch ihre Abzweige; der Schnittknoten verbindet beide."""
+    from osm2ets.extras import extend_ends, local_xy, visible_roads
+
+    loc = {1: _pt(-300, 0), 2: _pt(0, 0), 3: _pt(0, 150), 4: _pt(0, 600), 5: _pt(100, 150)}
+    ways = [(1, [1, 2], {"highway": "secondary"}), (2, [2, 3, 4], {"highway": "tertiary"}), (3, [3, 5], {"highway": "service"})]
+    classes = frozenset({"tertiary", "service"})
+    net = _net(loc, ways, profile)
+    ends = extend_ends(net, local_xy(loc), loc, classes, 50.0)
+    (part,), (src,) = ends["partial"], ends["partial_src"]
+    cut = part.node_ids()[-1]
+    assert cut < 0 and net.edges[src].way.id == 2
+    ll = {**loc, **ends["locations"]}
+    kw = dict(extra_edges=[part], blocked=frozenset([src]), in_sight=lambda lon, lat: (lat - LAT) / DY < 300, sight_m=300.0, stretch_m=50.0)
+    st = visible_roads(net, local_xy(ll), ll, classes, 0.0, 40.0, rests={src: [(cut, 2)]}, **kw)
+    shown = _shown(net, st, ll)
+    assert abs(shown[3] - 100) < 1 and 245 < shown[2] < 265      # von 50 m bis hinter den letzten sichtbaren Punkt (300 m)
+    assert sum(cut in e.node_ids() for e in st["partial"]) == 1 and st["continued"] == {src}
+
+
+def test_drivable_road_and_its_visible_rest_share_a_node(tmp_path, profile):
+    """Ganzer Lauf mit Geländemodell: Von der Landstraße an der Ausfahrt gehören zur Stufe 50 m, dahinter geht sie als eigenes Stück
+    mit der Rolle visible weiter. Beide hängen an einem gemeinsamen Knoten, dort ist kein offenes Ende (sonst Sperrbake und Lücke)."""
+    rasterio = pytest.importorskip("rasterio")
+    from rasterio.transform import from_origin
+
+    nodes = {1: _pt(-800, 0), 5: _pt(0, 0), 4: _pt(800, 0), 11: _pt(800, 30), 14: _pt(-800, 30), 21: _pt(150, -60), 22: _pt(170, -900), 23: _pt(700, -300)}
+    mw, st = {"highway": "motorway", "ref": "A 1", "oneway": "yes", "lanes": "2"}, {"highway": "secondary", "ref": "St 1"}
+    ways = [(1, [1, 5, 4], mw), (11, [11, 14], mw), (21, [5, 21], {"highway": "motorway_link", "oneway": "yes"}), (22, [21, 22], st), (23, [21, 23], st)]
+    dem = tmp_path / "flat.tif"
+    with rasterio.open(dem, "w", driver="GTiff", width=400, height=400, count=1, dtype="float32", crs="EPSG:4326",
+                       transform=from_origin(11.5 - 2000 * DX, LAT + 2000 * DY, 10 * DX, 10 * DY)) as ds:
+        ds.write(np.full((400, 400), 300.0, "float32"), 1)
+    model = build(str(write_osm(tmp_path / "e.osm", nodes, ways)), profile, "L1", dem_path=str(dem))
+    st1 = [r for r in model["roads"] if 22 in r["runs"][0]["osm_ways"]]
+    drive, seen = [next(r for r in st1 if r["role"] == role) for role in ("connector", "visible")]
+    assert 45 < drive["length_m"] < 55 and seen["length_m"] > 200
+    mine, theirs = [{r[k].get("osm_node"): r[k] for k in ("start", "end")} for r in (drive, seen)]
+    common = set(mine) & set(theirs) - {None}
+    assert len(common) == 1 and next(iter(common)) < 0
+    assert all(e["kind"] == "node" and not e.get("open") for ends in (mine, theirs) for n, e in ends.items() if n in common)
+    assert [e.get("open") for n, e in theirs.items() if n not in common] == [True]

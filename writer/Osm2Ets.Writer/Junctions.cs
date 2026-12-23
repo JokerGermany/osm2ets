@@ -483,7 +483,8 @@ public static partial class Junctions
             again = false;
             foreach (var r in roads)
             {
-                if (r.End?.OsmNode is not long node || node > -2_000_000 || PendingFork21.Any(f => f.Node == node)) continue;
+                // nur eigene Teilungsknoten (synth21) – auch die Pipeline vergibt negative Nummern (ab −1 000 000 000, Übergang zum Sichtstück)
+                if (r.End?.OsmNode is not (<= -2_000_000 and > -3_000_000) || r.End.OsmNode is not long node || PendingFork21.Any(f => f.Node == node)) continue;
                 var others = roads.Where(o => o != r && (o.Start?.OsmNode == node || o.End?.OsmNode == node)).ToList();
                 if (others.Count != 1 || others[0].Start?.OsmNode != node || others[0].End?.OsmNode == node) continue;
                 var f = others[0];
@@ -1007,7 +1008,7 @@ public static partial class Junctions
         static bool Fast((RoadEntry R, bool AtStart) e) => RunAt(e).Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link";
         // nur echte (befahrbare) Kreuzungen: mindestens drei Straßen, die keine Sichtstücke sind – an Kreuzungen
         // aus Sichtstücken bleibt alles wie bisher (dort braucht es kein Prefab; ein T passte oft schlecht)
-        static bool Real(List<(RoadEntry R, bool AtStart)> major) => major.Count(e => e.R.Role != "visible") >= 3;
+        static bool Real(List<(RoadEntry R, bool AtStart)> major) => major.Count(e => RunAt(e).Role != MappingConfig.VisibleRole) >= 3;
         int detached = 0, joined = 0, removed = 0;
         Detached.Clear();
         bool Detach((RoadEntry R, bool AtStart) m, List<RoadEntry> others, long node)
@@ -1104,8 +1105,63 @@ public static partial class Junctions
         JoinPair(roads, l[0], l[1]);
     }
 
-    /// <summary>Zwei Zweirichtungsstraßen, die an einem Knoten enden, zu einer verbinden (die erste bleibt).</summary>
-    private static void JoinPair(List<RoadEntry> roads, (RoadEntry R, bool AtStart) a, (RoadEntry R, bool AtStart) b)
+    /// <summary>Geht eine befahrbare Straße als Sichtstück weiter, teilt die Pipeline sie am Übergang (Garage und Depots kommen nur an
+    /// befahrbare Straßen). Danach wieder eine Straße: Der Übergang liegt oft 50 m hinter einer Kreuzung – deren Arm hätte keinen Platz
+    /// für seinen Bogen, und ein Wechsel Asphalt ↔ Schotter dort bekäme keinen Übergang. Jeder Abschnitt behält seine Rolle.</summary>
+    public static int JoinSight(List<RoadEntry> roads)
+    {
+        static RunEntry At((RoadEntry R, bool AtStart) e) => e.AtStart ? e.R.Runs[0] : e.R.Runs[^1];
+        static bool Seen((RoadEntry R, bool AtStart) e) => At(e).Role == MappingConfig.VisibleRole;
+        int n = 0;
+        for (bool again = true; again;)
+        {
+            again = false;
+            foreach (var l in EndsOf(roads).Values)
+            {
+                if (l.Count != 2 || l[0].R == l[1].R || l.Any(e => e.R.Closed || MapWriter.IsRail(e.R)) || l.Count(Seen) != 1 || l.Count(e => Overlaps.IsFoot(At(e))) == 1
+                    || Ring(l[0].AtStart ? l[0].R.End : l[0].R.Start, l[1].AtStart ? l[1].R.End : l[1].R.Start)) continue;
+                var (a, b) = Seen(l[0]) ? (l[1], l[0]) : (l[0], l[1]);
+                var (id, role) = (a.R.Id, a.R.Role);
+                if (l.Any(e => e.R.Runs.Any(x => x.Oneway)))
+                {
+                    // Einbahnstraßen nicht umdrehen: Die eine muss dort enden, wo die andere beginnt
+                    if (a.AtStart == b.AtStart) continue;
+                    if (a.AtStart) (a, b) = (b, a);
+                }
+                DropJoint(a.R, JoinPair(roads, a, b));
+                (a.R.Id, a.R.Role) = (id, role);
+                n++; again = true;
+                break;
+            }
+        }
+        return n;
+    }
+
+    /// <summary>
+    /// Wo die Stufe eine Straße abschneidet, liegt der gemeinsame Punkt meist mitten in einer Geraden der OSM-Linie. Bliebe er nach dem Verbinden
+    /// stehen, liefe die Kurve dort auf der Sehne und böge danach enger ab, auch in der Höhe (Zufahrt am Bindlacher Berg). Deshalb entfällt er,
+    /// wenn er höchstens 0,3 m seitlich und 1 m in der Höhe von der Geraden zwischen seinen Nachbarn abweicht; die Grenze zwischen befahrbar und
+    /// nur sichtbar rückt zum näheren Nachbarn.
+    /// </summary>
+    private static void DropJoint(RoadEntry r, int k)
+    {
+        int i = r.Runs.FindIndex(x => x.To == k);
+        if (k < 1 || k > r.Points.Count - 2 || i < 0 || i + 1 >= r.Runs.Count || r.Runs[i + 1].From != k || !r.Runs[i].OsmWays.Intersect(r.Runs[i + 1].OsmWays).Any()) return;
+        var (a, p, b) = (MapWriter.ToVector(r.Points[k - 1]), MapWriter.ToVector(r.Points[k]), MapWriter.ToVector(r.Points[k + 1]));
+        Vector2 ab = new(b.X - a.X, b.Z - a.Z), ap = new(p.X - a.X, p.Z - a.Z);
+        float t = ab.LengthSquared() > 0 ? Vector2.Dot(ap, ab) / ab.LengthSquared() : 0;
+        if (t is <= 0 or >= 1 || Vector2.Distance(ap, ab * t) > 0.3f || MathF.Abs(a.Y + (b.Y - a.Y) * t - p.Y) > 1) return;
+        bool Room(int to) => to < k ? r.Runs[i].From < to : r.Runs[i + 1].To > to;      // beiden bleibt mindestens ein Stück
+        int edge = t < 0.5f ? k - 1 : k + 1;
+        if (!Room(edge)) edge = 2 * k - edge;
+        if (!Room(edge)) return;
+        r.Runs[i].To = r.Runs[i + 1].From = edge;
+        r.Points.RemoveAt(k);
+        foreach (var x in r.Runs) { if (x.From > k) x.From--; if (x.To > k) x.To--; }
+    }
+
+    /// <summary>Zwei Zweirichtungsstraßen, die an einem Knoten enden, zu einer verbinden (die erste bleibt). Rückgabe: Nummer des gemeinsamen Punkts.</summary>
+    private static int JoinPair(List<RoadEntry> roads, (RoadEntry R, bool AtStart) a, (RoadEntry R, bool AtStart) b)
     {
         var (r1, s1) = a; var (r2, s2) = b;
         if (s1) Connector.Reverse(r1);           // r1 endet jetzt am Knoten
@@ -1116,6 +1172,7 @@ public static partial class Junctions
         r1.End = r2.End;
         r1.LengthM = Interchanges.ArcLengthOf(r1);
         roads.Remove(r2);
+        return off;
     }
 
     /// <summary>Kürzer als das (m) gilt ein 2+1-Abschnitt mit umgekehrter mittlerer Spur nicht als eigener Abschnitt.</summary>
@@ -1917,6 +1974,41 @@ public static partial class Junctions
     public const float BridgeLead = 14f;
     public const float MaxBridgeShift = 15f;
     public static int BridgeShifted;
+
+    /// <summary>Brücke bis zu dieser Länge (m) über einen Bach oder Graben, höchstens so weit (m) von einer Kreuzung: Durchlass – die
+    /// Straße liegt dort auf dem Boden, der Bach läuft unter ihr durch. Als Brücke schob sie das Kreuzungs-Prefab bis 15 m zur
+    /// Seite, die Straßen daran mit. Aus: OSM2ETS_NO_CULVERTS=1.</summary>
+    public const float CulvertMax = 15f, CulvertReach = 30f;
+
+    public static int Culverts(List<RoadEntry> roads)
+    {
+        if (Environment.GetEnvironmentVariable("OSM2ETS_NO_CULVERTS") == "1") return 0;
+        var deg = roads.SelectMany(r => new[] { r.Start, r.End }).Where(e => e is { Kind: "node", OsmNode: not null }).GroupBy(e => e!.OsmNode!.Value).ToDictionary(g => g.Key, g => g.Count());
+        int n = 0;
+        foreach (var r in roads.Where(r => r.Points.Count > 1 && !MapWriter.IsRail(r)))
+            foreach (bool atStart in new[] { true, false })
+            {
+                if ((atStart ? r.Start : r.End) is not { Kind: "node", OsmNode: long id } || deg.GetValueOrDefault(id) < 3) continue;
+                if (DistToBridge(r, atStart) is not (>= 0 and <= CulvertReach)) continue;
+                var run = (atStart ? r.Runs : Enumerable.Reverse(r.Runs)).First(x => x.Bridge);
+                var pts = r.Points.GetRange(run.From, run.To - run.From + 1).Select(P).ToList();
+                if (Enumerable.Range(1, pts.Count - 1).Sum(i => Vector2.Distance(pts[i - 1], pts[i])) > CulvertMax) continue;
+                // führt eine Straße oder ein Gleis der Karte darunter hindurch, bleibt sie Brücke
+                bool over = roads.Any(o => o != r && Enumerable.Range(1, o.Points.Count - 1).Any(j =>
+                    Enumerable.Range(1, pts.Count - 1).Any(i => Cross(pts[i - 1], pts[i], P(o.Points[j - 1]), P(o.Points[j])))));
+                if (over) continue;
+                run.Bridge = false; run.Layer = 0; n++;
+            }
+        return n;
+
+        static bool Cross(Vector2 a, Vector2 b, Vector2 c, Vector2 d)
+        {
+            // nur echte Kreuzungen: gemeinsame Endpunkte (die Kreuzung selbst) zählen nicht
+            static float Side(Vector2 p, Vector2 q, Vector2 x) => (q.X - p.X) * (x.Y - p.Y) - (q.Y - p.Y) * (x.X - p.X);
+            if (Vector2.DistanceSquared(a, c) < 0.25f || Vector2.DistanceSquared(a, d) < 0.25f || Vector2.DistanceSquared(b, c) < 0.25f || Vector2.DistanceSquared(b, d) < 0.25f) return false;
+            return Side(a, b, c) * Side(a, b, d) < 0 && Side(c, d, a) * Side(c, d, b) < 0;
+        }
+    }
 
     /// <summary>Bogenlänge vom Straßenende bis zum ersten Brückenpunkt (−1 ohne Brücke in 60 m).</summary>
     private static float DistToBridge(RoadEntry r, bool atStart)
@@ -3404,7 +3496,7 @@ public static partial class Junctions
     }
 
     /// <summary>Punkt <paramref name="s"/> m entlang der Straße vom genannten Ende.</summary>
-    private static Vector2 PointAlong(RoadEntry r, bool atStart, float s)
+    internal static Vector2 PointAlong(RoadEntry r, bool atStart, float s)
     {
         var l = r.Points.Select(P).ToList();
         if (!atStart) l.Reverse();
@@ -3666,6 +3758,7 @@ public static partial class Junctions
         if (originArm < 0)
             originArm = Enumerable.Range(0, p.Arms.Length).FirstOrDefault(i =>
                 !Fixed.Contains(p.Arms[i].Road) && p.Arms[i].Road.Runs.All(x => !x.Oneway), -1);
+        if (originArm < 0) originArm = Enumerable.Range(0, p.Arms.Length).FirstOrDefault(i => FreeDirection(p.Arms[i].Road, []), -1);
         if (originArm < 0) { reason = "alle Arme beginnen am Prefab und lassen sich nicht umdrehen"; return false; }
         p.Origin = p.NodeOf[originArm];
         p.Bend = new float[p.Arms.Length];
@@ -4061,6 +4154,32 @@ public static partial class Junctions
         }
     }
 
+    /// <summary>Lässt sich die Straße umdrehen – notfalls, indem das Prefab an ihrem anderen Ende, an dessen Ursprung sie enden muss, seinen
+    /// Ursprung auf einen anderen Arm legt (einen, der dort endet, frei ist oder sich auf dieselbe Weise frei machen lässt)? Sonst fehlte
+    /// das letzte Prefab einer Kette: Übergang 2+1 → Landstraße zwischen zwei Kreuzungen, die beide ihren Ursprung an ihm hatten.</summary>
+    internal static bool FreeDirection(RoadEntry r, HashSet<Plan> seen)
+    {
+        if (r.Runs.Any(x => x.Oneway)) return false;
+        if (!Fixed.Contains(r)) return true;
+        var q = PlacedEnds.Values.Select(e => e.Plan).Distinct().FirstOrDefault(x => Enumerable.Range(0, x.Arms.Length).Any(k => k != x.SnapArm && x.Arms[k].Road == r && x.NodeOf[k] == x.Origin));
+        if (q is null || !seen.Add(q) || OwnOrigin(q.Def)) return false;
+        foreach (bool deep in new[] { false, true })
+            for (int j = 0; j < q.Arms.Length; j++)
+            {
+                var alt = q.Arms[j].Road; var at = q.NodePos[q.NodeOf[j]];
+                if (alt == r || j == q.SnapArm || Dropped.Contains(alt) || Fixed.Contains(alt) != deep) continue;
+                if (deep ? !FreeDirection(alt, seen) : StartsAt(alt, at) && alt.Runs.Any(x => x.Oneway)) continue;
+                if (StartsAt(alt, at)) Connector.Reverse(alt);
+                Fixed.Remove(r); Fixed.Add(alt);
+                q.Origin = q.NodeOf[j];
+                return true;
+            }
+        return false;
+    }
+
+    /// <summary>Prefabs, deren Ursprung an einem bestimmten Arm liegen soll.</summary>
+    static bool OwnOrigin(Def d) => d == TTURN || d == FORK21 || d == DROP21 || d == HATCH11 || d == GASR || d == GASB || IsDepot(d);
+
     /// <summary>Geradeaus-Fortsetzungen, die nicht verbunden werden konnten, weil ein Ursprungs-Arm seine
     /// Richtung festlegt: den Ursprung dieses Prefabs auf einen anderen, freien Arm legen. Rückgabe: Anzahl.</summary>
     public static int ReOrigin(List<Plan> plans, List<(RoadEntry A, RoadEntry B)> conflicts)
@@ -4071,7 +4190,7 @@ public static partial class Junctions
             foreach (var p in plans)
             {
                 int i = Array.FindIndex(p.Arms, a => a.Road == r);
-                if (i < 0 || p.NodeOf[i] != p.Origin || p.Def == TTURN || p.Def == FORK21 || p.Def == DROP21 || p.Def == HATCH11 || p.Def == GASR || p.Def == GASB || IsDepot(p.Def)) continue;
+                if (i < 0 || p.NodeOf[i] != p.Origin || OwnOrigin(p.Def)) continue;
                 int j = Enumerable.Range(0, p.Arms.Length).FirstOrDefault(k => k != i && k != p.SnapArm
                     && !Fixed.Contains(p.Arms[k].Road) && !Dropped.Contains(p.Arms[k].Road) && !involved.Contains(p.Arms[k].Road)
                     && p.Arms[k].Road.Runs.All(x => !x.Oneway), -1);

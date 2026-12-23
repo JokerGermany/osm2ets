@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Gleise nahe der Strecke (rail.rail_sections)."""
+from shapely.geometry import LineString
+
 from osm2ets.osmread import rail_tags
 from osm2ets.pipeline import build
 from osm2ets.qa import crossing_clearances
@@ -97,6 +99,25 @@ def test_rail_is_cut_at_level_crossing_with_map_road(tmp_path, profile):
     for r in rails:
         # 15 m längs des Gleises vor dem Bahnübergang; die Einfahrt kreuzt dort schräg (gut 50°)
         assert min(dist_to_link((p[0], p[2])) for p in r["points"]) >= 11.0
+
+
+def test_rail_runs_through_at_a_crossing_with_a_road_nobody_drives_on(tmp_path, profile):
+    """Kreuzt nur ein Sichtstück das Gleis ebenerdig (Feldweg neben der Autobahn), läuft es ohne Lücke durch – mit einem eigenen
+    Knoten an derselben Stelle, sonst wäre dort eine Kreuzung von Gleis und Straße."""
+    nodes = {31: _pt(-500, -45), 32: _pt(0, -45), 33: _pt(500, -45), 41: _pt(0, -15), 42: _pt(0, -400)}
+    ways = [(31, [31, 32, 33], {"railway": "rail"}), (41, [41, 32, 42], {"highway": "track"})]
+    _motorway(nodes, ways)
+    model = build(str(write_osm(tmp_path / "f.osm", nodes, ways)), profile, "L1")
+    (rail,) = _rails(model)
+    assert abs(rail["length_m"] - 1000) < 5
+    st = model["stats"]["railway"]
+    assert (st["level_crossings"], st["open_crossings"]) == (0, 1)
+    track = [r for r in model["roads"] if r["runs"][0]["highway"] == "track"]
+    assert track and {r["role"] for r in track} == {"visible"}
+    lines = [LineString([(p[0], p[2]) for p in r["points"]]) for r in (rail, *track)]
+    assert any(lines[0].crosses(t) for t in lines[1:])
+    ends = [{r[k].get("osm_node") for r in part for k in ("start", "end")} - {None} for part in ([rail], track)]
+    assert not ends[0] & ends[1]
 
 
 def test_rail_tags_tracks_and_direction():

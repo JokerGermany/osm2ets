@@ -74,7 +74,6 @@ internal static class OsmBuildings
     /// Luxemburg als ein deutscher Wohnblock.</summary>
     public const float OtherKindCost = 0.5f;
     public const float VarietyCost = 0.15f;  // so viel schlechter darf ein Modell zur Abwechslung sein
-    /// <summary>Größte Verschiebung (m) eines Gebäudes, das sonst auf einer Fahrbahn läge.</summary>
     /// <summary>Abstand (m) eines Fußwegs (Achse) von der Gebäudewand: Modell etwas größer als OSM + halbe Wegbreite.</summary>
     public const float PathWallGap = 1.8f;
     /// <summary>Fuß-, Rad- und Reitwege, die in OSM über ein Gebäude laufen oder an der Wand kleben, neben die Wand legen
@@ -109,28 +108,101 @@ internal static class OsmBuildings
         }
         return moved;
     }
-    public const float MaxShift = 6f;
-    public static int Shifted, Shrunk;
+    /// <summary>Größte Verschiebung (m) eines Gebäudes, das sonst auf einer Fahrbahn läge; bis <see cref="NearShift"/> m wird es
+    /// verschoben, bevor es an der Seite zur Straße gekürzt wird (höchstens auf <see cref="CutKeep"/> seiner Fläche, dann mit einem
+    /// Modell, das dazu passt): Das OSM-Rechteck eines Gebäudes mit Winkel oder Innenhof reicht oft über eine Straße.
+    /// Findet sich gar kein Platz, darf es bis <see cref="FarShift"/> m weit rücken.</summary>
+    public const float MaxShift = 6f, NearShift = 3f, FarShift = 8f, CutKeep = 0.55f;
+    public static int Shifted, Shrunk, Cut;
+    /// <summary>Anteile, um die ein Rechteck an seinen vier Seiten (Länge vorn/hinten, Breite links/rechts) gekürzt wird – höchstens an
+    /// zweien, die größte bleibende Fläche zuerst.</summary>
+    static readonly List<(float L0, float L1, float W0, float W1, float Keep)> CutSet = CutsBySize();
+    static List<(float, float, float, float, float)> CutsBySize()
+    {
+        var v = Enumerable.Range(0, 10).Select(k => k * 0.05f).ToArray();
+        return [.. from a in v from b in v from c in v from d in v
+                   where new[] { a, b, c, d }.Count(x => x > 0) is 1 or 2
+                   let keep = (1 - a - b) * (1 - c - d)
+                   where keep >= CutKeep
+                   orderby keep descending
+                   select (a, b, c, d, keep)];
+    }
+
+    /// <summary>Abstand (m) einer Strecke zum Rechteck [−hl, hl] × [−hw, hw]; 0, wenn sie es schneidet.</summary>
+    internal static float RectDistance(Vector2 p, Vector2 q, float hl, float hw)
+    {
+        if (Clips(p, q, hl, hw)) return 0;
+        static float ToRect(Vector2 v, float hl, float hw) => new Vector2(MathF.Max(MathF.Abs(v.X) - hl, 0), MathF.Max(MathF.Abs(v.Y) - hw, 0)).Length();
+        float d = MathF.Min(ToRect(p, hl, hw), ToRect(q, hl, hw)); var pq = q - p; float l2 = pq.LengthSquared();
+        foreach (var c in new Vector2[] { new(hl, hw), new(-hl, hw), new(-hl, -hw), new(hl, -hw) })
+            d = MathF.Min(d, Vector2.Distance(c, p + pq * (l2 < 1e-8f ? 0 : Math.Clamp(Vector2.Dot(c - p, pq) / l2, 0, 1))));
+        return d;
+    }
+
+    /// <summary>Läuft die Strecke durch das Rechteck [−hl, hl] × [−hw, hw] (Liang-Barsky)?</summary>
+    static bool Clips(Vector2 p, Vector2 q, float hl, float hw)
+    {
+        float t0 = 0, t1 = 1; var d = q - p;
+        foreach (var (pp, qq) in new[] { (-d.X, p.X + hl), (d.X, hl - p.X), (-d.Y, p.Y + hw), (d.Y, hw - p.Y) })
+        {
+            if (MathF.Abs(pp) < 1e-9f) { if (qq < 0) return false; continue; }
+            float t = qq / pp;
+            if (pp < 0) t0 = MathF.Max(t0, t); else t1 = MathF.Min(t1, t);
+            if (t0 > t1) return false;
+        }
+        return true;
+    }
+
+    static List<Vector2> Corners(Vector2 c, Vector2 u, float l, float w)
+    {
+        var n = new Vector2(-u.Y, u.X);
+        return [c - u * (l / 2) - n * (w / 2), c + u * (l / 2) - n * (w / 2), c + u * (l / 2) + n * (w / 2), c - u * (l / 2) + n * (w / 2)];
+    }
+
+    /// <summary>Fläche (m²), auf der ein Viereck im OSM-Rechteck eines Gebäudes liegt (an dessen vier Seiten abgeschnitten).</summary>
+    internal static float Overlap(List<Vector2> poly, BuildingEntry o)
+    {
+        float a = (float)(o.Angle * Math.PI / 180); var u = new Vector2(MathF.Cos(a), MathF.Sin(a)); var n = new Vector2(-u.Y, u.X); var c = new Vector2((float)o.Center[0], (float)o.Center[1]);
+        foreach (var (dir, max) in new[] { (u, (float)o.Length / 2), (-u, (float)o.Length / 2), (n, (float)o.Width / 2), (-n, (float)o.Width / 2) })
+        {
+            var next = new List<Vector2>();
+            for (int i = 0; i < poly.Count; i++)
+            {
+                var p = poly[i]; var q = poly[(i + 1) % poly.Count];
+                float dp = Vector2.Dot(p - c, dir) - max, dq = Vector2.Dot(q - c, dir) - max;
+                if (dp <= 0) next.Add(p);
+                if (dp < 0 && dq > 0 || dp > 0 && dq < 0) next.Add(p + (q - p) * (dp / (dp - dq)));
+            }
+            poly = next;
+            if (poly.Count < 3) return 0;
+        }
+        float s = 0;
+        for (int i = 0; i < poly.Count; i++) { var p = poly[i] - c; var q = poly[(i + 1) % poly.Count] - c; s += p.X * q.Y - p.Y * q.X; }
+        return MathF.Abs(s) / 2;
+    }
+
     static IEnumerable<Vector2> ShiftsFor(Vector2 u, Vector2 nrm)
     {
         // Raster aus Quer- und Längsverschiebungen (1 m), nach Weite geordnet
         var l = new List<(float D, Vector2 V)>();
-        for (int a = -(int)MaxShift; a <= MaxShift; a++)
-            for (int b = -(int)MaxShift; b <= MaxShift; b++)
-                if (a * a + b * b <= MaxShift * MaxShift) l.Add((a * a + b * b, nrm * a + u * b));
+        for (int a = -(int)FarShift; a <= FarShift; a++)
+            for (int b = -(int)FarShift; b <= FarShift; b++)
+                if (a * a + b * b <= FarShift * FarShift) l.Add((a * a + b * b, nrm * a + u * b));
         return l.OrderBy(x => x.D).Select(x => x.V);
     }
     public const float RoadGap = 2f;         // Abstand zum Fahrbahnrand (Modellbreite)
-    public const float BankDist = 20f;       // näher am Fahrbahnrand nur, wenn die Straße etwa auf
-    public const float BankHeight = 2f;      //   Geländehöhe liegt (sonst steht das Haus in der Böschung)
-    public const float PrefabGap = 8f;       // Abstand zu Prefab-Spurpunkten
-    public const float DrivewayForkReach = 12f;
+    /// <summary>Liegt die Straße um mehr als <see cref="BankHeight"/> m über oder unter dem Gelände am Haus, hält es Abstand (m) zu
+    /// ihrer Böschung: ebener Streifen neben der Fahrbahn, dann 1 : 1,5; höchstens <see cref="BankDist"/> m vom Fahrbahnrand.</summary>
+    public const float BankDist = 20f, BankHeight = 2f, BankFlat = 6f, BankRun = 1.5f;
+    static bool InBank(float edge, float dh) => MathF.Abs(dh) > BankHeight && edge < MathF.Min(BankDist, BankFlat + BankRun * MathF.Abs(dh));
+    /// <summary>Abstand (m) zu den Spurpunkten der Anschlussstellen (Seitenstreifen); an Kreuzungen wie neben Straßen
+    /// <see cref="RoadGap"/> zur Fläche (<see cref="PrefabFootprint.SurfaceReach"/> neben den Spurmitten).</summary>
+    public const float PrefabGap = 8f;
     /// <summary>WC-Haus (Rastplatz) zur Spurmitte eines Prefabs: es steht dicht an den schmalen Gabeln der Fahrgassen (halbe
-    /// Fahrbahn 3,25 m und 2 m Abstand) und darf vor ihnen ausweichen.</summary>
+    /// Fahrbahn 3,25 m und 2 m Abstand).</summary>
     public const float ToiletsGap = 5.25f;
     /// <summary>Gesetzte WC-Häuser: Mitte, Richtung der Vorderseite, halbe Tiefe und Breite (für <see cref="RestParking"/>).</summary>
     public static readonly List<(Vector2 C, Vector2 Front, float HalfDepth, float HalfWidth)> Toilets = [];
-    public const float TightGap = 3f;        // Abstand zur Spur schmaler Kreuzungen (ger4, Rand 1,2 m neben der Spur)
     public const float DepotGap = 3f;        // Abstand zum Umriss eines Firmen-Depots (eigene Gebäude)
     public const float MaxBuried = 3f;       // so tief darf die Bergseite im Gelände stecken
     public const int MaxTiles = 8;
@@ -203,6 +275,13 @@ internal static class OsmBuildings
     /// <summary>Tiles: Stücke längs, Rows: Reihen quer (nur Hallen, Läden, Büros, Höfe).</summary>
     public sealed record Choice(BuildingModel Model, int Tiles, float ScaleLong, float ScaleShort, float ScaleY, float Cost, int Rows = 1);
 
+    /// <summary>Übliche Höhe (m) je Art, wenn OSM weder height noch building:levels nennt. Ab dem 1,4-Fachen ist ein Modell im Nachteil,
+    /// ab dem Doppelten scheidet es aus: Zu 28 × 28 m im Dorf passte sonst allein ein Hochhaus mit 53 m.</summary>
+    static float UsualHeight(string kind) => kind switch
+    {
+        "house" or "farm" => 11f, "apartments" or "commercial" => 14f, "retail" => 9f, "shed" or "garage" or "toilets" => 5f, "greenhouse" => 6f, "church" => 30f, "silo" => 25f, _ => 12f,
+    };
+
     /// <summary>Bestes Modell für ein Rechteck L × B (Höhe h oder null) der Art kind; null, wenn keins passt.</summary>
     public static Choice? Choose(BuildingCatalog cat, string kind, double length, double width, double? height, string seed)
     {
@@ -229,6 +308,12 @@ internal static class OsmBuildings
                 float cost = MathF.Abs(MathF.Log(sl)) + MathF.Abs(MathF.Log(sw)) + extra + (n * w - 1) * (gh ? 0.005f : 0.05f)
                            + CountryCost(m.Country)
                            + (height is double h2 ? 0.5f * MathF.Abs(MathF.Log((float)(h2 / m.SizeY))) : 0);
+                if (height is null)
+                {
+                    float over = m.Max[1] * sy / UsualHeight(kind);
+                    if (over > 2) continue;
+                    cost += MathF.Max(0, MathF.Log(over / 1.4f));
+                }
                 all.Add(new Choice(m, n, sl, sw, sy, cost, w));
             }
         }
@@ -262,83 +347,179 @@ internal static class OsmBuildings
         return Quaternion.CreateFromYawPitchRoll(yaw, 0, 0);
     }
 
+    /// <summary>Ein Straßenende, das in OSM bis ins Gebäude reicht (Hallentor, Innenhof), endet so weit (m) vor der Wand; Sichtstücke,
+    /// von denen dann weniger als <see cref="EndWallMin"/> m bleiben, entfallen.</summary>
+    public const float EndWallGap = 1f, EndWallMin = 15f;
+    /// <summary>So nah (m) vor einer Straße, die auf das Haus zuführt und davor endet, weicht das Haus ihr nicht aus – auf den letzten
+    /// <see cref="EndLead"/> m zählt nur ihre Achse.</summary>
+    public const float EndNear = 6f, EndLead = 8f;
+
+    static bool InRect(BuildingEntry b, Vector2 q, float margin)
+    {
+        float a = (float)(b.Angle * Math.PI / 180); var d = q - new Vector2((float)b.Center[0], (float)b.Center[1]); var u = new Vector2(MathF.Cos(a), MathF.Sin(a));
+        return MathF.Abs(Vector2.Dot(d, u)) < b.Length / 2 + margin && MathF.Abs(Vector2.Dot(d, new(-u.Y, u.X))) < b.Width / 2 + margin;
+    }
+
+    /// <summary>Freie Straßenenden im Gebäude bis vor die Wand zurücknehmen: Sonst wich das Gebäude der Straße aus oder fehlte. Nicht
+    /// an Depots (eigener Knoten) und nicht an Fußwegen (Hauseingang). Aus: OSM2ETS_NO_END_WALLS=1.</summary>
+    public static (int Trimmed, int Dropped) EndsBeforeWalls(List<RoadEntry> roads, List<BuildingEntry> buildings)
+    {
+        if (Environment.GetEnvironmentVariable("OSM2ETS_NO_END_WALLS") == "1" || buildings.Count == 0) return (0, 0);
+        var use = roads.SelectMany(r => new[] { r.Start, r.End }).Where(e => e is { Kind: "node", OsmNode: not null }).GroupBy(e => e!.OsmNode!.Value).ToDictionary(g => g.Key, g => g.Count());
+        int trimmed = 0; var drop = new HashSet<RoadEntry>();
+        foreach (var r in roads)
+        {
+            if (r.Closed || r.Points.Count < 2 || MapWriter.IsRail(r) || Driveways.Is(r) || r.Runs.Any(Overlaps.IsFoot)) continue;
+            foreach (bool atStart in new[] { true, false })
+            {
+                var e = atStart ? r.Start : r.End;
+                if (e is { Kind: "prefab" } or { Kind: "node", OsmNode: < 0 } || e is { Kind: "node", OsmNode: long id } && use.GetValueOrDefault(id) > 1) continue;
+                var p = r.Points[atStart ? 0 : ^1]; var q = new Vector2((float)p[0], (float)p[2]);
+                if (buildings.FirstOrDefault(b => b.Area >= 20 && InRect(b, q, 0.3f)) is not { } house) continue;
+                // von innen nach außen bis zum ersten Punkt vor der Wand
+                double len = Interchanges.ArcLengthOf(r), s = 0.5;
+                Vector2 At(double d) { var v = Junctions.PointAlong(r, atStart, (float)d); return v; }
+                while (s < len && InRect(house, At(s), EndWallGap)) s += 0.5;
+                if (len - s < EndWallMin && r.Role == MappingConfig.VisibleRole) { drop.Add(r); break; }
+                if (len - s < 5) continue;
+                if (!atStart) Connector.Reverse(r);
+                bool ok = Interchanges.TrimStartExact(r, (float)s);
+                if (!atStart) Connector.Reverse(r);
+                if (ok) { r.LengthM = Interchanges.ArcLengthOf(r); trimmed++; }
+            }
+        }
+        roads.RemoveAll(drop.Contains);
+        return (trimmed, drop.Count);
+    }
+
+    /// <summary>Spurpunkte der gesetzten Prefabs mit dem Abstand (m), den ein Gebäude zu ihnen hält: Anschlussstellen samt
+    /// Seitenstreifen, Kreuzungen nur mit den Spurmitten und ihrer gemessenen Fläche daneben. Früher hielten Gebäude an allen Prefabs
+    /// bis 12,5 m Abstand zur Spurmitte und blieben aus dem ganzen Umkreis der Knoten weg – mitten im Ort fehlten sie an jeder Einmündung.</summary>
+    public static List<(Vector2 P, float Gap)> PrefabRoom(Map map)
+    {
+        static bool Kit(Prefab pf) => Interchanges.ShoulderOf(pf.Model) > 0;
+        return [.. PrefabFootprint.All(map, Kit).Select(p => (p, PrefabGap)),
+                .. PrefabFootprint.Beside(map, 0, pf => !Kit(pf)).SelectMany(e => e.Points.Select(p => (p, PrefabFootprint.SurfaceReach(e.Pf.Model) + RoadGap)))];
+    }
+
+    /// <summary>Straßenenden, an denen weder eine andere Straße noch ein Prefab anschließt.</summary>
+    static HashSet<(RoadEntry, bool)> FreeEnds(Map map, List<RoadEntry> roads)
+    {
+        static Vector2 V(double[] p) => new((float)p[0], (float)p[2]);
+        var at = new Dictionary<(int, int), List<(Vector2 P, RoadEntry? R)>>();
+        static (int, int) Key(Vector2 p) => ((int)MathF.Floor(p.X / 4), (int)MathF.Floor(p.Y / 4));
+        void Add(Vector2 p, RoadEntry? r) { var k = Key(p); (at.TryGetValue(k, out var l) ? l : at[k] = []).Add((p, r)); }
+        foreach (var r in roads.Where(r => r.Points.Count > 1)) { Add(V(r.Points[0]), r); Add(V(r.Points[^1]), r); }
+        foreach (var pf in map.MapItems.Values.OfType<Prefab>()) foreach (var n in pf.Nodes) Add(new(n.Position.X, n.Position.Z), null);
+        bool Free(Vector2 p, RoadEntry r)
+        {
+            var (kx, kz) = Key(p);
+            for (int dx = -1; dx <= 1; dx++)
+                for (int dz = -1; dz <= 1; dz++)
+                    if (at.TryGetValue((kx + dx, kz + dz), out var l) && l.Any(e => e.R != r && Vector2.DistanceSquared(e.P, p) < 1)) return false;
+            return true;
+        }
+        var res = new HashSet<(RoadEntry, bool)>();
+        foreach (var r in roads.Where(r => r.Points.Count > 1 && !r.Closed && !MapWriter.IsRail(r)))
+        {
+            if (Free(V(r.Points[0]), r)) res.Add((r, true));
+            if (Free(V(r.Points[^1]), r)) res.Add((r, false));
+        }
+        return res;
+    }
+
     public static Result Apply(Map map, IntermediateFile input, List<RoadEntry> roads,
                                IReadOnlyDictionary<RoadEntry, ResolvedStyle[]> styles, BuildingCatalog cat,
-                               IReadOnlyList<Vector2> prefabLanes, Func<float, float, float>? terrain, IReadOnlyList<Vector2>? narrowLanes = null)
+                               IReadOnlyList<(Vector2 P, float Gap)> prefabLanes, Func<float, float, float>? terrain, IReadOnlyDictionary<RoadEntry, Road>? firstItems = null)
     {
         var byKind = new Dictionary<string, int>();
         var byCountry = new Dictionary<string, int>();
         int placed = 0, items = 0, tiled = 0, noModel = 0, onRoad = 0, onPrefab = 0, steep = 0;
         Toilets.Clear();
-        Shifted = 0; ref int shifted = ref Shifted; Shrunk = 0; ref int shrunk = ref Shrunk;
+        Shifted = Shrunk = Cut = 0;
         var pads = new List<Pad>();
         if (input.Buildings.Count == 0) return new(0, 0, 0, 0, 0, 0, 0, byKind, byCountry, pads);
 
         // Fahrbahnen (alle Straßen und Gleise) und Prefab-Spurpunkte in Raster
         const float cell = 50f;
-        var segs = new Dictionary<(int, int), List<(Vector3 A, Vector3 B, float Half, bool Path)>>();
+        var segs = new Dictionary<(int, int), List<(Vector3 A, Vector3 B, float Half, bool Path, bool Dirt)>>();
+        var freeEnds = FreeEnds(map, roads);
         foreach (var r in roads)
         {
             if (!styles.TryGetValue(r, out var st) || r.Points.Count < 2) continue;
             if (Driveways.Is(r)) continue;      // Zufahrten enden vor dem Haus, das Haus weicht ihnen nicht
-            for (int i = 0; i + 1 < r.Points.Count; i++)
+            // Straße, die auf ein Haus zuführt und davor endet: auf den letzten Metern zählt nur ihre Achse
+            double total = Interchanges.ArcLengthOf(r), from = 0, till = total;
+            bool Meets(bool atStart)
+            {
+                if (!freeEnds.Contains((r, atStart))) return false;
+                var p = MapWriter.ToVector(r.Points[atStart ? 0 : ^1]); var o = p - MapWriter.ToVector(r.Points[atStart ? 1 : ^2]); var d = new Vector2(o.X, o.Z);
+                if (d.LengthSquared() < 1e-6f) return false;
+                d = Vector2.Normalize(d); var e = new Vector2(p.X, p.Z);
+                return input.Buildings.Any(b => Enumerable.Range(0, (int)EndNear + 1).Any(k => InRect(b, e + d * k, 0)));
+            }
+            if (Meets(true)) from = EndLead;
+            if (Meets(false)) till = total - EndLead;
+            double pos = 0; var item = firstItems?.GetValueOrDefault(r);
+            for (int i = 0; i + 1 < r.Points.Count; i++, item = item?.ForwardNode.ForwardItem as Road)
             {
                 var s = st[Math.Min(i, st.Length - 1)];
-                var a = MapWriter.ToVector(r.Points[i]); var b = MapWriter.ToVector(r.Points[i + 1]);
+                var a0 = MapWriter.ToVector(r.Points[i]); var b0 = MapWriter.ToVector(r.Points[i + 1]);
+                double len = Vector3.Distance(a0, b0), s0 = pos; pos += len;
+                if (len < 1e-6) continue;
+                // die gebaute Kurve (sie wölbt sich hinter einem Knick bis 3 m neben die Sehne), an den Grenzen der letzten Meter geteilt
+                bool curve = item is not null && Vector3.Distance(item.Node.Position, a0) < 1 && Vector3.Distance(item.ForwardNode.Position, b0) < 1;
+                int n = curve ? Math.Clamp((int)(len / 4), 1, 50) : 1;
+                var cuts = Enumerable.Range(0, n + 1).Select(k => s0 + len * k / n).ToList();
+                foreach (var c in new[] { from, till }) if (c > s0 + 0.01 && c < pos - 0.01) cuts.Add(c);
+                cuts.Sort();
+                Vector3 On(double at) => curve ? AreaCheck.Hermite(item!, (float)((at - s0) / len)).P : Vector3.Lerp(a0, b0, (float)((at - s0) / len));
+                for (int k = 0; k + 1 < cuts.Count; k++)
+                {
+                var a = On(cuts[k]); var b = On(cuts[k + 1]);
+                double mid = (cuts[k] + cuts[k + 1]) / 2;
                 float half = s.Width / 2 + MathF.Abs(s.ModelCenter) + MathF.Abs(s.Offset);
                 // Fuß-, Rad- und Feldwege führen in OSM oft dicht an der Hauswand entlang: dort zählt nur, dass
                 // die Wegachse nicht durchs Gebäude läuft (die Wegbreite der Karte ist meist breiter als real)
                 var run = r.Runs.FirstOrDefault(u => u.From <= i && i < u.To);
                 var hw = run?.Highway ?? "";
-                // asphaltierte Feldwege sind als richtige Straße gebaut (ger3): volle Breite
-                if (PathLike.Contains(hw) && !(hw == "track" && run is not null && !Junctions.IsDirtTrack(run))) half = 0.5f - RoadGap;
+                // asphaltierte Feldwege sind als richtige Straße gebaut (ger3): volle Breite; an Schotterwegen darf die Wand am Rand stehen
+                bool dirt = hw == "track" && run is not null && Junctions.IsDirtTrack(run);
+                if (dirt) half = MathF.Max(half - RoadGap, 0);
+                else if (PathLike.Contains(hw) && hw != "track") half = 0.5f - RoadGap;
                 // Service-Wege sind in der Karte breiter als meist real (ger3 6 m, Zufahrten oft 3–4 m): 2 m halbe Breite
                 else if (hw == "service") half = MathF.Min(half, 2f);
+                if (mid < from || mid > till) half = 0.5f - RoadGap;
                 bool pathAxis = half < 0;   // nur die Achse zählt (Fuß-/Feldweg, Drive-in)
                 float pad = MathF.Max(half, 0) + BankDist;
                 for (int gx = (int)MathF.Floor((MathF.Min(a.X, b.X) - pad) / cell); gx <= (int)MathF.Floor((MathF.Max(a.X, b.X) + pad) / cell); gx++)
                     for (int gz = (int)MathF.Floor((MathF.Min(a.Z, b.Z) - pad) / cell); gz <= (int)MathF.Floor((MathF.Max(a.Z, b.Z) + pad) / cell); gz++)
                     {
                         if (!segs.TryGetValue((gx, gz), out var l)) segs[(gx, gz)] = l = [];
-                        l.Add((a, b, half, pathAxis));
+                        l.Add((a, b, half, pathAxis, dirt));
                     }
+                }
             }
         }
-        var lanes = new Dictionary<(int, int), List<Vector2>>();
-        var tight = new Dictionary<(int, int), List<Vector2>>();
-        foreach (var p in narrowLanes ?? [])            // Übergänge und Schotter-Gabelungen sind so schmal wie die Wege daran
+        var lanes = new Dictionary<(int, int), List<(Vector2 P, float Gap)>>();
+        float maxGap = 0;
+        foreach (var e in prefabLanes)
         {
-            var k = ((int)MathF.Floor(p.X / cell), (int)MathF.Floor(p.Y / cell));
-            (tight.TryGetValue(k, out var tl) ? tl : tight[k] = []).Add(p);
+            var key = ((int)MathF.Floor(e.P.X / cell), (int)MathF.Floor(e.P.Y / cell));
+            (lanes.TryGetValue(key, out var l) ? l : lanes[key] = []).Add(e);
+            maxGap = MathF.Max(maxGap, e.Gap);
         }
-        foreach (var p in prefabLanes)
-        {
-            // schmale Kreuzung zweier Zufahrten oder Sichtstücke: liegt in OSM dicht zwischen den Häusern
-            if (Driveways.Forks.Any(f => Vector2.DistanceSquared(f, p) < DrivewayForkReach * DrivewayForkReach))
-            {
-                var k = ((int)MathF.Floor(p.X / cell), (int)MathF.Floor(p.Y / cell));
-                (tight.TryGetValue(k, out var tl) ? tl : tight[k] = []).Add(p);
-                continue;
-            }
-            var key = ((int)MathF.Floor(p.X / cell), (int)MathF.Floor(p.Y / cell));
-            if (!lanes.TryGetValue(key, out var l)) lanes[key] = l = [];
-            l.Add(p);
-        }
-        // Prefab-Flächen (Kreis um die Knoten); gerade Stücke mit zwei Knoten nicht: dort genügt der Abstand zur Spur
-        var prefabDisks = map.MapItems.Values.OfType<Prefab>().Where(pf => pf.Nodes.Count > 2).Select(pf =>
-        {
-            var c = pf.Nodes.Aggregate(Vector2.Zero, (s, n) => s + new Vector2(n.Position.X, n.Position.Z)) / pf.Nodes.Count;
-            float rad = pf.Nodes.Max(n => Vector2.Distance(c, new Vector2(n.Position.X, n.Position.Z)));
-            return (C: c, R: rad);
-        }).ToList();
 
+        // letzter Versuch: auch an Schotterwegen zählt nur, dass ihre Achse nicht durchs Gebäude läuft
+        bool tight = false;
         // nächster Fahrbahnpunkt: (Abstand zum Rand, Punkt, Höhe der Fahrbahn)
         (float Edge, Vector2 P, float Y) Nearest(Vector2 q, bool paths = true)
         {
             (float, Vector2, float) best = (float.PositiveInfinity, q, float.NaN);
             if (!segs.TryGetValue(((int)MathF.Floor(q.X / cell), (int)MathF.Floor(q.Y / cell)), out var l)) return best;
-            foreach (var (a, b, half, pathAxis) in l)
+            foreach (var (a, b, width, path, dirt) in l)
             {
+                bool pathAxis = path || dirt && tight; float half = dirt && tight ? 0.5f - RoadGap : width;
                 if (pathAxis && !paths) continue;
                 var a2 = new Vector2(a.X, a.Z); var ab = new Vector2(b.X, b.Z) - a2;
                 float l2 = ab.LengthSquared();
@@ -358,103 +539,171 @@ internal static class OsmBuildings
                 for (int gz = (int)MathF.Floor((c.Y - r) / cell); gz <= (int)MathF.Floor((c.Y + r) / cell); gz++)
                 {
                     if (!segs.TryGetValue((gx, gz), out var l)) continue;
-                    foreach (var (a, b, _, pathAxis) in l)
+                    foreach (var (a, b, _, path, dirt) in l)
                     {
-                        if (!pathAxis || !seen.Add((a, b))) continue;
-                        // Segment im Gebäude-System, an [-hl,hl]×[-hw,hw] abschneiden (Liang-Barsky)
+                        if (!path && !(dirt && tight) || !seen.Add((a, b))) continue;
                         var p0 = new Vector2(a.X, a.Z) - c; var p1 = new Vector2(b.X, b.Z) - c;
-                        float x0 = Vector2.Dot(p0, u), y0 = Vector2.Dot(p0, n), dx = Vector2.Dot(p1, u) - x0, dy = Vector2.Dot(p1, n) - y0;
-                        float t0 = 0, t1 = 1; bool ok = true;
-                        foreach (var (pp, qq) in new[] { (-dx, x0 + hl), (dx, hl - x0), (-dy, y0 + hw), (dy, hw - y0) })
-                        {
-                            if (MathF.Abs(pp) < 1e-9f) { if (qq < 0) { ok = false; break; } continue; }
-                            float t = qq / pp;
-                            if (pp < 0) t0 = MathF.Max(t0, t); else t1 = MathF.Min(t1, t);
-                            if (t0 > t1) { ok = false; break; }
-                        }
-                        if (ok) return true;
+                        if (Clips(new(Vector2.Dot(p0, u), Vector2.Dot(p0, n)), new(Vector2.Dot(p1, u), Vector2.Dot(p1, n)), hl, hw)) return true;
                     }
                 }
             return false;
         }
-        bool NearLane(Vector2 q, float laneGap = PrefabGap)
+        // Spurpunkt eines Prefabs näher am Rechteck (Mitte c, Achsen u und n, halbe Länge und Breite) als erlaubt?
+        bool OnPrefab(Vector2 c, Vector2 u, Vector2 n, float hl, float hw, float limit)
         {
-            foreach (var (dict, gap) in new[] { (lanes, laneGap), (tight, TightGap) })
-                for (int dx = -1; dx <= 1; dx++)
-                    for (int dz = -1; dz <= 1; dz++)
-                        if (dict.TryGetValue(((int)MathF.Floor(q.X / cell) + dx, (int)MathF.Floor(q.Y / cell) + dz), out var l))
-                            foreach (var p in l)
-                                if (Vector2.DistanceSquared(p, q) < gap * gap) return true;
+            float r = MathF.Sqrt(hl * hl + hw * hw) + maxGap;
+            for (int gx = (int)MathF.Floor((c.X - r) / cell); gx <= (int)MathF.Floor((c.X + r) / cell); gx++)
+                for (int gz = (int)MathF.Floor((c.Y - r) / cell); gz <= (int)MathF.Floor((c.Y + r) / cell); gz++)
+                    if (lanes.TryGetValue((gx, gz), out var l))
+                        foreach (var (p, g) in l)
+                        {
+                            var d = p - c; float gap = MathF.Min(g, limit);
+                            float x = MathF.Max(MathF.Abs(Vector2.Dot(d, u)) - hl, 0), y = MathF.Max(MathF.Abs(Vector2.Dot(d, n)) - hw, 0);
+                            if (x * x + y * y < gap * gap) return true;
+                        }
             return false;
         }
 
+        // Fahrbahnrand näher am Rechteck als RoadGap (Wege, bei denen nur die Achse zählt: AxisCrosses)?
+        bool RoadHit(Vector2 c, Vector2 u, Vector2 n, float hl, float hw)
+        {
+            float r = MathF.Sqrt(hl * hl + hw * hw);
+            for (int gx = (int)MathF.Floor((c.X - r) / cell); gx <= (int)MathF.Floor((c.X + r) / cell); gx++)
+                for (int gz = (int)MathF.Floor((c.Y - r) / cell); gz <= (int)MathF.Floor((c.Y + r) / cell); gz++)
+                    if (segs.TryGetValue((gx, gz), out var l))
+                        foreach (var (a, b, half, path, dirt) in l)
+                        {
+                            if (path || dirt && tight) continue;
+                            var da = new Vector2(a.X, a.Z) - c; var db = new Vector2(b.X, b.Z) - c;
+                            if (RectDistance(new(Vector2.Dot(da, u), Vector2.Dot(da, n)), new(Vector2.Dot(db, u), Vector2.Dot(db, n)), hl, hw) < half + RoadGap - 0.02f) return true;
+                        }
+            return false;
+        }
+        var houses = new Dictionary<(int, int), List<BuildingEntry>>();
         foreach (var b in input.Buildings)
         {
-            var center = new Vector2((float)b.Center[0], (float)b.Center[1]);
-            double? h = b.Height ?? (b.Levels is double lv ? lv * 3.0 + 2.0 : null);
-            var ch = Choose(cat, b.Kind, b.Length, b.Width, h, b.Osm);
-            if (ch is null) { noModel++; if (Debug) Console.Error.WriteLine($"BNOMODEL {b.Kind} {b.Length:0.0} {b.Width:0.0} {b.Osm}"); continue; }
-            var m = ch.Model; bool wc = m.Kind == "toilets";
-            float ang = (float)(b.Angle * Math.PI / 180);
-            var u = new Vector2(MathF.Cos(ang), MathF.Sin(ang));
+            var key = ((int)MathF.Floor((float)b.Center[0] / cell), (int)MathF.Floor((float)b.Center[1] / cell));
+            (houses.TryGetValue(key, out var l) ? l : houses[key] = []).Add(b);
+        }
+        // Fläche (m²), auf der das Rechteck in Nachbarhäusern steht
+        float Crowd(BuildingEntry own, Vector2 c, Vector2 u, float l, float w)
+        {
+            float sum = 0; int kx = (int)MathF.Floor(c.X / cell), kz = (int)MathF.Floor(c.Y / cell);
+            for (int dx = -2; dx <= 2; dx++)
+                for (int dz = -2; dz <= 2; dz++)
+                    if (houses.TryGetValue((kx + dx, kz + dz), out var list))
+                        foreach (var o in list)
+                            if (o != own && Vector2.Distance(c, new((float)o.Center[0], (float)o.Center[1])) < (l + w + o.Length + o.Width) / 2) sum += Overlap(Corners(c, u, l, w), o);
+            return sum;
+        }
+        // Darf das Gebäude so stehen? Grund, warum nicht (road, prefab, depot, path), sonst null; dazu die Mitten der Kacheln und die
+        // Geländespanne an Ecken, Kantenmitten und Mitte jeder Kachel
+        string? Blocked(BuildingEntry b, Choice ch, Vector2 c, Vector2 u, float bl, float bw, bool moved, List<Vector2> tiles, out float hmin, out float hmax)
+        {
             var nrm = new Vector2(-u.Y, u.X);
-            // Vorderseite zur nächsten Straße: aus OSM (auch Straßen außerhalb der Karte), sonst die nächste
-            // Fahrbahn der Karte
-            var near = Nearest(center);
-            var toRoad = b.Street is { Length: 2 } st ? new Vector2((float)st[0], (float)st[1])
-                       : float.IsFinite(near.Edge) ? near.P - center : nrm;
-            var axis = m.LongIsX ? nrm : u;   // Richtung der lokalen z-Achse in der Welt (bis aufs Vorzeichen)
-            var front = Vector2.Dot(axis, toRoad) >= 0 ? axis : -axis;
-            var negZ = cat.Front == "-z" ? front : -front;
-            var rot = Facing(negZ);
-            float sx = m.LongIsX ? ch.ScaleLong : ch.ScaleShort, sz = m.LongIsX ? ch.ScaleShort : ch.ScaleLong;
-            var scale = new Vector3(sx, ch.ScaleY, sz);
-            // Lage prüfen: je Kachel Ecken, Kantenmitten und Mitte. Liegt das Gebäude auf einer Fahrbahn (z. B. Drive-in
-            // dicht an der Wand), um bis zu MaxShift m quer oder längs verschoben erneut versuchen
-            var tiles = new List<(Vector2 C, float H)>();
-            bool skip = false, failRoad = false, failPrefab = false;
-            float hmin = float.PositiveInfinity, hmax = float.NegativeInfinity;
-            var center0 = center;
-            float tileLen = 0, rowW = 0, bl = 0, bw = 0, fac = 1;
-            // passt es nirgends, das Modell bis auf 80 % verkleinert erneut versuchen
-            foreach (var f in new[] { 1f, 0.9f, 0.8f })
-            {
-            fac = f; bl = (float)b.Length * f; bw = (float)b.Width * f;
-            tileLen = bl / ch.Tiles; rowW = bw / ch.Rows;
-            foreach (var shift in ShiftsFor(u, nrm))
-            {
-                center = center0 + shift;
-                tiles.Clear(); skip = false; failRoad = failPrefab = false;
-                hmin = float.PositiveInfinity; hmax = float.NegativeInfinity;
-            for (int k = 0; k < ch.Tiles * ch.Rows && !skip; k++)
+            tiles.Clear(); hmin = float.PositiveInfinity; hmax = float.NegativeInfinity;
+            if (OnPrefab(c, u, nrm, bl / 2, bw / 2, ch.Model.Kind == "toilets" ? ToiletsGap : float.MaxValue)) return "prefab";
+            if (RoadHit(c, u, nrm, bl / 2, bw / 2)) return "road";
+            float tileLen = bl / ch.Tiles, rowW = bw / ch.Rows;
+            for (int k = 0; k < ch.Tiles * ch.Rows; k++)
             {
                 int i = k % ch.Tiles, j = k / ch.Tiles;
-                var tc = center + u * ((i + 0.5f) * tileLen - bl / 2) + nrm * ((j + 0.5f) * rowW - bw / 2);
+                var tc = c + u * ((i + 0.5f) * tileLen - bl / 2) + nrm * ((j + 0.5f) * rowW - bw / 2);
                 foreach (var (fl, fw) in new[] { (0f, 0f), (-0.5f, -0.5f), (0.5f, -0.5f), (0.5f, 0.5f), (-0.5f, 0.5f), (0f, -0.5f), (0f, 0.5f), (-0.5f, 0f), (0.5f, 0f) })
                 {
                     var q = tc + u * (fl * tileLen) + nrm * (fw * rowW);
                     // Wege, bei denen nur die Achse zählt, dürfen den Rand streifen (Modell oft etwas größer als OSM)
-                    bool outline = MathF.Abs(fl) == 0.5f && i is var _ && (i == 0 || i == ch.Tiles - 1) || MathF.Abs(fw) == 0.5f && (j == 0 || j == ch.Rows - 1);
-                    var nq = Nearest(q, paths: !outline || shift != Vector2.Zero);
+                    bool outline = MathF.Abs(fl) == 0.5f && (i == 0 || i == ch.Tiles - 1) || MathF.Abs(fw) == 0.5f && (j == 0 || j == ch.Rows - 1);
+                    var nq = Nearest(q, paths: !outline || moved);
                     float hq = terrain?.Invoke(q.X, q.Y) ?? float.NaN;
                     if (float.IsNaN(hq)) hq = float.IsNaN(nq.Y) ? 0 : nq.Y;
-                    if (nq.Edge < RoadGap || (nq.Edge < BankDist && MathF.Abs(nq.Y - hq) > BankHeight)) { failRoad = true; skip = true; if (Debug) Console.Error.WriteLine($"BROAD {b.Kind} {b.Osm} q {q} p {nq.P} rand {nq.Edge:0.0} m, Höhe Fahrbahn−Gelände {nq.Y - hq:0.0} m"); break; }
-                    if (NearLane(q, wc ? ToiletsGap : PrefabGap) || !wc && prefabDisks.Any(d => Vector2.DistanceSquared(d.C, q) < d.R * d.R) || Junctions.InDepot(q, DepotGap, rows: false)) { failPrefab = true; skip = true; if (Debug) Console.Error.WriteLine($"BPREFAB {b.Kind} {b.Osm} q {q} lane {NearLane(q)} disk {prefabDisks.Any(d => Vector2.DistanceSquared(d.C, q) < d.R * d.R)} depot {Junctions.InDepot(q, DepotGap, rows: false)} f {f} shift {shift}"); break; }
+                    if (Junctions.InDepot(q, DepotGap, rows: false)) return "depot";
+                    if (nq.Edge < RoadGap - 0.02f || InBank(nq.Edge, nq.Y - hq)) return "road";
                     hmin = MathF.Min(hmin, hq); hmax = MathF.Max(hmax, hq);
                 }
-                tiles.Add((tc, 0));
+                tiles.Add(tc);
             }
-                // Wegachsen zwischen den Prüfpunkten: kein Fuß-/Feldweg quer durchs (verschobene) Gebäude
-                if (!skip && AxisCrosses(center, u, nrm, bl / 2 - (shift == Vector2.Zero ? 0.5f : 0f), bw / 2 - (shift == Vector2.Zero ? 0.5f : 0f)))
-                { failRoad = true; skip = true; if (Debug) Console.Error.WriteLine($"BAXIS {b.Kind} {b.Osm} shift {shift}"); }
-                if (!skip) { if (shift != Vector2.Zero) shifted++; break; }
-                if (failPrefab && !wc) break;   // Prefab: nicht verschieben
+            // Wegachsen zwischen den Prüfpunkten: kein Fuß-/Feldweg quer durchs (verschobene) Gebäude
+            return AxisCrosses(c, u, nrm, bl / 2 - (moved ? 0f : 0.5f), bw / 2 - (moved ? 0f : 0.5f)) ? "path" : null;
+        }
+
+        foreach (var b in input.Buildings)
+        {
+            var center0 = new Vector2((float)b.Center[0], (float)b.Center[1]);
+            double? h = b.Height ?? (b.Levels is double lv ? lv * 3.0 + 2.0 : null);
+            var ch = Choose(cat, b.Kind, b.Length, b.Width, h, b.Osm);
+            if (ch is null) { noModel++; if (Debug) Console.Error.WriteLine($"BNOMODEL {b.Kind} {b.Length:0.0} {b.Width:0.0} {b.Osm}"); continue; }
+            bool wc = ch.Model.Kind == "toilets";
+            float ang = (float)(b.Angle * Math.PI / 180), len0 = (float)b.Length, wid0 = (float)b.Width;
+            var u = new Vector2(MathF.Cos(ang), MathF.Sin(ang));
+            // Platz suchen: an seiner Stelle; bis NearShift m zur Seite; an der Seite zur Straße gekürzt; weiter weg oder bis auf 80 %
+            // verkleinert – beim Verschieben möglichst nicht in ein Nachbarhaus
+            var tiles = new List<Vector2>();
+            Vector2 center = center0, along = u;
+            float bl = len0, bw = wid0, fac = 1, hmin, hmax;
+            var why = Blocked(b, ch, center0, u, len0, wid0, false, tiles, out hmin, out hmax);
+            if (why is not null && (why != "depot" || wc))      // das Depot bringt seine Gebäude mit: nicht daneben schieben
+            {
+                float crowd0 = Crowd(b, center0, u, len0, wid0) + 1;
+                bool Shift(Vector2 v, float f, bool apart)
+                {
+                    if (apart && Crowd(b, center0 + v, u, len0 * f, wid0 * f) > crowd0 || Blocked(b, ch, center0 + v, u, len0 * f, wid0 * f, v != Vector2.Zero, tiles, out hmin, out hmax) is not null) return false;
+                    (center, bl, bw, fac) = (center0 + v, len0 * f, wid0 * f, f);
+                    if (v != Vector2.Zero) Shifted++;
+                    if (f < 1) Shrunk++;
+                    return true;
+                }
+                bool Trim()
+                {
+                    var nrm0 = new Vector2(-u.Y, u.X); int tries = 0;
+                    foreach (var (l0, l1, w0, w1, _) in CutSet)
+                    {
+                        float l = len0 * (1 - l0 - l1), w = wid0 * (1 - w0 - w1);
+                        var c = center0 + u * (len0 * (l0 - l1) / 2) + nrm0 * (wid0 * (w0 - w1) / 2); var a = u;
+                        if (l < w) { (l, w) = (w, l); a = nrm0; }
+                        var an = new Vector2(-a.Y, a.X);
+                        if (OnPrefab(c, a, an, l / 2, w / 2, float.MaxValue) || RoadHit(c, a, an, l / 2, w / 2) || AxisCrosses(c, a, an, l / 2, w / 2)) continue;
+                        if (Choose(cat, b.Kind, l, w, h, b.Osm) is { } other && Blocked(b, other, c, a, l, w, true, tiles, out hmin, out hmax) is null)
+                        {
+                            (ch, center, along, bl, bw) = (other, c, a, l, w); Cut++;
+                            return true;
+                        }
+                        if (++tries >= 12) break;
+                    }
+                    return false;
+                }
+                var far = ShiftsFor(u, new Vector2(-u.Y, u.X)).ToLookup(v => v.Length() > MaxShift + 0.01f); var shifts = far[false].ToList();
+                bool found = shifts.Any(v => v != Vector2.Zero && v.Length() <= NearShift + 0.01f && Shift(v, 1, true)) || !wc && Trim()
+                    || new[] { true, false }.Any(apart => new[] { 1f, 0.9f, 0.8f }.Any(f => shifts.Any(v => Shift(v, f, apart))));
+                if (!found)
+                {
+                    tight = true;
+                    found = new[] { true, false }.Any(apart => new[] { 1f, 0.9f, 0.8f }.Any(f => shifts.Any(v => Shift(v, f, apart))));
+                    tight = false;
+                }
+                found = found || new[] { 1f, 0.9f, 0.8f }.Any(f => far[true].Any(v => Shift(v, f, true)));
+                if (Debug) Console.Error.WriteLine($"BPLACE {b.Kind} {b.Osm} {why} {(found ? $"verschoben {Vector2.Distance(center, center0):0.0} m, {bl:0.0} × {bw:0.0} statt {len0:0.0} × {wid0:0.0} m" : "kein Platz")}");
+                if (found) why = null;
             }
-            if (!skip || failPrefab && !wc) break;
+            if (why is not null)
+            {
+                if (why is "road" or "path") onRoad++; else onPrefab++;
+                if (Debug) Console.Error.WriteLine($"{(why is "road" or "path" ? "BROAD" : "BPREFAB")} {b.Kind} {b.Osm} {why}");
+                continue;
             }
-            if (!skip && fac < 1) { shrunk++; sx *= fac; sz *= fac; scale = new Vector3(sx, ch.ScaleY, sz); }
-            if (skip) { if (failRoad) onRoad++; else onPrefab++; }
-            if (skip) continue;
+            var m = ch.Model; u = along;
+            var nrm = new Vector2(-u.Y, u.X);
+            // Vorderseite zur nächsten Straße: aus OSM (auch Straßen außerhalb der Karte), sonst die nächste
+            // Fahrbahn der Karte
+            var near = Nearest(center0);
+            var toRoad = b.Street is { Length: 2 } st ? new Vector2((float)st[0], (float)st[1])
+                       : float.IsFinite(near.Edge) ? near.P - center0 : nrm;
+            var axis = m.LongIsX ? nrm : u;   // Richtung der lokalen z-Achse in der Welt (bis aufs Vorzeichen)
+            var front = Vector2.Dot(axis, toRoad) >= 0 ? axis : -axis;
+            var negZ = cat.Front == "-z" ? front : -front;
+            var rot = Facing(negZ);
+            float sx = (m.LongIsX ? ch.ScaleLong : ch.ScaleShort) * fac, sz = (m.LongIsX ? ch.ScaleShort : ch.ScaleLong) * fac;
+            var scale = new Vector3(sx, ch.ScaleY, sz);
             if (Debug) Console.Error.WriteLine($"BTILT {hmax - hmin:0.00} {b.Kind} {m.Min[1]:0.00} {b.Osm}");
             // Hanglage: das Modell so weit anheben, wie sein Sockel unter y = 0 reicht (höchstens um den
             // halben Höhenunterschied) – die Talseite steht dann auf dem Sockel, die Bergseite steckt
@@ -473,7 +722,7 @@ internal static class OsmBuildings
             var cLocal = new Vector3((m.Min[0] + m.Max[0]) / 2 * sx, 0, (m.Min[2] + m.Max[2]) / 2 * sz);
             var off = Vector3.Transform(cLocal, rot);
             var look = LookFor(m, b.Osm);
-            foreach (var (tc, _) in tiles)
+            foreach (var tc in tiles)
             {
                 var pos = new Vector3(tc.X - off.X, baseY - 0.1f, tc.Y - off.Z);
                 var item = Model.Add(map, pos, m.Token, m.Variant, look);

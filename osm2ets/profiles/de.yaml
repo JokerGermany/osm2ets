@@ -136,6 +136,11 @@ extras:
   #    befahrbaren Straße der Stufe aus sieht: Sichtlinie mit Geländemodell, Gebäuden und Wald, das
   #    Auge höchstens so weit entfernt, die Verlängerung höchstens viermal so lang. 0 = aus.
   visible_sight_m: 300
+  #    Dazu alle Straßen und Feldwege, die man aus dieser Entfernung sieht, auch ohne ein Stück in visible_near_m
+  #    (Wohnstraßen und Zufahrten hinter einem Feld, Abzweige der gezeigten Wege, die Fortsetzung hinter dem Ende einer
+  #    Straße der Stufe). Freistehende Stücke, von denen man weniger als so viel sieht, entfallen. Fuß- und Radwege
+  #    nur in visible_near_m. 0 = aus: nur Stücke von a) und b) und ihre offenen Enden.
+  visible_stretch_m: 50
   #    Bleiben an einem Knoten nur eine befestigte Straße und ein Schotterweg übrig: so viel der geradeaus
   #    weiterführenden Straße dazunehmen, damit dort eine Einmündung entsteht; ebenso, wo nur zwei gleichartige
   #    Straßen übrig bleiben, die dort um mehr als 60° umknicken. 0 = aus.
@@ -171,8 +176,8 @@ railway:
   # Lücken bis zu dieser Länge schließen; freistehende Stücke unter min_m weglassen (Spielmeter)
   gap_m: 300
   min_m: 200
-  # Bahnübergang mit einer Straße der Karte: Gleis beiderseits so weit unterbrochen – Prefabs für
-  # Bahnübergänge setzt osm2ets noch nicht (Spielmeter)
+  # Bahnübergang mit einer befahrbaren Straße der Karte: Gleis beiderseits so weit unterbrochen – Prefabs für
+  # Bahnübergänge setzt osm2ets noch nicht (Spielmeter). An Sichtstücken läuft es durch.
   level_crossing_gap_m: 15
   # Glättungsfenster der Geländehöhe längs des Gleises (Echtmeter) und größte Längsneigung
   # (Hauptbahnen meist höchstens 1,25 %, Nebenbahnen selten über 4 %)

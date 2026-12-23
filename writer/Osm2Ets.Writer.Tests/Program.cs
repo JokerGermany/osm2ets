@@ -18,6 +18,13 @@ var tests = new List<(string Name, Action Body)>
     ("Regression: Stück mit Mittelpunkt in knotenlosem Sektor bleibt erhalten", SectorWithoutNodeIsSaved),
     ("Auflösung Normal: Geländeraster wird neu berechnet", ResolutionRecalculatesTerrain),
     ("Knoten: geradeaus verbinden, Abzweig offen, Zweirichtung drehen", ConnectsThroughRoads),
+    ("Knoten ohne Prefab: Straße geht in die Straße über, nicht in die gerader liegende Zufahrt", RoadRunsOnIntoRoad),
+    ("Sichtstück: hinter dem befahrbaren Teil wieder eine Straße, Rollen und Einbahnrichtung bleiben", SightRestJoined),
+    ("Straßen, die im Gebäude enden: bis 1 m vor die Wand, kurze Sichtstücke entfallen", RoadEndsInBuilding),
+    ("Gebäude: Abstand zur Fläche einer Kreuzung, sonst zur Seite; am Ende einer Straße bleibt das Haus stehen", BuildingsBesideJunction),
+    ("Straßenende neben einer tieferen oder höheren Fahrbahn: für die Böschung gekürzt", EndsBesideStep),
+    ("Kurze Brücke über einen Bach an der Kreuzung: Durchlass, über eine Straße bleibt sie Brücke", CulvertAtJunction),
+    ("Kreuzungen: Ursprung der Nachbarn umlegen, wenn alle Arme einer Kreuzung schon vergeben sind", OriginMovedAlongChain),
     ("L5: Feldweg Geheimstraße, Fußweg und Parkplatzgasse nicht im Navi", MinorWaysHiddenFromNavigation),
     ("L5: Privatstraße behält ihren Typ, ist aber nicht im Navi", RestrictedWaysHidden),
     ("Gelände: Mittelstreifen endet vor der Gegenfahrbahn (asymmetrische Modellränder)", MedianTerrainStopsAtOtherCarriageway),
@@ -349,6 +356,12 @@ static void BuildingCatalogShipped()
     Check(picks.Select(p => (p.Token, p.Variant)).Distinct().Count() > picks.Select(p => p.Token).Distinct().Count(), "keine Abwechslung bei den Varianten");
     var looks = Enumerable.Range(0, 40).Select(i => OsmBuildings.LookFor(picks[i], $"w{i}")).ToList();
     Check(looks.Select((l, i) => picks[i].Looks.Contains(l)).All(x => x) && looks.Distinct().Count() > 1, "Looks nicht aus dem Modell oder ohne Abwechslung");
+    // ohne Höhe in OSM kein Hochhaus; mit Höhe schon
+    foreach (var (kind, usual) in new[] { ("house", 11f), ("apartments", 14f), ("commercial", 14f) })
+        foreach (var (l, w) in new[] { (28.0, 28.0), (30.0, 20.0), (22.0, 22.0) })
+            for (int i = 0; i < 20; i++)
+                Check(OsmBuildings.Choose(cat, kind, l, w, null, $"h{i}") is not { } t || t.Model.Max[1] * t.ScaleY <= 2 * usual, $"{kind} {l} × {w} m ohne Höhe: {OsmBuildings.Choose(cat, kind, l, w, null, $"h{i}")?.Model.Token}");
+    Check(Enumerable.Range(0, 20).Any(i => OsmBuildings.Choose(cat, "apartments", 28, 28, 53, $"h{i}") is { } t && t.Model.Max[1] * t.ScaleY > 40), "Hochhaus mit 53 m Höhe nicht gefunden");
     // WC-Haus eines Rastplatzes: das Modell deutscher Rastplätze, obwohl das Rechteck in OSM etwas abweicht
     Check(OsmBuildings.Choose(cat, "toilets", 10.5, 8.7, null, "w3") is { Model.Token: "dlc_fr_139", Tiles: 1 }, "WC-Haus nicht gefunden");
     // Winzige Hütte (2 × 1,5 m): kein Modell passt
@@ -4697,6 +4710,7 @@ static void SignsOnGround()
 {
     Check(Ground.Stand(null, 10) == 10 && Ground.Stand(9.5f, 10) == 9.5f && Ground.Stand(11, 10) == 11, "Schild nicht auf dem Boden");
     Check(Ground.Stand(6, 10) == 10 && Ground.Stand(14, 10) == 10, "Schild folgt einer hohen Böschung");
+    Check(Ground.Stand(8.7f, 10) == 10 - Ground.MaxBelow && Ground.Stand(7.7f, 10) == 10 - Ground.MaxBelow, "Schild knapp über der Grenze schwebt auf Fahrbahnhöhe");
     // Straße nach Osten, rechts (Süden) fällt das Gelände um 1 m je 10 m
     var map = new Map(); var r = Road.Add(map, new Vector3(0, 5, 0), new Vector3(30, 5, 0), "ger1", 20, 20);
     var q = r.Right.Terrain.QuadData; q.Offsets.Clear();
@@ -5529,4 +5543,200 @@ static void MapEndOtherSides()
     var yard = Prefab.Add(s4.Map, new Vector3(-185, 0, -100), "at_0j005", DepotPpd());
     yard.Attach(1, s4.Last[s4.Roads.Single(r => r.Id == "yard")].ForwardNode); string r4 = Run(s4);
     Check(yard.SlaveItems.OfType<Company>().Any() && r4 == "", r4);
+}
+
+static RoadEntry NodeRoad(string id, string highway, string role, long? a, long? b, params double[][] p)
+{
+    var r = MakeRoad(id, p, MakeRun(0, p.Length - 1, highway, role));
+    r.Start = a is null ? new() { Kind = "cut" } : new() { Kind = "node", OsmNode = a };
+    r.End = b is null ? new() { Kind = "cut" } : new() { Kind = "node", OsmNode = b };
+    return r;
+}
+
+static void RoadRunsOnIntoRoad()
+{
+    // Erlenweg an der Gärtnerei: Wohnstraße mit 24° Knick, die Zufahrt liegt nur 2° neben der Geraden
+    static double[] At(double az, double d) => [Math.Sin(az * Math.PI / 180) * d, 5, -Math.Cos(az * Math.PI / 180) * d];
+    List<RoadEntry> Net(string third, double bend) => [NodeRoad("a", "residential", "visible", null, 1, At(53, 80), At(0, 0)),
+        NodeRoad("b", "residential", "visible", 1, null, At(0, 0), At(233 + bend, 80)), NodeRoad("s", third, "visible", 1, null, At(0, 0), At(235, 40))];
+    string Pair(List<RoadEntry> l) => string.Join(",", Connector.Plan(l).Pairs.Select(q => string.Concat(new[] { q.From.Id, q.To.Id }.Order())));
+    Check(Pair(Net("service", 24)) == "ab" && Pair(Net("track", 24)) == "ab", "Straße geht in die Zufahrt über");
+    Check(Pair(Net("residential", 24)) == "as", "unter gleichen Straßen zählt der kleinere Knick");
+    Check(Pair(Net("service", 40)) == "as", "bei 40° Knick läuft die Straße in die Zufahrt");
+}
+
+static void SightRestJoined()
+{
+    // befahrbar bis (0,0), dahinter Sichtstück; am anderen Ende hängt noch eins
+    var roads = new List<RoadEntry> { NodeRoad("v", "secondary", "visible", -1_000_000_001, 5, [0, 5, 0], [100, 5, 0]), NodeRoad("c", "secondary", "connector", -1_000_000_001, 6, [0, 5, 0], [-50, 5, 0]),
+                                      NodeRoad("w", "secondary", "visible", 5, null, [100, 5, 0], [200, 5, 0]) };
+    Check(Junctions.JoinSight(roads) == 1 && string.Join(",", roads.Select(r => r.Id).Order()) == "c,w", string.Join(",", roads.Select(r => r.Id)));
+    var c = roads.Single(r => r.Id == "c");
+    Check(c.Role == "connector" && c.Points.Count == 3 && Math.Abs(c.LengthM - 150) < 0.01 && new[] { c.Start!.OsmNode, c.End!.OsmNode }.Order().SequenceEqual([5, 6]), $"{c.Role}, {c.Points.Count} Punkte, {c.LengthM} m");
+    Check(c.Runs.Count == 2 && c.Runs.All(x => x.Role == (c.Points[x.From][0] + c.Points[x.To][0] < 0 ? "connector" : "visible")), "Rollen der Abschnitte vertauscht");
+    // geschnitten mitten in einer Geraden: der Punkt entfällt, die Grenze der Rollen rückt zum näheren Nachbarn
+    (int Points, double Edge) Cut(double x, double z = 0, double y = 5, long way = 7)
+    {
+        var a = NodeRoad("c", "secondary", "connector", 6, -1_000_000_002, [-80, 5, 40], [-40, 5, 0], [x, y, z]); var b = NodeRoad("v", "secondary", "visible", -1_000_000_002, 8, [x, y, z], [40, 5, 0], [80, 5, 40]);
+        a.Runs[0].OsmWays = [7]; b.Runs[0].OsmWays = [way];
+        List<RoadEntry> l = [b, a];
+        Check(Junctions.JoinSight(l) == 1 && l is [{ Id: "c" }] && a.Runs is [{ From: 0, Role: "connector" }, { Role: "visible" }] && a.Runs[0].To == a.Runs[1].From && a.Runs[1].To == a.Points.Count - 1, "Abschnitte lückenhaft");
+        return (a.Points.Count, a.Points[a.Runs[0].To][0]);
+    }
+    Check(Cut(-10) == (4, -40) && Cut(10) == (4, 40), $"Schnittpunkt bleibt: {Cut(-10)}, {Cut(10)}");
+    Check(Cut(10, z: 2) == (5, 10) && Cut(10, y: 7) == (5, 10) && Cut(10, way: 9) == (5, 10), "Punkt der Straße entfallen");
+    // Einbahnstraßen: nur, wo die eine endet und die andere beginnt
+    List<RoadEntry> One(bool turned)
+    {
+        var a = NodeRoad("c", "secondary", "connector", 6, 7, [-50, 5, 0], [0, 5, 0]); var b = turned ? NodeRoad("v", "secondary", "visible", 8, 7, [80, 5, 0], [0, 5, 0]) : NodeRoad("v", "secondary", "visible", 7, 8, [0, 5, 0], [80, 5, 0]);
+        a.Runs[0].Oneway = b.Runs[0].Oneway = true; return [b, a];
+    }
+    var on = One(false);
+    Check(Junctions.JoinSight(on) == 1 && on is [{ Id: "c" }] && on[0].Points[0][0] == -50 && on[0].Points[^1][0] == 80, "Einbahnstraße umgedreht oder nicht verbunden");
+    Check(Junctions.JoinSight(One(true)) == 0, "zwei gegeneinander laufende Einbahnstraßen verbunden");
+    // dritte Straße am Knoten: Kreuzung
+    var tee = new List<RoadEntry> { NodeRoad("v", "secondary", "visible", 7, 5, [0, 5, 0], [100, 5, 0]), NodeRoad("c", "secondary", "connector", 7, 6, [0, 5, 0], [-50, 5, 0]), NodeRoad("s", "service", "visible", 7, 9, [0, 5, 0], [0, 5, 60]) };
+    Check(Junctions.JoinSight(tee) == 0 && tee.Count == 3, "an einer Kreuzung verbunden");
+}
+
+static void RoadEndsInBuilding()
+{
+    // Halle 40 × 20 m um (60, 0), ihre Wand steht bei x = 40
+    List<BuildingEntry> hall = [new() { Osm = "w1", Kind = "industrial", Center = [60, 0], Length = 40, Width = 20, Angle = 0, Area = 800 }];
+    foreach (bool atStart in new[] { true, false })
+    {
+        double[][] line = [[0, 5, 0], [30, 5, 0], [60, 5, 0]];
+        var r = atStart ? NodeRoad("r", "service", "visible", 2, 1, line.Reverse().ToArray()) : NodeRoad("r", "service", "visible", 1, 2, line);
+        var roads = new List<RoadEntry> { r, NodeRoad("m", "tertiary", "visible", 1, null, [0, 5, 0], [0, 5, 90]) };
+        Check(OsmBuildings.EndsBeforeWalls(roads, hall) == (1, 0) && roads.Count == 2, "nicht gekürzt");
+        Check(Math.Abs(r.Points.Max(p => p[0]) - 39) <= 0.5 && r.Points.Min(p => p[0]) == 0 && r.Runs[0].From == 0 && r.Runs[^1].To == r.Points.Count - 1, $"Ende bei {r.Points.Max(p => p[0]):0.0}");
+    }
+    // nur 12 m bis zur Wand: das Sichtstück entfällt, eine befahrbare Straße wird nur gekürzt
+    List<RoadEntry> Short(string role) => [NodeRoad("r", "service", role, 1, 2, [28, 5, 0], [60, 5, 0]), NodeRoad("m", "tertiary", role, 1, null, [28, 5, 0], [28, 5, 90])];
+    var seen = Short("visible"); var drive = Short("connector");
+    Check(OsmBuildings.EndsBeforeWalls(seen, hall) == (0, 1) && seen is [{ Id: "m" }], "kurzer Rest bleibt stehen");
+    Check(OsmBuildings.EndsBeforeWalls(drive, hall) == (1, 0) && drive.Count == 2, "befahrbare Straße entfallen");
+    // Depot (eigener Knoten), durchgehende Straße, Fußweg zum Eingang, Straße neben der Halle: bleiben
+    List<RoadEntry> keep = [NodeRoad("depot", "service", "connector", 1, -1_700_000, [0, 5, 0], [60, 5, 0]), NodeRoad("a", "service", "visible", 3, 4, [0, 5, 2], [60, 5, 2]), NodeRoad("b", "service", "visible", 4, 5, [60, 5, 2], [120, 5, 2]),
+                            NodeRoad("foot", "footway", "visible", 6, 7, [0, 5, 4], [60, 5, 4]), NodeRoad("side", "service", "visible", 8, 9, [0, 5, 14], [60, 5, 14])];
+    var before = keep.Select(r => r.Points.Count + r.Points[^1][0]).ToList();
+    Check(OsmBuildings.EndsBeforeWalls(keep, hall) == (0, 0) && keep.Select(r => r.Points.Count + r.Points[^1][0]).SequenceEqual(before), "Straße gekürzt, die nicht im Gebäude endet");
+}
+
+static void BuildingsBesideJunction()
+{
+    try
+    {
+        var (map, _, _) = SignTee(new() { Highway = "unclassified", Lanes = 2 }, new() { Highway = "unclassified", Lanes = 2 });
+        var cat = BuildingCatalog.Load(ShippedBuildings());
+        // Spurmitte entlang x bei z = 0, Fläche 6 m daneben (Vorgabe für große Kreuzungen)
+        List<(Vector2, float)> room = [.. Enumerable.Range(-10, 21).Select(x => (new Vector2(x, 0), PrefabFootprint.SurfaceReach("mod_ger_67") + OsmBuildings.RoadGap))];
+        // Kanten des Modells quer zur Straße
+        (float Min, float Max) Box()
+        {
+            var z = map.MapItems.Values.OfType<Model>().SelectMany(m =>
+            {
+                var (lo, hi) = Kdop.ModelBoxes[m];
+                return new[] { lo, hi, new(lo.X, 0, hi.Z), new(hi.X, 0, lo.Z) }.Select(v => (Vector3.Transform(v * m.Scale, m.Node.Rotation) + m.Node.Position).Z);
+            }).ToList();
+            return (z.Min(), z.Max());
+        }
+        (int Placed, float Z) Put(double z, double l = 12, double w = 9, params RoadEntry[] roads)
+        {
+            foreach (var old in map.MapItems.Values.OfType<Model>().ToList()) map.Delete(old);
+            var input = new IntermediateFile { Format = IntermediateFile.ExpectedFormat, Version = 1, Buildings = [new() { Osm = "w1", Kind = "house", Center = [0, z], Length = l, Width = w, Angle = 0, Area = l * w, Street = [0, 1] }] };
+            var styles = roads.ToDictionary(r => r, r => Enumerable.Repeat(MappingConfig.Load(ShippedMapping()).Resolve(r.Runs[0]), r.Points.Count - 1).ToArray());
+            var res = OsmBuildings.Apply(map, input, [.. roads], styles, cat, room, (_, _) => 0f);
+            if (res.Placed == 0) return (0, 0);
+            var (lo, hi) = Box(); return (res.Placed, (lo + hi) / 2);
+        }
+        // Wand 8,5 m neben der Spur: bleibt (früher erst ab 12,5 m)
+        var ok = Put(-13); Check(ok.Placed == 1 && MathF.Abs(ok.Z + 13) < 0.1f, $"Haus {ok}");
+        // Wand 5,5 m daneben: 3 m zur Seite; mitten auf der Kreuzung: keins
+        var moved = Put(-10); Check(moved.Placed == 1 && moved.Z is < -12.4f and > -16.1f, $"Haus {moved}");
+        Check(Put(0).Placed == 0, "Haus auf der Kreuzung");
+        // Straße endet 1 m vor der Wand: Das Haus weicht ihr nicht; läuft sie weiter, rückt es weg
+        var end = NodeRoad("e", "service", "visible", 1, 2, [0, 0, -90], [0, 0, -45.5]);
+        var stay = Put(-40, roads: end); Check(stay.Placed == 1 && MathF.Abs(stay.Z + 40) < 0.1f, $"Haus am Straßenende {stay}");
+        var pass = NodeRoad("p", "service", "visible", 1, 2, [-60, 0, -45.5], [60, 0, -45.5]);
+        var away = Put(-40, roads: pass); Check(away.Placed == 1 && away.Z > -38.1f, $"Haus an der Straße {away}");
+        // Straße durch den Rand eines breiten Hauses, 3 m zur Seite reichen nicht: an dieser Seite gekürzt, die andere Wand bleibt stehen
+        var edge = NodeRoad("k", "service", "visible", 1, 2, [-60, 0, -34], [60, 0, -34]);
+        var cut = Put(-40.5, 24, 14, edge); var box = Box();
+        Check(cut.Placed == 1 && OsmBuildings.Cut == 1 && OsmBuildings.Shifted == 0 && MathF.Abs(box.Min + 47.5f) < 0.2f && box.Max is < -36f and > -39.5f, $"Haus an der Straße: {box}, gekürzt {OsmBuildings.Cut}, verschoben {OsmBuildings.Shifted}");
+        Check(PrefabFootprint.SurfaceReach("mod_ger_42") == 2f, "schmale Kreuzung");
+    }
+    finally { PrefabFootprint.Reset(); }
+}
+
+static void EndsBesideStep()
+{
+    // Sichtstraße von Osten endet 6 m neben einer Fahrbahn, die h m tiefer oder höher liegt
+    (int N, double X, List<RoadEntry> Roads) End(double h, long? node = null, bool bridge = false)
+    {
+        var r = NodeRoad("r", "track", "visible", 9, node, [100, 5, 0], [6, 5, 0]); var m = NodeRoad("m", "motorway", "core", 1, 2, [0, 5 - h, -100], [0, 5 - h, 100]);
+        m.Runs[0].Bridge = bridge;
+        List<RoadEntry> l = [r, m]; if (node is not null) l.Add(NodeRoad("t", "track", "visible", node, 10, [6, 5, 0], [6, 5, 60]));
+        int n = Overlaps.StepEnds(l, x => x.Highway == "motorway" ? 5 : 2);
+        return (n, r.Points.Min(p => p[0]), l);
+    }
+    foreach (double h in new[] { 2.0, -2.0 })
+    {
+        var (n, x, l) = End(h);
+        // 5 + 2 m Fahrbahnen und 3 m Böschung (1 : 1,5)
+        Check(n == 1 && x is >= 9.9 and <= 10.6 && Math.Abs(l[0].LengthM - (100 - x)) < 0.1, $"Stufe {h} m: {n}, Ende {x:0.0} m daneben");
+        Check(l[1].Points is [[0, _, -100], [0, _, 100]], "durchgehende Straße gekürzt");
+    }
+    Check(End(0.3) is (0, 6, _), "fast auf gleicher Höhe gekürzt");
+    Check(End(6) is (0, 6, _), "auf einer Brücke gekürzt");
+    Check(End(2, bridge: true) is (0, 6, _), "neben einer Brücke gekürzt");
+    Check(End(2, node: 7) is (0, 6, _), "Ende mit Anschluss gekürzt");
+}
+
+static void CulvertAtJunction()
+{
+    // Zufahrt mit Brücke ab 6 m hinter der Einmündung
+    List<RoadEntry> Net(double from, double to, params RoadEntry[] more)
+    {
+        var r = NodeRoad("r", "service", "visible", 1, 2, [0, 5, 0], [0, 5, -from], [0, 5, -to], [0, 5, -120]);
+        r.Runs = [MakeRun(0, 1, "service"), MakeRun(1, 2, "service", bridge: true), MakeRun(2, 3, "service")];
+        r.Runs[1].Layer = 1;
+        return [r, NodeRoad("a", "tertiary", "visible", 1, 3, [0, 5, 0], [100, 5, 0]), NodeRoad("b", "tertiary", "visible", 1, 4, [0, 5, 0], [-100, 5, 0]), .. more];
+    }
+    bool Bridge(List<RoadEntry> l) => l[0].Runs[1] is { Bridge: true, Layer: 1 };
+    var near = Net(6, 16); Check(Junctions.Culverts(near) == 1 && near[0].Runs[1] is { Bridge: false, Layer: 0 }, "Brücke über den Bach bleibt");
+    var lng = Net(6, 26); Check(Junctions.Culverts(lng) == 0 && Bridge(lng), "20-m-Brücke wurde Durchlass");
+    var far = Net(40, 50); Check(Junctions.Culverts(far) == 0 && Bridge(far), "Brücke weit von der Kreuzung wurde Durchlass");
+    var over = Net(6, 16, NodeRoad("u", "track", "visible", 8, 9, [-50, 0, -11], [50, 0, -11])); Check(Junctions.Culverts(over) == 0 && Bridge(over), "Brücke über einen Weg wurde Durchlass");
+    var plain = Net(6, 16); plain.RemoveAt(2); Check(Junctions.Culverts(plain) == 0, "ohne Kreuzung");
+}
+
+static void OriginMovedAlongChain()
+{
+    Junctions.Reset();
+    try
+    {
+        // drei Einmündungen in einer Reihe: p1 und p2 stehen, beide haben ihren Ursprung an einer Straße, die p3 braucht
+        RoadEntry Way(string id, double x0, double x1) => NodeRoad(id, "residential", "visible", null, null, [x0, 5, 0], [x1, 5, 0]);
+        var r1 = Way("r1", 40, 0); var r2 = Way("r2", 60, 100); var free = Way("f", 0, -50); var tie = Way("t", 0, 100);      // tie endet an p2
+        Junctions.Plan Tee(double x, params RoadEntry[] arms)
+        {
+            var p = new Junctions.Plan { OsmNode = (long)x + 1, Anchor = new((float)x, 5, 0), Def = Junctions.TMM, Arms = [.. arms.Select(a => new Junctions.Arm(a, Vector2.UnitX))] };
+            p.NodeOf = [0, 1]; p.NodePos = [new((float)x, 5, 0), new((float)x, 5, 0)]; p.Origin = 0; return p;
+        }
+        void Set(Junctions.Plan p) { for (int i = 0; i < p.Arms.Length; i++) Junctions.PlacedEnds[p.Arms[i].Road] = (p, i); Junctions.Fixed.Add(p.Arms[0].Road); }
+        // p1: Ursprung r1, dazu eine freie Straße
+        var p1 = Tee(0, r1, free); Set(p1);
+        Check(Junctions.FreeDirection(free, []) && !Junctions.Fixed.Contains(free), "freie Straße");
+        Check(Junctions.FreeDirection(r1, []) && p1.Origin == 1 && !Junctions.Fixed.Contains(r1) && Junctions.Fixed.Contains(free), "Ursprung nicht umgelegt");
+        Check(free.Points[^1][0] == 0, "die neue Ursprungsstraße muss am Prefab enden");
+        // über zwei Prefabs: p2 hängt an tie, das Ursprung von p1 ist
+        Junctions.Reset(); var f2 = Way("f2", 0, -50); var q1 = Tee(0, tie, f2); var q2 = Tee(100, r2, tie); Set(q2); Set(q1);
+        Check(Junctions.FreeDirection(r2, []) && q2.Origin == 1 && q1.Origin == 1 && Junctions.Fixed.SetEquals([tie, f2]) && tie.Points[^1][0] == 100 && f2.Points[^1][0] == 0, "Kette nicht umgelegt");
+        // Einbahnstraße und Depots legen die Richtung fest
+        Junctions.Reset(); var o = Way("o", 40, 0); o.Runs[0].Oneway = true; Junctions.Fixed.Add(o); Check(!Junctions.FreeDirection(o, []), "Einbahnstraße umgedreht");
+        var s1 = Way("s1", 40, 0); var s2 = Way("s2", 0, -50); s2.Runs[0].Oneway = true; var p4 = Tee(0, s1, s2); Set(p4);
+        Check(!Junctions.FreeDirection(s1, []) && p4.Origin == 0 && Junctions.Fixed.Contains(s1), "Ursprung an eine Einbahnstraße gelegt, die am Prefab beginnt");
+    }
+    finally { Junctions.Reset(); }
 }

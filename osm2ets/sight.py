@@ -16,7 +16,7 @@ TARGET_M = 0.5          # so hoch über dem Boden muss die Straße am Ziel zu se
 EYE_STEP_M = 10.0
 RAY_STEP_M = 5.0
 TERRAIN_TOL_M = 0.3     # Geländemodell und Fahrbahn weichen etwas voneinander ab
-FOREST_IN_M = 10.0      # so tief sieht man in einen Wald hinein
+FOREST_IN_M = 10.0      # so weit sieht man zwischen Bäumen hindurch (Strecke unterhalb der Wipfel)
 FOREST_H_M = 15.0
 BATCH = 24
 
@@ -25,6 +25,7 @@ class Sight:
     """``height(xy)``: Geländehöhe; ``buildings``: [(Ring Nx2, Höhe)]; ``forests``: [(Außenring, [Innenringe])]."""
 
     def __init__(self, height, range_m: float, buildings=(), forests=()):
+        import shapely
         from shapely import STRtree
         from shapely.geometry import Polygon
         from shapely.validation import make_valid
@@ -39,9 +40,11 @@ class Sight:
         self.b_geo = [poly(r) for r, _ in buildings if len(r) >= 4]
         self.b_h = np.array([h for r, h in buildings if len(r) >= 4], float)
         self.f_geo = [poly(o, i) for o, i in forests if len(o) >= 4]
+        shapely.prepare(self.f_geo)
         self.b_tree = STRtree(self.b_geo) if self.b_geo else None
         self.f_tree = STRtree(self.f_geo) if self.f_geo else None
         self.checked = 0
+        self._cells: dict = {}
 
     def add_eyes(self, lines) -> None:
         """Augen alle EYE_STEP_M entlang der Straßenlinien (Nx2 in Echtmetern)."""
@@ -55,21 +58,39 @@ class Sight:
         xy = np.concatenate(out)
         self.eyes = np.column_stack([xy, np.asarray(self.height(xy), float) + EYE_M])
         self.eyes = self.eyes[np.isfinite(self.eyes[:, 2])]
+        # Raster mit der Sichtweite als Zellengröße: je Punkt nur die Augen der Nachbarzellen prüfen
+        self._cells = {}
+        key = np.floor(self.eyes[:, :2] / self.range_m).astype(int)
+        order = np.lexsort((key[:, 1], key[:, 0]))
+        if len(order):
+            cut = np.flatnonzero((np.diff(key[order], axis=0) != 0).any(axis=1)) + 1
+            for part in np.split(order, cut):
+                self._cells[tuple(key[part[0]])] = np.sort(part)
+
+    def _near(self, q):
+        """Augen in höchstens ``range_m`` Entfernung (Nummern, Abstände), das nächste zuerst."""
+        i, j = (int(np.floor(c / self.range_m)) for c in q)
+        near = [self._cells[k] for k in ((i + a, j + b) for a in (-1, 0, 1) for b in (-1, 0, 1)) if k in self._cells]
+        if not near:
+            return np.zeros(0, int), np.zeros(0)
+        idx = np.sort(np.concatenate(near))
+        d = np.hypot(self.eyes[idx, 0] - q[0], self.eyes[idx, 1] - q[1])
+        idx, d = idx[d <= self.range_m], d[d <= self.range_m]
+        order = np.argsort(d)
+        return idx[order], d[order]
 
     def seen(self, q) -> bool:
         """Sieht man den Punkt (x, y) von irgendeinem Auge in höchstens ``range_m`` Entfernung?"""
         q = np.asarray(q, float)
         self.checked += 1
-        d = np.hypot(self.eyes[:, 0] - q[0], self.eyes[:, 1] - q[1])
-        idx = np.flatnonzero(d <= self.range_m)
+        idx, d = self._near(q)
         if not len(idx):
             return False
-        idx = idx[np.argsort(d[idx])]
         z = float(np.asarray(self.height(q[None, :]), float)[0]) + TARGET_M
         if not np.isfinite(z):
             return False
         for k in range(0, len(idx), BATCH):
-            if self._any_free(self.eyes[idx[k:k + BATCH]], d[idx[k:k + BATCH]], q, z):
+            if self._any_free(self.eyes[idx[k:k + BATCH]], d[k:k + BATCH], q, z):
                 return True
         return False
 
@@ -83,7 +104,7 @@ class Sight:
         free = ~(np.nan_to_num(g, nan=-1e9) > ray + TERRAIN_TOL_M).any(axis=1)
         if not free.any():
             return False
-        eyes, dist = eyes[free], dist[free]
+        eyes, dist, pts, ray, g = eyes[free], dist[free], pts[free], ray[free], g[free]
         rays = shapely.linestrings(np.stack([eyes[:, :2], np.repeat(q[None, :], len(eyes), axis=0)], axis=1))
         blocked = np.zeros(len(eyes), bool)
         for tree, geo, forest in ((self.b_tree, self.b_geo, False), (self.f_tree, self.f_geo, True)):
@@ -93,11 +114,17 @@ class Sight:
                 if blocked[i]:
                     continue
                 cut = rays[i].intersection(geo[j])
-                if forest and cut.length < FOREST_IN_M or not forest and cut.length < 0.5:
+                if cut.length < (FOREST_IN_M if forest else 0.5):
+                    continue
+                if forest:
+                    # am Hang läuft die Sichtlinie erst über den Wipfeln und taucht vor dem Ziel in sie ein: Es zählt, wie weit
+                    # sie im Wald tiefer liegt als die Bäume
+                    low = shapely.contains_xy(geo[j], pts[i, :, 0], pts[i, :, 1]) & (ray[i] < g[i] + FOREST_H_M)
+                    blocked[i] = low.sum() * dist[i] / n >= FOREST_IN_M
                     continue
                 m = np.array(cut.centroid.coords[0])
                 u = np.hypot(*(m - eyes[i, :2])) / max(dist[i], 1e-6)
-                top = float(np.asarray(self.height(m[None, :]), float)[0]) + (FOREST_H_M if forest else self.b_h[j])
+                top = float(np.asarray(self.height(m[None, :]), float)[0]) + self.b_h[j]
                 if top > eyes[i, 2] + u * (z - eyes[i, 2]):
                     blocked[i] = True
         return not blocked.all()

@@ -1203,6 +1203,8 @@ def apply_elevation(pieces: list[Piece], profile, dem: Optional[DemSampler],
         if any(e in crossed for e in st.edges):
             blanket_skipped += 1
             continue
+        if dem is not None and not any(major_edge[e] for e in st.edges):
+            continue            # über einen Bach oder etwas, das nicht in der Karte ist: Die Ufer liegen im Geländemodell richtig
         for e in st.edges:
             value = min(clearance * max(flags_l[e][2], 1), max_offset)
             lift[ea[e]] = max(lift[ea[e]], value)

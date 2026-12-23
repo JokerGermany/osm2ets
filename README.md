@@ -371,10 +371,19 @@ In addition, in every level (`extras` and `industry` in the profile):
      junction).
    - Open ends continue as long as they can be seen from a drivable road of the level
      (`extras.visible_sight_m`, default 300 m sight distance, 0 = off): line of sight from 2.5 m above the road, blocked
-     by terrain, OSM buildings and forest. Hidden gaps up to 40 m are bridged; at nodes it goes straight on, otherwise
+     by terrain, OSM buildings and forest (more than 10 m below the treetops, 15 m above the ground). Hidden gaps up to 40 m are bridged; at nodes it goes straight on, otherwise
      into all branches, at most four times the sight distance. Foot and cycle ways only go
      straight on into another foot or cycle way and end at other nodes. Where the terrain is too steep the end stays open. Needs
      a terrain model.
+   - In addition, all roads and tracks that can be seen from that distance, even if no part of them lies within
+     `visible_near_m` (`extras.visible_stretch_m`, default 50 m, 0 = off): the residential street 70 m beside the motorway with
+     its access roads, branches of shown ways, loops around halls. Checked every 10 m. Free-standing pieces of which less than
+     `visible_stretch_m` can be seen are dropped. Where the level cuts off a road 50 m after the last junction
+     (`end_extension_m`), it goes on as a visible piece. Foot and cycle ways keep to the 60 m, as do ways on company areas with
+     an access road (the writer builds depot and yard there).
+   - A drivable road that goes on as a visible piece is two roads with a common node in the intermediate format (`osm_node`,
+     negative at a cut). Depots and garage only look for drivable ones; after that the writer joins the two and drops
+     the cut point if it lies on the straight line between its neighbours.
    - If only a paved road and a gravel track branching off remain at a node, 60 m of the road going straight on are added
      (`extras.visible_through_m`, 0 = off), so that the writer can build a junction instead of the road bending into the track.
      The same where only two roads of the same kind remain that bend by more than 60° there.
@@ -416,9 +425,9 @@ In addition, in every level (`extras` and `industry` in the profile):
    - Single-track templates have one lane only: AI trains run in line direction (following
      `railway:preferred_direction`, otherwise the OSM direction).
    - Lanes without overhead wire: diesel trains only; osm2ets places no overhead wires.
-   - Level crossings with a road of the map have no prefab yet: the track ends 15 m before on
-     both sides (`railway.level_crossing_gap_m`, counted in the report). At switches between lines
-     only the straightest pair runs through.
+   - Level crossings with a drivable road of the map have no prefab yet: the track ends 15 m before on
+     both sides (`railway.level_crossing_gap_m`, counted in the report). At visible pieces it runs through. At switches
+     between lines only the straightest pair runs through.
    - Model widths (5 m and 8 m) estimated, shoulder edge `shldr_rail` not set; whether AI trains
      disappear cleanly at the open track ends is untested.
    - Farm tracks and footpaths are never pushed across a railway track to its other side.
@@ -478,10 +487,10 @@ Computed on a shared graph of all roads; at an OSM node all roads have the same 
    model with a 30 m window (their ramps 60 m) and decide the height of their nodes; there is no level junction area there.
 2. Parallel carriageways of motorways/trunk roads within 25 m are tied to the same height
    (no step in the median).
-3. Bridges of at least `min_bridge_length_m` (8 m) that do not cross a road of the network
-   are raised by `bridge_clearance_m × layer` (6.0 m) – except motorway/trunk bridges. The
-   lift falls off at no more than `max_ramp_grade` (5 %). Bridges over a road of the network
-   are only raised as far as step 5 requires.
+3. Bridges of at least `min_bridge_length_m` (8 m) that do not cross a road of the network (e.g. over a stream) stay at the
+   height of their banks if there is a terrain model. Without one they are raised by `bridge_clearance_m × layer` (6.0 m) –
+   except motorway/trunk bridges; the lift falls off at no more than `max_ramp_grade` (5 %). Bridges over a road of the
+   network are only raised as far as step 5 requires.
 4. Each structure is interpolated as a whole between its abutments or portals.
 5. Headroom: under every bridge at least **4.5 m** are clear. If the lower road has `maxheight` (or `maxheight:physical`) in
    OSM, that value applies; `default` and the like count as no value.
@@ -539,7 +548,7 @@ This is an approximation from OSM tags, not a survey.
 ```sh
 python3 -m pytest                                   # 164 tests, synthetic networks
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 145 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 159 writer tests: mapping, validation, save/load, connections, prefabs, terrain, buildings, water, watercourses, companies, company yards, storage, car parks, real company names, garages, routes, bounding volumes
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # only tests with this text in their (German) name
 ```
 
@@ -590,6 +599,11 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   along, bridges and tunnels stay; `OSM2ETS_NO_ARMDRAG=1`: off). Before, the arm node lay up to 15 m
   beside the road (Fuhrmannshöhe at Bindlacher Berg: 7 m, two T prefabs needing 36 m on 29 m of OSM
   distance).
+  Bridges up to 15 m over a stream, at most 30 m from a junction, are built as a culvert: the road lies on the ground, the stream
+  runs under it, the junction stays in place (`OSM2ETS_NO_CULVERTS=1`: off).
+  Every prefab needs one arm whose road ends at it; if all directions are taken, the writer moves the origin of neighbouring
+  prefabs to other arms. At nodes without a prefab a road runs on into a road even if an access road or a track lies up to 30°
+  straighter.
 - Tight forks: where a two-way road splits into two one-way roads that still run close together in
   OSM, the split moves to where both models fit; up to there the two-way road continues – from its
   actual end in its own direction in an arc onto the midline, the last 16 m straight towards the
@@ -727,6 +741,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   its ends reach 0.5 m under the edge and 12 cm lower. If the road itself ends at a way that
   continues, it turns square to it over the last metres and only reaches under its edge, the way runs through unchanged (off: `OSM2ETS_NO_FOOT_TEES=1`; stubs
   under 30 m stay, there the way is lowered). The interruption also holds for separate sidewalks at junctions without a prefab (off: `OSM2ETS_FOOT_EDGE=0`).
+- A road with a free end beside a carriageway that lies 0.5 to 4.5 m higher or lower stops far enough away for a slope of 1 : 1.5
+  in between, at most 40 m (off: `OSM2ETS_NO_STEP_ENDS=1`).
 - Two junctions less than 9 m apart with at most four arms in total become one (off: `OSM2ETS_NO_COLLAPSE=1`).
 - If a narrow paved access forks less than 9 m from its road into two branches to the left and right (loop around a pond), both
   branches join separately, 10 m to either side of the old junction. Merged into one, two of the four arms would lie on the same side, and there is
@@ -1050,15 +1066,21 @@ model of its kind (otherwise of a related kind) and variant whose footprint fits
 most ±15 % per axis, height included. German models come first, then Austria, Switzerland, without
 country, Benelux; a different kind weighs more than a different country. Among almost equally good
 models the choice is spread by OSM ID (first the model, then the variant), and so is the look
-(colour, material) – all pieces of one building get the same. Long halls and terraces are assembled from up to 8 identical models
+(colour, material) – all pieces of one building get the same. If OSM gives neither `height` nor `building:levels`, a usual height
+per kind applies (house 11 m, apartments and offices 14 m, shop 9 m …): models more than twice as high are then ruled out. Long halls and terraces are assembled from up to 8 identical models
 along the long side, wide halls, stores, offices and farms also from up to 4 rows across (greenhouses:
 see above).
 The long axis follows the OSM rectangle, the front faces the street. Height:
 lowest terrain point under the building; on slopes the model is raised as far as its plinth
 reaches; where that is not enough (up to 12 m height difference) the terrain under it is levelled
-(2 m margin, 12 m transition). Left out are buildings without a fitting model, closer than 2 m to a carriageway (20 m
-where the carriageway lies more than 2 m above or below the terrain – embankment), at prefabs, and
-on terrain with more than 12 m height difference under the building. `--buildings <file>` uses another
+(2 m margin, 12 m transition). Buildings keep 2 m to carriageways and to the surface of junctions (its reach beside the
+lanes is measured on the models), 8 m to the lanes of interchanges and 3 m to depots. Where a carriageway lies more than 2 m
+above or below the terrain, its embankment counts as well (6 m plus one and a half times the height difference, at most 20 m).
+A house that stands too close moves up to 3 m aside, if possible not into a neighbouring house. If that is not enough, it is cut on
+the side facing the road (at least 55 % remain), moves up to 6 m or shrinks down to 80 %. After that only the axis of a track
+counts, and finally it may move up to 8 m. Left out are buildings for which that is not enough, without a fitting model, or with more than 12 m height difference underneath. A road that ends inside a building in OSM
+(hall gate) stops 1 m in front of the wall; if less than 15 m of a visible piece remain, it is dropped. A house does not make
+way for a road that leads up to it and ends there (cutting at walls off: `OSM2ETS_NO_END_WALLS=1`). `--buildings <file>` uses another
 catalogue, `OSM2ETS_NO_BUILDINGS=1` turns buildings off.
 
 Catalogue:
@@ -1192,8 +1214,8 @@ nameless signs (or names with digits) take the nearest `place` on the town side;
 The lettering is unverified in game; without it: drop the two `city_…_template` entries in `mapping.jsonc` (or
 `OSM2ETS_NO_SIGN_BOARDS=1`, which also drops the direction signs).
 
-Signs stand on the finished terrain (`Ground.cs`): they follow the ground from 1.2 m below to 1.5 m above the carriageway and stay at
-carriageway height on higher slopes. Spots are preferred where the ground differs by at most 0.6 m (off: `OSM2ETS_NO_SIGN_GROUND=1`) and lies
+Signs stand on the finished terrain (`Ground.cs`): they follow the ground from 1.2 m below to 1.5 m above the carriageway (down to 2.4 m
+below they stand 1.2 m lower than the carriageway) and stay at carriageway height on higher slopes. Spots are preferred where the ground differs by at most 0.6 m (off: `OSM2ETS_NO_SIGN_GROUND=1`) and lies
 at least 0.35 m below the lower edge of a board, underneath and up to 5 m in front of it. If the search range has none, the slope is lowered
 there (off: `OSM2ETS_NO_SIGN_NICHES=1`). The space beside carriageways is checked on the curve as built (`RoadBands.cs`).
 

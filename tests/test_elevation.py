@@ -43,6 +43,30 @@ def test_short_bridge_is_not_lifted(tmp_path, profile):
     assert model["stats"]["elevation"]["bridges_ignored_short"] == 1
 
 
+def test_bridge_over_a_stream_stays_on_its_banks(tmp_path, profile):
+    """Brücke über etwas, das nicht in der Karte ist: Mit Geländemodell liegt sie auf Höhe der Ufer, ohne ist sie pauschal angehoben."""
+    nodes = {1: _pt(-300, 0), 2: _pt(-15, 0), 3: _pt(15, 0), 4: _pt(300, 0)}
+    ways = [(1, [1, 2], {"highway": "tertiary"}), (2, [2, 3], {"highway": "tertiary", "bridge": "yes", "layer": "1"}), (3, [3, 4], {"highway": "tertiary"})]
+    rasterio = pytest.importorskip("rasterio")
+    from rasterio.transform import from_origin
+    pr = Projector(profile.crs, profile.origin_lonlat)
+    center = pr.forward(np.array([11.5]), np.array([LAT]))[0] + np.array(pr.origin)
+    z = np.full((400, 400), 100, "float32")
+    z[:, 198:202] = 97                                          # Bachbett, 20 m breit
+    with rasterio.open(tmp_path / "f.tif", "w", driver="GTiff", width=400, height=400, count=1, dtype="float32",
+                       crs=profile.crs, transform=from_origin(center[0] - 1000, center[1] + 1000, 5, 5)) as ds:
+        ds.write(z, 1)
+        ds.update_tags(OSM2ETS_DEM_KIND="dtm")
+    osm = str(write_osm(tmp_path / "b.osm", nodes, ways))
+
+    def rise(**kw):
+        y = [p[1] for r in build(osm, profile, "L4", **kw)["roads"] for p in r["points"]]
+        return max(y) - min(y)
+
+    assert rise(dem_path=str(tmp_path / "f.tif")) < 0.6
+    assert rise() > 3
+
+
 def test_short_piece_between_junctions_is_kept(tmp_path, profile):
     # Bundesstraße 1-2-3-4, Knoten 2 und 3 nur 3 m auseinander, je eine Seitenstraße
     nodes = {1: _pt(0, 0), 2: _pt(200, 0), 3: _pt(203, 0), 4: _pt(400, 0),

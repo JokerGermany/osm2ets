@@ -24,6 +24,10 @@ public static class Connector
     public static bool KeepSurface = Environment.GetEnvironmentVariable("OSM2ETS_NO_KEEP_SURFACE") != "1";
     /// <summary>Malus eines Wechsels Straße ↔ Fuß-/Radweg, ebenso größer als jeder Knick.</summary>
     public const double FootMix = 60;
+    /// <summary>Malus eines Wechsels zwischen Straße und Zufahrt oder Feldweg (highway=service, track): Die Straße geht in eine
+    /// Straße über, auch wenn eine Zufahrt bis zu so viel Grad gerader liegt.</summary>
+    public const double ClassMix = 30;
+    static bool Minor(RunEntry x) => x.Highway is "service" or "track";
     static RunEntry RunOf((RoadEntry Road, bool AtStart) e) => e.AtStart ? e.Road.Runs[0] : e.Road.Runs[^1];
 
     /// <summary>Paare aus <see cref="Aligned"/> (für einen zweiten Versuch mit anderem Prefab-Ursprung).</summary>
@@ -77,6 +81,7 @@ public static class Connector
                 // Eine Straße geht in eine Straße über, auch wenn ein Fußweg 2° gerader liegt: Sonst begann der Fußweg mitten auf
                 // der Fahrbahn, und die andere Straße endete als Abzweig davor
                 if (Overlaps.IsFoot(RunOf(a)) != Overlaps.IsFoot(RunOf(b))) score += FootMix;
+                if (Minor(RunOf(a)) != Minor(RunOf(b))) score += ClassMix;
                 candidates.Add((score, a, b));
             }
         }

@@ -232,6 +232,7 @@ def parse_profile(data: dict, source: str = "<profil>") -> Profile:
         "visible_crossing_m": _float(ext, "visible_crossing_m", "extras", default=200.0, positive=False),
         "visible_near_m": _float(ext, "visible_near_m", "extras", default=60.0, positive=False),
         "visible_sight_m": _float(ext, "visible_sight_m", "extras", default=300.0, positive=False),
+        "visible_stretch_m": _float(ext, "visible_stretch_m", "extras", default=50.0, positive=False),
         "visible_through_m": _float(ext, "visible_through_m", "extras", default=60.0, positive=False),
         "visible_link_m": _float(ext, "visible_link_m", "extras", default=50.0, positive=False),
         "visible_driveway_m": _float(ext, "visible_driveway_m", "extras", default=150.0, positive=False),

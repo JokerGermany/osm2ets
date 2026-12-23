@@ -88,7 +88,7 @@ def report_text(model: dict) -> str:
                      f"{vis['edges']} ganze Kanten, {vis['partial']} angeschnitten, {vis['dropped']} kurze Reste "
                      f"weggelassen, {vis['kept_off']} Enden vor einer Fahrbahn zurückgenommen, "
                      f"{vis.get('steep_m', 0) + (vis.get('trim') or {}).get('removed_m', 0)} m wegen zu großer "
-                     f"Höhenunterschiede ausgelassen, {vis.get('sight_m', 0)} m verlängert, weil von der Strecke aus "
+                     f"Höhenunterschiede ausgelassen, {vis.get('seen_m', 0)} m nur von weitem zu sehen, {vis.get('sight_m', 0)} m verlängert, weil von der Strecke aus "
                      f"zu sehen, {vis.get('links', 0)} Lücken bis zum nächsten Knoten geschlossen, "
                      f"{vis.get('through', 0)} Straßen für eine Einmündung weitergeführt)")
     if s.get("driveways"):
@@ -121,7 +121,7 @@ def report_text(model: dict) -> str:
         lines.append(f"Gleise:        {km:.2f} km im Spiel aus {rail['ways']} Gleiswegen ({rail['crossings']} "
                      f"höhenfreie Kreuzungen mit der Strecke; {rail['edges']} ganze Kanten, {rail['partial']} "
                      f"angeschnitten, {rail['dropped']} kurze Reste weggelassen, {rail['level_crossings']} "
-                     f"Bahnübergänge unterbrochen – noch ohne Prefab)")
+                     f"Bahnübergänge unterbrochen – noch ohne Prefab –, {rail.get('open_crossings', 0)} an Sichtstücken durchgehend)")
     lines += [
         f"Knoten:        Kreuzungen {jk.get('junction', 0)}, Enden {jk.get('dead_end', 0)}, "
         f"Durchgänge {jk.get('through', 0)}",

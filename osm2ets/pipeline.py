@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import math
+from collections import Counter
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -330,13 +331,38 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
 
                 def seen(lon, lat, _s=sight, _pr=pr0):
                     return _s.seen(_pr.forward(np.array([lon]), np.array([lat]))[0])
+            # Wege auf angebundenen Firmenflächen: Dort baut der Writer Depot und Hof, von weitem sichtbare Wege kämen ihnen in die Quere
+            near_only = set()
+            sites = [ca for ca in company_areas if ca.target.reach is not None and len(ca.ring) >= 4]
+            if sites:
+                from shapely.geometry import LineString, Polygon
+                from shapely.ops import unary_union
+                yards = unary_union([Polygon(ca.ring).buffer(0) for ca in sites])
+                for e in net2.edges:
+                    pl = [vis_loc[n] for n in e.node_ids() if n in vis_loc]
+                    if e.role is None and len(pl) >= 2 and (ln := LineString(pl)).intersects(yards) and ln.length > 0 \
+                            and ln.intersection(yards).length >= 0.5 * ln.length:
+                        near_only.add(e.idx)
+            # hinter angeschnittenen Straßenenden geht die Straße weiter, solange man sie sieht: Schnittknoten und der Knoten, von
+            # dem aus das Stück vergeben ist
+            rests: dict = {}
+            for part, src in zip(end_parts, ends_stats["partial_src"] if ends_stats else []):
+                pn = part.node_ids()
+                cut_id = next((i for i in pn if i < 0), None)
+                if cut_id is not None:
+                    rests.setdefault(src, []).append((cut_id, pn[0] if pn[-1] == cut_id else pn[-1]))
             vis_stats = visible_roads(net2, local_xy(vis_loc), vis_loc, vis_classes, vis_cross, vis_near,
                                       height=height, extra_edges=end_parts, bend_gap=BEND_GAP * profile.scale_h,
                                       in_sight=seen, sight_m=sight_m, through_m=ext["visible_through_m"] * profile.scale_h,
                                       link_m=ext["visible_link_m"] * profile.scale_h,
+                                      stretch_m=ext["visible_stretch_m"] * profile.scale_h, rests=rests, near_only=near_only,
                                       blocked=frozenset(ends_stats["partial_src"]) if ends_stats else frozenset())
             if ends_stats and ends_stats["partial"]:
                 from .extras import close_end_gaps
+                done = vis_stats["continued"]           # dort schließt schon ein Sichtstück an
+                kept = [(q, i) for q, i in zip(ends_stats["partial"], ends_stats["partial_src"]) if i in done]
+                rest = [(q, i) for q, i in zip(ends_stats["partial"], ends_stats["partial_src"]) if i not in done]
+                ends_stats["partial"], ends_stats["partial_src"] = [q for q, _ in rest], [i for _, i in rest]
                 goal = set()
                 for e in selected:
                     goal.update(e.node_ids())
@@ -346,6 +372,8 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
                 for e in vis_stats.get("partial", []):
                     goal.update(e.node_ids())
                 vis_stats["closed_gaps"] = close_end_gaps(net2, ends_stats, goal, local_xy(vis_loc))
+                ends_stats["partial"] += [q for q, _ in kept]
+                ends_stats["partial_src"] += [i for _, i in kept]
         # 3b. gesperrte Zufahrten direkt an Autobahn/Rampe (zuletzt: keine Verlängerung danach)
         if use_stubs:
             from .extras import restricted_stubs
@@ -532,14 +560,15 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         raise RuntimeError("Alle Straßenstücke sind kürzer als das Spielminimum von 1,25 m – "
                            "Gebiet, Detailstufe und Maßstab prüfen")
 
-    roads = [_road_dict(p) for p in kept]
+    shared = _shared_cuts(kept)
+    roads = [_road_dict(p, shared) for p in kept]
     open_ends = mark_open_ends(roads, input_path, excl_access, excl_service)
     implicit = implicit_bridges(roads)
     terrain_grid = None
     if dem is not None:
         from .terrain import build_grid
         terrain_grid = build_grid(roads, dem, profile)
-    junctions = _junctions(kept)
+    junctions = _junctions(kept, shared)
     from .buildings import building_entries
     buildings, building_stats = building_entries(input_path, profile, roads, projector, bbox)
     stats = _stats(kept, roads, junctions, profile, dropped)
@@ -590,7 +619,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
                         if rail_stats else None)
     stats["visible_roads"] = ({k: v for k, v in vis_stats.items()
                                if k in ("crossings", "ways", "near_ways", "edges", "dropped", "kept_off", "steep_m",
-                                        "trim", "sight_m", "sight_ends", "links", "through")}
+                                        "trim", "sight_m", "sight_ends", "seen_m", "links", "through")}
                                   | {"partial": len(vis_stats["partial"])}) if vis_stats else None
     crossings = crossing_clearances(roads)
     low = [c for c in crossings if c["clearance_m"] < MIN_CLEARANCE_M]
@@ -943,15 +972,22 @@ def _stations(input_path: str, projector, scale_h: float, bbox) -> list[dict]:
     return out
 
 
-def _end_info(p, at_start: bool) -> dict:
+def _shared_cuts(pieces) -> frozenset:
+    """Berechnete Endpunkte (negative ID), an denen zwei Stücke aneinanderstoßen: dort geht eine befahrbare Straße als
+    Sichtstück weiter (network._sight_border) – ein Knoten, kein offenes Ende."""
+    n = Counter(int(p.dense.node_ids[i]) for p in pieces for i, cut in ((0, p.start_cut), (-1, p.end_cut)) if not cut)
+    return frozenset(k for k, v in n.items() if v >= 2 and k < 0 and k != NO_NODE)
+
+
+def _end_info(p, at_start: bool, shared=frozenset()) -> dict:
     nid = int(p.dense.node_ids[0 if at_start else -1])
     cut = p.start_cut if at_start else p.end_cut
-    if cut or nid == NO_NODE or nid < 0:   # < 0: berechneter Endpunkt einer Verlängerung
+    if cut or nid == NO_NODE or nid < 0 and nid not in shared:   # < 0: berechneter Endpunkt einer Verlängerung
         return {"kind": "cut"}
     return {"kind": "node", "osm_node": nid}
 
 
-def _road_dict(p) -> dict:
+def _road_dict(p, shared=frozenset()) -> dict:
     r = p.result
     pts = np.round(r.points, 3)
     seg = np.linalg.norm(np.diff(r.points, axis=0), axis=1)
@@ -961,8 +997,8 @@ def _road_dict(p) -> dict:
         "piece": p.index,
         "role": p.chain.role,
         "closed": bool(p.chain.closed and not p.start_cut and not p.end_cut),
-        "start": _end_info(p, True),
-        "end": _end_info(p, False),
+        "start": _end_info(p, True, shared),
+        "end": _end_info(p, False, shared),
         "length_m": round(float(seg.sum()), 2),
         "points": pts.tolist(),
         "runs": r.runs,
@@ -1132,13 +1168,13 @@ def _heading(a, b) -> float:
     return round(math.degrees(math.atan2(dx, -dz)) % 360.0, 2)
 
 
-def _junctions(pieces) -> list[dict]:
+def _junctions(pieces, shared=frozenset()) -> list[dict]:
     ends: dict[int, list] = {}
     pos: dict[int, list] = {}
     for p in pieces:
         pts = p.result.points
         for at_start in (True, False):
-            info = _end_info(p, at_start)
+            info = _end_info(p, at_start, shared)
             if info["kind"] != "node":
                 continue
             nid = info["osm_node"]

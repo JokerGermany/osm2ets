@@ -375,10 +375,19 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      verbinden zwei Knoten (z. B. 6 m Feldweg zwischen Brückenende und Einmündung).
    - Offene Enden gehen weiter, solange man sie von einer befahrbaren Straße der Stufe
      aus sieht (`extras.visible_sight_m`, Vorgabe 300 m Sichtweite, 0 = aus): Sichtlinie von 2,5 m über der Fahrbahn,
-     verdeckt durch Gelände, OSM-Gebäude und Wald. Verdeckte Lücken bis 40 m zählen mit, an Knoten geht es geradeaus,
+     verdeckt durch Gelände, OSM-Gebäude und Wald (mehr als 10 m unterhalb der Wipfel, 15 m über dem Boden). Verdeckte Lücken bis 40 m zählen mit, an Knoten geht es geradeaus,
      sonst in alle Abzweige, höchstens viermal die Sichtweite. Fuß- und Radwege gehen nur geradeaus
      in einen anderen Fuß- oder Radweg weiter, an anderen Knoten enden sie. An zu steilen Stellen bleibt das Ende offen. Nur mit
      Geländemodell.
+   - Dazu kommen alle Straßen und Feldwege, die man auf diese Entfernung sieht, auch wenn kein Stück davon in
+     `visible_near_m` liegt (`extras.visible_stretch_m`, Vorgabe 50 m, 0 = aus): die Wohnstraße 70 m neben der Autobahn mit
+     ihren Zufahrten, Abzweige gezeigter Wege, Umfahrungen von Hallen. Geprüft wird alle 10 m. Freistehende Stücke, von
+     denen man weniger als `visible_stretch_m` sieht, entfallen. Wo die Stufe eine Straße 50 m hinter der letzten Kreuzung
+     abschneidet (`end_extension_m`), geht sie als Sichtstück weiter. Fuß- und Radwege bleiben bei den 60 m, ebenso Wege auf
+     Firmenflächen mit Zufahrt (dort baut der Writer Depot und Hof).
+   - Eine befahrbare Straße, die als Sichtstück weitergeht, steht im Zwischenformat als zwei Straßen mit gemeinsamem Knoten
+     (`osm_node`, am Schnitt negativ). Depots und Garage suchen nur befahrbare; danach fügt der Writer beide zusammen. Der Schnittpunkt
+     entfällt dabei, wenn er auf der Geraden zwischen seinen Nachbarn liegt.
    - Bleiben an einem Knoten nur eine befestigte Straße und ein seitlich abzweigender Schotterweg übrig, kommen 60 m der
      geradeaus weiterführenden Straße dazu (`extras.visible_through_m`, 0 = aus). So kann der Writer eine Einmündung bauen,
      sonst knickte die Straße dort in den Schotterweg ab. Dasselbe, wo nur zwei gleichartige Straßen übrig bleiben, die
@@ -422,9 +431,9 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
    - Eingleisige Vorlagen haben nur eine Fahrspur: KI-Züge fahren in Linienrichtung (nach
      `railway:preferred_direction`, sonst in OSM-Richtung).
    - Spuren ohne Oberleitung: nur Dieselzüge; Oberleitungen setzt osm2ets nicht.
-   - Bahnübergänge mit einer Straße der Karte haben noch kein Prefab: das Gleis endet beiderseits
-     15 m davor (`railway.level_crossing_gap_m`, im Bericht gezählt). An Weichen zwischen Strecken
-     läuft nur das geradeste Paar durch.
+   - Bahnübergänge mit einer befahrbaren Straße der Karte haben noch kein Prefab: das Gleis endet beiderseits
+     15 m davor (`railway.level_crossing_gap_m`, im Bericht gezählt). An Sichtstücken läuft es durch. An Weichen
+     zwischen Strecken läuft nur das geradeste Paar durch.
    - Modellbreiten (5 m bzw. 8 m) geschätzt, Randstreifen `shldr_rail` nicht gesetzt; ob KI-Züge an
      den offenen Gleisenden sauber verschwinden, ist ungeprüft.
    - Feld-/Fußwege werden nie über ein Gleis hinweg auf dessen andere Seite geschoben.
@@ -485,10 +494,10 @@ Berechnet auf einem gemeinsamen Graphen aller Straßen; an einem OSM-Knoten habe
    Geländemodell mit 30 m Fenster (ihre Rampen 60 m) und bestimmen die Höhe ihrer Knoten; dort gibt es keine waagerechte Kreuzungsfläche.
 2. Parallele Richtungsfahrbahnen von Autobahnen/Kraftfahrstraßen bis 25 m Abstand liegen gleich
    hoch (keine Stufe im Mittelstreifen).
-3. Brücken ab `min_bridge_length_m` (8 m), die keine Straße des Netzes kreuzen, werden um
-   `bridge_clearance_m × layer` (6,0 m) angehoben – außer Brücken von Autobahnen/Kraftfahrstraßen.
-   Die Anhebung fällt mit höchstens `max_ramp_grade` (5 %) ab. Brücken über eine Straße des
-   Netzes werden nur so weit angehoben, wie Schritt 5 es verlangt.
+3. Brücken ab `min_bridge_length_m` (8 m), die keine Straße des Netzes kreuzen (z. B. über einen Bach), bleiben mit
+   Geländemodell auf der Höhe ihrer Ufer. Ohne Geländemodell werden sie um `bridge_clearance_m × layer` (6,0 m)
+   angehoben – außer Brücken von Autobahnen/Kraftfahrstraßen; die Anhebung fällt mit höchstens `max_ramp_grade` (5 %) ab.
+   Brücken über eine Straße des Netzes werden nur so weit angehoben, wie Schritt 5 es verlangt.
 4. Jedes Bauwerk wird als Ganzes zwischen Widerlagern bzw. Portalen interpoliert.
 5. Durchfahrtshöhe: Unter jeder Brücke sind mindestens **4,5 m** frei. Trägt die untere Straße in OSM `maxheight` (oder
    `maxheight:physical`), gilt dieser Wert; `default` und Ähnliches zählt als keine Angabe.
@@ -548,7 +557,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 ```sh
 python3 -m pytest                                   # 164 Tests, synthetische Netze
 OSM2ETS_REAL_EXTRACT=north-bayreuth.osm.gz python3 -m pytest -k real
-dotnet run --project writer/Osm2Ets.Writer.Tests    # 145 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
+dotnet run --project writer/Osm2Ets.Writer.Tests    # 159 Writer-Tests: Zuordnung, Prüfung, Speichern/Laden, Verbinden, Prefabs, Gelände, Gebäude, Wasser, Wasserläufe, Firmen, Firmenhöfe, Lager, Parkplätze, echte Firmennamen, Garagen, Navi-Wege, Begrenzungskörper
 dotnet run --project writer/Osm2Ets.Writer.Tests -- Firmenhof   # nur Tests mit diesem Text im Namen
 ```
 
@@ -600,6 +609,11 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Straße nicht, über einen einfachen Knoten ohne Prefab hinaus; offene Enden wandern mit, Brücken und
   Tunnel bleiben liegen; `OSM2ETS_NO_ARMDRAG=1`: aus). Sonst lag der Arm-Knoten bis 15 m neben der
   Straße (Fuhrmannshöhe am Bindlacher Berg: 7 m, zwei T-Prefabs mit 36 m auf 29 m OSM-Abstand).
+  Brücken bis 15 m über einen Bach, höchstens 30 m von einer Kreuzung, baut der Writer als Durchlass: Die Straße liegt auf dem
+  Boden, der Bach läuft darunter durch, die Kreuzung bleibt an ihrem Platz (`OSM2ETS_NO_CULVERTS=1`: aus).
+  Jedes Prefab braucht einen Arm, dessen Straße an ihm endet; sind alle Richtungen schon vergeben, legt der Writer den Ursprung
+  der Nachbar-Prefabs auf andere Arme. An Knoten ohne Prefab geht eine Straße in eine Straße über, auch wenn eine Zufahrt oder ein
+  Feldweg bis 30° gerader liegt.
 - Zu enge Gabelungen: Teilt sich eine Zweirichtungsstraße in zwei Einbahnstraßen, die in OSM noch
   dicht nebeneinander laufen, wandert die Teilung dorthin, wo beide Modelle Platz haben; bis dahin
   läuft die Zweirichtungsstraße weiter – vom tatsächlichen Ende in ihrer Richtung in einem Bogen auf
@@ -743,6 +757,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   seine Enden reichen 0,5 m weit und 12 cm tiefer unter den Fahrbahnrand. Endet die Straße selbst an einem Weg, der weiterläuft, biegt sie auf den
   letzten Metern rechtwinklig ein und reicht nur unter dessen Rand, der Weg läuft unverändert durch (aus: `OSM2ETS_NO_FOOT_TEES=1`; Stichwege unter 30 m bleiben,
   dort ist der Weg abgesenkt). Das Unterbrechen gilt auch für eigene Gehwege an Einmündungen ohne Prefab (aus: `OSM2ETS_FOOT_EDGE=0`).
+- Endet eine Straße frei neben einer Fahrbahn, die 0,5 bis 4,5 m höher oder tiefer liegt, hört sie so weit davor auf, dass eine Böschung
+  1 : 1,5 dazwischen passt, höchstens 40 m (aus: `OSM2ETS_NO_STEP_ENDS=1`).
 - Zwei Kreuzungen mit weniger als 9 m Abstand und zusammen höchstens vier Armen werden eine (aus: `OSM2ETS_NO_COLLAPSE=1`).
 - Gabelt sich eine schmale, befestigte Zufahrt weniger als 9 m neben ihrem Weg in zwei Äste nach links und rechts (Runde um einen Teich), münden
   beide Äste einzeln, je 10 m neben der alten Einmündung. Zusammengefasst lägen zwei der vier Arme auf derselben Seite, dafür gibt es
@@ -1078,15 +1094,23 @@ seiner Art (sonst einer verwandten) samt Variante, dessen Grundfläche am besten
 höchstens ±15 % skaliert, auch in der Höhe. Deutsche Modelle haben Vorrang, danach Österreich, Schweiz,
 ohne Land, Benelux; eine andere Art wiegt schwerer als ein anderes Land. Unter fast gleich guten
 Modellen wird nach OSM-ID gestreut (erst das Modell, dann die Variante), ebenso beim Look (Farbe,
-Material) – alle Stücke eines Gebäudes bekommen denselben. Lange Hallen und Reihenhäuser werden aus bis zu 8 gleichen Modellen längs
+Material) – alle Stücke eines Gebäudes bekommen denselben. Nennt OSM weder `height` noch `building:levels`, gilt eine übliche
+Höhe je Art (Wohnhaus 11 m, Mehrfamilienhaus und Büro 14 m, Laden 9 m …): Modelle, die mehr als doppelt so hoch sind, kommen dann
+nicht in Frage. Lange Hallen und Reihenhäuser werden aus bis zu 8 gleichen Modellen längs
 zusammengesetzt, breite Hallen, Märkte, Büros und Höfe zusätzlich aus bis zu 4 Reihen quer
 (Gewächshäuser: siehe oben).
 Die Längsachse folgt dem OSM-Rechteck, die Vorderseite zeigt zur Straße. Höhe:
 tiefster Geländepunkt unter dem Gebäude; am Hang wird das Modell angehoben, soweit sein Sockel
 reicht; reicht das nicht (bis 12 m Höhenunterschied), wird das Gelände darunter eingeebnet (2 m Rand,
-12 m Übergang). Weggelassen werden Gebäude ohne passendes Modell, näher als 2 m an einer Fahrbahn (20 m, wo
-die Fahrbahn mehr als 2 m über oder unter dem Gelände liegt – Böschung), an Prefabs und auf Gelände,
-mit mehr als 12 m Höhenunterschied unter dem Gebäude. `--buildings <Datei>` nimmt einen anderen Katalog,
+12 m Übergang). Gebäude halten 2 m Abstand zu Fahrbahnen und zur Fläche von Kreuzungen (ihre Breite neben den
+Spuren ist an den Modellen gemessen), 8 m zu den Spuren von Anschlussstellen und 3 m zu Depots. Liegt eine Fahrbahn mehr
+als 2 m über oder unter dem Gelände, zählt ihre Böschung mit (6 m und das Anderthalbfache des Höhenunterschieds, höchstens
+20 m). Steht ein Haus zu nah, rückt es bis 3 m zur Seite, möglichst nicht in ein Nachbarhaus. Reicht das nicht, wird es an der Seite zur
+Straße gekürzt (mindestens 55 % bleiben), rückt bis 6 m weit oder wird bis auf 80 % kleiner. Danach zählt von einem Feldweg nur
+noch die Achse, zuletzt darf es bis 8 m weit rücken. Weggelassen werden Gebäude, für die
+auch das nicht reicht, ohne passendes Modell oder mit mehr als 12 m Höhenunterschied darunter. Eine Straße, die in OSM im
+Gebäude endet (Hallentor), hört 1 m vor der Wand auf; bleiben dann weniger als 15 m eines Sichtstücks, entfällt sie. Einer
+Straße, die auf ein Haus zuführt und davor endet, weicht das Haus nicht aus (Kürzen an Wänden aus: `OSM2ETS_NO_END_WALLS=1`). `--buildings <Datei>` nimmt einen anderen Katalog,
 `OSM2ETS_NO_BUILDINGS=1` schaltet die Gebäude ab.
 
 Katalog:
@@ -1246,8 +1270,8 @@ Tafel). Ortsname über die Schildvorlagen der SCS-Karte (`sign_templ.694` „de_
 „U 47 (A 70)“) der nächste Ort (`place`, bis 3 km) auf der Ortsseite. Im Spiel ist die Beschriftung noch nicht geprüft; ohne sie: die beiden
 `city_…_template` in `mapping.jsonc` weglassen (oder `OSM2ETS_NO_SIGN_BOARDS=1`, dann fehlen auch die Wegweiser).
 
-Schilder stehen auf dem fertigen Gelände (`Ground.cs`): bis 1,2 m unter und 1,5 m über der Fahrbahn folgen sie dem Boden, an höheren
-Böschungen bleiben sie auf Fahrbahnhöhe. Gesucht wird zuerst eine Stelle, an der der Boden höchstens 0,6 m abweicht (aus: `OSM2ETS_NO_SIGN_GROUND=1`)
+Schilder stehen auf dem fertigen Gelände (`Ground.cs`): bis 1,2 m unter und 1,5 m über der Fahrbahn folgen sie dem Boden (bis 2,4 m
+darunter stehen sie 1,2 m tiefer als die Fahrbahn), an höheren Böschungen bleiben sie auf Fahrbahnhöhe. Gesucht wird zuerst eine Stelle, an der der Boden höchstens 0,6 m abweicht (aus: `OSM2ETS_NO_SIGN_GROUND=1`)
 und unter und bis 5 m vor einer Tafel mindestens 0,35 m tiefer liegt als ihre Unterkante. Gibt es im Suchbereich keine, wird der Hang dort so weit
 abgesenkt (aus: `OSM2ETS_NO_SIGN_NICHES=1`). Den Platz neben Fahrbahnen prüft der Writer auf der gebauten Kurve (`RoadBands.cs`).
 
