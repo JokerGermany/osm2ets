@@ -75,7 +75,7 @@ internal static class OsmBuildings
     public const float OtherKindCost = 0.5f;
     public const float VarietyCost = 0.15f;  // so viel schlechter darf ein Modell zur Abwechslung sein
     /// <summary>Abstand (m) eines Fußwegs (Achse) von der Gebäudewand: Modell etwas größer als OSM + halbe Wegbreite.</summary>
-    public const float PathWallGap = 1.8f;
+    public const float PathWallGap = 1.3f;
     /// <summary>Fuß-, Rad- und Reitwege, die über ein Gebäude laufen oder an der Wand kleben, neben die Wand legen: das Gebäude hat Vorrang.
     /// Das ganze Stück im Gebäude rückt quer zu seiner Richtung auf die Seite mit dem kürzeren Weg hinaus. Wegenden im Gebäude (Eingang)
     /// bleiben. Gibt die Zahl der Stücke zurück.</summary>

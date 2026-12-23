@@ -424,8 +424,16 @@ public static class CarParks
             : LevelOf(ring, grid, zones, depot.Y) is { } level ? new Yards.Flat(new Yards.Box(ring[0], Vector2.UnitX, 0, 0), level) : null;
         if (plane is not { } f) return plane;
         edges = edges.Where(e => MathF.Abs(e.H - f.At(e.P)) < EdgeMax).ToList();
-        if (3 * edges.Count(e => MathF.Abs(e.H - f.At(e.P)) > EdgeStep) <= edges.Count) return plane;
+        if (Environment.GetEnvironmentVariable("OSM2ETS_PARKDBG") == "1") Console.Error.WriteLine(FormattableString.Invariant($"PLATZ ({ring[0].X:0},{ring[0].Y:0}) Depot {depot is not null}, {edges.Count} Randpunkte, daneben {edges.Count(e => MathF.Abs(e.H - f.At(e.P)) > EdgeStep)}, Neigung {f.Grad.Length():0.000} → {PlaneOf(ring, grid, zones, edges)?.Grad.Length() ?? 0:0.000}"));
         bool apart = depot is null || !depot.Zone.Any(new Yards.FlatRing(ring, _ => 0).Near) && !ring.Any(new Yards.FlatRing(depot.Zone, _ => 0).Near);
+        // Stufe an den Rändern: was über StepFree m hinausgeht, im Quadrat
+        float Step(Yards.Flat p) => edges.Sum(e => MathF.Max(0, MathF.Abs(e.H - p.At(e.P)) - StepFree) is var d ? d * d : 0);
+        if (3 * edges.Count(e => MathF.Abs(e.H - f.At(e.P)) > EdgeStep) <= edges.Count)
+        {
+            // nur ein Teil der Ränder liegt daneben, der aber weit (Fahrgasse, die am Ende des Platzes abfällt): mit ihnen geneigt, wenn die Stufe dadurch viel kleiner wird
+            if (!apart || edges.Count(e => MathF.Abs(e.H - f.At(e.P)) > EdgeStep) < StepPoints || PlaneOf(ring, grid, zones, edges) is not { } tilted) return plane;
+            return Step(tilted) < 0.6f * Step(f) ? tilted : plane;
+        }
         return apart ? PlaneOf(ring, grid, zones, edges) : plane;
     }
 
@@ -433,7 +441,9 @@ public static class CarParks
     public const float SlopeMin = 0.5f, SlopeMax = 0.08f;
     /// <summary>Ränder von Straßen höchstens so weit (m) neben dem Platz ziehen ihn auf ihre Höhe; ein Punkt (alle 2 m) wiegt so
     /// viel wie so viele Geländepunkte (alle 4 m): Ein schmaler Streifen am Fahrbahnrand folgt der Straße, ein großer Platz kaum.</summary>
-    const float EdgeNear = 2f, EdgeWeight = 3f, EdgeStep = 0.4f, EdgeMax = 2f;
+    const float EdgeNear = 2f, EdgeWeight = 3f, EdgeStep = 0.4f, EdgeMax = 2f, StepFree = 0.15f;
+    /// <summary>So viele Randpunkte (alle 2 m) müssen mindestens daneben liegen.</summary>
+    const int StepPoints = 6;
     /// <summary>Höhe der Plätze je OSM-Weg, aus <see cref="ShortenEntries"/> (dort liegen die Straßen fest).</summary>
     static readonly Dictionary<long, Yards.Flat> Planes = [];
 

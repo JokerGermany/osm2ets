@@ -767,7 +767,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   Where a way runs beside the road it keeps clear of the lanes beside a junction as well; a sidewalk only moves to the road edge, at most 5 m.
   A way that stops up to 8 m short of a carriageway (the road of the map lies beside its line, or the way gave way to it) goes on until it is
   under its edge.
-- Foot and cycle ways that would run through a house on the map lead around it on the shorter side in one piece (1.8 m from the wall).
+- Foot and cycle ways that would run through a house on the map lead around it on the shorter side in one piece (1.3 m from the wall).
 - A road with a free end beside a carriageway that lies 0.5 to 4.5 m higher or lower stops far enough away for a slope of 1 : 1.5
   in between, at most 40 m (off: `OSM2ETS_NO_STEP_ENDS=1`).
 - If two junctions are at most 36 m apart and the link is a residential or minor road that is only a visible piece, the roads of that kind there are built narrow
@@ -1064,7 +1064,7 @@ margin), clear of depots and yards (1 m), buildings (1 m), roads (1.5 m from the
 and prefab lanes (3 m), with at most 1.5 m cut/fill and the same bank rule towards roads as the yards. The terrain is
 level under the blocks (mean terrain on the area, pulled to the depot height within 1 m) with a 10 m transition. Where, away from
 the depot, more than a third of the road edges at a car park lie 0.4–2 m higher or lower, it follows them (plane fitted through road
-edges and terrain); otherwise a step would stand along the road.
+edges and terrain); otherwise a step would stand along the road. If only the end of the aisle drops, the car park tilts with it when that makes the step much smaller.
 Smaller areas get the ground only. Edge rows (since v371; off: `OSM2ETS_NO_CARPARK_ROWS=1`): along the edges of the area lie rows of five spaces
 (15.5 × 5.05 m), with a 6.5 m aisle in front clear of blocks, buildings and depots. The marking is the curve "at parking
 lines" (`curve.at_2i00j`, `base.scs`; since v374) with start `d0_p_l_s`, centre `d0_p_l`, end `d0_p_l_e`, as SCS

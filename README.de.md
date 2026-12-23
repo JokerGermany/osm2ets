@@ -783,7 +783,7 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Läuft er neben der Straße her, hält er auch neben der Kreuzung Abstand von den Fahrspuren; ein Gehweg rückt nur an den Fahrbahnrand, höchstens 5 m.
   Hört ein Weg bis 8 m vor einer Fahrbahn auf (die Straße der Karte liegt neben ihrer Linie, oder er ist ihr ausgewichen), läuft er bis unter ihren
   Rand weiter.
-- Fuß- und Radwege, die in der Karte durch ein Haus liefen, führen in einem Stück auf der kürzeren Seite darum herum (1,8 m neben der Wand).
+- Fuß- und Radwege, die in der Karte durch ein Haus liefen, führen in einem Stück auf der kürzeren Seite darum herum (1,3 m neben der Wand).
 - Endet eine Straße frei neben einer Fahrbahn, die 0,5 bis 4,5 m höher oder tiefer liegt, hört sie so weit davor auf, dass eine Böschung
   1 : 1,5 dazwischen passt, höchstens 40 m (aus: `OSM2ETS_NO_STEP_ENDS=1`).
 - Liegen zwei Kreuzungen höchstens 36 m auseinander und ist die Verbindung eine Wohn- oder Nebenstraße, die nur Sichtstück ist, werden die Straßen dieser Art
@@ -1092,7 +1092,7 @@ Reihen à 16 Plätze Rücken an Rücken, 10,2 × 40,4 m, flaches Decal 4 cm übe
 Blöcken gewinnt. Ein Block liegt ganz auf der Fläche (0,5 m Rand), frei von Depots und Höfen (1 m), Gebäuden (1 m),
 Straßen (1,5 m vom Fahrbahnrand, Fußwege 0,5 m) und Prefab-Spuren (3 m), mit höchstens 1,5 m Auf-/Abtrag und
 Böschung zu Straßen daneben wie bei den Höfen. Unter den Blöcken ist das Gelände eben (Mittel des Geländes auf der
-Fläche, bis 1 m an die Depothöhe gezogen), ringsum 10 m Übergang. Liegen abseits des Depots mehr als ein Drittel der Straßenränder am Platz
+Fläche, bis 1 m an die Depothöhe gezogen), ringsum 10 m Übergang. Fällt die Fahrgasse nur an einem Ende des Platzes ab, neigt er sich mit, wenn die Stufe dadurch viel kleiner wird. Liegen abseits des Depots mehr als ein Drittel der Straßenränder am Platz
 um 0,4–2 m höher oder tiefer, folgt er ihnen (Ausgleichsebene durch Straßenränder und Gelände), sonst stünde längs der Straße eine Stufe. Kleinere Flächen bekommen nur den Untergrund.
 Randreihen (seit v371; aus: `OSM2ETS_NO_CARPARK_ROWS=1`): Entlang der Kanten der Fläche liegen Reihen à fünf Plätze
 (15,5 × 5,05 m), davor 6,5 m Fahrgasse frei von Blöcken, Gebäuden und Depots. Die Markierung ist die Kurve „at parking
