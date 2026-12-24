@@ -173,6 +173,10 @@ public sealed class CitySpec
     public string Prefix { get; set; } = "o2_";
     /// <summary>Nur Orte höchstens so weit (m) von einer Straße der Karte (Navi-Netz).</summary>
     public float NearRoad { get; set; } = 400f;
+    /// <summary>Größere Orte reichen weiter: Grenze mindestens so viele m je Wurzel der Einwohnerzahl (OSM population), höchstens <see cref="MaxNearRoad"/>.</summary>
+    public float NearRoadPopulation { get; set; } = 10f;
+    public const float MaxNearRoad = 3000f;
+    public float Reach(int? population) => MathF.Max(NearRoad, MathF.Min(MaxNearRoad, NearRoadPopulation * MathF.Sqrt(Math.Max(0, population ?? 0))));
     /// <summary>Seitenlänge der Stadtfläche (m) je Ortsart; fehlende Art = kein Stadtname.</summary>
     public Dictionary<string, float> Size { get; set; } = new() { ["city"] = 2000, ["town"] = 1000, ["village"] = 400 };
     /// <summary>Einwohner ohne OSM population je Ortsart.</summary>
@@ -182,6 +186,7 @@ public sealed class CitySpec
     {
         StyleSpec.CheckToken(Country, $"{name}.country", errors);
         if (Prefix.Length > 6 || !Token.IsValidToken(Prefix)) errors.Add($"{name}.prefix: höchstens 6 Zeichen aus a–z, 0–9, _");
+        if (NearRoadPopulation is < 0 or > 100) errors.Add($"{name}.near_road_population: 0–100 erwartet");
         if (NearRoad is < 0 or > 5000) errors.Add($"{name}.near_road: 0–5000 erwartet");
     }
 }

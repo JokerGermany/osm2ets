@@ -396,8 +396,9 @@
   // Straße der Karte; Orte mit Ortstafel, aber ohne place-Knoten im Ausschnitt: Mitte ihres Gebiets „innerorts“)
   // eine Stadtfläche (CityArea, „auf der Karte anzeigen“) und eine eigene Stadt-Definition in def/city.<karte>.sii
   // (Aufbau wie /def/city/*.sui der SCS-Daten, z. B. kassel.sui; Stadt-Token mit Vorsilbe prefix, damit sie keine
-  // SCS-Stadt überschreiben). Seitenlänge der Fläche (m) und Einwohner ohne OSM-Angabe je Ortsart.
-  "cities": { "country": "germany", "prefix": "o2_", "near_road": 400,
+  // SCS-Stadt überschreiben). Seitenlänge der Fläche (m) und Einwohner ohne OSM-Angabe je Ortsart. near_road_population:
+  // größere Orte bis so viele m × Wurzel(Einwohner) neben der Straße (7000 Einwohner: 837 m).
+  "cities": { "country": "germany", "prefix": "o2_", "near_road": 400, "near_road_population": 10,
               "size": { "city": 2000, "town": 1000, "village": 400 },
               "population": { "city": 50000, "town": 10000, "village": 800 } },
   "map": { "normal_scale": null, "city_scale": null }

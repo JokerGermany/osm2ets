@@ -1353,7 +1353,7 @@ Off: `OSM2ETS_NO_SIGNS=1` (all), `OSM2ETS_NO_SIGN_BOARDS=1` (only boards with te
 
 ## Town names (world map)
 
-For each place (OSM `place=city/town/village` with a name, within 400 m of a map road) the writer sets a city
+For each place (OSM `place=city/town/village` with a name, within 400 m of a road on the UI map, larger places up to 10 m × √population) the writer sets a city
 area (shown on the UI map) and writes its own city definition to `def/city.<mapname>.sii` (default `../def`
 next to `--out`, or `--def-out`), built like the smallest SCS cities (`/def/city/*.sui`); tokens `o2_…`.
 Places known only from town signs get the centre of their urban area. Put `def/` next to `map/` in the mod folder.

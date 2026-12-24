@@ -590,7 +590,7 @@ public static partial class Junctions
         var bld = GarageBuildings.Select(b => new Vector2((float)b.Center[0], (float)b.Center[1])).ToList();
         return GaragePlaces.Where(p => p.Place is not null && cs.Size.ContainsKey(p.Place) && Rank(p.Place) < 9)
             .Select(p => (P: p, At: new Vector2((float)p.Position[0], (float)p.Position[1])))
-            .Where(t => segs.Any(sg => SegDist(t.At, sg.A, sg.B) <= cs.NearRoad))
+            .Where(t => segs.Any(sg => SegDist(t.At, sg.A, sg.B) <= cs.Reach(t.P.Population)))
             .Select(t => (t.P, t.At, N: bld.Count(b => Vector2.DistanceSquared(b, t.At) < 1e6f)))
             .OrderBy(t => Rank(t.P.Place)).ThenByDescending(t => t.P.Population ?? 0).ThenByDescending(t => t.N).ThenBy(t => t.P.Osm).ToList();
     }

@@ -3855,6 +3855,10 @@ static void CityAreasAndDefs()
     Check(def.StartsWith("SiiNunit") && def.Contains("city_data : city.o2_grossenha") && def.Contains("city_name: \"Großenhain-Süd\"")
           && def.Contains("population: 12000") && def.Contains("population: 800") && def.Split("map_x_offsets[]").Length - 1 == 16,
           "Stadt-Definition unvollständig");
+    // 600 m neben der Straße: nur der große Ort bekommt noch eine Stadt
+    var m2 = new Map(); Road.Add(m2, new Vector3(0, 5, 0), new Vector3(300, 5, 0), "ger1", 5, 5).ShowInUiMap = true;
+    var far = Cities.Apply(m2, [new("Groß", "village", 7000, new Vector2(150, 600), "osm"), new("Klein", "village", 900, new Vector2(150, -600), "osm"), new("Ohne", "village", null, new Vector2(150, 601), "osm")], spec);
+    Check(far.Placed.Count == 1 && far.Placed[0].City.Name == "Groß" && far.Far == 2 && spec.Reach(null) == 400 && spec.Reach(1000000) == CitySpec.MaxNearRoad, "Grenze nach Einwohnern");
 }
 
 
