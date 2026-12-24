@@ -21,6 +21,10 @@ internal static class DeadEnds
     /// <summary>Sperre an einer Autobahn: so weit außerhalb ihres Modellrands (m).</summary>
     public const float EdgeGap = 0.5f;
 
+    /// <summary>Führt eine Straße (auch Geheimweg oder Sichtstück) in beide Richtungen zu einer Autobahn, also irgendwo hindurch? Nur hinter
+    /// solchen Armen steht keine Sperre. Gesetzt von <see cref="Apply"/>.</summary>
+    public static Func<RoadEntry, bool>? Passes;
+
     public sealed record Placed(ulong Uid, string Road, string End, long? OsmNode, List<long> OsmWays, float X, float Y, float Z, string Scheme = DeadEnds.Scheme);
 
     /// <summary>Liegt die Barke (Mitte <paramref name="at"/>, quer <paramref name="n"/>, halbe Länge) auf einer fremden
@@ -77,7 +81,7 @@ internal static class DeadEnds
     {
         var placed = new List<Placed>();
         var done = new HashSet<INode>();
-        Networks = 0;
+        Networks = 0; Passes = null;
         var entryOf = new Dictionary<IMapItem, (RoadEntry E, bool AtStart)>();
         foreach (var r in roads)
         {
@@ -99,7 +103,7 @@ internal static class DeadEnds
         foreach (var r0 in roads)
             foreach (var e0 in new[] { r0.Start, r0.End })
                 if (e0?.OsmNode is long on0) (byNodeE.TryGetValue(on0, out var l0) ? l0 : byNodeE[on0] = []).Add(r0);
-        bool BehindEscapes(RoadEntry r, bool atStart)
+        bool BehindEscapes(RoadEntry r, bool atStart, bool walk = true)
         {
             var seen = new HashSet<RoadEntry> { r }; var seenP = new HashSet<Prefab>();
             var st = new Stack<(RoadEntry? E, Prefab? P, long? Node)>();
@@ -126,13 +130,15 @@ internal static class DeadEnds
                 else if (node is long id && byNodeE.TryGetValue(id, out var l2)) next.AddRange(l2);
                 foreach (var e in next)
                 {
-                    if (!seen.Add(e)) continue;
+                    if (!seen.Add(e) || !walk && e.Runs.All(Headroom.Foot)) continue;
                     if (e.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link")) return true;
                     Push(e, true); Push(e, false);
                 }
             }
             return false;
         }
+        Passes = r => first.ContainsKey(r) && last.ContainsKey(r) && !r.Runs.Any(Headroom.Foot)
+            && (BehindEscapes(r, true, false) || StubAtMajor(roads, r.Points[0])) && (BehindEscapes(r, false, false) || StubAtMajor(roads, r.Points[^1]));
         if (SecretStubs)
             foreach (var r in roads)
                 if (r.Runs.Any(x => x.Access is not null) && first.TryGetValue(r, out var fs) && last.TryGetValue(r, out var ls)
