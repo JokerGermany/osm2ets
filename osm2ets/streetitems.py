@@ -161,12 +161,16 @@ def wall_entries(input_path: str, profile, projector) -> tuple[list, dict]:
     return out, {"read": len(out), "length_m": round(length)}
 
 
+#: barrier=* der Tore, Schranken und Drehkreuze
+GATES = ("gate", "lift_gate", "full-height_turnstile")
+
+
 def gate_entries(input_path: str, profile, projector) -> tuple[list, dict]:
-    """[{osm, kind, position [x, z]}] – Tore (barrier=gate) und Schranken (barrier=lift_gate); Wege stehen mit ihrer Mitte."""
+    """[{osm, kind, position [x, z]}] – Tore, Schranken und mannshohe Drehkreuze (``GATES``); Wege stehen mit ihrer Mitte."""
     found = []
     for o in osmium.FileProcessor(input_path, osmium.osm.NODE | osmium.osm.WAY).with_locations():
         kind = o.tags.get("barrier") if len(o.tags) else None
-        if kind not in ("gate", "lift_gate"):
+        if kind not in GATES:
             continue
         if o.is_node():
             if o.location.valid():
@@ -181,7 +185,7 @@ def gate_entries(input_path: str, profile, projector) -> tuple[list, dict]:
         return [], {"read": 0, "by_kind": {}}
     xy = projector.forward(np.array([f[2] for f in found]), np.array([f[3] for f in found])) / profile.scale_h
     out = [{"osm": f[0], "kind": f[1], "position": [round(float(x), 2), round(float(-y), 2)]} for f, (x, y) in zip(found, xy)]
-    return out, {"read": len(out), "by_kind": {k: sum(e["kind"] == k for e in out) for k in ("gate", "lift_gate")}}
+    return out, {"read": len(out), "by_kind": {k: sum(e["kind"] == k for e in out) for k in GATES}}
 
 
 def turn_entries(input_path: str, profile, projector, road_ways) -> list[dict]:

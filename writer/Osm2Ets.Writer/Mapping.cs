@@ -53,7 +53,7 @@ public sealed class MappingConfig
     public Dictionary<string, StreetItemSpec>? StreetItems { get; set; }
     /// <summary>Kurvenmodelle für Mauern (barrier=wall): noise_barrier, concrete, stone (siehe <see cref="Osm2Ets.Writer.Walls"/>); eine fehlende Art wird nicht gesetzt.</summary>
     public Dictionary<string, WallSpec>? Walls { get; set; }
-    /// <summary>Tore und Schranken: gate, lift_gate (geschlossen), gate_open, lift_gate_open (auf befahrbaren Straßen), siehe <see cref="Osm2Ets.Writer.Gates"/>; eine fehlende Art wird nicht gesetzt.</summary>
+    /// <summary>Tore und Schranken: gate, lift_gate (geschlossen), gate_open, lift_gate_open (auf befahrbaren Straßen), full-height_turnstile (im Zaun und auf Fußwegen), siehe <see cref="Osm2Ets.Writer.Gates"/>; eine fehlende Art wird nicht gesetzt.</summary>
     public Dictionary<string, GateSpec>? Gates { get; set; }
     /// <summary>Richtungspfeile nach OSM turn:lanes (siehe <see cref="Osm2Ets.Writer.TurnArrows"/>); null = keine.</summary>
     public TurnArrowSpec? TurnArrows { get; set; }
