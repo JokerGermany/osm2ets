@@ -1302,6 +1302,7 @@ public static class MapWriter
         if (DeadEndsPlaced.Count > 0) warnings.Add($"Info: {DeadEndsPlaced.Count} Sperrbaken an Straßenenden, die ins Nichts führen (davon {DeadEnds.Networks} vor Sackgassen-Netzen)");
         DeadEndsPlaced.AddRange(mapEnds);
         var towns = new List<Cities.City>();
+        var passed = new List<Cities.City>();
         // alles Gelände steht: Schilder auf den Boden stellen
         var signGround = new Ground(map);
         if (mapping.SpeedLimits is { } sls)
@@ -1310,6 +1311,7 @@ public static class MapWriter
             if (nt > 0) warnings.Add($"Info: {nt} Schilder „Durchfahrt verboten“ an Einfahrten in gesperrte Wege (access=no/private)");
             var sl = SpeedLimits.Apply(map, speedInfo, sls, input.CityLimits, signGround);
             foreach (var (nm, kind, pop, at) in sl.Urban.Towns) towns.Add(new(nm, kind ?? "village", pop, at, "ortstafel"));
+            passed = sl.Passed;
             warnings.Add($"Info: Tempolimits: {sl.Signs} Schilder ({sl.Changes} Wechsel, {sl.Repeats} nach Prefab/Straßenanfang, {sl.End} Ende, {sl.Left} zusätzlich links)" +
                          (sl.ByValue.Count > 0 ? ": " + string.Join(", ", sl.ByValue.Select(kv => $"{(kv.Key == 0 ? "Ende" : kv.Key.ToString())} {kv.Value}")) : "") +
                          $"; ohne Schildmodell: {sl.NoModel}" + (sl.MissingValues.Count > 0 ? $" ({string.Join(", ", sl.MissingValues)} km/h)" : "") +
@@ -1368,15 +1370,15 @@ public static class MapWriter
                 .OrderBy(p => p.Place switch { "city" => 0, "town" => 1, _ => 2 })
                 .Select(p => new Cities.City(p.Name, p.Place!, p.Population, new Vector2((float)p.Position[0], (float)p.Position[1]), "osm"))
                 .Concat(towns).ToList();
-            // Stadt wird, wo es etwas gibt (Firma, Garage, Tankstelle) oder wohin man fahren kann; eine Autobahn, die nur vorbeiläuft, zählt nicht
+            // Stadt wird, wo es etwas gibt (Firma, Garage, Tankstelle) oder wohin man fahren kann oder wessen Ortstafel man passiert; eine Autobahn, die nur vorbeiläuft, zählt nicht
             var needs = Junctions.DepotPlans.Where(d => d.Placed is not null).OrderBy(d => d.IsGarage).Select(d => new Cities.Need(Junctions.DepotCenter(d), d.IsGarage ? null : d.Def.Prefab.Unit))
                 .Concat(map.MapItems.Values.OfType<Prefab>().Where(p => p.Model == (Token)Junctions.GASR.Prefab.Unit || p.Model == (Token)Junctions.GASB.Prefab.Unit)
                     .Select(p => new Cities.Need(new(p.Nodes[0].Position.X, p.Nodes[0].Position.Z), null))).ToList();
-            var cr = Cities.Apply(map, cand, cs, needs, r => !speedInfo.TryGetValue(r, out var si) || si.Run.Highway is not ("motorway" or "motorway_link" or "trunk" or "trunk_link"));
+            var cr = Cities.Apply(map, cand, cs, needs, r => !speedInfo.TryGetValue(r, out var si) || si.Run.Highway is not ("motorway" or "motorway_link" or "trunk" or "trunk_link"), passed);
             CitiesPlaced = cr;
             warnings.Add($"Info: Städte auf der Weltkarte: {cr.Placed.Count} ({cr.Placed.Count(t => t.City.Source == "osm")} aus OSM-Orten, {cr.Placed.Count(t => t.City.Source != "osm")} nur aus Ortstafeln" +
                          (cr.Placed.Count > 0 ? ": " + string.Join(", ", cr.Placed.Take(40).Select(t => t.City.Name)) : "") +
-                         $"); {cr.Far} ohne Firma, Garage, Tankstelle und befahrbare Straße (außer Autobahnen) bis {cs.NearRoad:0} m (große Orte weiter), {cr.Duplicate} Namen doppelt");
+                         $"); {passed.Select(p => p.Name).Distinct().Count()} mit Ortstafel an einer befahrbaren Straße, {cr.BySign} nur deshalb; {cr.Far} ohne Firma, Garage, Tankstelle, Ortstafel und befahrbare Straße (außer Autobahnen) bis {cs.NearRoad:0} m (große Orte weiter), {cr.Duplicate} Namen doppelt");
         }
         // Firmen der Depots: Stadt und Firma (braucht die Städte)
         if (Junctions.DepotPlans.Count > 0)

@@ -15,7 +15,7 @@ namespace Osm2Ets.Writer;
 /// kleinste Form z. B. almaraz.sui: city_name, city_name_localized, country, population, je 8 map_x/y_offsets);
 /// city_name_localized ist hier der Name selbst (ohne @@…@@ gibt es keinen Übersetzungsschlüssel – ungeprüft,
 /// ob das Spiel ihn so anzeigt). Stadt-Token mit Vorsilbe, damit keine SCS-Stadt überschrieben wird.
-/// Orte: OSM place=city/town/village mit Namen, an denen es etwas gibt (<see cref="Need"/>) oder zu denen man fahren kann; dazu Orte, die nur über ihre
+/// Orte: OSM place=city/town/village mit Namen, an denen es etwas gibt (<see cref="Need"/>) zu denen man fahren kann oder deren Ortstafel man passiert; dazu Orte, die nur über ihre
 /// Ortstafeln bekannt sind (place-Knoten außerhalb des Ausschnitts): Mitte ihres Gebiets „innerorts“.
 /// </summary>
 public static class Cities
@@ -34,14 +34,14 @@ public static class Cities
     public sealed class Result
     {
         public List<(string Token, City City)> Placed = [];
-        public int Far, NoKind, Duplicate, ByNeed;
+        public int Far, NoKind, Duplicate, ByNeed, BySign;
     }
 
     // Kartenversatz der Beschriftung je Zoomstufe – wie bei kleinen SCS-Städten (almaraz.sui)
     static readonly int[] MapX = [0, 0, 0, -10, -30, -30, -30, -30];
     static readonly int[] MapY = [0, 0, -50, -28, -30, -30, -25, -25];
 
-    public static Result Apply(Map map, List<City> candidates, CitySpec spec, IEnumerable<Need>? needs = null, Func<Road, bool>? drivable = null)
+    public static Result Apply(Map map, List<City> candidates, CitySpec spec, IEnumerable<Need>? needs = null, Func<Road, bool>? drivable = null, IEnumerable<City>? passed = null)
     {
         var res = new Result();
         // Straßen des Navi-Netzes (auf der Karte sichtbar, nicht geheim): Punkte für die Abstandsprüfung
@@ -74,6 +74,14 @@ public static class Cities
                         }
             return (best, y);
         }
+        // Orte, deren Ortstafel man passiert: der gleichnamige Ort, sonst einer aus der Tafel (Weiler und Ortsteile zählen als Dorf)
+        candidates = [.. candidates]; var signs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in passed ?? [])
+        {
+            string name = candidates.FirstOrDefault(c => spec.Size.ContainsKey(c.Kind) && string.Equals(Bare(c.Name), Bare(p.Name), StringComparison.OrdinalIgnoreCase))?.Name ?? "";
+            if (name == "") candidates.Add(p with { Name = name = Bare(p.Name), Kind = spec.Size.ContainsKey(p.Kind) ? p.Kind : "village" });
+            signs.Add(name);
+        }
         candidates = candidates.Select(c => c with { Pull = spec.Reach(c.Population) / MathF.Max(1, spec.NearRoad) }).ToList();
         // Orte, zu denen etwas gehört: je Firma, Garage und Tankstelle der nächste (dieselbe Wahl trifft Junctions.AssignCompanies)
         var wanted = new HashSet<City>(ReferenceEqualityComparer.Instance); var taken = new HashSet<(string, City)>();
@@ -86,8 +94,8 @@ public static class Cities
         {
             if (!spec.Size.TryGetValue(c.Kind, out float size)) { res.NoKind++; continue; }
             if (!names.Add(c.Name)) { res.Duplicate++; continue; }
-            bool need = wanted.Contains(c); float far = spec.Reach(c.Population); var (d, y) = Nearest(c.At, need ? 5000 : far);
-            if (d > far && need) { res.ByNeed++; if (d == float.MaxValue) y = 0; }
+            bool sign = signs.Contains(c.Name), need = sign || wanted.Contains(c); float far = spec.Reach(c.Population); var (d, y) = Nearest(c.At, need ? 5000 : far);
+            if (d > far && need) { if (wanted.Contains(c)) res.ByNeed++; else res.BySign++; if (d == float.MaxValue) y = 0; }
             else if (d > far) { res.Far++; names.Remove(c.Name); continue; }
             string token = TokenFor(spec.Prefix, c.Name, tokens);
             var area = CityArea.Add(map, new Vector3(c.At.X, y, c.At.Y), token, size, size);
@@ -96,6 +104,14 @@ public static class Cities
             res.Placed.Add((token, c));
         }
         return res;
+    }
+
+    /// <summary>„Stadt Bayreuth“ auf der Tafel ist der Ort „Bayreuth“.</summary>
+    static string Bare(string name)
+    {
+        name = name.Trim();
+        foreach (string pre in new[] { "Stadt ", "Markt ", "Gemeinde " }) if (name.StartsWith(pre, StringComparison.OrdinalIgnoreCase) && name.Length > pre.Length) return name[pre.Length..].Trim();
+        return name;
     }
 
     /// <summary>Stadt-Token: Vorsilbe + Name (Umlaute umschrieben, nur a–z, 0–9), höchstens 12 Zeichen, eindeutig.</summary>

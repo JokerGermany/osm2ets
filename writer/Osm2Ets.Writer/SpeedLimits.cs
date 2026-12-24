@@ -30,6 +30,8 @@ public static class SpeedLimits
         public int CityStart, CityEnd, CityUnclear, CityFar, Replaced, UrbanSkipped, CityByPlace, CityByResidential, CityByBuiltUp, CityInPrefab, CityNamedNear, CityNoName;
         public UrbanAreas.Result Urban = new();
         public List<long> UnclearOsm = [];
+        /// <summary>Orte, an deren Ortstafel man auf einer befahrbaren Straße der Weltkarte vorbeikommt, auch wenn ihre Richtung unklar ist (für <see cref="Cities"/>).</summary>
+        public List<Cities.City> Passed = [];
         public SortedDictionary<int, int> ByValue = [];
         public SortedSet<int> MissingValues = [];
     }
@@ -140,6 +142,7 @@ public static class SpeedLimits
                 var on = cl.Ways.Count == 0 ? all : all.Where(a => info[a.R].Run.OsmWays.Any(cl.Ways.Contains)).ToList();
                 float bd = on.Count == 0 ? float.MaxValue : on.Min(a => a.S.Min(Dist));
                 if (bd > spec.CitySnap) { res.CityFar++; continue; }
+                var by = on.MinBy(a => a.S.Min(Dist)).R; bool passed = by.ShowInUiMap && !by.Secret;
                 // Fahrten, die am Punkt beginnen: (Item, Richtung, beginnt am Item-Anfang, Lage, Richtung, Bogenlänge; On: Straße,
                 // an der die Tafel steht und „innerorts“ beginnt). Liegt der Punkt an oder in einem Übergangs-Prefab mit zwei
                 // Knoten, beginnt die Fahrt dahinter: es zählt das Tempolimit der Straße dahinter, die Tafel steht davor.
@@ -206,19 +209,32 @@ public static class SpeedLimits
                         if (Vector2.Dot(best.D, Vector2.Normalize(toPlace)) > 0.3f) { st = best; res.CityByPlace++; }
                     }
                 }
-                if (st is not { } st0) { res.CityUnclear++; res.UnclearOsm.Add(cl.Osm); continue; }
+                void Pass(string? n, string? k, int? p, double[]? at)
+                {
+                    if (passed && !string.IsNullOrWhiteSpace(n)) res.Passed.Add(new(n, k ?? "village", p, at is { Length: 2 } ? new((float)at[0], (float)at[1]) : pt, "ortstafel"));
+                }
+                if (st is not { } st0)
+                {
+                    res.CityUnclear++; res.UnclearOsm.Add(cl.Osm);
+                    // Richtung unklar: der Name steht trotzdem fest, sonst der nächste Ort
+                    if (!string.IsNullOrWhiteSpace(cl.Name)) Pass(cl.Name, cl.Place, cl.Population, cl.PlacePosition);
+                    else if (cl.NearPlaces.MinBy(n => Vector2.Distance(new((float)n.Position[0], (float)n.Position[1]), pt)) is { } near) Pass(near.Name, near.Place, near.Population, near.Position);
+                    continue;
+                }
                 // Ortsname: Tafel-Knoten, sonst der nächste Ort auf der Ortsseite (bis 3 km)
                 string? name = string.IsNullOrWhiteSpace(cl.Name) ? null : cl.Name;
                 string? kind = cl.Place; int? pop = cl.Population;
+                double[]? center = cl.PlacePosition;
                 if (name is null)
                 {
                     var np = cl.NearPlaces
                         .Select(n => (N: n, V: new Vector2((float)n.Position[0], (float)n.Position[1]) - pt))
                         .Where(t => t.V.Length() < 1f || Vector2.Dot(Vector2.Normalize(t.V), st0.D) > 0.2f)
                         .OrderBy(t => t.V.Length()).Select(t => t.N).FirstOrDefault();
-                    if (np is not null) { name = np.Name; kind ??= np.Place; pop ??= np.Population; res.CityNamedNear++; }
+                    if (np is not null) { name = np.Name; kind ??= np.Place; pop ??= np.Population; center = np.Position; res.CityNamedNear++; }
                 }
                 if (name is null) res.CityNoName++;
+                Pass(name, kind, pop, center);
                 string rule = (pop >= spec.UrbanXlPopulation ? spec.UrbanXl : null)
                               ?? (kind is "city" or "town" ? spec.UrbanCity : null) ?? spec.UrbanVillage ?? "";
                 if (rule.Length > 0) seeds.Add(new(st0.On.R, st0.On.Fwd, st0.On.At, rule, name, kind, pop));
