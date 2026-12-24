@@ -14,6 +14,7 @@ var tests = new List<(string Name, Action Body)>
     ("Prüfung: kaputte Straßen werden erkannt", ValidateRejectsBrokenRoads),
     ("Aufbau: Stücke, Typwechsel, Startpunkt, Maßstab", BuildProducesExpectedMap),
     ("Speichern und erneut laden", SaveAndReopen),
+    ("Mauern: Lärmschutz neben der Autobahn, Abstand zur Fahrbahn, Lücke an kreuzender Straße, Brücke und weit weg entfallen", WallsFromOsm),
     ("lanes=3 ohne Richtung: Aufteilung aus 2+1-Nachbar oder zwei Richtungsfahrbahnen, sonst Landstraße", LaneSplitFromNeighbours),
     ("Mod: Manifest, Beschreibung und LIESMICH neben der Karte, eigene Dateien bleiben", ModFilesWritten),
     ("Straßentypen aus .scs-Archiv lesen", LookListerReadsArchive),
@@ -6447,4 +6448,30 @@ static void LaneSplitFromNeighbours()
     // kein Hinweis: bleibt offen und zählt als Landstraße
     var e = At("e", 0, 100, 1, 2, 3); var g = At("g", 100, 200, 2, 3, 2);
     Check(LaneSplit.Fill([e, g]) == 0 && L(e) == (null, null) && Junctions.Class21(e.Runs[0]) == 1, "ohne Hinweis");
+}
+
+static void WallsFromOsm()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    var mw = MakeRoad("mw", [[0, 0, 0], [0, 0, 100], [0, 0, 200]], MakeRun(0, 2, "motorway", oneway: true));
+    var lane = MakeRoad("x", [[60, 0, 50], [0.5, 0, 50]], MakeRun(0, 1, "residential", "visible"));
+    var yard = MakeRoad("y", [[300, 0, 0], [300, 0, 200]], MakeRun(0, 1, "residential", "visible"));
+    List<RoadEntry> roads = [mw, lane, yard];
+    var styles = roads.ToDictionary(r => r, r => Enumerable.Range(0, r.Points.Count - 1).Select(i => cfg.Resolve(r.Runs.First(x => x.From <= i && i < x.To))).ToArray());
+    (Walls.Result R, List<Curve> C) Put(string? kind, int layer, params double[][] p)
+    {
+        var map = new Map(); map.AddSector(0, 0);
+        var r = Walls.Apply(map, [new WallEntry { Osm = "w7", Wall = kind, Layer = layer, Points = [.. p] }], cfg.Walls!, roads, styles, [], [], new Ground(map));
+        Check(map.MapItems.Values.OfType<Curve>().Count() == r.Items.Count, "Stücke in der Karte"); return (r, r.Items);
+    }
+    // lange Mauer ohne Angabe neben der Autobahn = Lärmschutzwand, offen an der kreuzenden Straße
+    var n = Put(null, 0, [20, 0], [20, 200]);
+    Check(n.R.Noise == 1 && n.C.All(c => c.Subcurves[0].Model.ToString() == cfg.Walls!["noise_barrier"].Model) && n.R.Open is > 8 and < 16, $"Lärm {n.R.Noise}, offen {n.R.Open}");
+    Check(n.C.All(c => (c.Node.Position.Z < 46 && c.ForwardNode.Position.Z < 46) || (c.Node.Position.Z > 54 && c.ForwardNode.Position.Z > 54)), "Mauer quer über die Straße");
+    Check(n.C.Count(c => c.Subcurves[0].FirstPart.ToString() == "start1") == 2 && n.C.Count(c => c.Subcurves[0].LastPart.ToString() == "end1") == 2, "Anfang und Ende je Abschnitt");
+    // zu nah an der Straße: rückt an den Rand; ohne Autobahn daneben eine gewöhnliche Mauer
+    var half = styles[yard][0].Width / 2;
+    var m = Put(null, 0, [303, 100], [303, 160]);
+    Check(m.R is { Plain: 1, Noise: 0 } && m.C[0].Subcurves[0].Model.ToString() == cfg.Walls!["stone"].Model && m.C.All(c => c.Node.Position.X >= 300 + half + cfg.Walls!["stone"].Clearance - 0.05f && c.Node.Position.X < 309), $"Abstand {m.C[0].Node.Position.X}");
+    Check(Put("noise_barrier", 1, [20, 100], [20, 160]).R is { Bridge: 1, Items.Count: 0 } && Put(null, 0, [900, 0], [900, 60]).R is { Far: 1, Items.Count: 0 }, "Brücke oder weit weg");
 }

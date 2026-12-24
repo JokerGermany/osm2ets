@@ -553,6 +553,7 @@ This is an approximation from OSM tags, not a survey.
   and `sign_posts[]` – see Signs at junctions and exits.
 - `street_items[]`: roadside objects with `osm`, `kind`, `position` [x, z], `bearing` (OSM `direction` in degrees or null), `shelter` and
   `shelter_position` for bus stops, `materials` for containers – see Roadside objects.
+- `walls[]`: walls (`barrier=wall`) with `osm`, `wall`, `material`, `height` (m), `layer`, `points` [x, z].
 - `turn_arrows[]`: OSM ways of the map with `turn:lanes`: `way`, `points` [x, z], `forward`/`backward` (the directions of each lane, from the
   left) – see Lane markings.
 - `driveways[]`: driveways near the route with `osm_way`, `points` [x, z], `surface` – see Visible pieces.
@@ -1305,6 +1306,14 @@ They stand where they are in OSM and, as in the German sectors of the SCS map, f
 roads of the map are often wider than in reality: what would stand on the carriageway moves to its edge, at most 9 m, also beside junctions. If there is no
 room (house, company depot) it is left out. The log counts what was placed and left out; `OSM2ETS_ITEMDBG=1` lists every object. Off:
 `OSM2ETS_NO_STREET_ITEMS=1`.
+
+## Walls
+
+`Walls.cs` builds `barrier=wall` as curves on the finished terrain (`walls` in `mapping.jsonc`): `wall=noise_barrier` as a noise barrier, likewise walls without
+`wall=*` that are at least 50 m long and run for 70 % within 40 m of a motorway or trunk road; `material=concrete` as a concrete wall, everything else as a stone
+wall. The models were chosen by name only; `height` is read but not used. A wall too close to a road of the map moves up to 6 m to its edge. It stays open where a
+road crosses it, inside houses, beside bridges with lower ground and on slopes above 70 %. Farther than 60 m (noise barriers 150 m) from any road and on bridges
+(`layer` > 0) it is left out. Retaining walls (`retaining_wall`) are still missing. Off: `OSM2ETS_NO_WALLS=1`.
 
 ## Signs at junctions and exits
 

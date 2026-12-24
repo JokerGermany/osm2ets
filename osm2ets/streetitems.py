@@ -138,6 +138,29 @@ def street_item_entries(input_path: str, profile, projector) -> tuple[list, dict
     return out, {"read": len(out), "by_kind": by_kind}
 
 
+def wall_entries(input_path: str, profile, projector) -> tuple[list, dict]:
+    """[{osm, wall, material, height, layer, points [[x, z], …]}] – Mauern (barrier=wall) in Wegrichtung, Spielkoordinaten (z = Süden).
+
+    wall: wall=* (noise_barrier, stone_wall, …), height in Metern; fehlende Angaben sind null. Welches Modell und wo Platz ist, entscheidet der
+    Writer. Umgrenzte Flächen (area=yes) sind keine Linien und fehlen."""
+    out, length = [], 0.0
+    for w in osmium.FileProcessor(input_path, osmium.osm.NODE | osmium.osm.WAY).with_locations():
+        if not w.is_way() or w.tags.get("barrier") != "wall" or w.tags.get("area") == "yes":
+            continue
+        pts = [(nd.lon, nd.lat) for nd in w.nodes if nd.location.valid()]
+        if len(pts) < 2:
+            continue
+        xy = projector.forward(np.array([p[0] for p in pts], float), np.array([p[1] for p in pts], float)) / profile.scale_h
+        line = [[round(float(x), 2), round(float(-y), 2)] for x, y in xy]
+        m = re.match(r"\s*(\d+(?:[.,]\d+)?)\s*m?\s*$", w.tags.get("height") or "")
+        layer = w.tags.get("layer") or "0"
+        length += sum(math.dist(a, b) for a, b in zip(line, line[1:]))
+        out.append({"osm": f"w{w.id}", "wall": w.tags.get("wall"), "material": w.tags.get("material"),
+                    "height": float(m[1].replace(",", ".")) if m else None, "layer": int(layer) if re.fullmatch(r"-?\d+", layer) else 0, "points": line})
+    out.sort(key=lambda e: int(e["osm"][1:]))
+    return out, {"read": len(out), "length_m": round(length)}
+
+
 def turn_entries(input_path: str, profile, projector, road_ways) -> list[dict]:
     """[{way, points [[x, z], …], forward, backward}] – Abbiegepfeile der OSM-Wege der Karte (``way_turns``), je Fahrtrichtung die
     Fahrstreifen von links; points: die Linie des Wegs in Wegrichtung (für Lage und Richtung auf der Straße)."""

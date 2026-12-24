@@ -597,6 +597,8 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     signs, stats["signs"] = sign_entries(input_path, profile, projector, map_ways)
     from .streetitems import street_item_entries, turn_entries
     street_items, stats["street_items"] = street_item_entries(input_path, profile, projector)
+    from .streetitems import wall_entries
+    walls, stats["walls"] = wall_entries(input_path, profile, projector)
     turn_arrows = turn_entries(input_path, profile, projector, map_ways)
     stats["turn_arrows"] = len(turn_arrows)
     driveways = _driveways(input_path, projector, profile.scale_h, roads,
@@ -664,6 +666,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         "rest_areas": rest_areas,
         "signs": signs,
         "street_items": street_items,
+        "walls": walls,
         "turn_arrows": turn_arrows,
         "driveways": driveways,
         "sidewalks": sidewalks,
