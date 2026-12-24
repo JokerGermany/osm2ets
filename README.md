@@ -1354,6 +1354,9 @@ area (shown on the UI map) and writes its own city definition to `def/city.<mapn
 next to `--out`, or `--def-out`), built like the smallest SCS cities (`/def/city/*.sui`); tokens `o2_…`.
 Places known only from town signs get the centre of their urban area. Put `def/` next to `map/` in the mod folder.
 
+If the models (`.pmd`) are available in `--prefab-dir` or `--game`, the writer checks look and variant of every placed prefab and warns about names the
+model does not have ("Unknown look name …" in the editor).
+
 If the `--out` folder is called `map`, the writer also puts `manifest.sii`, `mod_description.txt` and `LIESMICH.txt` (readme) next to it,
 so that the game lists the folder (or a ZIP of it) in the mod manager. Existing files are kept; `--mod-version v12` sets the version
 shown (default 1.0). Pack the whole contents of the folder, with `manifest.sii` at the top level.

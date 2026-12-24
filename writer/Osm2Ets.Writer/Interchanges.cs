@@ -441,9 +441,25 @@ public static class Interchanges
                         if (a.TryGetEntry(pmd, out _) == EntryType.File) { s = a.Open(pmd); break; }
                 if (s is null) return variants[pmd] = null;
                 using (s)
-                    return variants[pmd] = TruckLib.Models.Model.Load(s, Stream.Null).Variants.Select(x => x.Name).ToList();
+                {
+                    var m = TruckLib.Models.Model.Load(s, Stream.Null);
+                    looks[pmd] = m.Looks.Select(x => x.Name).ToList();
+                    return variants[pmd] = m.Variants.Select(x => x.Name).ToList();
+                }
             }
             catch { return variants[pmd] = null; }
+        }
+
+        private readonly Dictionary<string, List<Token>> looks = [];
+        /// <summary>Fehlt Look oder Variante eines gesetzten Prefabs im Modell? Der Editor meldet das als „Unknown look name …“.
+        /// Rückgabe: Beschreibung des Fehlers, null = in Ordnung oder .pmd nicht lesbar.</summary>
+        public string? WrongLook(Prefab pf, PrefabDescriptor ppd)
+        {
+            if (!pathOf.TryGetValue(ppd, out var path)) return null;
+            var pmd = Path.ChangeExtension(path, ".pmd");
+            if (VariantsOfPmd(pmd) is not { } v || !looks.TryGetValue(pmd, out var l)) return null;
+            if (l.Count > 0 && !l.Contains(pf.Look)) return $"{pf.Model}: Look {pf.Look} gibt es nicht ({string.Join(", ", l)})";
+            return v.Count > 0 && !v.Contains(pf.Variant) ? $"{pf.Model}: Variante {pf.Variant} gibt es nicht ({string.Join(", ", v)})" : null;
         }
 
         private readonly Dictionary<string, List<string>?> partsCache = [];

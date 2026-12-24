@@ -177,6 +177,9 @@ public static class Program
                 ? $"Prefab-Knoten: Geländepunkte bei {tpc} Prefabs wie in der .ppd gesetzt" + (tpn > 0 ? $", {tpn} ohne passende .pmd-Variante unverändert" : "")
                 : "Warnung: Geländepunkte der Prefab-Knoten nicht gesetzt (kein Zugriff in dieser TruckLib-Version) – der Editor meldet „Terrain point count doesn't match the saved value!“");
         }
+        if (prefabs is not null)
+            foreach (var w in map.MapItems.Values.OfType<TruckLib.ScsMap.Prefab>().Select(p => PrefabFootprint.Descriptor(p) is { } d ? prefabs.WrongLook(p, d) : null).OfType<string>().Distinct())
+                Console.WriteLine($"Warnung: Prefab {w}");
         int kdop = Kdop.Apply(map);
         Console.WriteLine(kdop >= 0
             ? $"Begrenzungskörper: {kdop} Items selbst berechnet (bisher erst im Editor per 'Map > Recompute map')"
