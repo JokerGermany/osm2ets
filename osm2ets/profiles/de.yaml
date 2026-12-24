@@ -151,6 +151,12 @@ extras:
   #    Verdeckte Lücken einer Straße schließen: Endet sie hinter einem Haus und kommt nach höchstens so vielen Metern wieder ein
   #    gezeigtes Stück oder eine gezeigte Straße, gehört die Strecke dazwischen dazu. Nicht für Feld- und Fußwege. 0 = aus.
   visible_join_m: 150
+  #    Hört ein Stück mitten auf einem Weg auf, weil der Rest verdeckt ist, und fehlen bis zum nächsten Knoten (Hof, Abzweig)
+  #    höchstens so viele Meter, gehört auch der Rest dazu. 0 = aus.
+  visible_round_m: 100
+  #    Auch gesperrte Straßen und Feldwege (access=no|private) und Fahrgassen (service=parking_aisle) abseits der Parkplätze
+  #    zeigen, die man sieht. Befahrbar werden sie dadurch nicht.
+  visible_closed: true
   #    c) Grundstückszufahrten (highway=service, service=driveway) höchstens so weit neben einer
   #       Straße der Stufe. Eigene Liste "driveways" im Zwischenformat, kein Teil des Straßennetzes:
   #       der Writer baut nur, was man von einer befahrbaren Straße aus wirklich sieht (Sichtlinie
@@ -192,8 +198,10 @@ railway:
 #    (buildings.jsonc).
 buildings:
   enabled: true
-  # höchstens so weit neben einer Straße der Stufe (Kern und Rampen; Spielmeter)
+  # höchstens so weit neben einer befahrbaren Straße der Stufe (Kern, Rampen, Anschlussstraßen; Spielmeter)
   near_m: 300
+  # Kirchen sieht man weiter: so weit (Spielmeter)
+  landmark_m: 1500
   # nie (offene Dächer, Baustellen, Ruinen, Brücken, Zelte …)
   exclude: [roof, carport, construction, ruins, "no", bridge, tent, ship, container, grandstand,
             proposed, demolished, abandoned, collapsed]
@@ -260,7 +268,12 @@ industry:
   # Firmen: Gewerbe-/Industrie-/Handelsflächen (landuse=commercial|industrial|retail) mit mindestens
   # einem Gebäude (kein Wohnhaus/Nebengebäude) bis zu dieser Weglänge (Echtmeter) von der Strecke werden
   # samt Zufahrt aufgenommen; der Writer setzt dort ein SCS-Depot mit Firma (Aufträge). 0 = aus.
-  company_max_m: 500
+  company_max_m: 1000
+  # Gewerbegebiete, in denen mehrere benannte Firmengebäude mit mindestens so viel Grundfläche (m²) stehen: jede dieser
+  # Firmen bekommt ein eigenes Grundstück und damit ein eigenes Depot, höchstens company_sites_max je Gebiet, die größten
+  # zuerst. 0 = ein Depot je Gebiet.
+  company_site_m2: 1500
+  company_sites_max: 4
 
 # Detailstufen: jede Stufe enthält die vorige (Kern = Straßenklassen der Stufe,
 # Rampen nur, wenn sie das Kernnetz berühren) plus die Zusätze oben (extras, industry).

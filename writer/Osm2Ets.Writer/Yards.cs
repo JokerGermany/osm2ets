@@ -146,6 +146,36 @@ public static class Yards
         public float At(Vector2 p) => Level + Vector2.Dot(Grad, p - Area.C);
         public static implicit operator Flat((Box Area, float Level) t) => new(t.Area, t.Level);
     }
+    /// <summary>Die Flächen je Rasterzelle, samt allen bis <see cref="Reach"/> m daneben: Die Stellplatz-Blöcke der Parkplätze sind Tausende,
+    /// und das Gelände fragt an Millionen Punkten.</summary>
+    sealed class FlatIndex
+    {
+        public const float Reach = 64f, Cell = 64f;
+        readonly Dictionary<(int, int), List<Flat>> cells = [];
+        readonly List<Flat> all;
+        static readonly List<Flat> none = [];
+        public FlatIndex(List<Flat> flats)
+        {
+            all = flats;
+            foreach (var f in flats)
+            {
+                var cs = f.Area.Corners(Reach);
+                for (int i = (int)MathF.Floor(cs.Min(c => c.X) / Cell); i <= (int)MathF.Floor(cs.Max(c => c.X) / Cell); i++)
+                    for (int j = (int)MathF.Floor(cs.Min(c => c.Y) / Cell); j <= (int)MathF.Floor(cs.Max(c => c.Y) / Cell); j++)
+                    {
+                        if (!cells.TryGetValue((i, j), out var l)) cells[(i, j)] = l = [];
+                        l.Add(f);
+                    }
+            }
+        }
+        /// <summary>Alle Flächen höchstens <paramref name="reach"/> m neben p (und einige weiter weg), in der Reihenfolge der Liste.</summary>
+        public List<Flat> Near(Vector2 p, float reach) => reach > Reach ? all
+            : cells.TryGetValue(((int)MathF.Floor(p.X / Cell), (int)MathF.Floor(p.Y / Cell)), out var l) ? l : none;
+        public bool Holds(List<Flat> flats) => all.Count == flats.Count && (all.Count == 0 || all[0] == flats[0] && all[^1] == flats[^1]);
+    }
+    static FlatIndex? index;
+    static FlatIndex Index() => index is { } x && x.Holds(Flats) ? x : index = new(Flats.ToList());
+
     /// <summary>Weitere geformte Flächen mit beliebigem Umriss (Parkplätze auf Rastplätzen, <see cref="RestParking"/>); ein
     /// Rechteck aus <see cref="Flats"/> darin hat Vorrang.</summary>
     public static readonly List<FlatRing> Rings = [];
@@ -490,14 +520,14 @@ public static class Yards
     public static Func<float, float, float, float> Post(Func<float, float, float, float>? inner)
     {
         var yards = Placed.ToList();
-        var flats = Flats.ToList();
+        var flats = new FlatIndex(Flats.ToList());
         var rings = Rings.ToList();
         return (x, z, h) =>
         {
             if (inner is not null) h = inner(x, z, h);
             var p = new Vector2(x, z);
             float bestW = 0, bestH = h;
-            foreach (var f in flats)
+            foreach (var f in flats.Near(p, Blend + 1))
             {
                 float df = f.Area.Distance(p) - 1f;
                 float wf = df <= 0 ? 1 : Math.Clamp(1 - df / Blend, 0, 1);
@@ -549,7 +579,7 @@ public static class Yards
             best = MathF.Min(best, MathF.Max(y.Area.Distance(p) - FlatMargin, 0));
             best = MathF.Min(best, MathF.Max(y.Access.Distance(p) - FlatMargin, 0));
         }
-        foreach (var (fa, _, _) in Flats)
+        foreach (var (fa, _, _) in Index().Near(p, TerrainFill.FlatReach + FlatMargin))
         {
             if (Vector2.Distance(p, fa.C) > fa.HL + fa.HW + TerrainFill.FlatReach + FlatMargin) continue;
             best = MathF.Min(best, MathF.Max(fa.Distance(p) - FlatMargin, 0));
@@ -560,13 +590,14 @@ public static class Yards
     }
 
     /// <summary>Abstand zur ebenen Hoffläche (ohne Zufahrt; samt <see cref="FlatMargin"/>; 0 innen) – für das
-    /// Füllgelände (<see cref="TerrainFill.FlatAreaNear"/>).</summary>
+    /// Füllgelände (<see cref="TerrainFill.FlatAreaNear"/>). <see cref="Flats"/> weiter weg als <see cref="FlatIndex.Reach"/> zählen nicht (das
+    /// Füllgelände begrenzt damit nur Böschungen).</summary>
     public static float AreaDistance(float x, float z)
     {
         var p = new Vector2(x, z);
         float best = float.MaxValue;
         foreach (var y in Placed) best = MathF.Min(best, MathF.Max(y.Area.Distance(p) - FlatMargin, 0));
-        foreach (var (fa, _, _) in Flats) best = MathF.Min(best, MathF.Max(fa.Distance(p) - FlatMargin, 0));
+        foreach (var (fa, _, _) in Index().Near(p, FlatIndex.Reach)) best = MathF.Min(best, MathF.Max(fa.Distance(p) - FlatMargin, 0));
         // weiter weg genügt der Abstand zum umgebenden Rechteck (er ist höchstens so groß wie der echte)
         foreach (var r in Rings)
             if (best > 0) best = MathF.Min(best, MathF.Max((r.Far(p, 20) ? Vector2.Distance(p, Vector2.Clamp(p, r.Min, r.Max)) : r.Distance(p)) - FlatMargin, 0));
@@ -585,7 +616,7 @@ public static class Yards
             best = MathF.Min(best, Entry(y.Area, o, dir, maxD));
             if (!ReferenceEquals(owner, y.RoadEntry)) best = MathF.Min(best, Entry(y.Access, o, dir, maxD));
         }
-        foreach (var (fa, _, _) in Flats)
+        foreach (var (fa, _, _) in Index().Near(o, maxD + FlatMargin))
         {
             if (Vector2.Distance(o, fa.C) > maxD + fa.HL + fa.HW + FlatMargin) continue;
             best = MathF.Min(best, Entry(fa, o, dir, maxD));

@@ -26,6 +26,15 @@ var tests = new List<(string Name, Action Body)>
     ("Knoten ohne Prefab: Straße geht in die Straße über, nicht in die gerader liegende Zufahrt", RoadRunsOnIntoRoad),
     ("Sichtstück: hinter dem befahrbaren Teil wieder eine Straße, Rollen und Einbahnrichtung bleiben", SightRestJoined),
     ("Straßen, die im Gebäude enden: bis 1 m vor die Wand, kurze Sichtstücke entfallen", RoadEndsInBuilding),
+    ("Sichtstück durch ein Gebäude: davor und dahinter getrennt, befahrbare Straße, Dach und Feldweg bleiben", SightRoadThroughBuilding),
+    ("Kein Platz für die Kreuzung: der Weg daneben, den man nur sieht, endet am Fahrbahnrand, die Straße läuft durch", SightYieldsToJunction),
+    ("Straßendreieck um eine Insel: eine Einmündung statt drei; Sichtstücke bleiben", StreetTriangleToOne),
+    ("Freier Rechtsabbieger an einer befahrbaren Kreuzung: endet am Rand und ist nur noch zu sehen, ohne Umweg bleibt er", DriveableSlipEnds),
+    ("Offenes Wegende auf einem Weg daneben: zurückgenommen, bis nichts mehr übereinanderliegt", LooseEndTrimmed),
+    ("Feldweg im Spalt: wechselt nicht auf die andere Straßenseite, wenn nur der Grünstreifen fehlt", NarrowGapKeepsSide),
+    ("Asphaltrand der Landstraße: 5 m, Böschungen und Füllgelände bleiben davor", SkirtEndsBeforeAsphalt),
+    ("Fußballplatz und Laderampe: Modell nach Größe, Straße daneben macht ihn kleiner, Auflieger an der Wand", PitchesAndDocks),
+    ("Depot neben den Wegen der Firma: Rest einer Halle bleibt stehen, Werkstatt bekommt keine Baustelle", HallBesideDepot),
     ("Gebäude: Abstand zur Fläche einer Kreuzung, sonst zur Seite; am Ende einer Straße bleibt das Haus stehen", BuildingsBesideJunction),
     ("Fußweg quert dicht vor der Einmündung: Nebenstraße bleibt ein Stück; Fußwege reichen bis unter den Fahrbahnrand", RoadJoinedAcrossFootway),
     ("Straßenende neben einer tieferen oder höheren Fahrbahn: für die Böschung gekürzt", EndsBesideStep),
@@ -60,8 +69,10 @@ var tests = new List<(string Name, Action Body)>
     ("Tankstelle ohne lange Straße: Prefab mit Zufahrt und Einmündung mit Platz für das Kreuzungs-Prefab", FuelSingleAccess),
     ("Firmen: Originalfirma und Kategorie aus OSM-Namen und -Tags", DepotKinds),
     ("Firmen: Depot mit Einmündung vor der Fläche, nahe dem Firmengebäude", DepotWithTee),
+    ("Firmen: Depot neben einem großen Parkplatz, nicht darauf", DepotLeavesCarPark),
     ("Firmen: Depot am freien Ende der Zufahrt aus OSM", DepotAtRoadEnd),
     ("Firmen: Firmenfläche mit Straße hinein – Depot nur an ihr, keine Einfahrt von der Straße außen", DepotGatedIndustrial),
+    ("Firmen: Hofweg zwischen Straße und Depot wird gekürzt, die Zufahrt behält ihren Anschluss", DepotAcrossSiteWay),
     ("Firmen: zwei Straßen hinein – Depot mit zwei Toren, beide angeschlossen", DepotTwoGates),
     ("Firmen: Feldweg auf der Fläche weicht dem Depot", DepotTrimsPath),
     ("Firmen: je Stadt jede Firma und jedes Depot-Prefab nur einmal, Variante zur Firma", DepotCompaniesPerCity),
@@ -2355,6 +2366,29 @@ static void DepotWithTee()
     finally { Junctions.CompanySites = []; Junctions.DepotPlans.Clear(); }
 }
 
+static void DepotLeavesCarPark()
+{
+    // wie DepotWithTee, vor der Halle ein Parkplatz (x 0…40, z 30…90)
+    Junctions.Stations = [];
+    try
+    {
+        foreach (bool lot in new[] { false, true })
+        {
+            var r = MakeRoad("r", [[-300, 0, 0], [0, 0, 0], [300, 0, 0]], new RunEntry { From = 0, To = 2, Highway = "unclassified", Role = "connector" });
+            r.Start = TNode(1); r.End = TNode(2);
+            Junctions.Reset();
+            Junctions.CompanySites = [DepotSite(-120, 120, 10, 170, (20, 90))];
+            Junctions.CarParkAreas = lot ? [new CarParkEntry { OsmWay = 5, Points = [[0, 30], [40, 30], [40, 90], [0, 90], [0, 30]] }] : [];
+            var w = new List<string>();
+            Check(Junctions.PrepareDepots([r], DepotPpdOf, null, w) == 1, string.Join(" | ", w));
+            var zone = Junctions.DepotPlans.Single().Zone; int on = 0;
+            for (int x = 1; x < 40; x += 2) for (int z = 31; z < 90; z += 2) if (InPoly(new(x, z), zone)) on++;
+            Check(on / 600f <= Junctions.LotShare == lot, $"{(lot ? "mit" : "ohne")} Parkplatz: Depot auf {on / 6f:0} % davon");
+        }
+    }
+    finally { Junctions.CompanySites = []; Junctions.CarParkAreas = []; Junctions.DepotPlans.Clear(); }
+}
+
 static void DepotAtRoadEnd()
 {
     // Zufahrt aus OSM (Service) endet nach 70 m auf der Fläche: Depot geradeaus an ihrem Ende, keine neue Einmündung
@@ -2440,6 +2474,40 @@ static void DepotGatedIndustrial()
         var w2 = new List<string>();
         Check(Junctions.PrepareDepots(short1, DepotPpdOf, null, w2) == 0 && w2.Any(x => x.Contains("keine Einfahrt von außen")),
               $"Depot trotz zu kurzer Straße hinein ({string.Join(" | ", w2)})");
+    }
+    finally { Junctions.CompanySites = []; Junctions.DepotPlans.Clear(); }
+}
+
+static void DepotAcrossSiteWay()
+{
+    // Service-Straße S–N bei x 40 durch die Firmenfläche (x −30…60, z 10…170), 12 m daneben ein Hofweg als Einbahn: Westlich davon ist gerade
+    // noch Platz für das Depot mit kurzer Zufahrt, sie führt über den Hofweg. Er endet davor. (Umlegen lässt sich die Straße nicht: An beiden
+    // Einmündungen ist ein Arm nur 12 m lang.)
+    RoadEntry R(string id, string hw, bool oneway, long a, long b, params double[][] p)
+    {
+        var r = MakeRoad(id, p, new RunEntry { From = 0, To = p.Length - 1, Highway = hw, Role = "connector", Oneway = oneway });
+        r.Start = TNode(a); r.End = TNode(b);
+        return r;
+    }
+    Junctions.Stations = [];
+    try
+    {
+        List<RoadEntry> roads =
+        [
+            R("r1", "unclassified", false, 1, 2, [-300, 0, 0], [28, 0, 0]), R("r2", "unclassified", false, 2, 3, [28, 0, 0], [40, 0, 0]),
+            R("r3", "unclassified", false, 3, 4, [40, 0, 0], [300, 0, 0]), R("n1", "unclassified", false, 5, 6, [28, 0, 200], [40, 0, 200]), R("n2", "unclassified", false, 6, 7, [40, 0, 200], [300, 0, 200]),
+            R("s", "service", false, 3, 6, [40, 0, 0], [40, 0, 200]), R("p", "service", true, 2, 5, [.. Enumerable.Range(0, 11).Select(k => new double[] { 28, 0, 20 * k })]),
+        ];
+        Junctions.Reset();
+        var c = DepotSite(-30, 60, 10, 170, (-10, 90)); c.Landuse = "industrial"; c.Gated = true;
+        Junctions.CompanySites = [c];
+        var w = new List<string>();
+        Check(Junctions.PrepareDepots(roads, DepotPpdOf, null, w) == 1, string.Join(" | ", w));
+        var a = Junctions.DepotPlans.Single().Access!; var ends = new[] { a.Points[0], a.Points[^1] };
+        Check(ends.Any(q => Math.Abs(q[0] - 40) < 0.5) && roads.Any(x => x != a && x.Id.StartsWith('s') && x.Runs.All(q => !q.Oneway)), $"Zufahrt nicht an der Straße: {string.Join(" ", a.Points.Select(q => $"{q[0]:0}/{q[2]:0}"))}");
+        // der Hofweg kommt der Zufahrt nicht näher als bis an ihren Rand
+        float near = roads.Where(x => x.Runs.All(q => q.Oneway)).SelectMany(x => x.Points).Select(q => a.Points.Min(v => Vector2.Distance(new((float)q[0], (float)q[2]), new((float)v[0], (float)v[2])))).DefaultIfEmpty(99).Min();
+        Check(near > 5, $"Hofweg {near:0.0} m neben der Zufahrt");
     }
     finally { Junctions.CompanySites = []; Junctions.DepotPlans.Clear(); }
 }
@@ -3236,6 +3304,12 @@ static void RealCompanyNames()
     // mehrere Marken: der Händler heißt nach seinem Namen (ohne „Niederlassung …“), ohne Namen nach der ersten Marke
     string? Dealer(string? name) => Junctions.RealName(new CompanyEntry { Named = [F("building", name, "Volvo;Renault", null, ("shop", "truck_repair"))] }, "retail", "")?.Name;
     Check(Dealer("Popp Fahrzeugbau GmbH Zweigniederlassung Bayreuth") == "Popp Fahrzeugbau GmbH" && Dealer(null) == "Volvo", $"Händler: {Dealer("Popp Fahrzeugbau GmbH Zweigniederlassung Bayreuth")} / {Dealer(null)}");
+    // zu lang: ohne Rechtsform; Handel ohne Laden: das benannte Handelsgebäude; Lager einer Handelskette ist kein Supermarkt
+    string? Named(string name, string kind, string building) => Junctions.RealName(new CompanyEntry { Named = [F("building", name, null, null, ("building", building))] }, kind, "")?.Name;
+    Check(Named("WEDLICH. Servicegruppe GmbH & Co. KG", "warehouse", "yes") == "WEDLICH. Servicegruppe" && Named("medi GmbH & Co. KG", "warehouse", "yes") == "medi GmbH & Co. KG", $"{Named("WEDLICH. Servicegruppe GmbH & Co. KG", "warehouse", "yes")}");
+    Check(Named("BayWa", "retail", "retail") == "BayWa" && Named("Zeppelin Rental GmbH", "retail", "commercial") is null, "Handelsgebäude");
+    static CompanyEntry Market(string name) => new() { Landuse = "industrial", Names = [name] };
+    Check(Junctions.KindOf(Market("Transgourmet Rewe Logistikzentrum")).Kind == "warehouse" && Junctions.KindOf(Market("EDEKA Großhandel")).Kind == "warehouse" && Junctions.KindOf(Market("REWE")).Kind == "retail", "Lager einer Handelskette");
     // Token: o2_ + Name ohne Rechtsform (höchstens 12 Zeichen); vergeben → Ziffer
     var taken = new Dictionary<string, (string Name, string Source)>();
     Check(Junctions.Plain("Müller GmbH & Co. KG") == "mueller" && Junctions.Plain("Strabag AG") == "strabag", Junctions.Plain("Müller GmbH & Co. KG"));
@@ -6578,4 +6652,149 @@ static void RetainingWalls()
     // am Straßenrand, wo das Gelände keine Punkte hat: Höhe der Straße
     var edge = Put(0, 40 - styles[road][0].Width / 2 - 1);
     Check(edge.Count >= 1 && edge.All(c => MathF.Abs(c.Node.Position.Y - (10 - Walls.Sink)) < 0.05f), "Straßenrand");
+}
+
+static double LenOf(RoadEntry r) => Interchanges.ArcLengthOf(r);
+
+static void SightRoadThroughBuilding()
+{
+    List<BuildingEntry> hall = [new() { Osm = "w1", Kind = "house", Center = [50, 0], Length = 20, Width = 10, Angle = 0, Area = 200, Fill = 1 }];
+    List<RoadEntry> Net(string hw, string role) => [NodeRoad("r", hw, role, 1, 2, [0, 5, 0], [100, 5, 0]), NodeRoad("m", "tertiary", role, 1, null, [0, 5, 0], [0, 5, 90]), NodeRoad("n", "tertiary", role, 2, null, [100, 5, 0], [100, 5, 90])];
+    var l = Net("service", "visible"); OsmBuildings.EndsBeforeWalls(l, hall);
+    var part = l.Where(r => r.Id is not ("m" or "n")).OrderBy(r => r.Points.Min(p => p[0])).ToList();
+    Check(part.Count == 2 && Math.Abs(part[0].Points.Max(p => p[0]) - 39) < 1 && Math.Abs(part[1].Points.Min(p => p[0]) - 61) < 1, string.Join(" | ", part.Select(r => $"{r.Points.Min(p => p[0]):0.0}–{r.Points.Max(p => p[0]):0.0}")));
+    Check(part.All(r => r.Runs[0].From == 0 && r.Runs[^1].To == r.Points.Count - 1), "Läufe passen nicht zu den Punkten");
+    foreach (var (hw, role, what) in new[] { ("service", "connector", "befahrbare Straße"), ("track", "visible", "Feldweg") })
+    { l = Net(hw, role); OsmBuildings.EndsBeforeWalls(l, hall); Check(l.Count == 3 && Math.Abs(LenOf(l[0]) - 100) < 0.01, $"{what} getrennt"); }
+    hall[0].Building = "roof"; l = Net("service", "visible"); OsmBuildings.EndsBeforeWalls(l, hall);
+    Check(l.Count == 3, "Straße unter einem Dach getrennt");
+}
+
+static void SightYieldsToJunction()
+{
+    // Kreuzung dreier befahrbarer Straßen bei 0, 17 m daneben mündet ein Weg ein
+    static List<RoadEntry> Net(string role) =>
+        [NodeRoad("a", "unclassified", "connector", 1, 2, [0, 5, 0], [17, 5, 0]), NodeRoad("b", "unclassified", "connector", 2, 3, [17, 5, 0], [120, 5, 0]), NodeRoad("n", "tertiary", "connector", 1, 4, [0, 5, 0], [0, 5, -80]),
+         NodeRoad("t", "tertiary", "connector", 1, 5, [0, 5, 0], [0, 5, 80]), NodeRoad("s", "service", role, 2, 9, [17, 5, 0], [17, 5, 60])];
+    var l = Net("visible"); var w = new List<string>(); var c = Junctions.YieldCandidates(l);
+    Check(c.Count == 1 && c.TryGetValue(1, out var near) && near.SequenceEqual([2L]), $"Kandidaten: {string.Join(", ", c.Select(x => $"{x.Key}: {string.Join("/", x.Value)}"))}");
+    Check(Junctions.YieldCandidates(Net("connector")).Count == 0, "befahrbarer Weg soll weichen");
+    try
+    {
+        Junctions.Yielding.Clear();
+        Check(Junctions.YieldVisible(l, _ => 4, w) == 0 && l.Count == 5, "Weg ohne Not getrennt");
+        Junctions.Yielding.Add(2);
+        Check(Junctions.YieldVisible(l, _ => 4, w) == 1 && l.Count == 4 && w.Count == 1, $"{l.Count} Straßen");
+        var s = l.Single(r => r.Id == "s"); var main = l.Single(r => r.Id is "a" or "b");
+        Check(s.Start is { Kind: "trimmed" } && s.Points[0][2] is > 3 and < 12, $"Weg endet bei {s.Points[0][2]:0.0}, {s.Start?.Kind}");
+        Check(Math.Abs(LenOf(main) - 120) < 0.01 && new[] { main.Start!.OsmNode, main.End!.OsmNode }.Order().SequenceEqual([1, 3]), $"Straße nicht durchgehend ({LenOf(main):0} m)");
+    }
+    finally { Junctions.Yielding.Clear(); }
+}
+
+static void StreetTriangleToOne()
+{
+    // Insel mit Seiten von 25, 19 und 18 m
+    static List<RoadEntry> Net(string role) =>
+        [NodeRoad("ab", "unclassified", role, 1, 2, [0, 5, 0], [0, 5, 25]), NodeRoad("bc", "unclassified", role, 2, 3, [0, 5, 25], [14, 5, 12]), NodeRoad("ca", "unclassified", role, 3, 1, [14, 5, 12], [0, 5, 0]),
+         NodeRoad("n", "unclassified", role, 1, 4, [0, 5, 0], [0, 5, -90]), NodeRoad("s", "unclassified", role, 2, 5, [0, 5, 25], [0, 5, 120]), NodeRoad("e", "service", role, 3, 6, [14, 5, 12], [100, 5, 12])];
+    var l = Net("connector"); var w = new List<string>();
+    Check(Triangles.CollapseStreets(l, w) == 1 && l.Count == 3, $"{l.Count} Straßen: {string.Join(", ", l.Select(r => r.Id))}");
+    var at = l.SelectMany(r => new[] { (N: r.Start!.OsmNode, P: r.Points[0]), (N: r.End!.OsmNode, P: r.Points[^1]) }).GroupBy(e => e.N).Where(g => g.Count() == 3).ToList();
+    Check(at.Count == 1 && at[0].All(e => Math.Abs(e.P[0]) < 0.01 && Math.Abs(e.P[2] - 12.5) < 0.01), "keine gemeinsame Einmündung in der Mitte der Grundlinie");
+    Check(Triangles.CollapseStreets(l = Net("visible"), w) == 0 && l.Count == 6, "Sichtstücke zusammengefasst");
+}
+
+static void DriveableSlipEnds()
+{
+    // Rechtsabbieger läuft spitz in die Kreuzung bei 0; über die Straßen kommt man (nicht) an seinen Anfang
+    static List<RoadEntry> Net(bool round)
+    {
+        var slip = NodeRoad("x", "secondary_link", "connector", 7, 1, [-40, 5, 40], [-15, 5, 8], [0, 5, 0]); slip.Runs[0].Oneway = true; slip.Runs[0].Lanes = 1;
+        List<RoadEntry> l = [slip, NodeRoad("w", "unclassified", "connector", 1, 2, [0, 5, 0], [-40, 5, 0]), NodeRoad("e", "unclassified", "connector", 1, 3, [0, 5, 0], [120, 5, 0]), NodeRoad("s", "service", "connector", 1, 4, [0, 5, 0], [40, 5, 60])];
+        if (round) l.Add(NodeRoad("m", "secondary", "connector", 2, 7, [-40, 5, 0], [-40, 5, 40]));
+        return l;
+    }
+    var l = Net(true); var w = new List<string>();
+    Check(Junctions.FreeSlips(l, _ => 4, w) == 1 && l[0] is { Role: "visible", End.Kind: "trimmed" } && l[0].Runs.All(x => x.Role == "visible") && LenOf(l[0]) < 55, $"{l[0].Role}, Ende {l[0].End?.Kind}, {LenOf(l[0]):0} m");
+    l = Net(false);
+    Check(Junctions.FreeSlips(l, _ => 4, w) == 0 && l[0].Role == "connector", "einzige Verbindung getrennt");
+}
+
+static void LooseEndTrimmed()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    ResolvedStyle[] Style(RoadEntry r) => [.. Enumerable.Range(0, r.Points.Count - 1).Select(i => cfg.Resolve(r.Runs.First(x => x.From <= i && i < x.To)))];
+    // zwei Feldwege, der eine nähert sich dem anderen und hört dort mitten im Weg auf
+    var a = NodeRoad("a", "track", "visible", 1, 2, [0, 5, 0], [100, 5, 0]); var b = NodeRoad("b", "track", "visible", 3, null, [0, 5, 20], [40, 5, 12], [60, 5, 2], [80, 5, 2]); b.End = new EndInfo { Kind = "cut" };
+    List<RoadEntry> l = [a, b]; var styles = l.ToDictionary(r => r, Style); float w = styles[a][0].Width;
+    Check(Overlaps.TrimLooseEnds(l, styles) == 1 && styles[b].Length == b.Points.Count - 1 && b.Runs[^1].To == b.Points.Count - 1, "nicht gekürzt");
+    Check(b.Points[^1][2] >= w - 0.5 && b.Points[^1][0] is > 30 and < 62, $"Ende bei ({b.Points[^1][0]:0.0}, {b.Points[^1][2]:0.0}), Breite {w:0.0}");
+    // quer kreuzend und an einem Knoten: bleibt
+    var c = NodeRoad("c", "track", "visible", 3, null, [50, 5, 60], [50, 5, 1]); c.End = new EndInfo { Kind = "cut" }; l = [a, c]; styles = l.ToDictionary(r => r, Style);
+    Check(Overlaps.TrimLooseEnds(l, styles) == 0, "querendes Ende gekürzt");
+}
+
+static void NarrowGapKeepsSide()
+{
+    // Feldweg 5,5 m neben einer schmalen Straße (es fehlt nur etwas vom Grünstreifen), auf der anderen Seite ein Gleis
+    var road = NodeRoad("r", "service", "visible", 1, 2, [0, 5, 0], [200, 5, 0]); var rail = NodeRoad("g", "railway", "rail", 3, 4, [0, 5, 11], [200, 5, 11]);
+    var way = NodeRoad("w", "track", "visible", 5, 6, [.. Enumerable.Range(0, 26).Select(k => new double[] { k * 8, 5, 5.5 })]);
+    MinorPush.Apply([road, rail, way], r => (2.25f, 0), [], [], tracks: true);
+    Check(way.Points.All(p => p[2] is > 5 and < 9), $"Weg liegt zwischen {way.Points.Min(p => p[2]):0.0} und {way.Points.Max(p => p[2]):0.0} statt neben seiner Linie");
+}
+
+static void SkirtEndsBeforeAsphalt()
+{
+    var cfg = MappingConfig.Load(ShippedMapping()); var style = cfg.Resolve(new() { Highway = "primary", Lanes = 2 });
+    Check(style.RoadType == "ger1" && TerrainClearance.Paved(style) == (5f, 5f), $"{style.RoadType}: {TerrainClearance.Paved(style)}");
+    // Boden auf 0, 6 m neben der Straße beginnt ein Damm auf 6 m: für eine Böschung 1:1 ist kein Platz
+    var map = new Map(); var r = Road.Add(map, new(0, 0, 0), new(40, 0, 0), style.RoadType, 0, 0);
+    void Sheet(float a, float b, float y)
+    {
+        var o = new Vector3(0, y, a); var t = Terrain.Add(map, o, o + new Vector3(40, 0, 0), TerrainFill.Material(), 0, b - a); var q = t.Right.Terrain.QuadData; q.Offsets.Clear();
+        for (int i = 0; i <= q.Cols; i++) for (int j = 0; j <= q.Rows; j++) q.Offsets.Add(new VertexData { X = (ushort)i, Y = (ushort)j, Data = new(40f * i / q.Cols, 0, (b - a) * j / q.Rows) });
+    }
+    Sheet(-20, 30, -0.1f); Sheet(6.5f, 30, 6);
+    Check(TerrainSkirts.Apply(map, new Dictionary<Road, ResolvedStyle> { [r] = style }, TerrainFill.Material()).Items > 0, "keine Böschung");
+    var g = new Ground(map);
+    Check(g.At(new(20, 5.05f)) is < 0.05f, $"Böschung auf dem Asphalt: {g.At(new(20, 5.05f)):0.00}");
+    Check(g.At(new(20, 6.2f)) is > 1f, $"Böschung fehlt: {g.At(new(20, 6.2f)):0.00}");
+}
+
+static void PitchesAndDocks()
+{
+    var specs = MappingConfig.Load(ShippedMapping()).Pitches!;
+    Check(Pitches.Fit(specs["soccer"], 105, 68) is { } big && Pitches.Fit(specs["soccer"], 40, 25) is { } small && big.Spec.Model != small.Spec.Model && big.Long is > 0.9f and < 1.2f, "Platzgröße wählt kein Modell");
+    Check(Pitches.Fit(specs["soccer"], 6, 4) is null, "Modell für einen Platz von 6 × 4 m");
+    try
+    {
+        var grid = new TerrainGridEntry { Origin = [-200, -200], Cell = 50, Nx = 9, Nz = 9, Heights = new float[81] };
+        var input = new IntermediateFile { TerrainGrid = grid, Pitches = [new PitchEntry { Osm = "w1", Kind = "soccer", Center = [0, 0], Length = 100, Width = 60, Angle = 0 }] };
+        float Wide(double z)
+        {
+            Junctions.DepotZones.Clear(); Yards.Flats.Clear(); var map = new Map(); var road = NodeRoad("r", "tertiary", "core", 1, 2, [-150, 0, z], [150, 0, z]);
+            var res = Pitches.Plan(map, input, specs, [road], new Dictionary<RoadEntry, ResolvedStyle[]> { [road] = [MappingConfig.Load(ShippedMapping()).Resolve(road.Runs[0])] });
+            Check(res.Placed == map.MapItems.Values.OfType<Model>().Count() && res.Placed == Yards.Flats.Count, "Modell und ebene Fläche passen nicht");
+            return res.Placed == 0 ? 0 : Yards.Flats[0].Area.HW * 2;
+        }
+        Check(Wide(90) is > 50 and < 62 and var free && Wide(31) is > 40 and var tight && tight < free && Wide(5) == 0, "Straße neben dem Platz");
+        // Rampe an der Südwand einer Halle, deren Modell 2 m kleiner ist als der Umriss
+        Junctions.DepotZones.Clear(); Yards.Flats.Clear(); OsmBuildings.Boxes.Clear(); OsmBuildings.Boxes["w9"] = (new(new(0, 0), Vector2.UnitX, 30, 10), 0);
+        input.LoadingDocks = [new LoadingDockEntry { Osm = "n1", Building = "w9", Position = [5, 12], Out = [0, 1] }, new LoadingDockEntry { Osm = "n2", Building = "w8", Position = [5, 12], Out = [0, 1] }];
+        var yard = new Map(); var docks = Pitches.Docks(yard, input, [], new Dictionary<RoadEntry, ResolvedStyle[]>(), (_, _) => 0);
+        Check(docks is { Docks: 1, Blocked.Count: 1 } && yard.MapItems.Values.OfType<Hookup>().Single().Node.Position is { X: 5, Z: > 10 and < 11 }, "Auflieger steht nicht an der Wand");
+    }
+    finally { Junctions.DepotZones.Clear(); Yards.Flats.Clear(); OsmBuildings.Boxes.Clear(); }
+}
+
+static void HallBesideDepot()
+{
+    // Halle 120 × 40 m, das Depot deckt ihre linken 50 m
+    List<BuildingEntry> l = [new() { Osm = "w1", Kind = "industrial", Center = [0, 0], Length = 120, Width = 40, Angle = 0, Area = 4800, Fill = 1 }, new() { Osm = "w2", Kind = "house", Center = [-50, 0], Length = 10, Width = 10, Angle = 0, Area = 100, Fill = 1 }];
+    Check(OsmBuildings.CutByDepots(l, [[new(-90, -40), new(-10, -40), new(-10, 40), new(-90, 40)]]) == 1, "Halle nicht gekürzt");
+    var rest = l.Where(b => b.Osm.StartsWith("w1")).ToList();
+    Check(rest.Count == 1 && rest[0].Center[0] - rest[0].Length / 2 is > -10 and < -5 && Math.Abs(rest[0].Center[0] + rest[0].Length / 2 - 60) < 1 && Math.Abs(rest[0].Width - 40) < 1, string.Join(" | ", rest.Select(b => $"{b.Center[0]:0}: {b.Length:0} × {b.Width:0}")));
+    static CompanyEntry C(string name, string? shop = null) => new() { Landuse = "industrial", Names = [name], Tags = shop is null ? [] : new() { ["shop"] = shop } };
+    Check(Junctions.KindOf(C("Popp Fahrzeugbau GmbH")) is { Kind: "construction", Flavor: "workshop" } && Junctions.KindOf(C("Meier Bau GmbH")) is { Kind: "construction", Flavor: not "workshop" }, "Fahrzeugbau als Baufirma");
 }

@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Gebäude nahe der Strecke (building=*).
 
-Wie die Gleise nur Gebäude, die man von den Straßen der Stufe (Kern und Rampen) aus sieht: höchstens
-``near_m`` daneben (Spielmeter). Je Gebäude kommen ins Zwischenformat:
+Nur Gebäude, die man von den befahrbaren Straßen der Karte (Kern, Rampen und Zufahrten) aus sieht: höchstens
+``near_m`` daneben (Spielmeter), Kirchen bis ``landmark_m``. Je Gebäude kommen ins Zwischenformat:
 
 * das kleinste umschließende Rechteck (Mitte, Länge, Breite, Richtung der Längsseite) – ETS2 kennt
-  keine frei geformten Gebäude, der Writer setzt fertige SCS-Modelle darauf;
+  keine frei geformten Gebäude, der Writer setzt fertige SCS-Modelle darauf. Große Gebäude mit Winkel oder
+  Innenhof kommen als mehrere Rechtecke (``split_shape``, ``osm`` = Gebäude/Teil);
 * die Art (``kind``) aus ``building=*``, eigenen ``shop``/``amenity``-Tags, der umgebenden
   ``landuse``-Fläche und der Grundfläche (``building=yes`` sind in Deutschland die meisten);
 * Höhe aus ``height`` oder ``building:levels`` (sonst nichts – dann gilt die Modellhöhe);
@@ -60,10 +61,18 @@ STREET_SKIP_SERVICE = frozenset({"driveway", "parking_aisle", "alley", "drive-th
 STREET_SEARCH_M = 60.0     # Spielmeter um die Gebäudemitte
 LANDUSE_KEYS = frozenset({"residential", "industrial", "commercial", "retail", "farmyard", "garages",
                           "religious", "military", "railway", "greenhouse_horticulture"})
+#: Rollen der Straßen, auf denen man fährt (Sichtstücke und Gleise nicht)
+DRIVEN = frozenset({"core", "link", "connector"})
+#: Arten, deren Türme man von weitem sieht
+LANDMARK_KINDS = frozenset({"church"})
 # Gewächshausreihen in Gewächshausflächen ohne Gebäude (Echtmeter; Spannweite der SCS-Module 9,3 m)
 GREENHOUSE_SPAN, GREENHOUSE_PATH, GREENHOUSE_MARGIN, GREENHOUSE_MIN_LENGTH = 9.4, 2.5, 1.5, 10.0
 # kleiner: Gartengewächshaus – als Schuppen
 GREENHOUSE_MIN_AREA = 60.0
+# Gebäude dieser Arten ab so viel m² (Echtmeter), die ihr Rechteck höchstens zu diesem Anteil füllen, in Rechtecke zerlegen: höchstens
+# SPLIT_PARTS Teile, mindestens SPLIT_SIDE m breit; jeder Schnitt muss mindestens SPLIT_GAIN der Grundfläche an leerem Rechteck sparen
+SPLIT_KINDS = frozenset({"industrial", "commercial", "retail", "apartments"})
+SPLIT_AREA, SPLIT_FILL, SPLIT_DONE, SPLIT_PARTS, SPLIT_SIDE, SPLIT_GAIN = 800.0, 0.88, 0.88, 4, 8.0, 0.06
 TOILETS_MIN_AREA = 40.0
 
 
@@ -165,6 +174,66 @@ def _hull(p: np.ndarray) -> np.ndarray:
         return out
     lower, upper = half(p), half(p[::-1])
     return np.array(lower[:-1] + upper[:-1])
+
+
+def split_shape(g: np.ndarray, scale: float = 1.0) -> list[tuple[np.ndarray, float]]:
+    """Grundriss (Ring in Spielkoordinaten) mit Winkel oder Innenhof in höchstens ``SPLIT_PARTS`` Stücke schneiden, die ihre Rechtecke
+    gut füllen: Schnitte parallel zu den Wänden, immer der, der am meisten leeres Rechteck spart. Rückgabe: Rechtecke als Ringe mit der
+    Fläche des Stücks darin (Ring, m²); leer, wenn es bei einem Rechteck bleibt."""
+    from shapely.affinity import rotate
+    from shapely.geometry import Polygon, box
+    whole = Polygon(g).buffer(0)
+    if whole.geom_type != "Polygon" or whole.area <= 0:
+        return []
+    side = SPLIT_SIDE / scale
+
+    def frame(p):
+        x0, y0, x1, y1 = p.bounds
+        return (x1 - x0) * (y1 - y0)
+
+    def cut(p, axis, c):
+        x0, y0, x1, y1 = p.bounds
+        halves = (box(x0 - 1, y0 - 1, c, y1 + 1), box(c, y0 - 1, x1 + 1, y1 + 1)) if axis == 0 else \
+            (box(x0 - 1, y0 - 1, x1 + 1, c), box(x0 - 1, c, x1 + 1, y1 + 1))
+        pieces = [q for h in halves for q in getattr(p.intersection(h), "geoms", [p.intersection(h)]) if q.geom_type == "Polygon"]
+        return [q for q in pieces if min(q.bounds[2] - q.bounds[0], q.bounds[3] - q.bounds[1]) >= side]
+
+    def divide(p):
+        parts = [p]
+        while len(parts) < SPLIT_PARTS:
+            best = None
+            for i, q in enumerate(parts):
+                if q.area >= SPLIT_DONE * frame(q):
+                    continue
+                for axis in (0, 1):
+                    lo, hi = q.bounds[axis], q.bounds[axis + 2]
+                    for c in sorted({round(v[axis], 1) for v in q.exterior.coords}):
+                        if c - lo < side or hi - c < side:
+                            continue
+                        new = cut(q, axis, c)
+                        if len(new) < 2 or len(parts) - 1 + len(new) > SPLIT_PARTS or sum(x.area for x in new) < 0.95 * q.area:
+                            continue
+                        gain = (frame(q) - sum(frame(x) for x in new)) / whole.area
+                        if gain >= SPLIT_GAIN and (best is None or gain > best[0]):
+                            best = (gain, i, new)
+            if best is None:
+                break
+            parts = parts[:best[1]] + best[2] + parts[best[1] + 1:]
+        return parts
+
+    # Richtung der Wände: nach Länge gewichtet (Vierfachwinkel: parallele und senkrechte zählen gleich), oder die des Rechtecks
+    d = np.diff(np.vstack([g, g[:1]]), axis=0)
+    ln, t = np.hypot(d[:, 0], d[:, 1]), np.arctan2(d[:, 1], d[:, 0]) * 4
+    best = None
+    for ang in (min_rect(g)[4], math.atan2(float((ln * np.sin(t)).sum()), float((ln * np.cos(t)).sum())) / 4):
+        parts = divide(rotate(whole, -ang, origin=(0, 0), use_radians=True))
+        cost = sum(frame(p) for p in parts) + 0.02 * whole.area * len(parts)
+        if best is None or cost < best[0] - 1e-6:
+            best = (cost, ang, parts)
+    _, ang, parts = best
+    if len(parts) < 2:
+        return []
+    return [(np.array(rotate(box(*p.bounds), ang, origin=(0, 0), use_radians=True).exterior.coords)[:-1], p.area) for p in parts]
 
 
 def greenhouse_rows(g: np.ndarray, scale: float = 1.0) -> list[tuple[float, float, float, float, float]]:
@@ -292,13 +361,15 @@ class _AreaReader(_Reader):
 
 
 def building_entries(input_path: str, profile, roads: list[dict], projector, bbox=None) -> tuple[list, dict]:
-    """Gebäude bis ``buildings.near_m`` neben Kern und Rampen der Stufe (``roads`` in Spielkoordinaten).
+    """Gebäude bis ``buildings.near_m`` neben den befahrbaren Straßen der Karte (``roads`` in Spielkoordinaten), Kirchen bis
+    ``buildings.landmark_m``.
     Rückgabe: (Einträge fürs Zwischenformat, Kennzahlen)."""
     cfg = getattr(profile, "buildings", None) or {}
     stats = {"read": 0, "near": 0, "by_kind": {}}
     if not cfg.get("enabled"):
         return [], stats
-    anchors = [np.array([[p[0], p[2]] for p in r["points"]]) for r in roads if r["role"] in ("core", "link")]
+    anchors = [np.array([[p[0], p[2]] for p in r["points"][run["from"]:run["to"] + 1]]) for r in roads for run in r["runs"]
+               if run["role"] in DRIVEN and run["to"] > run["from"]]
     if not anchors:
         return [], stats
     rd = _AreaReader(frozenset(cfg["exclude"]))
@@ -318,8 +389,9 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
         xy = projector.forward(lon, lat) / scale
         return np.column_stack([xy[:, 0], -xy[:, 1]])
 
-    # Straßen der Stufe in ein Raster (Zellen near_m)
+    # befahrbare Straßen in ein Raster (Zellen near_m)
     near = float(cfg["near_m"])
+    landmark = max(near, float(cfg.get("landmark_m", 0.0)))
     cell = max(near, 50.0)
     grid: dict[tuple[int, int], list] = {}
     for pts in anchors:
@@ -328,6 +400,15 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
             for gx in range(int(lo[0] // cell), int(hi[0] // cell) + 1):
                 for gz in range(int(lo[1] // cell), int(hi[1] // cell) + 1):
                     grid.setdefault((gx, gz), []).append((a, b))
+
+    def far_dist(px, pz):
+        """Abstand zur nächsten befahrbaren Straße ohne Raster."""
+        q = np.array([px, pz])
+        t = np.clip(((q - seg_a) * seg_d).sum(axis=1) / np.maximum((seg_d ** 2).sum(axis=1), 1e-9), 0.0, 1.0)
+        return float(np.sqrt(((q - seg_a - t[:, None] * seg_d) ** 2).sum(axis=1)).min())
+
+    seg_a = np.concatenate([p[:-1] for p in anchors])
+    seg_d = np.concatenate([p[1:] - p[:-1] for p in anchors])
 
     def dist(px, pz):
         best = math.inf
@@ -374,7 +455,8 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
         cx, cz, length, width, ang = min_rect(g)
         if length < 2.0 or width < 1.5:
             continue
-        if dist(cx, cz) - length / 2 > near:
+        church = KIND_BY_BUILDING.get(tags.get("building", "")) in LANDMARK_KINDS or tags.get("amenity") == "place_of_worship"
+        if dist(cx, cz) - length / 2 > near and not (church and far_dist(cx, cz) <= landmark):
             continue
         area = _polygon_area(g)
         # kleinste umgebende landuse-Fläche
@@ -385,13 +467,19 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
                 lu, lu_area = name, pa
         kind = kind_of(tags, lu, area * scale * scale, length * scale, width * scale)
         h, levels = parse_height(tags)
-        out.append({"osm": oid, "building": tags.get("building"), "kind": kind, "landuse": lu,
-                    "center": [round(cx, 2), round(cz, 2)], "length": round(length, 2),
-                    "width": round(width, 2), "angle": round(math.degrees(ang), 2),
-                    "area": round(area, 1), "fill": round(area / max(length * width, 1e-6), 3),
-                    "height": h / profile.scale_v if h else None, "levels": levels,
-                    "street": street_dir(cx, cz)})
-        by_kind[kind] = by_kind.get(kind, 0) + 1
+        shapes = [(oid, cx, cz, length, width, ang, area)]
+        if kind in SPLIT_KINDS and area * scale * scale >= SPLIT_AREA and area < SPLIT_FILL * length * width \
+                and (parts := split_shape(g, scale)):
+            shapes = [(f"{oid}/{k}", *min_rect(ring), part) for k, (ring, part) in enumerate(parts)]
+            stats["split"] = stats.get("split", 0) + 1
+        for sid, cx, cz, length, width, ang, area in shapes:
+            out.append({"osm": sid, "building": tags.get("building"), "kind": kind, "landuse": lu,
+                        "center": [round(cx, 2), round(cz, 2)], "length": round(length, 2),
+                        "width": round(width, 2), "angle": round(math.degrees(ang), 2),
+                        "area": round(area, 1), "fill": round(area / max(length * width, 1e-6), 3),
+                        "height": h / profile.scale_v if h else None, "levels": levels,
+                        "street": street_dir(cx, cz)})
+            by_kind[kind] = by_kind.get(kind, 0) + 1
     # Gewächshausflächen ohne erfasste Gebäude: Reihen von Gewächshäusern
     centers = [to_game(ll).mean(axis=0) for _oid, _tags, ll in rd.buildings]
     synthetic = 0

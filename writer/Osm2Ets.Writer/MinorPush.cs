@@ -132,7 +132,7 @@ public static class MinorPush
             // Spalt zwischen zwei Rampen); dann weicht er dieser Straße auf die andere Seite aus – aber nur, wenn
             // Durchgang 2 dort weniger Engstellen findet (ein Fußweg neben einer Straße mit zwei Fahrbahnen lief sonst
             // wegen einer einzigen Engstelle auf ganzer Länge zwischen oder hinter den Fahrbahnen)
-            var conflict = new Dictionary<object, int>();
+            var conflict = new Dictionary<object, int>(); bool pinned = r.Start?.Kind == "node" || r.End?.Kind == "node";
             var flipped = new HashSet<object>();
             Dictionary<object, int>? before = null;
             for (int pass = 0; pass < 4; pass++)
@@ -199,7 +199,9 @@ public static class MinorPush
                 if (pass == 0) continue;
                 if (pass < 3)
                 {
-                    if (bestId is null) continue;
+                    // Es fehlt nur der Grünstreifen, die Ränder überdecken sich nicht: für einen Weg, der an Knoten hängt, kein Grund, auf die andere
+                    // Seite zu wechseln – er kreuzte die Straße davor und dahinter (Feldweg zwischen einem Gleis und einer Zufahrtsschleife)
+                    if (bestId is null || pinned && best.Length() <= gap) continue;
                     var np = p + best;
                     foreach (var k in cand)
                     {

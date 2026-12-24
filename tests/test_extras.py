@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Zusätze je Detailstufe: kurze Verbindungen gleicher Stufe, Notfallbuchten, Zufahrten."""
+import numpy as np
+
 from osm2ets.pipeline import build
 
 from .conftest import write_osm
@@ -157,6 +159,8 @@ def test_private_ways_only_in_l5_and_marked(tmp_path, profile):
             (2, [2, 4, 5], {"highway": "service", "access": "private"}),            # Firmengelände
             (3, [4, 1], {"highway": "track", "access": "no", "motor_vehicle": "yes"})]   # Kfz frei
     path = str(write_osm(tmp_path / "p.osm", nodes, ways))
+    assert _ways_in(build(path, profile, "L4")).get(2) == {"visible"}      # nur zu sehen, nicht befahrbar
+    profile.extras["visible_closed"] = False
     assert 2 not in _ways_in(build(path, profile, "L4"))
     model = build(path, profile, "L5")
     access = {w: run.get("access") for r in model["roads"] for run in r["runs"] for w in run["osm_ways"]}
@@ -290,6 +294,42 @@ def test_company_area_with_building_exported_with_names(tmp_path, profile):
     assert c["tags"]["shop"] == "supermarket" and c["tags"]["building"] == "warehouse"
     assert len(c["buildings"]) == 1 and c["buildings"][0]["building"] == "warehouse"
     assert 2200 < c["buildings"][0]["area"] < 2600   # 60 × 40 m
+
+
+def test_estate_with_several_companies_gets_a_site_each(tmp_path, profile):
+    """Gewerbegebiet mit zwei großen benannten Hallen: jede bekommt ihr eigenes Grundstück um die Halle, ohne die Nachbarhalle; mit
+    einer benannten Halle oder ohne company_site_m2 bleibt es bei der ganzen Fläche."""
+    from shapely.geometry import Polygon
+    nodes = {1: _pt(-3000, 0), 2: _pt(-200, 0), 3: _pt(3000, 0), 21: _pt(0, -150), 31: _pt(200, -150), 32: _pt(500, -150),
+             40: _pt(150, -400), 41: _pt(550, -400), 42: _pt(550, -160), 43: _pt(150, -160)}
+    ways = [(1, [1, 2, 3], {"highway": "motorway", "oneway": "no", "ref": "A 9"}),
+            (2, [2, 21], {"highway": "motorway_link", "oneway": "no"}),
+            (3, [21, 31, 32], {"highway": "unclassified"}),
+            (4, [40, 41, 42, 43, 40], {"landuse": "industrial", "name": "Gewerbepark Ost"})]
+    for k, (wid, name) in enumerate(((5, "Käserei Huber"), (6, "Spedition Meier"))):
+        x, n = 200 + 170 * k, 50 + 10 * k
+        nodes.update({n: _pt(x, -260), n + 1: _pt(x + 100, -260), n + 2: _pt(x + 100, -200), n + 3: _pt(x, -200)})
+        ways.append((wid, [n, n + 1, n + 2, n + 3, n], {"building": "industrial", "name": name}))
+    path = str(write_osm(tmp_path / "gp.osm", nodes, ways))
+    cos = {c["osm_way"]: c for c in build(path, profile, "L1")["companies"]}
+    assert set(cos) == {5, 6} and cos[5]["names"] == ["Käserei Huber"] and cos[6]["names"] == ["Spedition Meier"]
+    a, b = (Polygon(cos[k]["points"]) for k in (5, 6))
+    halls = [Polygon([(x, z) for x, z in _game(profile, [nodes[i] for i in r])]) for r in ((50, 51, 52, 53), (60, 61, 62, 63))]
+    assert a.contains(halls[0].centroid) and not a.intersects(halls[1]) and b.contains(halls[1].centroid) and not b.intersects(halls[0])
+    assert all(len(c["buildings"]) == 1 for c in cos.values())
+    profile.industry["company_site_m2"] = 0
+    assert [c["osm_way"] for c in build(path, profile, "L1")["companies"]] == [4]
+    profile.industry["company_site_m2"] = 1500.0
+    ways[-1][2].pop("name")
+    path = str(write_osm(tmp_path / "gp1.osm", nodes, ways))
+    assert [c["osm_way"] for c in build(path, profile, "L1")["companies"]] == [4]
+
+
+def _game(profile, lonlat):
+    """(lon, lat)-Punkte in Spielkoordinaten (x, z)."""
+    from osm2ets.geometry import Projector
+    xy = Projector(profile.crs, profile.origin_lonlat).forward(np.array([p[0] for p in lonlat]), np.array([p[1] for p in lonlat]))
+    return [(float(x) / profile.scale_h, float(-y) / profile.scale_h) for x, y in xy]
 
 
 def test_car_parks_on_company_area_exported(tmp_path, profile):
@@ -549,3 +589,24 @@ def test_driveway_between_street_and_service_road_is_part_of_the_net(profile):
     out = split_edges(edges + got, {2, 4}, got)
     assert sorted((e.u, e.v) for e in out if e.way.id == 1) == [(1, 2), (2, 3)]
     assert len({e.idx for e in out}) == len(out) == 4
+
+
+def test_driveway_going_straight_on_at_the_corner_of_a_service_road(profile):
+    """Der Service-Weg biegt an Knoten 2 rechtwinklig ab, die Zufahrt führt dort geradeaus weiter: Einmündung. Eine Zufahrt an gerader
+    Strecke oder quer zur Ecke bleibt dem Writer."""
+    from array import array
+    from osm2ets.extras import corner_driveways, split_edges
+    from osm2ets.network import ROLE_CONNECTOR, ROLE_VISIBLE, Network
+    from osm2ets.osmread import Way
+    w = lambda i, n, **t: Way(i, array("q", n), {"highway": "service", **t})  # noqa: E731
+    loc = {1: _pt(-100, 0), 2: _pt(0, 0), 3: _pt(0, -100), 4: _pt(40, 5), 5: _pt(-50, 0), 6: _pt(-10, 40), 7: _pt(30, 35), 8: _pt(8, 1)}
+    edges = Network([w(1, [1, 5, 2, 3])], profile).edges
+    edges[0].role = ROLE_VISIBLE
+    drives = [w(2, [2, 4], service="driveway"), w(3, [5, 6], service="driveway"), w(4, [2, 7], service="driveway"), w(5, [2, 8], service="driveway")]
+    got = corner_driveways(drives, edges, loc, profile)
+    assert [(e.way.id, e.role, e.way.tags.get("service")) for e in got] == [(2, ROLE_VISIBLE, None)]
+    out = split_edges(edges + got, {2, 4}, got)
+    assert sorted((e.u, e.v) for e in out) == [(1, 2), (2, 3), (2, 4)]
+    edges[0].role = ROLE_CONNECTOR
+    assert corner_driveways(drives[::-1], edges, loc, profile)[0].role == ROLE_CONNECTOR
+    assert corner_driveways([w(6, [4, 2], service="driveway")], edges, loc, profile)[0].way.id == 6

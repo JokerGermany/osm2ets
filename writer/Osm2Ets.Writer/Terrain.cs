@@ -80,6 +80,15 @@ public static class TerrainClearance
         return (MathF.Max(0, hw - mc), MathF.Max(0, hw + mc));
     }
 
+    /// <summary>Halbe Breite (m) des Asphalts der Landstraße: Ihr Modell (ger1, ger3) ist 10 m breit, die Vorlagen rechnen mit 8 m.</summary>
+    public const float PavedHalf = 5f;
+    /// <summary>Wie <see cref="Edges"/>, bis zum Rand des Asphalts – für Gelände, das nicht auf ihn ragen darf.</summary>
+    public static (float L, float R) Paved(ResolvedStyle st)
+    {
+        var (l, r) = Edges(st);
+        return st.RoadType is "ger1" or "ger3" ? (MathF.Max(l, PavedHalf), MathF.Max(r, PavedHalf)) : (l, r);
+    }
+
     public static int Apply(List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles,
                             List<(Vector3[] Nodes, float HalfWidth)>? obstacles = null)
     {

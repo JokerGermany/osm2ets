@@ -131,7 +131,7 @@ def test_short_edge_between_bridge_and_junction_is_kept(tmp_path, profile):
 def test_skewed_way_under_bridge_has_no_gap(tmp_path, profile):
     """Ein Weg unterquert die Autobahn sehr schräg (20°). Neben der Brücke liegt er tiefer als die
     Fahrbahn daneben; früher fiel dort ein Stück heraus (Loch in der Straße, St 2183 unter der A 70).
-    Jetzt bleibt der Weg am Stück."""
+    Jetzt bleibt der Weg am Stück. Ein Ende liegt höchstens 100 m vor dem Wegende und geht bis dorthin weiter."""
     import math
     a = math.radians(20)
     nodes = {21: _pt(-300 * math.cos(a), -300 * math.sin(a)), 22: _pt(300 * math.cos(a), 300 * math.sin(a))}
@@ -142,7 +142,44 @@ def test_skewed_way_under_bridge_has_no_gap(tmp_path, profile):
     assert vis
     # höchstens die beiden offenen Enden (200 m ab den Kreuzungen) – kein Loch dazwischen
     cuts = sum(e["kind"] == "cut" for r in vis for e in (r["start"], r["end"]))
-    assert cuts == 2, [(r["id"], r["start"]["kind"], r["end"]["kind"]) for r in vis]
+    assert len(vis) == 1 and cuts <= 2, [(r["id"], r["start"]["kind"], r["end"]["kind"]) for r in vis]
+
+
+def test_short_rest_of_a_way_belongs_to_the_visible_piece(tmp_path, profile):
+    """Ein Weg unterquert die Autobahn und endet 250 m hinter der Kreuzung am Hof: Die letzten Meter gehören dazu. Fehlen mehr als
+    visible_round_m, bleibt das Ende offen."""
+    for end, kinds in ((250, ["cut", "node"]), (420, ["cut", "cut"])):
+        nodes, ways = {21: _pt(0, -600), 22: _pt(0, 30 + end)}, [(21, [21, 22], {"highway": "service"})]
+        _motorway(nodes, ways, bridge_x=0)
+        vis = _visible(build(str(write_osm(tmp_path / f"r{end}.osm", nodes, ways)), profile, "L1"))
+        assert sorted(e["kind"] for r in vis for e in (r["start"], r["end"])) == kinds, end
+
+
+def test_closed_ways_and_aisles_off_car_parks_are_shown(tmp_path, profile):
+    """Gesperrte Wege und Fahrgassen neben der Strecke sieht man auch, sie sind nur nicht befahrbar; Gassen auf einem Parkplatz, Wege
+    weit weg, kleine Umfahrten und Wege an einer Tankstelle (dort baut der Writer) nicht. visible_closed: false lässt sie weg."""
+    nodes = {21: _pt(-300, -40), 22: _pt(-100, -40), 31: _pt(100, -40), 32: _pt(200, -40), 41: _pt(300, -40), 42: _pt(400, -40),
+             45: _pt(290, -50), 46: _pt(410, -50), 47: _pt(410, -30), 48: _pt(290, -30), 51: _pt(-300, -700), 52: _pt(-100, -700)}
+    ways = [(21, [21, 22], {"highway": "track", "access": "no"}),
+            (31, [31, 32], {"highway": "service", "service": "parking_aisle"}),
+            (41, [41, 42], {"highway": "service", "service": "parking_aisle"}), (45, [45, 46, 47, 48, 45], {"amenity": "parking"}),
+            (51, [51, 52], {"highway": "service", "access": "private"}),
+            # Umfahrt um ein Haus (80 m im Kreis) und ein gesperrter Weg auf dem Gelände einer Tankstelle
+            (61, [61, 62, 63, 64, 61], {"highway": "service", "access": "private"}),
+            (71, [71, 72], {"highway": "service", "access": "private"}), (75, [75, 76, 77, 78, 75], {"amenity": "fuel"})]
+    nodes.update({61: _pt(-400, -30), 62: _pt(-375, -30), 63: _pt(-375, -45), 64: _pt(-400, -45), 71: _pt(520, -35), 72: _pt(600, -35),
+                  75: _pt(540, -60), 76: _pt(580, -60), 77: _pt(580, -40), 78: _pt(540, -40)})
+    _motorway(nodes, ways)
+    path = str(write_osm(tmp_path / "c.osm", nodes, ways))
+
+    def shown(model):
+        return {w for r in _visible(model) for run in r["runs"] for w in run["osm_ways"]}
+
+    model = build(path, profile, "L1")
+    assert shown(model) == {21, 31} and model["stats"]["visible_roads"]["closed"] == 2
+    assert all(run.get("access") is None and run.get("service") is None for r in _visible(model) for run in r["runs"])
+    profile.extras["visible_closed"] = False
+    assert shown(build(path, profile, "L1")) == set()
 
 
 def test_parallel_way_slightly_higher_is_kept_for_bending(tmp_path, profile):

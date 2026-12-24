@@ -225,6 +225,71 @@ internal static class OsmBuildings
         return MathF.Abs(s) / 2;
     }
 
+    /// <summary>Große Gebäude (ab <see cref="DepotCutArea"/> m²), die ein Depot zum Teil überdeckt: Es ersetzt nur den Teil, auf dem es
+    /// steht. Der Rest bleibt als ein bis drei Rechtecke daneben stehen, mit <see cref="DepotGap"/> m Abstand, jedes mindestens
+    /// <see cref="DepotCutSide"/> m breit und <see cref="DepotCutRest"/> m² groß. Gibt die Zahl der gekürzten Gebäude zurück.</summary>
+    public static int CutByDepots(List<BuildingEntry> buildings, IEnumerable<IReadOnlyList<Vector2>> depots)
+    {
+        int n = 0;
+        foreach (var zone in depots.Where(z => z.Count >= 3))
+        {
+            var c = zone.Aggregate(Vector2.Zero, (s, v) => s + v) / zone.Count; float r = zone.Max(v => Vector2.Distance(v, c));
+            foreach (var b in buildings.ToList())
+            {
+                if (b.Area < DepotCutArea) continue;
+                float ang = (float)(b.Angle * Math.PI / 180), hl = (float)b.Length / 2, hw = (float)b.Width / 2;
+                Vector2 m = new((float)b.Center[0], (float)b.Center[1]), u = new(MathF.Cos(ang), MathF.Sin(ang)), v = new(-u.Y, u.X);
+                if (Vector2.Distance(m, c) > r + hl + hw) continue;
+                // Umriss des Depots im System des Gebäudes, an dessen Rechteck abgeschnitten
+                var clip = ClipToRect([.. zone.Select(q => new Vector2(Vector2.Dot(q - m, u), Vector2.Dot(q - m, v)))], hl, hw);
+                if (clip.Count < 3) continue;
+                const float gap = DepotGap + 0.5f;
+                float a0 = MathF.Max(-hl, clip.Min(q => q.X) - gap), a1 = MathF.Min(hl, clip.Max(q => q.X) + gap),
+                      b0 = MathF.Max(-hw, clip.Min(q => q.Y) - gap), b1 = MathF.Min(hw, clip.Max(q => q.Y) + gap);
+                static float Size((float X0, float X1, float Y0, float Y1) q) => MathF.Max(0, q.X1 - q.X0) * MathF.Max(0, q.Y1 - q.Y0);
+                static bool Useful((float X0, float X1, float Y0, float Y1) q) => q.X1 - q.X0 >= DepotCutSide && q.Y1 - q.Y0 >= DepotCutSide && Size(q) >= DepotCutRest;
+                // die Stücke vor und hinter dem Depot über die ganze Breite, die neben ihm dazwischen – oder umgekehrt
+                var rest = new[]
+                {
+                    new[] { (-hl, a0, -hw, hw), (a1, hl, -hw, hw), (a0, a1, -hw, b0), (a0, a1, b1, hw) },
+                    [(-hl, hl, -hw, b0), (-hl, hl, b1, hw), (-hl, a0, b0, b1), (a1, hl, b0, b1)],
+                }.Select(q => q.Where(Useful).ToList()).MaxBy(q => q.Sum(Size))!;
+                int at = buildings.IndexOf(b); buildings.RemoveAt(at); n++;
+                for (int k = 0; k < rest.Count; k++)
+                {
+                    var (x0, x1, y0, y1) = rest[k]; var mid = m + u * ((x0 + x1) / 2) + v * ((y0 + y1) / 2); bool turn = y1 - y0 > x1 - x0;
+                    buildings.Insert(at + k, new BuildingEntry
+                    {
+                        Osm = $"{b.Osm}d{k}", Building = b.Building, Kind = b.Kind, Landuse = b.Landuse, Center = [mid.X, mid.Y],
+                        Length = MathF.Max(x1 - x0, y1 - y0), Width = MathF.Min(x1 - x0, y1 - y0), Angle = turn ? (b.Angle > 0 ? b.Angle - 90 : b.Angle + 90) : b.Angle,
+                        Area = Size(rest[k]) * b.Fill, Fill = b.Fill, Height = b.Height, Levels = b.Levels, Street = b.Street,
+                    });
+                }
+            }
+        }
+        return n;
+    }
+    public const float DepotCutArea = 800f, DepotCutSide = 10f, DepotCutRest = 250f;
+
+    /// <summary>Vieleck am Rechteck [−hl, hl] × [−hw, hw] abschneiden.</summary>
+    static List<Vector2> ClipToRect(List<Vector2> poly, float hl, float hw)
+    {
+        foreach (var (dir, max) in new[] { (Vector2.UnitX, hl), (-Vector2.UnitX, hl), (Vector2.UnitY, hw), (-Vector2.UnitY, hw) })
+        {
+            var next = new List<Vector2>();
+            for (int i = 0; i < poly.Count; i++)
+            {
+                var p = poly[i]; var q = poly[(i + 1) % poly.Count];
+                float dp = Vector2.Dot(p, dir) - max, dq = Vector2.Dot(q, dir) - max;
+                if (dp <= 0) next.Add(p);
+                if (dp < 0 && dq > 0 || dp > 0 && dq < 0) next.Add(p + (q - p) * (dp / (dp - dq)));
+            }
+            poly = next;
+            if (poly.Count < 3) break;
+        }
+        return poly;
+    }
+
     static IEnumerable<Vector2> ShiftsFor(Vector2 u, Vector2 nrm)
     {
         // Raster aus Quer- und Längsverschiebungen (1 m), nach Weite geordnet
@@ -245,9 +310,44 @@ internal static class OsmBuildings
     /// <summary>WC-Haus (Rastplatz) zur Spurmitte eines Prefabs: es steht dicht an den schmalen Gabeln der Fahrgassen (halbe
     /// Fahrbahn 3,25 m und 2 m Abstand).</summary>
     public const float ToiletsGap = 5.25f;
+    /// <summary>Gesetzte Gebäude je OSM-Kennung: Rechteck des Modells.</summary>
+    public static readonly Dictionary<string, (Yards.Box Area, float Y)> Boxes = [];
+    /// <summary>Größere Gebäude ohne Platz neben Fahrbahn ("road") oder Prefab ("prefab").</summary>
+    public static readonly List<(BuildingEntry B, string Why)> Squeezed = [];
+    /// <summary>Ab dieser Grundfläche (m²) geht ein Gebäude der Einmündung eines Wegs vor, den man nur sieht.</summary>
+    public const double YieldArea = 200;
+
+    /// <summary>Einmündungen, deren Prefab einem größeren Gebäude den Platz nimmt und deren einmündende Wege man nur sieht: Dort endet der Weg
+    /// besser am Fahrbahnrand (<see cref="Junctions.Yielding"/>), das Gebäude steht. Bei <c>road</c> zählt der Weg, der über das Gebäude läuft –
+    /// der Arm des Prefabs rückt ihn von seiner Linie dorthin.</summary>
+    public static HashSet<long> YieldsFor(List<Junctions.Plan> plans, List<RoadEntry> roads)
+    {
+        static bool Sight(Junctions.Arm a) => a.Road.Role == MappingConfig.VisibleRole;
+        var res = new HashSet<long>(); if (Squeezed.Count == 0) return res;
+        var open = plans.Where(p => p.OsmNode > 0 && !Junctions.IsGravel(p.Def) && p.Arms.Count(a => !Sight(a)) >= 2 && p.Arms.Any(Sight)).ToList();
+        foreach (var (b, why) in Squeezed)
+            if (roads.Any(r => r.Role != MappingConfig.VisibleRole && r.Points.Count > 1 && Over(r, b, -3))) continue;   // eine befahrbare Straße läuft durch: hilft nichts
+            else if (why == "prefab")
+                res.UnionWith(open.Where(p => p.NodePos.Any(q => InRect(b, new(q.X, q.Z), YieldNear))).Select(p => p.OsmNode));
+            else
+            {
+                var on = roads.Where(r => r.Role == MappingConfig.VisibleRole && r.Points.Count > 1 && Over(r, b, 0)).ToHashSet();
+                res.UnionWith(open.Where(p => p.Arms.Any(a => Sight(a) && on.Contains(a.Road))).Select(p => p.OsmNode));
+            }
+        return res;
+        static bool Over(RoadEntry r, BuildingEntry b, float margin)
+        {
+            float len = (float)Interchanges.ArcLengthOf(r);
+            for (float s = 0; s <= len; s += 1) if (InRect(b, Junctions.PointAlong(r, true, s), margin)) return true;
+            return false;
+        }
+    }
+    public const float YieldNear = 8f;
     /// <summary>Gesetzte WC-Häuser: Mitte, Richtung der Vorderseite, halbe Tiefe und Breite (für <see cref="RestParking"/>).</summary>
     public static readonly List<(Vector2 C, Vector2 Front, float HalfDepth, float HalfWidth)> Toilets = [];
     public const float DepotGap = 3f;        // Abstand zum Umriss eines Firmen-Depots (eigene Gebäude)
+    /// <summary>Sichtweite (m) der Kirchen, deren Türme man von weitem sieht.</summary>
+    public const int ChurchView = 1500;
     public const float MaxBuried = 3f;       // so tief darf die Bergseite im Gelände stecken
     public const int MaxTiles = 8;
     public const int MaxRows = 4;
@@ -256,8 +356,13 @@ internal static class OsmBuildings
     /// ein Faktor 2: jede Breite/Länge lässt sich mit n Modulen treffen.</summary>
     public const float GreenhouseMinScale = 0.7f, GreenhouseMaxScale = 1.45f;
     public const int GreenhouseMaxTiles = 30, GreenhouseMaxRows = 16;
-    static (float Min, float Max) ScaleRange(string kind) =>
-        kind == "greenhouse" ? (GreenhouseMinScale, GreenhouseMaxScale) : (1 / MaxScale, MaxScale);
+    /// <summary>Kirchen: Es gibt nur wenige Modelle, und die Seitenschiffe, Sakristeien und Anbauten im Umriss haben sie nicht. Lieber eine
+    /// etwas andere Größe als keine: so weit gestreckt, und der Umriss darf noch so viel größer sein.</summary>
+    public const float ChurchMinScale = 0.75f, ChurchMaxScale = 1.4f, ChurchSpare = 1.5f;
+    static (float Min, float Max) ScaleRange(string kind) => kind switch
+    {
+        "greenhouse" => (GreenhouseMinScale, GreenhouseMaxScale), "church" => (ChurchMinScale, ChurchMaxScale), _ => (1 / MaxScale, MaxScale),
+    };
     static readonly HashSet<string> WideTileable = ["industrial", "retail", "commercial", "farm", "greenhouse"];
     static readonly HashSet<string> PathLike = ["footway", "path", "cycleway", "steps", "bridleway", "pedestrian", "track"];
 
@@ -344,12 +449,17 @@ internal static class OsmBuildings
                 if (width > m.Short * smax && WideTileable.Contains(k) && WideTileable.Contains(kind))
                     w = (int)Math.Ceiling(width / (m.Short * smax));
                 if (w > (gh ? GreenhouseMaxRows : MaxRows)) continue;
-                float sl = (float)(length / n / m.Long), sw = (float)(width / w / m.Short);
+                float sl = (float)(length / n / m.Long), sw = (float)(width / w / m.Short), spare = 0;
+                if (k == "church" && kind == "church" && sl <= smax * ChurchSpare && sw <= smax * ChurchSpare)
+                {
+                    spare = MathF.Max(0, MathF.Log(sl / smax)) + MathF.Max(0, MathF.Log(sw / smax));
+                    (sl, sw) = (MathF.Min(sl, smax), MathF.Min(sw, smax));
+                }
                 if (!In(sl, smin, smax) || !In(sw, smin, smax)) continue;
                 // Höhe: aus OSM, sonst mit der Grundfläche – höchstens ±15 % (auch bei Gewächshäusern)
                 float sy = height is double h ? Math.Clamp((float)(h / m.SizeY), 1 / MaxScale, MaxScale)
-                                              : Math.Clamp(MathF.Sqrt(sl * sw), 1 / MaxScale, MaxScale);
-                float cost = MathF.Abs(MathF.Log(sl)) + MathF.Abs(MathF.Log(sw)) + extra + (n * w - 1) * (gh ? 0.005f : 0.05f)
+                                              : k == "church" ? MathF.Sqrt(sl * sw) : Math.Clamp(MathF.Sqrt(sl * sw), 1 / MaxScale, MaxScale);
+                float cost = MathF.Abs(MathF.Log(sl)) + MathF.Abs(MathF.Log(sw)) + spare + extra + (n * w - 1) * (gh ? 0.005f : 0.05f)
                            + CountryCost(m.Country)
                            + (height is double h2 ? 0.5f * MathF.Abs(MathF.Log((float)(h2 / m.SizeY))) : 0);
                 if (height is null)
@@ -404,11 +514,45 @@ internal static class OsmBuildings
         return MathF.Abs(Vector2.Dot(d, u)) < b.Length / 2 + margin && MathF.Abs(Vector2.Dot(d, new(-u.Y, u.X))) < b.Width / 2 + margin;
     }
 
+    /// <summary>Kürzere Strecken (m) eines Wegs in einem Gebäude sind Ungenauigkeiten der Karte.</summary>
+    public const float ThroughMin = 4f;
+    /// <summary>Straßen, die man nur sieht, und die durch ein Gebäude führen (gesperrte Zufahrt rund ums Haus, Durchfahrt im Hof), dort
+    /// unterbrechen: Fahren kann man sie nicht, und das Gebäude fehlte sonst. <see cref="EndsBeforeWalls"/> nimmt die Enden bis vor die Wand
+    /// zurück. Nicht unter Dächern (building=roof).</summary>
+    static int SplitSight(List<RoadEntry> roads, List<BuildingEntry> buildings)
+    {
+        var big = buildings.Where(b => b.Area >= 40 && b.Fill >= 0.75 && b.Building is not ("roof" or "carport")).ToList(); int n = 0;
+        for (int k = 0; k < roads.Count; k++)
+        {
+            var r = roads[k];
+            if (r.Closed || r.Points.Count < 2 || Driveways.Is(r) || r.Runs.Any(x => x.Role != MappingConfig.VisibleRole || x.Bridge || x.Tunnel || x.Oneway && x.Highway != "service" || Junctions.IsMinorWay(x)) || MapWriter.IsRail(r)) continue;
+            Vector2 lo = new((float)r.Points.Min(p => p[0]), (float)r.Points.Min(p => p[2])), hi = new((float)r.Points.Max(p => p[0]), (float)r.Points.Max(p => p[2]));
+            float len = (float)Interchanges.ArcLengthOf(r);
+            foreach (var b in big)
+            {
+                float m = (float)(b.Length + b.Width) / 2, x = (float)b.Center[0], z = (float)b.Center[1];
+                if (x + m < lo.X || x - m > hi.X || z + m < lo.Y || z - m > hi.Y) continue;
+                // erste Strecke im Haus, vor und hinter der der Weg draußen weiterführt
+                float from = -1, to = -1;
+                for (float s = 0; s <= len; s += 0.5f)
+                    if (InRect(b, Junctions.PointAlong(r, true, s), -0.5f)) { if (from < 0) from = s; to = s; }
+                    else if (from >= 0) { if (from > 1 && to - from >= ThroughMin) break; from = to = -1; }
+                if (from <= 1 || to - from < ThroughMin || to >= len - 1) continue;
+                if (Junctions.SplitAtArc(r, (from + to) / 2, 0) is not { } rest) continue;
+                r.End = new EndInfo { Kind = "cut" }; rest.Start = new EndInfo { Kind = "cut" };
+                r.LengthM = Interchanges.ArcLengthOf(r); rest.LengthM = Interchanges.ArcLengthOf(rest);
+                roads.Insert(k + 1, rest); n++; k--; break;
+            }
+        }
+        return n;
+    }
+
     /// <summary>Freie Straßenenden im Gebäude bis vor die Wand zurücknehmen: Sonst wich das Gebäude der Straße aus oder fehlte. Nicht
     /// an Depots (eigener Knoten) und nicht an Fußwegen (Hauseingang). Aus: OSM2ETS_NO_END_WALLS=1.</summary>
     public static (int Trimmed, int Dropped) EndsBeforeWalls(List<RoadEntry> roads, List<BuildingEntry> buildings)
     {
         if (Environment.GetEnvironmentVariable("OSM2ETS_NO_END_WALLS") == "1" || buildings.Count == 0) return (0, 0);
+        SplitSight(roads, buildings);
         var use = roads.SelectMany(r => new[] { r.Start, r.End }).Where(e => e is { Kind: "node", OsmNode: not null }).GroupBy(e => e!.OsmNode!.Value).ToDictionary(g => g.Key, g => g.Count());
         int trimmed = 0; var drop = new HashSet<RoadEntry>();
         foreach (var r in roads)
@@ -479,7 +623,7 @@ internal static class OsmBuildings
         var byKind = new Dictionary<string, int>();
         var byCountry = new Dictionary<string, int>();
         int placed = 0, items = 0, tiled = 0, noModel = 0, onRoad = 0, onPrefab = 0, steep = 0;
-        Toilets.Clear();
+        Toilets.Clear(); Boxes.Clear(); Squeezed.Clear();
         Shifted = Shrunk = Cut = 0;
         var pads = new List<Pad>();
         if (input.Buildings.Count == 0) return new(0, 0, 0, 0, 0, 0, 0, byKind, byCountry, pads);
@@ -732,6 +876,7 @@ internal static class OsmBuildings
             if (why is not null)
             {
                 if (why is "road" or "path") onRoad++; else onPrefab++;
+                if (b.Area >= YieldArea && why != "path") Squeezed.Add((b, why));
                 if (Debug) Console.Error.WriteLine($"{(why is "road" or "path" ? "BROAD" : "BPREFAB")} {b.Kind} {b.Osm} {why}");
                 continue;
             }
@@ -773,10 +918,10 @@ internal static class OsmBuildings
                 item.Node.Rotation = rot;
                 item.Scale = scale;
                 Kdop.ModelBoxes[item] = (new Vector3(m.Min[0], m.Min[1], m.Min[2]), new Vector3(m.Max[0], m.Max[1], m.Max[2]));
-                item.ViewDistance = (ushort)(b.Length > 25 || m.SizeY * ch.ScaleY > 15 ? 900 : 600);
+                item.ViewDistance = (ushort)(m.Kind == "church" ? ChurchView : b.Length > 25 || m.SizeY * ch.ScaleY > 15 ? 900 : 600);
                 items++;
             }
-            placed++;
+            placed++; Boxes[b.Osm] = (new(center, u, bl / 2, bw / 2), baseY);
             if (wc) Toilets.Add((center, front, (m.LongIsX ? bw : bl) / 2, (m.LongIsX ? bl : bw) / 2));
             // Stellplatz-Reihen weichen dem Gebäude (sie sind vorher gesetzt, das Gebäude hat Vorrang)
             Junctions.RemoveParkRows(map, center, u, nrm, bl / 2, bw / 2);

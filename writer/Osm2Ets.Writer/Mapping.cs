@@ -55,6 +55,9 @@ public sealed class MappingConfig
     public Dictionary<string, WallSpec>? Walls { get; set; }
     /// <summary>Tore und Schranken: gate, lift_gate (geschlossen), gate_open, lift_gate_open (auf befahrbaren Straßen), full-height_turnstile (im Zaun und auf Fußwegen), siehe <see cref="Osm2Ets.Writer.Gates"/>; eine fehlende Art wird nicht gesetzt.</summary>
     public Dictionary<string, GateSpec>? Gates { get; set; }
+    /// <summary>Modelle für Fußballplätze (soccer) und Hubschrauberlandeplätze (helipad), je Art mehrere Größen (siehe <see cref="Osm2Ets.Writer.Pitches"/>);
+    /// eine fehlende Art wird nicht gesetzt.</summary>
+    public Dictionary<string, List<PitchSpec>>? Pitches { get; set; }
     /// <summary>Richtungspfeile nach OSM turn:lanes (siehe <see cref="Osm2Ets.Writer.TurnArrows"/>); null = keine.</summary>
     public TurnArrowSpec? TurnArrows { get; set; }
 
@@ -112,6 +115,7 @@ public sealed class MappingConfig
         Signs?.Validate("signs", errors);
         foreach (var (kind, gate) in Gates ?? []) gate.Validate($"gates.{kind}", errors);
         foreach (var (kind, wall) in Walls ?? []) wall.Validate($"walls.{kind}", errors);
+        foreach (var (kind, sizes) in Pitches ?? []) for (int i = 0; i < sizes.Count; i++) sizes[i].Validate($"pitches.{kind}[{i}]", errors);
         foreach (var (kind, item) in StreetItems ?? []) item.Validate($"street_items.{kind}", errors);
         TurnArrows?.Validate("turn_arrows", errors);
         Cities?.Validate("cities", errors);
@@ -133,8 +137,17 @@ public sealed class MappingConfig
         return b;
     }
 
-    /// <summary>Bestimmt den Stil für ein Straßenstück mit den Attributen des Laufs.</summary>
+    /// <summary>Bestimmt den Stil für ein Straßenstück mit den Attributen des Laufs (gleiche Attribute: einmal bestimmt).</summary>
     public ResolvedStyle Resolve(RunEntry run)
+    {
+        var key = ((run.Highway, run.Role, run.Oneway, run.Bridge, run.Tunnel, run.Lanes, run.LanesForward),
+                   (run.LanesBackward, run.Width, run.Ref, run.Service, run.Surface, run.Access, run.Shoulder), (run.Sidewalk, run.Hatched, run.Narrow));
+        if (!resolved.TryGetValue(key, out var s)) resolved[key] = s = Find(run);
+        return s;
+    }
+    private readonly Dictionary<((string, string, bool, bool, bool, int?, int?), (int?, double?, string?, string?, string?, string?, string?), (string?, bool, bool)), ResolvedStyle> resolved = [];
+
+    private ResolvedStyle Find(RunEntry run)
     {
         var style = Default.ToResolved(null);
         foreach (var rule in Rules)
