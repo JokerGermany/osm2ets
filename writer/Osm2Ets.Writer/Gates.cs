@@ -31,6 +31,8 @@ public sealed class GateSpec
     /// <summary>Durchfahrt (m) des Gate-Items und wie weit (m ab der Mitte) es offen nach rechts reicht.</summary>
     public float Opening { get; set; } = 10;
     public float Reach { get; set; } = 20;
+    /// <summary>Drehtor: Länge (m) des Flügels; er hängt am linken Pfosten und steht offen nach vorn neben der Straße.</summary>
+    public float Swing { get; set; }
     public ushort ViewDistance { get; set; } = 400;
 
     internal void Validate(string name, List<string> errors)
@@ -40,14 +42,14 @@ public sealed class GateSpec
         StyleSpec.CheckToken(Sign, $"{name}.sign", errors); StyleSpec.CheckToken(Model, $"{name}.model", errors);
         StyleSpec.CheckToken(Look, $"{name}.look", errors); StyleSpec.CheckToken(Variant, $"{name}.variant", errors);
         if (Color is < 0 or > 15) errors.Add($"{name}.color: 0–15 erwartet");
-        if (Opening is < 3 or > 30 || Reach < Opening / 2 || Reach > 60) errors.Add($"{name}: opening 3–30 und reach opening/2–60 erwartet");
+        if (Opening is < 3 or > 30 || Reach < Opening / 2 || Reach > 60 || Swing is < 0 or > 20) errors.Add($"{name}: opening 3–30, reach opening/2–60 und swing 0–20 erwartet");
         if (Offset is < -20 or > 20) errors.Add($"{name}.offset: −20–20 erwartet");
     }
 }
 
 /// <summary>
 /// Tore und Schranken aus OSM quer über den Straßen der Karte. Wo man fahren kann, darf nichts den Weg versperren: Dort steht die Schranke
-/// offen neben der Fahrbahn (<c>lift_gate_open</c>) und das Tor offen darüber (<c>gate_open</c>), ebenso auf einem gesperrten Weg, der befahrbare Straßen verbindet. Auf Straßen, die nur zu sehen sind, auf anderen gesperrten Wegen und in
+/// offen neben der Fahrbahn (<c>lift_gate_open</c>) und das Tor offen darüber (<c>gate_open</c>, bei wenig Platz <c>gate_open_narrow</c>), ebenso auf einem gesperrten Weg, der befahrbare Straßen verbindet. Auf Straßen, die nur zu sehen sind, auf anderen gesperrten Wegen und in
 /// Zäunen ohne Straße stehen beide geschlossen. Drehkreuze (<see cref="Turnstile"/>) stehen nur im Zaun oder auf Fußwegen. Aus: OSM2ETS_NO_GATES=1.
 /// </summary>
 internal static class Gates
@@ -178,23 +180,33 @@ internal static class Gates
                 if (!specs.TryGetValue(free ? g.Kind + "_open" : g.Kind, out spec)) { leftOut++; continue; }
                 // in einer Kreuzung läge es quer über den Armen: auf der Straße aus ihrer Fläche heraus
                 bool found = false; at = dir = default; y = 0;
-                foreach (var (way, hand) in Steps.SelectMany(w => spec.Gate is not null ? new[] { (w, 1), (w, -1) } : [(w, 1)]))
+                var tries = new List<GateSpec> { spec }; if (free && specs.TryGetValue(g.Kind + "_open_narrow", out var narrow)) tries.Add(narrow);
+                foreach (var one in tries)
                 {
-                    if (Along(road.R, styles[road.R], road.S + way) is not { } h || h.St != road.St) continue;
-                    // rechts der Linie: in Fahrtrichtung nach Süden (+z) liegt Westen
-                    var right = new Vector2(-h.Dir.Y, h.Dir.X); dir = h.Dir;
-                    at = h.Q + right * (h.St.ModelCenter + spec.Offset + (spec.Beside ? h.St.Width / 2 : 0));
-                    y = spec.Beside && ground.At(at) is { } gy && MathF.Abs(gy - h.Y) < 1 ? MathF.Max(gy, h.Y - 0.3f) : h.Y;
-                    var c = at;
-                    if (spec.Gate is not null)
+                    spec = one;
+                    foreach (var (way, hand) in Steps.SelectMany(w => spec.Gate is not null ? new[] { (w, 1), (w, -1) } : [(w, 1)]))
                     {
-                        // linker Pfosten, rechter Pfosten und das aufgeschobene Tor; hand −1: umgedreht, es liegt links der Straße
-                        right *= hand; dir *= hand; int steps = (int)MathF.Ceiling(spec.Reach - spec.Opening / 2);
-                        if (found = Enumerable.Range(0, steps + 1).Select(i => MathF.Min(spec.Opening / 2 + i, spec.Reach)).Prepend(-spec.Opening / 2).Select(o => c + right * o)
-                            .All(q => !InWay(q, road.R) && !(ground.At(q) is { } gy && MathF.Abs(gy - h.Y) > GateStep))) break;
-                        continue;
+                        if (Along(road.R, styles[road.R], road.S + way) is not { } h || h.St != road.St) continue;
+                        // rechts der Linie: in Fahrtrichtung nach Süden (+z) liegt Westen
+                        var right = new Vector2(-h.Dir.Y, h.Dir.X); dir = h.Dir;
+                        if (spec.Gate is not null) { right *= hand; dir *= hand; }
+                        var mid = h.Q + right * (h.St.ModelCenter * (spec.Gate is not null ? hand : 1));
+                        at = mid + right * (spec.Offset + (spec.Beside ? h.St.Width / 2 : 0));
+                        y = spec.Beside && ground.At(at) is { } gy && MathF.Abs(gy - h.Y) < 1 ? MathF.Max(gy, h.Y - 0.3f) : h.Y;
+                        var c = at;
+                        if (spec.Gate is not null)
+                        {
+                            // linker Pfosten, rechter Pfosten und das aufgeschobene Tor; hand −1: umgedreht, es liegt links der Straße
+                            int steps = (int)MathF.Ceiling(spec.Reach - spec.Opening / 2);
+                            if (found = Enumerable.Range(0, steps + 1).Select(i => MathF.Min(spec.Opening / 2 + i, spec.Reach)).Prepend(-spec.Opening / 2)
+                                .Select(o => mid + right * o)
+                                .Concat(Enumerable.Range(1, (int)spec.Swing).Select(k => mid - right * spec.Opening / 2 + h.Dir * (hand * k)))
+                                .All(q => !InWay(q, road.R) && !(ground.At(q) is { } gy && MathF.Abs(gy - h.Y) > GateStep))) break;
+                            continue;
+                        }
+                        if (found = !prefabs.Any(l => Enumerable.Range(0, Math.Max(0, l.Lane.Points.Count - 1)).Any(i => Vector2.Distance(c, Foot(c, P(l.Lane.Points[i]), P(l.Lane.Points[i + 1])).Q) < l.Edge + 0.3f))) break;
                     }
-                    if (found = !prefabs.Any(l => Enumerable.Range(0, Math.Max(0, l.Lane.Points.Count - 1)).Any(i => Vector2.Distance(c, Foot(c, P(l.Lane.Points[i]), P(l.Lane.Points[i + 1])).Q) < l.Edge + 0.3f))) break;
+                    if (found) break;
                 }
                 if (!found) { blocked++; continue; }
                 isOpen = free;

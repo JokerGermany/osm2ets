@@ -6638,7 +6638,14 @@ static void FencesAndGates()
     BuildingEntry House(double x) => new() { Center = [x, 100], Length = 4, Width = 60 };
     var other = Gates.Apply(map, [gates[3]], cfg.Gates!, [], roads.Where(q => q == drive).ToList(), styles, [], [], new Ground(new Map()), [House(-12)]);
     Check(other.Open == 1 && Leaf((Gate)other.Items[0]).X > 0.99f, "offenes Tor im Haus");
-    Check(Gates.Apply(map, [gates[3]], cfg.Gates!, [], roads, styles, [], [], ground, [House(-12), House(12)]) is { Open: 0, Blocked: 1 }, "offenes Tor ohne Platz");
+    // auf beiden Seiten 7 m frei: Drehtor, Durchfahrt über der Straße; noch enger keins
+    var turn = Gates.Apply(map, [gates[3]], cfg.Gates!, [], roads, styles, [], [], ground, [House(-12), House(12)]).Items.OfType<Gate>().Single(); var thin = cfg.Gates["gate_open_narrow"];
+    var centre = turn.Node.Position - Leaf(turn) * thin.Offset;
+    Check(turn.Model.ToString() == thin.Gate && turn.Type == GateType.AlwaysOpen && MathF.Abs(centre.X + styles[drive][0].ModelCenter) < 0.05f, $"Drehtor {turn.Model} bei {centre.X:0.00}");
+    // Halle bis dicht an die Straße: Der Flügel hängt auf der anderen Seite
+    var hung = Gates.Apply(map, [gates[3]], cfg.Gates!, [], roads, styles, [], [], ground, [new() { Center = [-5.5, 130], Length = 5, Width = 56 }, House(-12), House(12)]).Items.OfType<Gate>().Single();
+    Check(hung.Model.ToString() == thin.Gate && Leaf(hung).X < -0.99f, $"Drehtor hängt an der Halle: {Leaf(hung)}");
+    Check(Gates.Apply(map, [gates[3]], cfg.Gates!, [], roads, styles, [], [], ground, [House(-4.5), House(4.5)]) is { Open: 0, Blocked: 1 }, "offenes Tor ohne Platz");
     // gesperrter Weg: offen, wenn er an beiden Enden auf befahrbare Straßen führt, an einem nur sichtbaren Weg bleibt es zu
     EndInfo Node(long n) => new() { Kind = "node", OsmNode = n };
     foreach (var role in new[] { "connector", "visible" })
