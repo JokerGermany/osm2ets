@@ -60,7 +60,8 @@ public static partial class Junctions
     // jeder Arm 2+1 mit zwei Spuren zur Kreuzung hin (ger24 vom Prefab weg), Knoten 0/2 und 1/3 gegenüber.
     public static readonly Def XTURN4 = new(new("ch_42010", "/prefab2/cross_temp/ger/ger_r1_turn_x_r1_turn_tmpl.ppd", "default", "ger_1"), [0, 2], [1, 3]);
     /// <summary>Abbiegespuren nur in der durchgehenden Straße, die Seitenstraßen einspurig je Richtung (ger r1 turn x r1).</summary>
-    public static readonly Def XTURN2 = new(new("14bv0", "/prefab2/cross_temp/ger/ger_r1_turn_x_r1_tmpl.ppd", "default", "ger_1"), [0, 2], [1, 3]);
+    // Looks dieses Modells heißen ger_01 … ger_05 statt ger_1 …
+    public static readonly Def XTURN2 = new(new("14bv0", "/prefab2/cross_temp/ger/ger_r1_turn_x_r1_tmpl.ppd", "default", "ger_01"), [0, 2], [1, 3]);
     public static bool UseTurnCross = Environment.GetEnvironmentVariable("OSM2ETS_NO_TURNCROSS") != "1";
     // Einmündung mit Linksabbiegespur (ch_14001 „ger r1 turn x r1 t tmpl“, Looks ger_1…ger_5, Varianten
     // default/no_lines): Knoten 0 = Arm mit Abbiegespur (2 hinein, 1 hinaus), Knoten 2 = gegenüberliegender
