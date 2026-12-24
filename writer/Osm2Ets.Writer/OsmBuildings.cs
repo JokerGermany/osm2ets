@@ -67,6 +67,9 @@ internal static class OsmBuildings
     public static bool Enabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_BUILDINGS") != "1";
     static readonly bool Debug = Environment.GetEnvironmentVariable("OSM2ETS_BUILDING_DEBUG") == "1";
     public const float MaxScale = 1.15f;     // je Achse höchstens ±15 %
+    /// <summary>Kleine Häuser, Garagen und Schuppen, für die so nichts passt: im zweiten Anlauf bis auf dieses Maß verkleinert bzw. vergrößert.</summary>
+    public const float SmallMinScale = 0.72f, SmallMaxScale = 1.25f;
+    static readonly HashSet<string> SmallKinds = ["house", "garage", "shed"];
     /// <summary>Aufschlag je Land: Jedes passende deutsche Modell (Kosten aus der Skalierung höchstens
     /// 2 · ln 1,15 ≈ 0,28) schlägt jedes ausländische; danach Österreich, Schweiz, ohne Land, Benelux.</summary>
     static float CountryCost(string c) => c switch { "de" => 0f, "at" => 0.30f, "ch" => 0.32f, "-" or "" => 0.35f, "lux" or "be" or "nl" => 0.40f, _ => 0.45f };
@@ -432,12 +435,16 @@ internal static class OsmBuildings
     };
 
     /// <summary>Bestes Modell für ein Rechteck L × B (Höhe h oder null) der Art kind; null, wenn keins passt.</summary>
-    public static Choice? Choose(BuildingCatalog cat, string kind, double length, double width, double? height, string seed)
+    public static Choice? Choose(BuildingCatalog cat, string kind, double length, double width, double? height, string seed) =>
+        Choose(cat, kind, length, width, height, seed, false) ?? (SmallKinds.Contains(kind) ? Choose(cat, kind, length, width, height, seed, true) : null);
+
+    static Choice? Choose(BuildingCatalog cat, string kind, double length, double width, double? height, string seed, bool small)
     {
         var all = new List<Choice>();
         foreach (var (k, extra) in new[] { (kind, 0f) }.Concat((Related.GetValueOrDefault(kind) ?? []).Select(r => (r, OtherKindCost))))
         {
-            var (smin, smax) = ScaleRange(k);
+            var (smin, smax) = small ? (SmallMinScale, SmallMaxScale) : ScaleRange(k);
+            if (small && !SmallKinds.Contains(k)) continue;
             bool gh = k == "greenhouse";
             foreach (var m in cat.Models.Where(m => m.Kind == k))
             {
@@ -458,7 +465,7 @@ internal static class OsmBuildings
                 if (!In(sl, smin, smax) || !In(sw, smin, smax)) continue;
                 // Höhe: aus OSM, sonst mit der Grundfläche – höchstens ±15 % (auch bei Gewächshäusern)
                 float sy = height is double h ? Math.Clamp((float)(h / m.SizeY), 1 / MaxScale, MaxScale)
-                                              : k == "church" ? MathF.Sqrt(sl * sw) : Math.Clamp(MathF.Sqrt(sl * sw), 1 / MaxScale, MaxScale);
+                                              : k == "church" ? MathF.Sqrt(sl * sw) : Math.Clamp(MathF.Sqrt(sl * sw), small ? SmallMinScale : 1 / MaxScale, MaxScale);
                 float cost = MathF.Abs(MathF.Log(sl)) + MathF.Abs(MathF.Log(sw)) + spare + extra + (n * w - 1) * (gh ? 0.005f : 0.05f)
                            + CountryCost(m.Country)
                            + (height is double h2 ? 0.5f * MathF.Abs(MathF.Log((float)(h2 / m.SizeY))) : 0);

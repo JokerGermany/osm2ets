@@ -73,6 +73,10 @@ GREENHOUSE_MIN_AREA = 60.0
 # SPLIT_PARTS Teile, mindestens SPLIT_SIDE m breit; jeder Schnitt muss mindestens SPLIT_GAIN der Grundfläche an leerem Rechteck sparen
 SPLIT_KINDS = frozenset({"industrial", "commercial", "retail", "apartments"})
 SPLIT_AREA, SPLIT_FILL, SPLIT_DONE, SPLIT_PARTS, SPLIT_SIDE, SPLIT_GAIN = 800.0, 0.88, 0.88, 4, 8.0, 0.06
+# Kleinere Gebäude dieser Arten ab SPLIT_SMALL_AREA m² nur bei deutlichem Winkel (Füllung unter SPLIT_SMALL_FILL), in höchstens
+# SPLIT_SMALL_PARTS Teile ab SPLIT_SMALL_SIDE m Breite: Ihr ganzes Rechteck läge sonst im Hof, über dem Nachbarhaus oder auf der Straße
+SPLIT_SMALL_KINDS = SPLIT_KINDS | {"house", "shed", "farm"}
+SPLIT_SMALL_AREA, SPLIT_SMALL_FILL, SPLIT_SMALL_PARTS, SPLIT_SMALL_SIDE, SPLIT_SMALL_GAIN = 90.0, 0.78, 3, 6.0, 0.12
 TOILETS_MIN_AREA = 40.0
 
 
@@ -176,8 +180,9 @@ def _hull(p: np.ndarray) -> np.ndarray:
     return np.array(lower[:-1] + upper[:-1])
 
 
-def split_shape(g: np.ndarray, scale: float = 1.0) -> list[tuple[np.ndarray, float]]:
-    """Grundriss (Ring in Spielkoordinaten) mit Winkel oder Innenhof in höchstens ``SPLIT_PARTS`` Stücke schneiden, die ihre Rechtecke
+def split_shape(g: np.ndarray, scale: float = 1.0, max_parts: int = SPLIT_PARTS, min_side: float = SPLIT_SIDE,
+                min_gain: float = SPLIT_GAIN) -> list[tuple[np.ndarray, float]]:
+    """Grundriss (Ring in Spielkoordinaten) mit Winkel oder Innenhof in höchstens ``max_parts`` Stücke schneiden, die ihre Rechtecke
     gut füllen: Schnitte parallel zu den Wänden, immer der, der am meisten leeres Rechteck spart. Rückgabe: Rechtecke als Ringe mit der
     Fläche des Stücks darin (Ring, m²); leer, wenn es bei einem Rechteck bleibt."""
     from shapely.affinity import rotate
@@ -185,7 +190,7 @@ def split_shape(g: np.ndarray, scale: float = 1.0) -> list[tuple[np.ndarray, flo
     whole = Polygon(g).buffer(0)
     if whole.geom_type != "Polygon" or whole.area <= 0:
         return []
-    side = SPLIT_SIDE / scale
+    side = min_side / scale
 
     def frame(p):
         x0, y0, x1, y1 = p.bounds
@@ -200,7 +205,7 @@ def split_shape(g: np.ndarray, scale: float = 1.0) -> list[tuple[np.ndarray, flo
 
     def divide(p):
         parts = [p]
-        while len(parts) < SPLIT_PARTS:
+        while len(parts) < max_parts:
             best = None
             for i, q in enumerate(parts):
                 if q.area >= SPLIT_DONE * frame(q):
@@ -211,10 +216,10 @@ def split_shape(g: np.ndarray, scale: float = 1.0) -> list[tuple[np.ndarray, flo
                         if c - lo < side or hi - c < side:
                             continue
                         new = cut(q, axis, c)
-                        if len(new) < 2 or len(parts) - 1 + len(new) > SPLIT_PARTS or sum(x.area for x in new) < 0.95 * q.area:
+                        if len(new) < 2 or len(parts) - 1 + len(new) > max_parts or sum(x.area for x in new) < 0.95 * q.area:
                             continue
                         gain = (frame(q) - sum(frame(x) for x in new)) / whole.area
-                        if gain >= SPLIT_GAIN and (best is None or gain > best[0]):
+                        if gain >= min_gain and (best is None or gain > best[0]):
                             best = (gain, i, new)
             if best is None:
                 break
@@ -468,8 +473,13 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
         kind = kind_of(tags, lu, area * scale * scale, length * scale, width * scale)
         h, levels = parse_height(tags)
         shapes = [(oid, cx, cz, length, width, ang, area)]
-        if kind in SPLIT_KINDS and area * scale * scale >= SPLIT_AREA and area < SPLIT_FILL * length * width \
-                and (parts := split_shape(g, scale)):
+        parts = []
+        if kind in SPLIT_KINDS and area * scale * scale >= SPLIT_AREA and area < SPLIT_FILL * length * width:
+            parts = split_shape(g, scale)
+        elif kind in SPLIT_SMALL_KINDS and SPLIT_SMALL_AREA <= area * scale * scale < SPLIT_AREA \
+                and area < SPLIT_SMALL_FILL * length * width:
+            parts = split_shape(g, scale, SPLIT_SMALL_PARTS, SPLIT_SMALL_SIDE, SPLIT_SMALL_GAIN)
+        if parts:
             shapes = [(f"{oid}/{k}", *min_rect(ring), part) for k, (ring, part) in enumerate(parts)]
             stats["split"] = stats.get("split", 0) + 1
         for sid, cx, cz, length, width, ang, area in shapes:

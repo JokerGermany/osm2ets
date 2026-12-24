@@ -825,7 +825,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Prefab für so einen Weg einem Gebäude ab 200 m² den Platz nimmt (aus: `OSM2ETS_NO_YIELD=1`). Führt eine solche Straße durch ein Gebäude, endet sie vor
   seinen Wänden.
 - Ein freier Rechtsabbieger, der spitz in eine Kreuzung mit drei anderen Straßen läuft, endet am Fahrbahnrand. Ein befahrbarer nur, wenn man auf den anderen
-  Straßen nach höchstens 300 m an seinen Anfang kommt; dann übernimmt die Kreuzung das Abbiegen, und man sieht ihn nur noch.
+  Straßen nach höchstens 300 m an seinen Anfang kommt; dann übernimmt die Kreuzung das Abbiegen, und man sieht ihn nur noch. An einer
+  2+1-Straße gilt das auch ohne weitere Straße (dafür gibt es kein Prefab); ein an beiden Enden gelöster entfällt.
 - Das offene Ende eines Sichtstücks, das längs auf einer anderen Fahrbahn liegt, wird zurückgenommen, bis sich beide nicht mehr überdecken, höchstens 70 m.
 - Laufen an einem Knoten drei Einbahnstraßen zusammen (Ein- und Ausfahrten großer Kreisverkehre, Bypässe, Rampen einer Bundesstraße), wählt der Writer nach
   Spurzahl und Winkel ein Gabel-Prefab; der Ring bleibt rund, Nachbarstraßen weichen ihm aus (aus: `OSM2ETS_NO_ONEWAY_FORKS=1`). Der Kreisverkehr kommt
@@ -1057,7 +1058,7 @@ vom Anfang der Liste.
 **Einfahrten wie in OSM** (seit v355): Führt eine Straße mindestens 5 m in eine Firmenfläche (Industrie, Gewerbe, Handel,
 Spedition), erreicht man die Firma nur über sie – an Straßen außen herum entsteht keine neue Einmündung. Das Depot kommt
 mit Einmündung an diese Straße, an ihr Ende oder frei auf die Fläche: dann bleibt die Straße vom OSM-Anschluss bis auf
-die Fläche und wird von dort zum Depoteingang umgelegt; die übrigen Service-Wege des Grundstücks entfallen. Die
+die Fläche und wird von dort zum Depoteingang umgelegt (10 m links und rechts frei von anderen Straßen); die übrigen Service-Wege des Grundstücks entfallen. Die
 Kreuzung draußen bleibt wie in OSM (dort muss ein Kreuzungs-Prefab passen). Führen nur gesperrte Wege hinein
 (`access=private|no`, `service=driveway`), werden sie als Werkszufahrt ohne Sperre übernommen. Auch die Zufahrt des
 Hofs führt nur zu einer Straße auf der Fläche. Zwischenformat: `companies[].gated`, `companies[].entrances`. Führen zwei Straßen hinein, kommt bevorzugt ein Depot mit zwei
@@ -1193,7 +1194,7 @@ breit, 2,5 m Weg dazwischen, 1,5 m Rand, jede Reihe so lang, wie die Fläche üb
 
 Der Writer wählt aus dem Katalog `writer/Osm2Ets.Writer/buildings.jsonc` je Gebäude das Modell
 seiner Art (sonst einer verwandten) samt Variante, dessen Grundfläche am besten passt – je Achse
-höchstens ±15 % skaliert, auch in der Höhe (Kirchen 0,75 bis 1,4). Deutsche Modelle haben Vorrang, danach Österreich, Schweiz,
+höchstens ±15 % skaliert, auch in der Höhe (Kirchen 0,75 bis 1,4; Häuser, Garagen und Schuppen, für die so nichts passt, 0,72 bis 1,25). Deutsche Modelle haben Vorrang, danach Österreich, Schweiz,
 ohne Land, Benelux; eine andere Art wiegt schwerer als ein anderes Land. Unter fast gleich guten
 Modellen wird nach OSM-ID gestreut (erst das Modell, dann die Variante), ebenso beim Look (Farbe,
 Material) – alle Stücke eines Gebäudes bekommen denselben. Nennt OSM weder `height` noch `building:levels`, gilt eine übliche
@@ -1230,11 +1231,12 @@ Bibliothek als Gewächshäuser); DLC-Modelle, Sprites, Ruinen,
 Schilder, Wahrzeichen, Leuchttürme, Eckhäuser u. Ä. bleiben weg.
 
 Grenzen:
-- Für kleine Garagen und Schuppen (typisch 6 × 3 m) und kleine Häuser hat das Grundspiel kaum Modelle
-  in ±15 % – sie fehlen (im Testgebiet 227 von 1116).
+- Für Einzelgaragen und sehr kleine Schuppen hat das Grundspiel kein Modell: Sie bekommen einen verkleinerten Schuppen oder fehlen
+  unter etwa 4,7 × 3,3 m (im Testgebiet haben 126 von 1560 Gebäuden kein Modell).
 - Welche lokale Achse die Vorderseite eines SCS-Modells ist, ist ungeprüft (Katalog: `front`, `"-z"`
   angenommen; `"+z"` dreht alle Gebäude um).
-- Andere Formen (Innenhof, kleine L-Form), Dachform, Farbe und Material aus OSM werden nicht nachgebildet; manche
+- Häuser, Wohnblocks, Schuppen und Hallen ab 90 m², die ihr Rechteck zu weniger als 78 % füllen, werden bis zu drei Rechtecke ab 6 m
+  Breite: Der Hof und was darin steht, bleibt frei. Andere Formen, Dachform, Farbe und Material aus OSM werden nicht nachgebildet; manche
   SCS-Modelle sind deutlich höher als Häuser im Dorf (z. B. `village_close_03_de` mit 15,5 m).
 
 ## Wälder und Bäume

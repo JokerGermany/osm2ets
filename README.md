@@ -806,7 +806,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   30 m beside it, the way ends at the road edge, the road runs through, and the planning starts again (at most three times). The same if the prefab for such a way takes
   the place of a building of 200 m² or more (off: `OSM2ETS_NO_YIELD=1`). Where a visible road leads through a building, it ends in front of either wall.
 - A slip road that runs into a junction of three other roads at a sharp angle ends at the road edge. A drivable one only if its start can be
-  reached over the other roads within 300 m; the junction then takes over the turn and the slip road is only visible.
+  reached over the other roads within 300 m; the junction then takes over the turn and the slip road is only visible. On a 2+1 road the same
+  holds without a further side road (there is no prefab for it); a slip road cut off at both ends is dropped.
 - The open end of a visible piece that lies lengthwise on another carriageway is cut back until they no longer overlap, at most 70 m.
 - Where three one-way roads meet (entries and exits of large roundabouts, bypasses, ramps of a main road), the writer picks a fork prefab by lane count and
   angle; the ring stays round and neighbouring roads give way (off: `OSM2ETS_NO_ONEWAY_FORKS=1`). The pipeline marks the ring with `roundabout` per run.
@@ -1027,7 +1028,7 @@ job in Harsdorf worked on the first attempt. Apparently the game counts trailer 
 **Entrances as in OSM** (since v355): if a road leads at least 5 m into a company area (industrial, commercial, retail,
 transport), the company is reached only through it – no new junction is added on roads around the area. The depot is
 attached to that road with a junction, at its end, or freely on the area: then the road is kept from its OSM junction
-onto the area and rerouted from there to the depot entrance; the other service roads of the plot are dropped. The
+onto the area and rerouted from there to the depot entrance (10 m clear of other roads on either side); the other service roads of the plot are dropped. The
 junction outside stays as in OSM (a junction prefab must fit there). If only restricted ways lead in
 (`access=private|no`, `service=driveway`), they are taken over as the works entrance without restriction. The yard
 access also only leads to a road on the area. Intermediate: `companies[].gated`, `companies[].entrances`. If two roads lead in, a depot with two gates (warehouse
@@ -1160,7 +1161,7 @@ area counts as greenhouse.
 
 For each building the writer picks from the catalogue `writer/Osm2Ets.Writer/buildings.jsonc` the
 model of its kind (otherwise of a related kind) and variant whose footprint fits best – scaled by at
-most ±15 % per axis, height included (churches 0.75 to 1.4). German models come first, then Austria, Switzerland, without
+most ±15 % per axis, height included (churches 0.75 to 1.4; houses, garages and sheds that get no model this way 0.72 to 1.25). German models come first, then Austria, Switzerland, without
 country, Benelux; a different kind weighs more than a different country. Among almost equally good
 models the choice is spread by OSM ID (first the model, then the variant), and so is the look
 (colour, material) – all pieces of one building get the same. If OSM gives neither `height` nor `building:levels`, a usual height
@@ -1195,11 +1196,12 @@ tanks; the greenhouse modules from the shared library as greenhouses); DLC model
 landmarks, lighthouses, corner houses and the like are left out.
 
 Limits:
-- For small garages and sheds (typically 6 × 3 m) and small houses the base game has hardly any
-  models within ±15 % – they are missing (227 of 1116 in the test area).
+- The base game has no model for single garages and very small sheds: they get a scaled-down shed, or stay away
+  below about 4.7 × 3.3 m (126 of 1560 buildings in the test area have no model).
 - Which local axis is the front of an SCS model is unverified (catalogue: `front`, `"-z"` assumed;
   `"+z"` turns all buildings around).
-- Other shapes (courtyard, small L), roof shape, colour and material from OSM are not reproduced; some SCS
+- Houses, flats, sheds and halls from 90 m² that fill less than 78 % of their rectangle become up to three rectangles at least 6 m wide, so
+  that the yard and what stands in it stays free. Other shapes, roof shape, colour and material from OSM are not reproduced; some SCS
   models are clearly taller than village houses (e.g. `village_close_03_de`, 15.5 m).
 
 ## Forests and trees

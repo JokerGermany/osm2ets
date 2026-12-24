@@ -831,6 +831,8 @@ public static partial class Junctions
     }
 
     private const float GridCell = 50f;
+    /// <summary>Halbe Breite (m), auf der eine umgelegte Zufahrt frei von anderen Straßen ist.</summary>
+    private const float LinkClear = 10f;
 
     /// <summary>Abtastpunkte (alle 2 m) aller Straßenachsen mit ihrem Mindestabstand zum Depot und der
     /// Straße; dazu die Umrisse der schon gewählten Depots (ohne Straße).</summary>
@@ -1197,8 +1199,10 @@ public static partial class Junctions
                     var pq = PointAlong(r, true, (float)q);
                     if (Inside(pq, zl) || DistToPoly(pq, zl) < DepotRoadClear) { No("bleibende Straße im Depot"); return; }
                 }
-                for (int i = 0; i + 1 < link.Length; i++)
-                    if (CorridorHit(Corridor(link[i], link[i + 1], 5f), grid, x => x == r || Cleared(x))) { No("Straße kreuzt die umgelegte Zufahrt"); return; }
+                // auch das erste Stück ab der Straße, nicht nur das gerade vor dem Tor; breiter, weil die Bögen an seinen Enden ausholen
+                var la = PointAlong(r, true, (float)sx);
+                for (int i = 0; i < link.Length; la = link[i++])
+                    if (Vector2.Distance(la, link[i]) > 0.5f && CorridorHit(Corridor(la, link[i], i == 0 && link.Length > 1 ? LinkClear : 5f), grid, x => x == r || Cleared(x))) { No("Straße kreuzt die umgelegte Zufahrt"); return; }
             }
             // Einmündung und Zufahrt: keine andere Straße kreuzt (Service-, Feld- und Fußwege der Fläche werden gekürzt)
             var from = e + outW * (end || ext > 0 ? MathF.Max(ext, 0) : DepotAccess);

@@ -1090,7 +1090,7 @@ public static partial class Junctions
             {
                 var major = list.Where(e => !Minor(e)).ToList(); var minor = list.Where(Minor).ToList();
                 if (major.Count != 2 || major[0].R == major[1].R) continue;
-                if (major.Any(e => e.R.Closed || e.R.Runs.Any(x => x.Oneway) || Fast(e))) continue;
+                if (major.Any(e => e.R.Closed || Fast(e)) || major.Any(e => e.R.Runs.Any(x => x.Oneway)) && major.Any(e => e.R.Role != MappingConfig.VisibleRole)) continue;
                 // zwei Straßen stoßen an einer Ecke aneinander: eine Straße mit engem Bogen. Schärfer als Connector verbindet, endete sonst jede für
                 // sich – mit Lücke, oder ein Fußweg setzte die eine geradeaus fort
                 float turn = 180 - MathF.Acos(Math.Clamp(Vector2.Dot(AwayWithin(major[0].R, major[0].AtStart, 4), AwayWithin(major[1].R, major[1].AtStart, 4)), -1, 1)) * 180 / MathF.PI;
@@ -1106,7 +1106,8 @@ public static partial class Junctions
                     corners.Add(node); again = true;
                     break;
                 }
-                if (minor.Count == 0) continue;
+                // zwei Einbahnstraßen gegeneinander verbindet sonst niemand; bei Sichtstücken zählt die Richtung nicht
+                if (minor.Count == 0 && !(major[0].AtStart == major[1].AtStart && major.All(e => e.R.Role == MappingConfig.VisibleRole && RunAt(e).Oneway))) continue;
                 // eine der beiden setzt sich im Feldweg gerade fort: Dort mündet die andere nur ein, sie sind keine durchgehende Straße
                 float Turn((RoadEntry R, bool AtStart) p, (RoadEntry R, bool AtStart) q) =>
                     180 - MathF.Acos(Math.Clamp(Vector2.Dot(AwayWithin(p.R, p.AtStart, 4), AwayWithin(q.R, q.AtStart, 4)), -1, 1)) * 180 / MathF.PI;
@@ -1114,7 +1115,7 @@ public static partial class Junctions
                 bool toJunction = major.Any(e => Interchanges.ArcLengthOf(e.R) < MinorJoinShort
                     && (e.AtStart ? e.R.End : e.R.Start) is { Kind: "node", OsmNode: long f } && f != node
                     && ends.TryGetValue(f, out var fl) && fl.Where(x => !Minor(x)).ToList() is { Count: 3 or 4 } fm && Real(fm) && !fl.Any(Fast));
-                if (!toJunction) continue;
+                if (!toJunction || major.Any(e => e.R.Runs.Any(x => x.Oneway)) && Ring(major[0].AtStart ? major[0].R.End : major[0].R.Start, major[1].AtStart ? major[1].R.End : major[1].R.Start)) continue;
                 var majorRoads = major.Select(e => e.R).ToList();
                 if (!minor.All(m => Detach(m, majorRoads, node))) continue;
                 JoinPair(roads, major[0], major[1]);

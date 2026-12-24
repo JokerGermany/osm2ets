@@ -609,8 +609,15 @@ def corner_driveways(ways: list, edges: list, loc: dict, profile, max_m: float =
 SMALL_RING_M = 120.0   # kürzere gesperrte Wege im Kreis zeichnet closed_roads nicht
 
 
+SHORT_BRIDGE_M, LOT_LINK_M = 12.0, 10.0
+
+
+def _length(xy) -> float:
+    return sum(math.dist(p, q) for p, q in zip(xy, xy[1:]))
+
+
 def closed_roads(ways: list, edges: list, loc: dict, profile, to_xy, seen=None, near_m: float = 60.0, stretch_m: float = 50.0,
-                 link_m: float = 150.0, yards=None, lanes=frozenset(), step_m: float = 10.0, keep_off=None) -> list:
+                 link_m: float = 150.0, yards=None, lanes=frozenset(), step_m: float = 10.0, keep_off=None, on_lots=frozenset()) -> list:
     """Wege, die im Netz fehlen, aber neben der Strecke zu sehen sind: gesperrte (access=no|private) und Fahrgassen abseits der
     Parkplätze. Befahrbar werden sie nicht, sie bekommen die Rolle 'visible'.
 
@@ -621,7 +628,8 @@ def closed_roads(ways: list, edges: list, loc: dict, profile, to_xy, seen=None, 
     (Firmenflächen, Umriss in lon/lat) nur Kanten dicht an der Strecke: Dort baut der Writer Depot und Hof; die Fahrgassen
     (``lanes``, OSM-Wege) verbinden dort Parkplätze und bleiben. Auf ``keep_off`` (Umriss in Echtmetern: Tankstellen samt Umgebung) kommt
     keine Kante dazu, die dort liegt oder dort an eine Straße der Karte stößt: Der Writer ersetzt die Wege der Tankstelle durch ihr Prefab
-    und braucht für dessen Zufahrt eine freie Straße davor."""
+    und braucht für dessen Zufahrt eine freie Straße davor. ``on_lots``: Fahrgassen auf Parkplätzen (OSM-Wege), sie zeichnet der Writer mit
+    dem Platz; nur Stücke bis LOT_LINK_M verbinden hier zwei andere Wege (vom Parkdeck zur Brücke auf die Straße)."""
     import numpy as np
     from shapely import STRtree
     from shapely.geometry import LineString, Point
@@ -629,7 +637,11 @@ def closed_roads(ways: list, edges: list, loc: dict, profile, to_xy, seen=None, 
     roads = [e for e in edges if e.role != ROLE_RAIL]
     known = {n for e in roads for n in e.node_ids()}
     used = {e.way.id for e in roads}
-    ways = [w for w in ways if w.id not in used and not is_bridge(w.tags) and not is_tunnel(w.tags) and all(n in loc for n in w.nodes)]
+    ways = [w for w in ways if w.id not in used and not is_tunnel(w.tags) and all(n in loc for n in w.nodes)]
+    # Brücken fehlen; ein kurzer Steg (etwa vom Parkdeck zur Straße) liegt auf dem Boden, sonst endete der Weg dahinter offen
+    from .osmread import Way
+    ways = [w if not is_bridge(w.tags) else Way(id=w.id, nodes=w.nodes, tags={k: v for k, v in w.tags.items() if k not in ("bridge", "layer")})
+            for w in ways if not is_bridge(w.tags) or _length(to_xy(np.array([loc[n] for n in w.nodes], float))) <= SHORT_BRIDGE_M]
     if not ways:
         return []
     lines = []
@@ -648,6 +660,7 @@ def closed_roads(ways: list, edges: list, loc: dict, profile, to_xy, seen=None, 
             return (any(n in known and keep_off.contains(Point(p)) for n, p in ((e.u, xy[0]), (e.v, xy[-1])))
                     or line.intersection(keep_off).length > 0.5 * line.length)
         cand = [e for e in cand if not barred(e)]
+    cand = [e for e in cand if e.way.id not in on_lots or _length(to_xy(np.array([loc[n] for n in e.node_ids()], float))) <= LOT_LINK_M]
     LONG, SHARE = 200.0, 0.4
     info = []
     for e in cand:
@@ -670,6 +683,8 @@ def closed_roads(ways: list, edges: list, loc: dict, profile, to_xy, seen=None, 
         info.append((cum, s, ok))
     take: dict = {}                      # Kante → (erster, letzter Knoten)
     for i, (e, (cum, s, ok)) in enumerate(zip(cand, info)):
+        if e.way.id in on_lots:
+            continue
         length, shown = cum[-1], ok.mean() * cum[-1]
         if not ok.any() or shown < SHARE * length and shown < stretch_m:
             continue
@@ -739,19 +754,16 @@ def closed_roads(ways: list, edges: list, loc: dict, profile, to_xy, seen=None, 
         e = cand[i]
         out.append(replace(e, i0=e.i0 + a, i1=e.i0 + b, role=ROLE_VISIBLE))
     # Stummel unter 15 m, die frei enden
-    use: dict = {}
-    for e in out:
-        for n in (e.u, e.v):
-            use[n] = use.get(n, 0) + 1
     xy_of = {n: to_xy(np.array([loc[n]], float))[0] for e in out for n in e.node_ids()}
-    keep = []
-    for e in out:
-        ids = e.node_ids()
-        if sum(math.dist(xy_of[p], xy_of[q]) for p, q in zip(ids, ids[1:])) < 15.0 \
-                and any(use[n] == 1 and n not in known for n in (e.u, e.v)):
-            continue
-        keep.append(e)
-    return keep
+    while True:
+        use: dict = {}
+        for e in out:
+            for n in (e.u, e.v):
+                use[n] = use.get(n, 0) + 1
+        keep = [e for e in out if _length([xy_of[n] for n in e.node_ids()]) >= 15.0 or all(use[n] > 1 or n in known for n in (e.u, e.v))]
+        if len(keep) == len(out):
+            return keep
+        out = keep          # dahinter kann der nächste Stummel frei enden
 
 
 def closed_links(ways: list, found: list, edges: list, loc: dict, profile, to_xy, link_m: float) -> list:
