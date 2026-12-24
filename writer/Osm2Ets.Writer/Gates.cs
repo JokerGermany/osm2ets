@@ -31,7 +31,7 @@ public sealed class GateSpec
     /// <summary>Durchfahrt (m) des Gate-Items und wie weit (m ab der Mitte) es offen nach rechts reicht.</summary>
     public float Opening { get; set; } = 10;
     public float Reach { get; set; } = 20;
-    /// <summary>Drehtor: Länge (m) des Flügels; er hängt am linken Pfosten und steht offen nach vorn neben der Straße.</summary>
+    /// <summary>Drehtor: Länge (m) des Flügels; er hängt am rechten Pfosten und steht offen nach vorn neben der Straße.</summary>
     public float Swing { get; set; }
     public ushort ViewDistance { get; set; } = 400;
 
@@ -154,13 +154,13 @@ internal static class Gates
     }
 
     public static Result Apply(Map map, List<GateEntry> gates, Dictionary<string, GateSpec> specs, List<WallEntry> walls, List<RoadEntry> roads,
-        Dictionary<RoadEntry, ResolvedStyle[]> styles, IEnumerable<JunctionLane> lanes, List<Curve> fences, Ground ground, List<BuildingEntry>? buildings = null)
+        Dictionary<RoadEntry, ResolvedStyle[]> styles, IEnumerable<JunctionLane> lanes, List<Curve> fences, Ground ground, IEnumerable<Yards.Box>? houses = null)
     {
         int closed = 0, open = 0, leftOut = 0, elsewhere = 0, blocked = 0; var items = new List<MapItem>(); var done = new List<Vector2>();
         var prefabs = lanes.ToList();
-        var boxes = (buildings ?? []).Select(b => { float a = (float)(b.Angle * Math.PI / 180); var u = new Vector2(MathF.Cos(a), MathF.Sin(a)); return (C: P(b.Center), U: u, L: (float)b.Length / 2, W: (float)b.Width / 2); }).ToList();
+        var boxes = (houses ?? []).ToList();
         // auf einer Fahrbahn (auch einer Kreuzung) oder in einem Haus? own: die Straße des Tors, deren Rand der Pfosten berühren darf
-        bool InWay(Vector2 q, RoadEntry own) => boxes.Any(b => { var d = q - b.C; return MathF.Abs(Vector2.Dot(d, b.U)) < b.L && MathF.Abs(Vector2.Dot(d, new(-b.U.Y, b.U.X))) < b.W; })
+        bool InWay(Vector2 q, RoadEntry own) => boxes.Any(b => b.Contains(q))
             || prefabs.Any(l => Enumerable.Range(0, Math.Max(0, l.Lane.Points.Count - 1)).Any(i => Vector2.Distance(q, Foot(q, P(l.Lane.Points[i]), P(l.Lane.Points[i + 1])).Q) < l.Edge + 0.3f))
             || roads.Any(o => styles.TryGetValue(o, out var st) && Enumerable.Range(0, Math.Min(st.Length, o.Points.Count - 1)).Any(i =>
                 Vector2.Distance(q, Foot(q, P(o.Points[i]), P(o.Points[i + 1])).Q) < st[i].Width / 2 + MathF.Abs(st[i].ModelCenter) - (o == own ? 0.1f : 0)));
@@ -200,7 +200,7 @@ internal static class Gates
                             int steps = (int)MathF.Ceiling(spec.Reach - spec.Opening / 2);
                             if (found = Enumerable.Range(0, steps + 1).Select(i => MathF.Min(spec.Opening / 2 + i, spec.Reach)).Prepend(-spec.Opening / 2)
                                 .Select(o => mid + right * o)
-                                .Concat(Enumerable.Range(1, (int)spec.Swing).Select(k => mid - right * spec.Opening / 2 + h.Dir * (hand * k)))
+                                .Concat(Enumerable.Range(1, (int)spec.Swing).Select(k => mid + right * spec.Opening / 2 + h.Dir * (hand * k)))
                                 .All(q => !InWay(q, road.R) && !(ground.At(q) is { } gy && MathF.Abs(gy - h.Y) > GateStep))) break;
                             continue;
                         }
