@@ -50,6 +50,8 @@ public sealed class IntermediateFile
     public List<StreetItemEntry> StreetItems { get; set; } = [];
     /// <summary>Mauern und Lärmschutzwände (<see cref="Osm2Ets.Writer.Walls"/>).</summary>
     public List<WallEntry> Walls { get; set; } = [];
+    /// <summary>Tore und Schranken (<see cref="Osm2Ets.Writer.Gates"/>).</summary>
+    public List<GateEntry> Gates { get; set; } = [];
     /// <summary>Abbiegepfeile der Fahrstreifen (<see cref="Osm2Ets.Writer.TurnArrows"/>).</summary>
     public List<TurnEntry> TurnArrows { get; set; } = [];
     /// <summary>Grundstückszufahrten nahe der Strecke (gebaut wird, was man sieht: <see cref="Osm2Ets.Writer.Driveways"/>).</summary>

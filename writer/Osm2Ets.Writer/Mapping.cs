@@ -53,6 +53,8 @@ public sealed class MappingConfig
     public Dictionary<string, StreetItemSpec>? StreetItems { get; set; }
     /// <summary>Kurvenmodelle für Mauern (barrier=wall): noise_barrier, concrete, stone (siehe <see cref="Osm2Ets.Writer.Walls"/>); eine fehlende Art wird nicht gesetzt.</summary>
     public Dictionary<string, WallSpec>? Walls { get; set; }
+    /// <summary>Tore und Schranken: gate, lift_gate (geschlossen), gate_open, lift_gate_open (auf befahrbaren Straßen), siehe <see cref="Osm2Ets.Writer.Gates"/>; eine fehlende Art wird nicht gesetzt.</summary>
+    public Dictionary<string, GateSpec>? Gates { get; set; }
     /// <summary>Richtungspfeile nach OSM turn:lanes (siehe <see cref="Osm2Ets.Writer.TurnArrows"/>); null = keine.</summary>
     public TurnArrowSpec? TurnArrows { get; set; }
 
@@ -108,6 +110,7 @@ public sealed class MappingConfig
             b.Validate($"bridge_bodies.{type}", errors);
         SpeedLimits?.Validate("speed_limits", errors);
         Signs?.Validate("signs", errors);
+        foreach (var (kind, gate) in Gates ?? []) gate.Validate($"gates.{kind}", errors);
         foreach (var (kind, wall) in Walls ?? []) wall.Validate($"walls.{kind}", errors);
         foreach (var (kind, item) in StreetItems ?? []) item.Validate($"street_items.{kind}", errors);
         TurnArrows?.Validate("turn_arrows", errors);

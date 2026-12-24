@@ -347,7 +347,18 @@
     "stone": { "model": "0f003", "variation": "default", "start": "start1", "end": "end1", "clearance": 0.8, "view_distance": 400 },
     // Stützmauern (barrier=retaining_wall): concrete_wall_02_blke, Höhe nach den Namen der Varianten (1mx4m, 2mx4m), Farbe 4 = default
     "retaining_1m": { "model": "blke_07001", "variation": "1mx4m", "start": "s1mx4m", "end": "e1mx4m", "height": 1, "color": 4, "clearance": 0.8, "view_distance": 500 },
-    "retaining_2m": { "model": "blke_07001", "variation": "2mx4m", "start": "s2mx4m", "end": "e2mx4m", "height": 2, "color": 4, "clearance": 0.8, "view_distance": 500 }
+    "retaining_2m": { "model": "blke_07001", "variation": "2mx4m", "start": "s2mx4m", "end": "e2mx4m", "height": 2, "color": 4, "clearance": 0.8, "view_distance": 500 },
+    // Zäune (barrier=fence): fence_metal_wire_01_de in Grün (Farbe 2), bei fence_type=wood|split_rail fence_wooden_02_de
+    "fence": { "model": "0700h", "variation": "center", "start": "start1", "end": "end1", "color": 2, "clearance": 0.6, "view_distance": 300 },
+    "fence_wood": { "model": "4r002", "variation": "default", "start": "start1", "end": "end1", "clearance": 0.6, "view_distance": 300 }
+  },
+  // Tore und Schranken (barrier=gate, lift_gate). *_open gilt auf Straßen, die man befahren kann: Die offene Schranke steht rechts neben der
+  // Fahrbahn; ohne gate_open bleiben Tore dort weg. Modelle nach Namen gewählt (gate_industrial_01_de, gate_barrier_01_closed_de, toll gate static
+  // open de), Breite, Ursprung und Vorderseite nicht gemessen: offset (m quer, rechts positiv) und turn (Grad) stellen sie nach.
+  "gates": {
+    "gate": { "model": "2f00i" },
+    "lift_gate": { "model": "0z00m", "color": 2 },
+    "lift_gate_open": { "sign": "de_4200i", "beside": true, "offset": 0.6 }
   },
   // Tempolimits nach OSM maxspeed / maxspeed:forward|backward: Schilder mit Verkehrsregel (sign.sii,
   // traffic_rule.limit_NN bzw. limit_end) – das Spiel setzt Tempolimits über solche Schilder. Deutsche
