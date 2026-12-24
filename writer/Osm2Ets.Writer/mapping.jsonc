@@ -356,7 +356,8 @@
   // Fahrbahn; ohne gate_open bleiben Tore dort weg. Modelle nach Namen gewählt (gate_industrial_01_de, gate_barrier_01_closed_de, toll gate static
   // open de), Breite, Ursprung und Vorderseite nicht gemessen: offset (m quer, rechts positiv) und turn (Grad) stellen sie nach.
   "gates": {
-    "gate": { "model": "2f00i" },
+    // hat keine Variante default; in der SCS-Karte steht es als de (green, default, dark, blue) und var2 bis var5
+    "gate": { "model": "2f00i", "variant": "de" },
     "lift_gate": { "model": "0z00m", "color": 2 },
     "lift_gate_open": { "sign": "de_4200i", "beside": true, "offset": 0.6 },
     // Drehkreuz im Zaun oder auf einem Fußweg: gate turnstile 09 shr, Farbe 1 = Grau
