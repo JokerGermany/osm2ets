@@ -1412,7 +1412,8 @@ Aus: `OSM2ETS_NO_SIGNS=1` (alle), `OSM2ETS_NO_SIGN_BOARDS=1` (nur Tafeln mit Tex
 
 ## Städtenamen (Weltkarte)
 
-Je Ort (OSM `place=city/town/village` mit Namen, höchstens 400 m neben einer Straße der Weltkarte, größere Orte bis 10 m × √Einwohner) setzt der Writer
+Je Ort (OSM `place=city/town/village` mit Namen, zu dem eine Firma, Garage oder Tankstelle der Karte gehört oder bis 400 m neben dem eine befahrbare Straße liegt, bei größeren Orten bis
+10 m × √Einwohner; eine Autobahn, die nur vorbeiführt, zählt nicht) setzt der Writer
 eine Stadtfläche (CityArea, „auf der Karte anzeigen“) und schreibt eine eigene Stadt-Definition nach
 `def/city.<kartenname>.sii` (Standard: `../def` neben dem `--out`-Ordner, sonst `--def-out`). Orte, die nur über
 ihre Ortstafeln bekannt sind (`place`-Knoten außerhalb des Ausschnitts), bekommen die Mitte ihres Gebiets

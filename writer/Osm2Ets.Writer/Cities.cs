@@ -15,30 +15,39 @@ namespace Osm2Ets.Writer;
 /// kleinste Form z. B. almaraz.sui: city_name, city_name_localized, country, population, je 8 map_x/y_offsets);
 /// city_name_localized ist hier der Name selbst (ohne @@…@@ gibt es keinen Übersetzungsschlüssel – ungeprüft,
 /// ob das Spiel ihn so anzeigt). Stadt-Token mit Vorsilbe, damit keine SCS-Stadt überschrieben wird.
-/// Orte: OSM place=city/town/village mit Namen nahe einer Straße der Karte; dazu Orte, die nur über ihre
+/// Orte: OSM place=city/town/village mit Namen, an denen es etwas gibt (<see cref="Need"/>) oder zu denen man fahren kann; dazu Orte, die nur über ihre
 /// Ortstafeln bekannt sind (place-Knoten außerhalb des Ausschnitts): Mitte ihres Gebiets „innerorts“.
 /// </summary>
 public static class Cities
 {
-    public sealed record City(string Name, string Kind, int? Population, Vector2 At, string Source);
+    public sealed record City(string Name, string Kind, int? Population, Vector2 At, string Source)
+    {
+        /// <summary>Größere Orte ziehen weiter: Entfernungen zu ihnen zählen durch diesen Wert geteilt.</summary>
+        public float Pull { get; init; } = 1f;
+        public float Rank(Vector2 p) => Vector2.Distance(At, p) / Pull;
+    }
+
+    /// <summary>Etwas, das eine Stadt braucht (Firma, Garage, Tankstelle): Lage und Prefab. Je Stadt gibt es jedes Firmen-Prefab nur einmal
+    /// (Unit; null = egal).</summary>
+    public readonly record struct Need(Vector2 At, string? Unit);
 
     public sealed class Result
     {
         public List<(string Token, City City)> Placed = [];
-        public int Far, NoKind, Duplicate;
+        public int Far, NoKind, Duplicate, ByNeed;
     }
 
     // Kartenversatz der Beschriftung je Zoomstufe – wie bei kleinen SCS-Städten (almaraz.sui)
     static readonly int[] MapX = [0, 0, 0, -10, -30, -30, -30, -30];
     static readonly int[] MapY = [0, 0, -50, -28, -30, -30, -25, -25];
 
-    public static Result Apply(Map map, List<City> candidates, CitySpec spec)
+    public static Result Apply(Map map, List<City> candidates, CitySpec spec, IEnumerable<Need>? needs = null, Func<Road, bool>? drivable = null)
     {
         var res = new Result();
         // Straßen des Navi-Netzes (auf der Karte sichtbar, nicht geheim): Punkte für die Abstandsprüfung
         var pts = new List<Vector3>();
         foreach (var r in map.MapItems.Values.OfType<Road>())
-            if (r.ShowInUiMap && !r.Secret)
+            if (r.ShowInUiMap && !r.Secret && drivable?.Invoke(r) != false)
             {
                 pts.Add(r.Node.Position); pts.Add(r.ForwardNode.Position);
                 pts.Add((r.Node.Position + r.ForwardNode.Position) / 2);
@@ -65,14 +74,21 @@ public static class Cities
                         }
             return (best, y);
         }
+        candidates = candidates.Select(c => c with { Pull = spec.Reach(c.Population) / MathF.Max(1, spec.NearRoad) }).ToList();
+        // Orte, zu denen etwas gehört: je Firma, Garage und Tankstelle der nächste (dieselbe Wahl trifft Junctions.AssignCompanies)
+        var wanted = new HashSet<City>(ReferenceEqualityComparer.Instance); var taken = new HashSet<(string, City)>();
+        foreach (var n in needs ?? [])
+            foreach (var c in candidates.Where(c => spec.Size.ContainsKey(c.Kind)).DistinctBy(c => c.Name, StringComparer.OrdinalIgnoreCase).OrderBy(c => c.Rank(n.At)))
+                if (n.Unit is null || taken.Add((n.Unit, c))) { wanted.Add(c); break; }
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var tokens = new HashSet<string>();
         foreach (var c in candidates)
         {
             if (!spec.Size.TryGetValue(c.Kind, out float size)) { res.NoKind++; continue; }
             if (!names.Add(c.Name)) { res.Duplicate++; continue; }
-            float far = spec.Reach(c.Population); var (d, y) = Nearest(c.At, far);
-            if (d > far) { res.Far++; names.Remove(c.Name); continue; }
+            bool need = wanted.Contains(c); float far = spec.Reach(c.Population); var (d, y) = Nearest(c.At, need ? 5000 : far);
+            if (d > far && need) { res.ByNeed++; if (d == float.MaxValue) y = 0; }
+            else if (d > far) { res.Far++; names.Remove(c.Name); continue; }
             string token = TokenFor(spec.Prefix, c.Name, tokens);
             var area = CityArea.Add(map, new Vector3(c.At.X, y, c.At.Y), token, size, size);
             area.ShowInUi = true;
