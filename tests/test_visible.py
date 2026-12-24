@@ -262,6 +262,37 @@ def test_parallel_way_slightly_higher_is_kept_for_bending(tmp_path, profile):
     assert kept == {31}, kept
 
 
+def test_short_steep_bank_does_not_cut_a_way(tmp_path, profile):
+    """Ein Feldweg 25 m neben der Fahrbahn liegt auf 20 m Länge etwas zu tief für die übliche Böschung: Er läuft durch. Ist die Stelle
+    200 m lang, wird er dort unterbrochen."""
+    rasterio = __import__("pytest").importorskip("rasterio")
+    from rasterio.transform import from_origin
+
+    from osm2ets.geometry import Projector
+    nodes = {31: _pt(-500, -25), 32: _pt(500, -25)}
+    ways = [(31, [31, 32], {"highway": "track"})]
+    _motorway(nodes, ways)
+    pr = Projector(profile.crs, profile.origin_lonlat)
+    ends = np.array([_pt(-800, 0), _pt(800, 0)])
+    p = pr.forward(ends[:, 0], ends[:, 1]) + np.array(pr.origin)
+    x0, y1 = p[:, 0].min() - 200, p[:, 1].max() + 200
+    w, h = int((p[:, 0].max() - p[:, 0].min() + 400) / 2), 200
+    u = (p[1] - p[0]) / np.linalg.norm(p[1] - p[0])
+    X, Y = np.meshgrid(x0 + (np.arange(w) + 0.5) * 2.0, y1 - (np.arange(h) + 0.5) * 2.0)
+    along = (X - p[0, 0]) * u[0] + (Y - p[0, 1]) * u[1] - 800
+    side = (X - p[0, 0]) * -u[1] + (Y - p[0, 1]) * u[0]
+    osm = str(write_osm(tmp_path / "b.osm", nodes, ways))
+    pieces = {}
+    for length in (20, 200):
+        data = np.where(side < -15, np.where(np.abs(along) < length / 2, 288.0, 292.0), 300.0).astype("float32")
+        dem = tmp_path / f"d{length}.tif"
+        with rasterio.open(dem, "w", driver="GTiff", width=w, height=h, count=1, dtype="float32",
+                           crs=profile.crs, transform=from_origin(x0, y1, 2.0, 2.0)) as ds:
+            ds.write(data, 1)
+        pieces[length] = sum(1 for r in _visible(build(osm, profile, "L1", dem_path=str(dem))) if any(31 in x["osm_ways"] for x in r["runs"]))
+    assert pieces == {20: 1, 200: 2}
+
+
 def test_driveways_near_the_road_are_a_separate_list(tmp_path, profile):
     """Grundstückszufahrten: eigene Liste, kein Teil des Straßennetzes; nur nahe einer Straße der Stufe, Schalter 0 = aus."""
     dw = {"highway": "service", "service": "driveway"}

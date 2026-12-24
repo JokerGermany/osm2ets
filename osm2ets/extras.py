@@ -1205,6 +1205,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             if not mask.any():
                 continue
             bad = np.zeros(len(Q), bool)
+            need = np.zeros(len(Q))         # nötige Neigung der Böschung
             if height is not None:
                 idx = np.flatnonzero(mask)
                 sa = np.array([loc.get(fs[i][0], (np.nan, np.nan)) for i in near_seg[idx]], float)
@@ -1222,6 +1223,17 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                     rk = np.array([fs[i][6] for i in io], int)
                     room = bend_room(gap, hq - hc, road_rank(e.highway), rk, cos, bend_gap)
                     bad[idx[ok]] = np.abs(hq - hc) > tol_h + slope * room
+                    need[idx[ok]] = (np.abs(hq - hc) - tol_h) / np.maximum(room, 0.1)
+                    # kurze Stelle mitten im Weg, an der eine etwas steilere Böschung reicht: wie in trim_steep_visible kein Schnitt
+                    k = 0
+                    while k < len(S):
+                        j = k
+                        while j + 1 < len(S) and bad[j + 1] == bad[k]:
+                            j += 1
+                        if bad[k] and k > 0 and j + 1 < len(S) and mask[k - 1] and mask[j + 1] \
+                                and S[j + 1] - S[k - 1] <= gap_m and need[k:j + 1].max() <= STEEP_BANK:
+                            bad[k:j + 1] = False
+                        k = j + 1
             good = mask & ~bad
 
             def runs(m):
