@@ -182,6 +182,30 @@ def test_closed_ways_and_aisles_off_car_parks_are_shown(tmp_path, profile):
     assert shown(build(path, profile, "L1")) == set()
 
 
+def test_closed_way_is_linked_to_the_map(tmp_path, profile):
+    """Zwischen einem gesperrten Weg und einem gezeigten liegen 15 m eines gewöhnlichen Wegs: Er gehört dazu, sonst endete der
+    gesperrte Weg offen daneben. Ein kurzer Weg, der nirgends hinführt, nicht."""
+    nodes = {811: _pt(-300, -30), 812: _pt(0, -30), 813: _pt(300, -30), 821: _pt(10, -41), 822: _pt(200, -90), 823: _pt(205, -105)}
+    ways = [(811, [811, 812, 813], {"highway": "track"}), (812, [812, 821], {"highway": "track", "surface": "asphalt"}),
+            (821, [821, 822], {"highway": "track", "access": "no"}), (822, [822, 823], {"highway": "track"})]
+    _motorway(nodes, ways)
+    from array import array
+
+    from osm2ets.extras import closed_links
+    from osm2ets.geometry import Projector
+    from osm2ets.network import Network
+    from osm2ets.osmread import Way
+    pr = Projector(profile.crs, profile.origin_lonlat)
+    W = {i: Way(id=i, nodes=array("q", n), tags=t) for i, n, t in ways if i in (811, 812, 821, 822)}
+    net = lambda *w: Network([W[i] for i in w], profile).edges
+    got = closed_links([W[812], W[822]], net(821), net(811), nodes, profile, lambda ll: pr.forward(ll[:, 0], ll[:, 1]), 50.0)
+    assert [(e.way.id, e.role) for e in got] == [(812, "visible")]
+    assert not closed_links([W[812]], net(821), net(811), nodes, profile, lambda ll: pr.forward(ll[:, 0], ll[:, 1]), 10.0)
+    model = build(str(write_osm(tmp_path / "l.osm", nodes, ways)), profile, "L1")
+    ends = [{r[k]["osm_node"] for k in ("start", "end")} for r in _visible(model) if any(821 in x["osm_ways"] for x in r["runs"])]
+    assert ends and any(812 in e for e in ends)
+
+
 def test_parallel_way_slightly_higher_is_kept_for_bending(tmp_path, profile):
     """Ein Weg 12 m neben der Fahrbahn, aber 2 m höher: Ohne Ausweichen hätte zwischen den Rändern keine
     Böschung Platz – der Writer führt ihn aber in größerem Bogen (ParallelClearance), also bleibt er. 5 m höher

@@ -455,7 +455,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         selected = split_edges(selected, {n for e in stub_stats["partial"] for n in (e.u, e.v) if n > 0}, stub_stats["partial"])
     # 5a. Gesperrte Wege und Fahrgassen abseits der Parkplätze, die man von der Strecke aus sieht
     if use_vis and ext.get("visible_closed", True) and excl_access:
-        from .extras import FOOT_ONLY as _FOOT, closed_roads, split_edges
+        from .extras import FOOT_ONLY as _FOOT, closed_links, closed_roads, split_edges
         extra, lanes = _closed_ways(input_path, (vis_classes | via) - _FOOT, excl_access, excl_service,
                                     {w.id for w in all_ways} | {w.id for w in stub_ways})
         cloc = {**vis_loc, **vis_stats["locations"], **read_node_locations(input_path, {n for w in extra for n in w.nodes})}
@@ -470,6 +470,13 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         vis_stats["closed"] = len(found)
         if found:
             log.info("%d gesperrte Wege und Fahrgassen in Sicht", len(found))
+            tips = {n for e in found for n in (e.u, e.v)}
+            near = [w for w in all_ways if w.tags.get("highway") not in _FOOT and tips.intersection(w.nodes)]
+            cloc.update(read_node_locations(input_path, {n for w in near for n in w.nodes}))
+            links = closed_links(near, found, selected, cloc, profile, real_xy, ext["visible_link_m"] * profile.scale_h)
+            if links:
+                log.info("%d kurze Wege schließen sie an die Karte an", len(links))
+                found = found + links
             selected = split_edges(selected + found, {n for e in found for n in (e.u, e.v)}, found)
     # 5b. Zufahrten zwischen einer Straße und einem Service-Weg der Karte, der sonst offen davor endet
     drive_links = []
