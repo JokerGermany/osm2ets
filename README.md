@@ -401,6 +401,7 @@ In addition, in every level (`extras` and `industry` in the profile):
    - Closed roads and tracks (`access=no|private`) and parking aisles away from car parks that can be seen are included as well, without becoming
      drivable (`extras.visible_closed`, `false` = off). On company areas only next to the route. Left out are loops under 120 m around a house and
      ways at a petrol station or within 40 m of it: the writer replaces them by its prefab and needs the road in front for the access.
+     If one ends open next to a way of the map, an ordinary way of up to 50 m between them (`extras.visible_link_m`) is included, too.
    - A driveway that continues a service road of the map straight on at its corner is joined to it there, so that the writer can build a junction.
    - Gaps in the network up to 50 m are closed (`extras.visible_link_m`, 0 = off): a piece that ends that close to a node
      which already has a road continues to it, e.g. the last 10 m of an asphalt track up to the main road. The same holds where exactly one foot

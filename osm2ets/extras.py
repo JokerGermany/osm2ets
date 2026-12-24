@@ -731,6 +731,32 @@ def closed_roads(ways: list, edges: list, loc: dict, profile, to_xy, seen=None, 
     return keep
 
 
+def closed_links(ways: list, found: list, edges: list, loc: dict, profile, to_xy, link_m: float) -> list:
+    """Kurze gewöhnliche Wege (bis ``link_m`` Echtmeter), über die ein sonst offenes Ende eines gesperrten Wegs (``found``, aus
+    closed_roads) an den nächsten Weg der Karte (``edges``) kommt: Als die Lücken der übrigen Wege geschlossen wurden, fehlte er noch."""
+    import numpy as np
+    from .network import ROLE_RAIL, ROLE_VISIBLE, Network, is_bridge, is_tunnel
+    roads = [e for e in edges if e.role != ROLE_RAIL]
+    known = {n for e in roads for n in e.node_ids()}
+    use: dict = {}
+    for e in found:
+        for n in (e.u, e.v):
+            use[n] = use.get(n, 0) + 1
+    free = {n for n, k in use.items() if k == 1 and n not in known}
+    drawn = {frozenset(p) for e in roads + found for p in zip(e.node_ids(), e.node_ids()[1:])}
+    ways = [w for w in ways if free.intersection(w.nodes) and not is_bridge(w.tags) and not is_tunnel(w.tags) and all(n in loc for n in w.nodes)]
+    out = []
+    for e in split_edges(Network(ways, profile).edges, known | free):
+        ids = e.node_ids()
+        if not (e.u in free and e.v in known or e.v in free and e.u in known) or any(frozenset(p) in drawn for p in zip(ids, ids[1:])):
+            continue
+        xy = to_xy(np.array([loc[n] for n in ids], float))
+        if sum(math.dist(p, q) for p, q in zip(xy, xy[1:])) <= link_m:
+            e.role = ROLE_VISIBLE
+            out.append(e)
+    return out
+
+
 def split_edges(edges: list, nodes: set, keep: list = ()) -> list:
     """Kanten an diesen Knoten teilen, damit dort eine Einmündung entsteht (keep bleibt ganz); neu durchnummeriert."""
     from dataclasses import replace
