@@ -265,7 +265,7 @@ public static partial class Junctions
     /// <summary>Knoten suchen, an denen genau drei Schotterwege zusammentreffen; Runden vorher teilen.</summary>
     public static int PrepareGravelForks(List<RoadEntry> roads)
     {
-        GravelForks.Clear(); SmallNodes.Clear();
+        GravelForks.Clear(); SmallNodes.Clear(); SlantForks.Clear();
         if (!UseGravelT) return 0;
         SplitLoops(roads);
         ForksMoved = 0;
@@ -279,7 +279,9 @@ public static partial class Junctions
     }
 
     /// <summary>Flacher (Grad) zweigt ein Weg nicht ab, ohne dass die Gabelung ihm entgegenrückt, höchstens so weit (m).</summary>
-    public const float FlatFork = 45f, ForkMoveMax = 45f;
+    public const float FlatFork = 45f, ForkMoveMax = 45f, SlantFork = 80f;
+    /// <summary>Einem schräg abzweigenden befestigten Weg entgegengerückte Gabelungen: nur einmal.</summary>
+    static readonly HashSet<long> SlantForks = [];
     /// <summary>So steil wird der Weg dabei höchstens, wo er auf einer anderen Höhe liegt als der Schotterweg.</summary>
     public const float ForkGrade = 0.08f;
     public static bool UseForkMove = Environment.GetEnvironmentVariable("OSM2ETS_NO_FORK_MOVE") != "1";
@@ -290,6 +292,8 @@ public static partial class Junctions
     /// Zweigt ein Weg flach von einem Schotterweg ab, steht der Seitenarm der Gabelung quer dazu, und der Weg lief hinter dem
     /// Prefab in einer engen Schleife auf seine Linie zurück. Die Gabelung rückt deshalb den Schotterweg entlang, bis der quer
     /// stehende Arm und ein Bogen mit Radius <see cref="GravelRadius"/> genau auf den Weg treffen; das Stück davor entfällt.
+    /// Ein befestigter Weg, der gleich hinter der Gabelung in Asphalt übergeht (<see cref="GravelEnd"/>), hat für eine Schleife keinen Platz:
+    /// Dort rückt sie auch bei <see cref="FlatFork"/> bis <see cref="SlantFork"/> Grad, bis das Ende des Arms auf dem Weg liegt.
     /// </summary>
     static bool Steepen(List<RoadEntry> roads, List<(RoadEntry R, bool AtStart)> l)
     {
@@ -298,18 +302,19 @@ public static partial class Junctions
         var d = l.Select(e => AwayWithin(e.R, e.AtStart, SmallAway)).ToArray();
         int side = new[] { 0, 1, 2 }.MinBy(k => Vector2.Dot(d[(k + 1) % 3], d[(k + 2) % 3]));
         int near = new[] { (side + 1) % 3, (side + 2) % 3 }.MaxBy(k => Vector2.Dot(d[side], d[k])), far = 3 - side - near;
-        if (Vector2.Dot(d[near], d[far]) > -0.866f || Vector2.Dot(d[side], d[near]) < MathF.Cos(FlatFork * MathF.PI / 180)) return false;
+        if (Vector2.Dot(d[near], d[far]) > -0.866f || Vector2.Dot(d[side], d[near]) < MathF.Cos(SlantFork * MathF.PI / 180)) return false;
+        bool slant = Vector2.Dot(d[side], d[near]) < MathF.Cos(FlatFork * MathF.PI / 180);
         var (m, t) = (l[near], l[side]);
         var run = RunAt(t.R, t.AtStart);
         bool paved = !IsDirtTrack(run);
-        if (!IsDirtTrack(RunAt(m.R, m.AtStart)) || !IsDirtTrack(RunAt(l[far].R, l[far].AtStart)) || paved && !UseGravelEnds) return false;
+        if (!IsDirtTrack(RunAt(m.R, m.AtStart)) || !IsDirtTrack(RunAt(l[far].R, l[far].AtStart)) || paved && !UseGravelEnds || slant && (!paved || SlantForks.Contains((m.AtStart ? m.R.Start : m.R.End)!.OsmNode!.Value))) return false;
         float ml = (float)Interchanges.ArcLengthOf(m.R), tl = (float)Interchanges.ArcLengthOf(t.R);
         float own = 0;                                       // Länge des ersten Abschnitts: nur in ihm ändert sich etwas
         for (int k = run.From; k < run.To; k++) own += (float)Dist(t.R.Points[k], t.R.Points[k + 1]);
         float mOwn = 0; var mr = RunAt(m.R, m.AtStart);
         for (int k = mr.From; k < mr.To; k++) mOwn += (float)Dist(m.R.Points[k], m.R.Points[k + 1]);
         var tp = t.R.Points.Select(P).ToList(); if (!t.AtStart) tp.Reverse();
-        for (float x = 2; x <= MathF.Min(MathF.Min(ForkMoveMax, mOwn - 5), ml - 2 * GravelArm - MinTail); x++)
+        for (float x = slant ? 1 : 2; x <= MathF.Min(MathF.Min(ForkMoveMax, mOwn - 5), ml - 2 * GravelArm - MinTail); x += slant ? 0.25f : 1)
         {
             var p = PointAlong(m.R, m.AtStart, x); var u = Vector2.Normalize(PointAlong(m.R, m.AtStart, x + 5) - PointAlong(m.R, m.AtStart, MathF.Max(0, x - 5)));
             var nrm = new Vector2(-u.Y, u.X); if (Vector2.Dot(nrm, d[side]) < 0) nrm = -nrm;
@@ -324,11 +329,12 @@ public static partial class Junctions
             if (r < 0) continue;
             var q = p + nrm * s; var v = Vector2.Normalize(PointAlong(t.R, t.AtStart, r + 6) - q);
             float turn = MathF.Acos(Math.Clamp(Vector2.Dot(nrm, v), -1, 1)), tan = GravelRadius * MathF.Tan(turn / 2);
-            if (s < GravelArm + tan + 0.5f) continue;
+            if (slant) { if (s < GravelArm) continue; tan = 1; }
+            else if (s < GravelArm + tan + 0.5f) continue;
             if (r + tan + 1 > own || tl - r - tan < (paved ? 2 * EndGravelWide - GravelArm + EndPaved : 2 * GravelArm)) return false;
             if (roads.Any(o => o != m.R && o != t.R && Enumerable.Range(1, o.Points.Count - 1).Any(k => LinesMeet(p, q, P(o.Points[k - 1]), P(o.Points[k]), out _, out _)))) return false;
             // Schotterweg dort teilen
-            long node = synthField--; float yp = HeightAt(m.R, m.AtStart, x), yq = HeightAt(t.R, t.AtStart, r + tan);
+            long old = (m.AtStart ? m.R.Start : m.R.End)!.OsmNode!.Value, node = synthField--; float yp = HeightAt(m.R, m.AtStart, x), yq = HeightAt(t.R, t.AtStart, r + tan);
             if (!m.AtStart) Connector.Reverse(m.R);
             if (SplitAtArc(m.R, x, node) is not { } rest) { if (!m.AtStart) Connector.Reverse(m.R); return false; }
             rest.Id = m.R.Id + "g"; roads.Add(rest);
@@ -358,6 +364,7 @@ public static partial class Junctions
             t.R.Start = new EndInfo { Kind = "node", OsmNode = node };
             t.R.LengthM = Interchanges.ArcLengthOf(t.R);
             if (!t.AtStart) Connector.Reverse(t.R);
+            if (slant) { SlantForks.Add(node); JoinAt(roads, old); }     // nur ein paar Meter bis zum alten Knoten: wieder ein Weg
             return true;
         }
         return false;
