@@ -899,6 +899,90 @@ def _subtract(intervals: list, cuts: list) -> list:
 SIDEWALK_KEYS = ("footway", "cycleway", "path")
 
 
+TRACK_LINK_M, TRACK_LINK_ROOM_M = 10.0, 24.0
+
+
+def track_links(ways: list, input_path: str, to_xy) -> tuple:
+    """Kurze Pfade (highway=path, höchstens TRACK_LINK_M m) von einem Feldweg zu einem anderen: Dort wechselt man zwischen zwei Feldwegen,
+    die dicht nebeneinander laufen. Sie werden selbst Feldweg, damit eine Kreuzung entsteht. Rückgabe: neue Liste, ihre OSM-IDs."""
+    import numpy as np
+    from .osmread import Way, read_node_locations
+    on: dict = {}
+    for w in ways:
+        if w.tags.get("highway") == "track":
+            for n in w.nodes:
+                on.setdefault(n, set()).add(w.id)
+    cand = [w for w in ways if w.tags.get("highway") == "path" and w.nodes[0] in on and w.nodes[-1] in on
+            and not on[w.nodes[0]] & on[w.nodes[-1]]]
+    loc = read_node_locations(input_path, {n for w in cand for n in w.nodes}) if cand else {}
+    ids = set()
+    for w in cand:
+        if all(n in loc for n in w.nodes):
+            xy = np.asarray(to_xy(np.array([loc[n] for n in w.nodes], float)), float)
+            if np.hypot(*np.diff(xy, axis=0).T).sum() <= TRACK_LINK_M:
+                ids.add(w.id)
+    return [Way(id=w.id, nodes=w.nodes, tags={**w.tags, "highway": "track"}) if w.id in ids else w for w in ways], ids
+
+
+def spread_track_links(edges: list, ids: set, locations: dict, projector, scale: float) -> int:
+    """Wo ein Pfad aus track_links zwei fast parallele Feldwege verbindet, den Knoten des einen so weit wegrücken, dass zwischen beiden
+    TRACK_LINK_ROOM_M m (im Spiel) für zwei Einmündungen liegen. Es weicht der Weg, der weiter von den befahrbaren Straßen weg ist;
+    beide sind nur zu sehen. Ändert ``locations``; Rückgabe: Anzahl."""
+    import numpy as np
+    from .network import ROLE_RAIL, ROLE_VISIBLE
+
+    def xy(n):
+        return projector.forward(np.array([locations[n][0]]), np.array([locations[n][1]]))[0] if n in locations else None
+    at: dict = {}
+    for e in edges:
+        at.setdefault(e.u, []).append(e)
+        at.setdefault(e.v, []).append(e)
+    drive = None
+    moved = 0
+    for link in [e for e in edges if e.way.id in ids]:
+        ends = []
+        for n in (link.u, link.v):
+            arms = [e for e in at.get(n, []) if e is not link]
+            if len(arms) < 2 or any(e.role != ROLE_VISIBLE or e.highway != "track" for e in arms) or xy(n) is None:
+                break
+            dirs = []
+            for e in arms:
+                p = xy(e.node_ids()[1] if e.u == n else e.node_ids()[-2])
+                if p is not None and np.hypot(*(p - xy(n))) > 0.1:
+                    dirs.append(((p - xy(n)) / np.hypot(*(p - xy(n))), e))
+            # Richtung des durchgehenden Wegs
+            pair = min(((float(a @ b), a - b, (ea, eb)) for i, (a, ea) in enumerate(dirs) for b, eb in dirs[i + 1:]), key=lambda t: t[0], default=(1.0, None))
+            if pair[0] > -0.8:
+                break
+            ends.append((n, xy(n), pair[1] / np.hypot(*pair[1]), [e for e in arms if all(e is not q for q in pair[2])]))
+        if len(ends) < 2 or abs(float(ends[0][2] @ ends[1][2])) < 0.85:
+            continue
+        if drive is None:
+            drive = np.array([p for e in edges if e.role not in (ROLE_VISIBLE, ROLE_RAIL) for n in e.node_ids() if (p := xy(n)) is not None])
+        far = [float(np.hypot(*(drive - p).T).min()) if len(drive) else 0.0 for _, p, *_ in ends]
+        (_, stay, along, _), (n, p, _, side) = ends if far[1] >= far[0] else ends[::-1]
+        across = np.array([-along[1], along[0]])
+        d = float((p - stay) @ across)
+        if abs(d) < 1.0 or abs(d) >= TRACK_LINK_ROOM_M / scale:
+            continue
+        q = stay + across * np.sign(d) * TRACK_LINK_ROOM_M / scale
+        new = {n: q}
+        # Abzweige auf derselben Seite gehen mit, sonst lägen sie quer über dem Weg: Sackgassen ganz, andere bis zu ihrem Ende immer weniger
+        for e in side:
+            ids_e = e.node_ids() if e.u == n else e.node_ids()[::-1]
+            pts = [xy(k) for k in ids_e]
+            if any(v is None for v in pts):
+                continue
+            cum = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(np.array(pts), axis=0).T))])
+            dead = len(at.get(ids_e[-1], [])) == 1
+            for k, v, s in zip(ids_e[1:], pts[1:], cum[1:]):
+                new[k] = v + (q - p) * (1.0 if dead else 1.0 - s / cum[-1])
+        for k, v in new.items():
+            locations[k] = tuple(float(c) for c in projector.inverse(v[None, :])[0])
+        moved += 1
+    return moved
+
+
 def is_sidewalk_way(tags) -> bool:
     """Gemappter Geh-/Radweg einer Straße (footway=sidewalk, cycleway=sidewalk, path=sidewalk)."""
     return tags.get("highway") in ("footway", "cycleway", "path") and any(tags.get(k) == "sidewalk" for k in SIDEWALK_KEYS)
@@ -1771,6 +1855,8 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
 
 #: Neigung (Höhe je m), bis zu der eine längere Lücke neben einer hohen oder tiefen Straße geschlossen bleibt
 STEEP_BANK = 1.0
+#: kaum steiler als erlaubt: bis hierher auch eine doppelt so lange
+SLIGHT_BANK = 0.8
 
 
 def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float = 0.67,
@@ -1788,7 +1874,7 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
     über dem Einschnitt der A 70 an einem Ende in der Luft, weil ihre Zufahrt an der Einschnittkante
     fehlte). Lücken bis ``gap_keep_m`` mitten in einem Stück oder vor einer Kreuzung bleiben geschlossen: Eine Straße mit
     16 m Loch (St 2183 unter der A 70) sieht schlimmer aus als eine kurze steile Böschung; bis zur doppelten Länge, wo
-    STEEP_BANK als Neigung reicht. Neben und unter einer Brücke der Stufe zählt der Höhenunterschied nicht. Fast parallel
+    STEEP_BANK als Neigung reicht, bis zur vierfachen mit SLIGHT_BANK, dort auch am freien Ende. Neben und unter einer Brücke der Stufe zählt der Höhenunterschied nicht. Fast parallel
     neben einer Straße höherer Klasse und höchstens BEND_DY m höher oder tiefer zählt mindestens ``bend_gap``
     (Spielmeter) als Abstand: Dort führt der Writer den Weg in größerem Bogen (ParallelClearance). Die Stücke
     werden an den verdichteten Punkten geteilt; Reste unter ``min_m`` ohne Anschluss an ein anderes Stück entfallen.
@@ -1920,8 +2006,8 @@ def trim_steep_visible(pieces: list, near_m: float, scale_h: float, slope: float
             k = j
             while k + 1 < m - 1 and bad[k + 1]:
                 k += 1
-            if (j > 0 or joined0) and (k + 1 < m - 1 or joined1) and \
-                    float(seg_len[j:k + 1].sum()) <= gap_keep_m * (2 if need[j:k + 1].max() <= STEEP_BANK else 1):
+            if ((j > 0 or joined0) and (k + 1 < m - 1 or joined1) or need[j:k + 1].max() <= SLIGHT_BANK) and \
+                    float(seg_len[j:k + 1].sum()) <= gap_keep_m * (4 if need[j:k + 1].max() <= SLIGHT_BANK else 2 if need[j:k + 1].max() <= STEEP_BANK else 1):
                 bad[j:k + 1] = False
             j = k + 1
         if not bad.any():

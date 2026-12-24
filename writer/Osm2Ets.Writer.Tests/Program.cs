@@ -169,6 +169,7 @@ var tests = new List<(string Name, Action Body)>
     ("Asphalt trifft auf zwei Schotterwege: Ende wird Schotter für Gabelung und Übergang, kurze Zufahrt bleibt", PavedMeetsGravel),
     ("Unterführung: Gelände bleibt unter der durchhängenden Fahrbahn der Brücke", TerrainBelowSaggingDeck),
     ("Flach abzweigender Schotterweg: Gabelung rückt ihm entgegen, bis der Arm quer auf ihn trifft; steile bleiben", FlatGravelFork),
+    ("Vier Schotterwege, zwei fast nebeneinander: Der abzweigende rückt weiter, am Knoten bleibt eine Einmündung", FlatFourthTrack),
     ("Schmale Straßen, die gleich hinter der Einmündung abbiegen: Einmündung richtet sich nach ihren ersten Metern", NarrowTeeByFirstMetres),
     ("Abzweig ohne Prefab: Stirnseite liegt am Fahrbahnrand (flach: ihre Ecke), kein Streifen Gelände davor; Straße mit Knick bleibt", BranchReachesEdge),
     ("Scharfer Knick dicht zwischen zwei Prefabs: ein Bogen in deren Richtungen; sanfter Knick und Abzweig bleiben", BendBetweenPrefabs),
@@ -5279,6 +5280,28 @@ static void FlatGravelFork()
         Check(p.Zip(p.Skip(1), p.Skip(2)).All(q => Math.Acos(Math.Clamp(((q.Second[0] - q.First[0]) * (q.Third[0] - q.Second[0]) + (q.Second[2] - q.First[2]) * (q.Third[2] - q.Second[2])) / Math.Sqrt((Math.Pow(q.Second[0] - q.First[0], 2) + Math.Pow(q.Second[2] - q.First[2], 2)) * (Math.Pow(q.Third[0] - q.Second[0], 2) + Math.Pow(q.Third[2] - q.Second[2], 2))), -1, 1)) < 0.53), $"{what}: Ecke im Bogen");
         Check(side.Runs[0].From == 0 && side.Runs[^1].To == side.Points.Count - 1 && side.Runs.Zip(side.Runs.Skip(1), (x, y) => x.To == y.From && x.To > x.From).All(x => x), $"{what}: Abschnitte lückenhaft");
         Check(surface == "gravel" ? side.Runs.Count == 1 : side.Runs.Count == 2 && Junctions.IsDirtTrack(end ? side.Runs[1] : side.Runs[0]) && (end ? side.Runs[0] : side.Runs[1]).Surface == "asphalt", $"{what}: Belag");
+    }
+    Junctions.GravelForks.Clear();
+}
+
+static void FlatFourthTrack()
+{
+    foreach (var (deg, moved) in new[] { (22.0, true), (90, false) })
+    {
+        RoadEntry Way(string id, double a, double len)
+        {
+            double c = Math.Cos(a * Math.PI / 180), z = Math.Sin(a * Math.PI / 180);
+            var e = MakeRoad(id, [[0, 0, 0], [len / 2 * c, 0, len / 2 * z], [len * c, 0, len * z]], new RunEntry { From = 0, To = 2, Highway = "track", Surface = "gravel", Role = "visible" });
+            e.Start = new EndInfo { Kind = "node", OsmNode = 5 }; e.End = new EndInfo { Kind = "cut" }; e.LengthM = len;
+            return e;
+        }
+        // West–Ost durch, einer nach Norden, der vierte flach neben dem östlichen
+        var side = Way("s", deg, 80); var roads = new List<RoadEntry> { Way("w", 180, 150), Way("e", 0, 200), Way("n", -90, 60), side };
+        Junctions.PrepareGravelForks(roads);
+        int arms = roads.Count(r => r.Start?.OsmNode == 5) + roads.Count(r => r.End?.OsmNode == 5);
+        Check(arms == (moved ? 3 : 4) && roads.Count == (moved ? 5 : 4) && Junctions.GravelForks.Count == (moved ? 2 : 1), $"{deg}°: {arms} Arme, {roads.Count} Straßen, {Junctions.GravelForks.Count} Gabelungen");
+        // Platz für beide Prefabs
+        if (moved) Check(side.Start!.OsmNode != 5 && side.Points[0][0] >= 2 * Junctions.GravelArm && Math.Abs(side.Points[0][2]) < 0.01, $"{deg}°: Abzweig bei {side.Points[0][0]:0.0}");
     }
     Junctions.GravelForks.Clear();
 }

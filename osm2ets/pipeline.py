@@ -82,6 +82,9 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     if "parking_aisle" in excl_service and "service" in (lod.all_classes | extra_classes) \
             and os.environ.get("OSM2ETS_NO_PARKING_ENTRY") != "1":
         all_ways = all_ways + _parking_entries(input_path, all_ways, excl_access)
+    from .extras import track_links
+    _pr = Projector(profile.crs, profile.origin_lonlat)
+    all_ways, link_ids = track_links(all_ways, input_path, lambda ll: _pr.forward(ll[:, 0], ll[:, 1]))
     # Gehwege als eigene Wege (footway=sidewalk u. ä.) hängen nicht am Straßennetz: an Knoten, die sie mit anderen
     # Wegen teilen (Querungen), bekommen sie einen eigenen Knoten an derselben Stelle – sonst teilten sie die
     # Straße dort und erzwängen Kreuzungen
@@ -523,6 +526,10 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
             locations.update(st["locations"])   # berechnete Endpunkte (Verlängerungen, Sichtstücke, Gleise)
 
     projector = Projector(profile.crs, profile.origin_lonlat)
+    if link_ids:
+        from .extras import spread_track_links
+        if (n_links := spread_track_links(selected, link_ids, locations, projector, profile.scale_h)):
+            log.info("%d Verbindungen zweier Feldwege dicht nebeneinander: Wege auseinandergerückt", n_links)
     areas = _areas(input_path, projector, profile.scale_h, bbox)
     pieces = []
     for c in chains:
