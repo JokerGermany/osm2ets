@@ -182,6 +182,29 @@ def test_closed_ways_and_aisles_off_car_parks_are_shown(tmp_path, profile):
     assert shown(build(path, profile, "L1")) == set()
 
 
+def test_closed_ways_fill_a_gap_together(profile):
+    """Zwischen zwei gezeigten Wegen liegen zwei gesperrte hintereinander, beide verdeckt: Bis 150 m füllen sie die Lücke zusammen, länger nicht;
+    eine Sackgasse daneben bleibt weg."""
+    from array import array
+
+    from osm2ets.extras import closed_roads
+    from osm2ets.geometry import Projector
+    from osm2ets.network import Network
+    from osm2ets.osmread import Way
+    pr = Projector(profile.crs, profile.origin_lonlat)
+    nodes = {81: _pt(-300, 0), 82: _pt(0, 0), 83: _pt(70, 0), 84: _pt(140, 0), 85: _pt(300, 0), 86: _pt(70, 40)}
+    W = {i: Way(id=i, nodes=array("q", n), tags={"highway": "track"}) for i, n in ((1, [81, 82]), (2, [84, 85]), (3, [82, 83]), (4, [83, 84]), (5, [83, 86]))}
+    roads = Network([W[1], W[2]], profile).edges
+    for e in roads:
+        e.role = "visible"
+
+    def got(link_m):
+        out = closed_roads([W[3], W[4], W[5]], roads, nodes, profile, lambda ll: pr.forward(ll[:, 0], ll[:, 1]), seen=lambda lon, lat: False, link_m=link_m)
+        return {e.way.id for e in out}
+    assert got(150.0) == {3, 4}
+    assert got(100.0) == set()
+
+
 def test_closed_way_is_linked_to_the_map(tmp_path, profile):
     """Zwischen einem gesperrten Weg und einem gezeigten liegen 15 m eines gewöhnlichen Wegs: Er gehört dazu, sonst endete der
     gesperrte Weg offen daneben. Ein kurzer Weg, der nirgends hinführt, nicht."""
