@@ -19,9 +19,11 @@ public static class TerrainSkirts
     public const float Limit = 0.3f;
     /// <summary>Bis zu dieser Höhe (m) bleibt eine Stufe offen, wenn die tiefere Fläche unter der höheren weiterläuft (<see cref="Backed"/>): Man sieht
     /// dort nur Boden, eine kurze steile Böschung fiele als dunkler Keil im Gras auf.</summary>
-    public static float Low = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_SKIRT_LOW"), System.Globalization.CultureInfo.InvariantCulture, out var low) ? low : 0.8f;
+    public static float Low = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_SKIRT_LOW"), System.Globalization.CultureInfo.InvariantCulture, out var low) ? low : 1.2f;
     /// <summary>So weit muss sie weiterlaufen, je m Stufe: so flach blickt man höchstens unter die Kante.</summary>
-    const float LowReach = 8f;
+    const float LowReach = 5f;
+    /// <summary>So viel (m) springt die tiefere Fläche auf 0,2 m höchstens, ohne dass sie als beendet gilt (Absätze zwischen Füllreihen).</summary>
+    const float LowJump = 0.5f;
     /// <summary>Größte waagrechte Ausdehnung einer Böschung (m).</summary>
     const float Reach = 12f;
     /// <summary>Platz zwischen Böschungsfuß und Fahrbahn (m).</summary>
@@ -116,7 +118,7 @@ public static class TerrainSkirts
             for (float d = 0.1f; d <= gap * LowReach; d += 0.2f)
             {
                 float x = p.X - v.X * d, z = p.Z - v.Y * d, y = s.Near(x, z, low);
-                if (!(MathF.Abs(y - low) < 0.25f)) return false;         // dort ist die tiefere Fläche zu Ende
+                if (!(MathF.Abs(y - low) < LowJump)) return false;         // dort ist die tiefere Fläche zu Ende
                 low = y;
                 if (d > 0.3f && s.Top(x, z, p.Y).Y - low < 0.03f) break;   // sie liegt wieder oben: keine Stufe mehr
             }
