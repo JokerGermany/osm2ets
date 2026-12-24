@@ -1370,8 +1370,8 @@ open at gates (2.5 m either side), on company yards and parking rows and farther
 
 `Gates.cs` places `barrier=gate` and `barrier=lift_gate` (`gates` in `mapping.jsonc`) across the road of the map within 3 m, for gates in a fence also across
 one that crosses it within 12 m, otherwise in the fence itself. They are closed
-only where nobody can drive: on roads that are only visible, on roads with restricted access and in fences. On drivable roads, and on restricted ones that lead to
-freely drivable roads in both directions, they stand open: the barrier to the right of the carriageway, the gate as a sliding gate that is always open (gate item `sld_01`,
+only where nobody can drive: on roads that are only visible, on roads with restricted access and in fences. On drivable roads, and on restricted
+or only visible ones that lead through to a motorway in both directions (the arms without a dead-end barrier), they stand open: the barrier to the right of the carriageway, the gate as a sliding gate that is always open (gate item `sld_01`,
 `gate_open` in `mapping.jsonc`), slid to the right or, without room there, to the left; without 20 m of room on
 either side a 6 m wide swing gate (`rot_01`, `gate_open_narrow`) takes its place, and without room for that none. A gate inside a junction area moves along the road up to 12 m out of it; footways and company yards stay clear. Full-height turnstiles
 (`barrier=full-height_turnstile`) stand only in a fence or on a footway; the fence comes within 1 m. The models were chosen by name;

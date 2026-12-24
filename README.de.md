@@ -1432,7 +1432,7 @@ auch an Toren (2,5 m beiderseits), auf Firmenhöfen und Stellplätzen und weiter
 
 `Gates.cs` setzt `barrier=gate` und `barrier=lift_gate` (`gates` in `mapping.jsonc`) quer über die Straße der Karte, die höchstens 3 m entfernt ist; im Zaun auch über eine,
 die ihn bis 12 m daneben kreuzt, sonst in den Zaun selbst. Geschlossen stehen sie nur, wo man nicht fahren kann: auf Straßen, die nur zu sehen sind, auf gesperrten Straßen und in Zäunen. Auf befahrbaren Straßen
-und auf gesperrten, die in beide Richtungen auf frei befahrbare führen, stehen sie offen: die Schranke rechts neben der Fahrbahn, das Tor als dauerhaft offenes Schiebetor (Gate-Item `sld_01`,
+und auf gesperrten oder nur sichtbaren, über die man in beide Richtungen bis zu einer Autobahn durchkommt (dort steht auch kein Dead End), stehen sie offen: die Schranke rechts neben der Fahrbahn, das Tor als dauerhaft offenes Schiebetor (Gate-Item `sld_01`,
 `gate_open` in `mapping.jsonc`), nach rechts aufgeschoben oder, wenn dort kein Platz ist, nach links; ohne 20 m Platz auf einer Seite steht dort
 ein 6 m breites Drehtor (`rot_01`, `gate_open_narrow`), und passt auch das nicht, keins. Aus einer Kreuzungsfläche rückt ein Tor auf der Straße bis 12 m heraus; Fußwege und Firmenhöfe bleiben frei. Mannshohe Drehkreuze (`barrier=full-height_turnstile`) stehen nur im Zaun oder auf einem Fußweg; der Zaun reicht
 bis 1 m heran. Die Modelle sind nach

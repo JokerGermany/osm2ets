@@ -6646,16 +6646,10 @@ static void FencesAndGates()
     var hung = Gates.Apply(map, [gates[3]], cfg.Gates!, [], roads, styles, [], [], ground, [new(new(-5.3f, 131), Vector2.UnitX, 2.5f, 28), House(-12), House(12)]).Items.OfType<Gate>().Single();
     Check(hung.Model.ToString() == thin.Gate && Leaf(hung).X > 0.99f, $"Drehtor hängt an der Halle: {Leaf(hung)}");
     Check(Gates.Apply(map, [gates[3]], cfg.Gates!, [], roads, styles, [], [], ground, [House(-4.5f), House(4.5f)]) is { Open: 0, Blocked: 1 }, "offenes Tor ohne Platz");
-    // gesperrter Weg: offen, wenn er an beiden Enden auf befahrbare Straßen führt, an einem nur sichtbaren Weg bleibt es zu
-    EndInfo Node(long n) => new() { Kind = "node", OsmNode = n };
-    foreach (var role in new[] { "connector", "visible" })
-    {
-        var a = MakeRoad("a", [[-90, 5, 0], [-60, 5, 0]], MakeRun(0, 1, "residential", "connector")); a.End = Node(71);
-        var b = MakeRoad("b", [[-90, 5, 200], [-60, 5, 200]], MakeRun(0, 1, "residential", role)); b.End = Node(72); shut.Start = Node(71); shut.End = Node(72);
-        List<RoadEntry> net = [a, b, shut]; var ns = net.ToDictionary(x => x, x => new[] { cfg.Resolve(x.Runs[0]) });
-        var got = Gates.Apply(map, [gates[6]], cfg.Gates!, [], net, ns, [], [], ground);
-        Check(got.Open == (role == "connector" ? 1 : 0) && got.Closed == 1 - got.Open, $"gesperrter Weg an {role}: {got.Open} offen");
-    }
+    // Geheimweg oder Sichtstück: offen, wenn man dort hindurchkommt (wie bei den Sperren vor Sackgassen)
+    foreach (var (way, i) in new[] { (shut, 6), (seen, 1) })
+        foreach (bool through in new[] { true, false })
+            Check(Gates.Apply(map, [gates[i]], cfg.Gates!, [], roads, styles, [], [], ground, null, q => through && q == way).Open == (through ? 1 : 0), $"Tor auf {way.Id}, hindurch {through}");
     // Kreuzungsfläche quer über der Straße: Das Tor rückt auf ihr heraus
     var cross = new JunctionLane(MakeRoad("j", [[30, 5, 101], [60, 5, 101]], MakeRun(0, 1, "service", "visible")), 3);
     var far = Gates.Apply(map, [gates[1]], cfg.Gates!, [], roads, styles, [cross], [], ground);

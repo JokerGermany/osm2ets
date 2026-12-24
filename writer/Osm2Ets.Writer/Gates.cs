@@ -49,7 +49,8 @@ public sealed class GateSpec
 
 /// <summary>
 /// Tore und Schranken aus OSM quer über den Straßen der Karte. Wo man fahren kann, darf nichts den Weg versperren: Dort steht die Schranke
-/// offen neben der Fahrbahn (<c>lift_gate_open</c>) und das Tor offen darüber (<c>gate_open</c>, bei wenig Platz <c>gate_open_narrow</c>), ebenso auf einem gesperrten Weg, der befahrbare Straßen verbindet. Auf Straßen, die nur zu sehen sind, auf anderen gesperrten Wegen und in
+/// offen neben der Fahrbahn (<c>lift_gate_open</c>) und das Tor offen darüber (<c>gate_open</c>, bei wenig Platz <c>gate_open_narrow</c>), ebenso auf Geheimwegen und Sichtstücken,
+/// über die man irgendwo hindurchkommt (<see cref="DeadEnds.Passes"/>). Auf anderen Straßen, die nur zu sehen sind, auf gesperrten Wegen und in
 /// Zäunen ohne Straße stehen beide geschlossen. Drehkreuze (<see cref="Turnstile"/>) stehen nur im Zaun oder auf Fußwegen. Aus: OSM2ETS_NO_GATES=1.
 /// </summary>
 internal static class Gates
@@ -129,32 +130,8 @@ internal static class Gates
 
     static bool Driven(RunEntry x) => x.Role != MappingConfig.VisibleRole;
 
-    /// <summary>Führt der Weg vom Tor (<paramref name="s"/> m ab dem Anfang) in beide Richtungen über befahrbare Stücke auf frei befahrbare Straßen?</summary>
-    static bool Connects(RoadEntry road, float s, List<RoadEntry> roads)
-    {
-        bool Leads(bool toEnd)
-        {
-            var seen = new HashSet<RoadEntry> { road }; var todo = new Stack<(RoadEntry R, bool ToEnd, float From)>(); todo.Push((road, toEnd, s));
-            while (todo.TryPop(out var c))
-            {
-                float at = 0; var arc = new List<float> { 0 };
-                for (int i = 1; i < c.R.Points.Count; i++) arc.Add(at += Vector2.Distance(P(c.R.Points[i - 1]), P(c.R.Points[i])));
-                var rest = c.R.Runs.Where(x => c.ToEnd ? arc[x.To] > c.From : arc[x.From] < c.From).ToList(); if (!c.ToEnd) rest.Reverse();
-                bool open = true;
-                foreach (var x in rest) { if (!Driven(x)) { open = false; break; } if (x.Access is null) return true; }
-                if (!open || (c.ToEnd ? c.R.End : c.R.Start) is not { Kind: "node", OsmNode: long node }) continue;
-                foreach (var o in roads)
-                    if (!MapWriter.IsRail(o) && !seen.Contains(o))
-                        foreach (bool start in new[] { true, false })
-                            if ((start ? o.Start : o.End) is { Kind: "node" } e && e.OsmNode == node && seen.Add(o)) todo.Push((o, start, start ? -1 : float.MaxValue));
-            }
-            return false;
-        }
-        return Leads(true) && Leads(false);
-    }
-
     public static Result Apply(Map map, List<GateEntry> gates, Dictionary<string, GateSpec> specs, List<WallEntry> walls, List<RoadEntry> roads,
-        Dictionary<RoadEntry, ResolvedStyle[]> styles, IEnumerable<JunctionLane> lanes, List<Curve> fences, Ground ground, IEnumerable<Yards.Box>? houses = null)
+        Dictionary<RoadEntry, ResolvedStyle[]> styles, IEnumerable<JunctionLane> lanes, List<Curve> fences, Ground ground, IEnumerable<Yards.Box>? houses = null, Func<RoadEntry, bool>? passes = null)
     {
         int closed = 0, open = 0, leftOut = 0, elsewhere = 0, blocked = 0; var items = new List<MapItem>(); var done = new List<Vector2>();
         var prefabs = lanes.ToList();
@@ -176,7 +153,7 @@ internal static class Gates
             {
                 // Weg quert nur daneben einen Fußweg der Karte: kein Tor darauf
                 if (road.Run is { } fr && Headroom.Foot(fr) && !walk && FenceAt(p, walls) is null) { elsewhere++; continue; }
-                bool free = !walk && road.Run is { } x && Driven(x) && (x.Access is null && road.St.Secret != true || x.Access is not null && Connects(road.R, road.S, roads));
+                bool free = !walk && road.Run is { } x && !Headroom.Foot(x) && (Driven(x) && x.Access is null && road.St.Secret != true || passes?.Invoke(road.R) == true);
                 if (!specs.TryGetValue(free ? g.Kind + "_open" : g.Kind, out spec)) { leftOut++; continue; }
                 // in einer Kreuzung läge es quer über den Armen: auf der Straße aus ihrer Fläche heraus
                 bool found = false; at = dir = default; y = 0;

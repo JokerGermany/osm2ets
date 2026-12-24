@@ -1409,7 +1409,7 @@ public static class MapWriter
         }
         if (mapping.Gates is { Count: > 0 } gateSpecs && Gates.Enabled && input.Gates.Count > 0)
         {
-            var gt = Gates.Apply(map, input.Gates, gateSpecs, input.Walls, valid, styles, junctionLanes, fenceItems, signGround, OsmBuildings.Boxes.Values.Select(b => b.Area));
+            var gt = Gates.Apply(map, input.Gates, gateSpecs, input.Walls, valid, styles, junctionLanes, fenceItems, signGround, OsmBuildings.Boxes.Values.Select(b => b.Area), DeadEnds.Passes);
             warnings.Add($"Info: Tore, Schranken und Drehkreuze aus OSM: {gt.Closed} geschlossen, {gt.Open} offen an befahrbaren Straßen; {gt.LeftOut} auf befahrbaren Straßen ausgelassen, {gt.Elsewhere} an Wegen, die nicht auf der Karte sind, {gt.Blocked} ohne Platz (Kreuzung, Firmenhof)");
         }
         HeightsPlaced = [];
