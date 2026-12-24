@@ -14,6 +14,7 @@ var tests = new List<(string Name, Action Body)>
     ("Prüfung: kaputte Straßen werden erkannt", ValidateRejectsBrokenRoads),
     ("Aufbau: Stücke, Typwechsel, Startpunkt, Maßstab", BuildProducesExpectedMap),
     ("Speichern und erneut laden", SaveAndReopen),
+    ("lanes=3 ohne Richtung: Aufteilung aus 2+1-Nachbar oder zwei Richtungsfahrbahnen, sonst Landstraße", LaneSplitFromNeighbours),
     ("Mod: Manifest, Beschreibung und LIESMICH neben der Karte, eigene Dateien bleiben", ModFilesWritten),
     ("Straßentypen aus .scs-Archiv lesen", LookListerReadsArchive),
     ("Regression: Stück mit Mittelpunkt in knotenlosem Sektor bleibt erhalten", SectorWithoutNodeIsSaved),
@@ -6427,4 +6428,23 @@ static void ModFilesWritten()
         Check(ModFiles.Write(dir, "karte", "v2") is ["LIESMICH.txt"] && File.ReadAllText(Path.Combine(dir, "manifest.sii")) == "eigenes", "eigenes Manifest überschrieben");
     }
     finally { Directory.Delete(dir, true); }
+}
+
+static void LaneSplitFromNeighbours()
+{
+    static RoadEntry At(string id, double z0, double z1, long a, long b, int? lanes, int? f = null, int? back = null, bool oneway = false)
+    {
+        var x = MakeRun(0, 1, "secondary", "visible"); (x.Lanes, x.LanesForward, x.LanesBackward, x.Oneway) = (lanes, f, back, oneway);
+        var r = MakeRoad(id, [[0, 0, z0], [0, 0, z1]], x); r.Start = new() { Kind = "node", OsmNode = a }; r.End = new() { Kind = "node", OsmNode = b }; return r;
+    }
+    static (int?, int?) L(RoadEntry r) => (r.Runs[0].LanesForward, r.Runs[0].LanesBackward);
+    // Nachbar 3+1 in gleicher Linienrichtung, über ein Zwischenstück weitergereicht; das zweite Stück läuft gegen die Linie
+    var a = At("a", 0, 100, 1, 2, 4, 3, 1); var b = At("b", 100, 200, 2, 3, 3); var c = At("c", 300, 200, 4, 3, 3);
+    Check(LaneSplit.Fill([c, b, a]) == 2 && L(b) == (2, 1) && L(c) == (1, 2) && L(a) == (3, 1), $"Nachbar: {L(b)} {L(c)}");
+    // zwei Richtungsfahrbahnen: zwei Spuren kommen am Anfang herein, eine geht hinaus
+    var d = At("d", 0, 100, 1, 2, 3); var into = At("i", -100, 0, 9, 1, 2, oneway: true); var away = At("o", 0, -100, 1, 8, 1, oneway: true);
+    Check(LaneSplit.Fill([d, into, away]) == 1 && L(d) == (2, 1), $"Fahrbahnen: {L(d)}");
+    // kein Hinweis: bleibt offen und zählt als Landstraße
+    var e = At("e", 0, 100, 1, 2, 3); var g = At("g", 100, 200, 2, 3, 2);
+    Check(LaneSplit.Fill([e, g]) == 0 && L(e) == (null, null) && Junctions.Class21(e.Runs[0]) == 1, "ohne Hinweis");
 }

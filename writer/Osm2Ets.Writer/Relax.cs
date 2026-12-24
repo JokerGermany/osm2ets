@@ -369,7 +369,7 @@ internal static class Relax
                 (float Left, float Right) Edges(int i)
                 {
                     float s = Math.Clamp(i * h, 0.1f, stop - 0.1f); var (l, rr) = edges(seg[Seg(s)]);
-                    return chain.First(c => s <= c.To).Forward ? (l, rr) : (rr, l);
+                    return chain.First(c => s <= c.To || c == chain[^1]).Forward ? (l, rr) : (rr, l);
                 }
                 float RoomAt(Vector2[] x, int i) => Room(own, Sisters(i), x[i], Vector2.Normalize(x[Math.Min(i + 1, cnt)] - x[Math.Max(i - 1, 0)]), Edges(i));
                 HashSet<RoadEntry>? s0 = arms.GetValueOrDefault(NodeAt(p0)!.Value.Prefab), s1 = prefab && NodeAt(end) is { } ne ? arms.GetValueOrDefault(ne.Prefab) : null;
