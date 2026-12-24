@@ -1600,6 +1600,9 @@ public static partial class Junctions
         return n;
     }
 
+    /// <summary>Mitte des Depots (Umriss, sonst erster Knoten).</summary>
+    internal static Vector2 DepotCenter(DepotPlan d) => Centroid(d.Zone.Length > 0 ? d.Zone : [new(d.Placed!.Nodes[0].Position.X, d.Placed.Nodes[0].Position.Z)]);
+
     /// <summary>
     /// Firma und Stadt je gesetztem Depot: Stadt = nächste der Karte, in der Firma und Depot-Prefab noch
     /// frei sind (SCS: eine company_def je Firma und Stadt, jedes Depot-Prefab einmal je Stadt). Unter den
@@ -1629,7 +1632,7 @@ public static partial class Junctions
             string Final(DepotCompany c) =>
                 real is { } r && CompanySource!.Has(c.Token) && RealToken(r.Name, c.Token, realTokens) is { } t ? t : c.Token;
             (DepotCompany Co, string City)? pick = null;
-            foreach (var (token, _) in placedCities.OrderBy(t => Vector2.Distance(t.City.At, center)))
+            foreach (var (token, _) in placedCities.OrderBy(t => t.City.Rank(center)))
             {
                 if (usedPf.Contains((d.Def.Prefab.Unit, token))) continue;
                 var co = cos.FirstOrDefault(c => !usedCo.Contains((Final(c), token)));
@@ -1705,7 +1708,8 @@ public static partial class Junctions
             var center = Centroid(d.Zone.Length > 0 ? d.Zone : [new(pf.Nodes[0].Position.X, pf.Nodes[0].Position.Z)]);
             var pick = placedCities.Where(t => !usedCity.Contains(t.Token)
                                                && (t.City.Name == d.PlaceName || Vector2.Distance(t.City.At, center) < 3000f))
-                .OrderBy(t => t.City.Name == d.PlaceName ? 0 : 1).ThenBy(t => Vector2.Distance(t.City.At, center))
+                // den ersten Auftrag gibt es nur in einer Stadt mit Firma
+                .OrderBy(t => DepotPlans.Any(x => !x.IsGarage && x.City == t.Token) ? 0 : 1).ThenBy(t => t.City.Name == d.PlaceName ? 0 : 1).ThenBy(t => t.City.Rank(center))
                 .Select(t => ((string Token, Cities.City City)?)t).FirstOrDefault();
             if (pick is not { } pc)
             {

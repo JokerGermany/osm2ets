@@ -3859,6 +3859,12 @@ static void CityAreasAndDefs()
     var m2 = new Map(); Road.Add(m2, new Vector3(0, 5, 0), new Vector3(300, 5, 0), "ger1", 5, 5).ShowInUiMap = true;
     var far = Cities.Apply(m2, [new("Groß", "village", 7000, new Vector2(150, 600), "osm"), new("Klein", "village", 900, new Vector2(150, -600), "osm"), new("Ohne", "village", null, new Vector2(150, 601), "osm")], spec);
     Check(far.Placed.Count == 1 && far.Placed[0].City.Name == "Groß" && far.Far == 2 && spec.Reach(null) == 400 && spec.Reach(1000000) == CitySpec.MaxNearRoad, "Grenze nach Einwohnern");
+    // was es gibt, entscheidet: nur Autobahn daneben = keine Stadt; mit Firma auch weit weg; zwei gleiche Depots brauchen zwei Orte; große Orte ziehen weiter
+    List<Cities.City> three = [new("Nah", "village", null, new Vector2(150, 200), "osm"), new("Zwei", "village", null, new Vector2(150, -900), "osm"), new("Groß", "village", 7000, new Vector2(150, 2600), "osm")];
+    List<string> With(params Cities.Need[] needs) => Cities.Apply(new Map() is var m && Road.Add(m, new Vector3(0, 5, 0), new Vector3(300, 5, 0), "ger1", 5, 5) is { } rd && (rd.ShowInUiMap = true) ? m : m, three, spec, needs, _ => false).Placed.Select(t => t.City.Name).ToList();
+    Check(With().Count == 0, "Stadt nur wegen einer Autobahn");
+    Check(With(new Cities.Need(new(150, 100), "a"), new Cities.Need(new(150, 0), "a")).SequenceEqual(["Nah", "Zwei"]), "zwei gleiche Depots");
+    Check(With(new Cities.Need(new(150, 1300), null)).SequenceEqual(["Groß"]), "großer Ort zieht weiter");
 }
 
 

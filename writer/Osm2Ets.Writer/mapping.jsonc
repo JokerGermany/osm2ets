@@ -392,8 +392,8 @@
     "countdown": ["720", "721", "722"], "gore": "126",
     "derive": false, "clearance": 1.0, "view_distance": 400, "board_view_distance": 950
   },
-  // Städtenamen auf der Weltkarte: je Ort (OSM place=city/town/village mit Namen, höchstens near_road m neben einer
-  // Straße der Karte; Orte mit Ortstafel, aber ohne place-Knoten im Ausschnitt: Mitte ihres Gebiets „innerorts“)
+  // Städtenamen auf der Weltkarte: je Ort (OSM place=city/town/village mit Namen, zu dem eine Firma, Garage oder
+  // Tankstelle gehört oder bis near_road m neben dem eine befahrbare Straße außer Autobahnen liegt; Orte mit Ortstafel, aber ohne place-Knoten im Ausschnitt: Mitte ihres Gebiets „innerorts“)
   // eine Stadtfläche (CityArea, „auf der Karte anzeigen“) und eine eigene Stadt-Definition in def/city.<karte>.sii
   // (Aufbau wie /def/city/*.sui der SCS-Daten, z. B. kassel.sui; Stadt-Token mit Vorsilbe prefix, damit sie keine
   // SCS-Stadt überschreiben). Seitenlänge der Fläche (m) und Einwohner ohne OSM-Angabe je Ortsart. near_road_population:

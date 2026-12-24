@@ -1361,11 +1361,15 @@ public static class MapWriter
                 .OrderBy(p => p.Place switch { "city" => 0, "town" => 1, _ => 2 })
                 .Select(p => new Cities.City(p.Name, p.Place!, p.Population, new Vector2((float)p.Position[0], (float)p.Position[1]), "osm"))
                 .Concat(towns).ToList();
-            var cr = Cities.Apply(map, cand, cs);
+            // Stadt wird, wo es etwas gibt (Firma, Garage, Tankstelle) oder wohin man fahren kann; eine Autobahn, die nur vorbeiläuft, zählt nicht
+            var needs = Junctions.DepotPlans.Where(d => d.Placed is not null).OrderBy(d => d.IsGarage).Select(d => new Cities.Need(Junctions.DepotCenter(d), d.IsGarage ? null : d.Def.Prefab.Unit))
+                .Concat(map.MapItems.Values.OfType<Prefab>().Where(p => p.Model == (Token)Junctions.GASR.Prefab.Unit || p.Model == (Token)Junctions.GASB.Prefab.Unit)
+                    .Select(p => new Cities.Need(new(p.Nodes[0].Position.X, p.Nodes[0].Position.Z), null))).ToList();
+            var cr = Cities.Apply(map, cand, cs, needs, r => !speedInfo.TryGetValue(r, out var si) || si.Run.Highway is not ("motorway" or "motorway_link" or "trunk" or "trunk_link"));
             CitiesPlaced = cr;
             warnings.Add($"Info: Städte auf der Weltkarte: {cr.Placed.Count} ({cr.Placed.Count(t => t.City.Source == "osm")} aus OSM-Orten, {cr.Placed.Count(t => t.City.Source != "osm")} nur aus Ortstafeln" +
                          (cr.Placed.Count > 0 ? ": " + string.Join(", ", cr.Placed.Take(40).Select(t => t.City.Name)) : "") +
-                         $"); {cr.Far} zu weit von einer Straße der Weltkarte (über {cs.NearRoad:0} m, große Orte mehr), {cr.Duplicate} Namen doppelt");
+                         $"); {cr.Far} ohne Firma, Garage, Tankstelle und befahrbare Straße (außer Autobahnen) bis {cs.NearRoad:0} m (große Orte weiter), {cr.Duplicate} Namen doppelt");
         }
         // Firmen der Depots: Stadt und Firma (braucht die Städte)
         if (Junctions.DepotPlans.Count > 0)
