@@ -81,6 +81,8 @@ How fill and road terrain fit together:
   (the asphalt of the rural road reaches 5 m to either side, 1 m more than the templates reckon; the fill stays below it that far, too);
   it fans out around corners, and slits without terrain up to 1.5 m wide are bridged. Terrain is visible only from above, so one looked
   through the map at such steps. Test area L1: 108 m instead of 5.6 km of edge with a step above 0.4 m.
+  Steps up to 0.8 m stay open where the lower ground runs on below the higher one: nothing shows through there, and the short steep slope stood
+  out as a dark wedge in the grass (`OSM2ETS_SKIRT_LOW`, 0 = close them all).
 - Between two carriageways the road terrain runs as a ramp from one height to the other, but only where the other one really lies beyond. Where it
   lies to the side (two arms of a junction) and the ground differs from the carriageway by more than 0.8 m, the terrain follows the
   ground (off: `OSM2ETS_RAMP_ANYWHERE=1`); before, a pit remained there.
