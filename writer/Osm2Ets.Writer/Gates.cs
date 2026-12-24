@@ -26,6 +26,8 @@ public sealed class GateSpec
     /// <summary>Lage quer zur Straße (m, rechts positiv) ab der Mitte; mit <see cref="Beside"/> ab dem rechten Rand.</summary>
     public float Offset { get; set; }
     public bool Beside { get; set; }
+    /// <summary>Breite (m) eines Tors, das offen neben der Straße steht (mit <see cref="Beside"/>): Es beginnt <see cref="Offset"/> m neben dem Rand.</summary>
+    public float Width { get; set; }
     public ushort ViewDistance { get; set; } = 400;
 
     internal void Validate(string name, List<string> errors)
@@ -34,13 +36,14 @@ public sealed class GateSpec
         StyleSpec.CheckToken(Sign, $"{name}.sign", errors); StyleSpec.CheckToken(Model, $"{name}.model", errors);
         StyleSpec.CheckToken(Look, $"{name}.look", errors); StyleSpec.CheckToken(Variant, $"{name}.variant", errors);
         if (Color is < 0 or > 15) errors.Add($"{name}.color: 0–15 erwartet");
+        if (Width is < 0 or > 20) errors.Add($"{name}.width: 0–20 erwartet");
         if (Offset is < -20 or > 20) errors.Add($"{name}.offset: −20–20 erwartet");
     }
 }
 
 /// <summary>
-/// Tore und Schranken aus OSM quer über den Straßen der Karte. Wo man fahren kann, darf nichts den Weg versperren: Dort steht nur die offene
-/// Schranke neben der Fahrbahn (<c>lift_gate_open</c>), Tore entfallen. Auf Straßen, die nur zu sehen sind, auf gesperrten Wegen und in
+/// Tore und Schranken aus OSM quer über den Straßen der Karte. Wo man fahren kann, darf nichts den Weg versperren: Dort stehen Schranke und Tor
+/// offen neben der Fahrbahn (<c>lift_gate_open</c>, <c>gate_open</c>), ebenso auf einem gesperrten Weg, der befahrbare Straßen verbindet. Auf Straßen, die nur zu sehen sind, auf anderen gesperrten Wegen und in
 /// Zäunen ohne Straße stehen beide geschlossen. Drehkreuze (<see cref="Turnstile"/>) stehen nur im Zaun oder auf Fußwegen. Aus: OSM2ETS_NO_GATES=1.
 /// </summary>
 internal static class Gates
@@ -116,11 +119,43 @@ internal static class Gates
         var ab = b - a; float t = ab.LengthSquared() < 1e-6f ? 0 : Math.Clamp(Vector2.Dot(p - a, ab) / ab.LengthSquared(), 0, 1); return (a + ab * t, t);
     }
 
+    static bool Driven(RunEntry x) => x.Role != MappingConfig.VisibleRole;
+
+    /// <summary>Führt der Weg vom Tor (<paramref name="s"/> m ab dem Anfang) in beide Richtungen über befahrbare Stücke auf frei befahrbare Straßen?</summary>
+    static bool Connects(RoadEntry road, float s, List<RoadEntry> roads)
+    {
+        bool Leads(bool toEnd)
+        {
+            var seen = new HashSet<RoadEntry> { road }; var todo = new Stack<(RoadEntry R, bool ToEnd, float From)>(); todo.Push((road, toEnd, s));
+            while (todo.TryPop(out var c))
+            {
+                float at = 0; var arc = new List<float> { 0 };
+                for (int i = 1; i < c.R.Points.Count; i++) arc.Add(at += Vector2.Distance(P(c.R.Points[i - 1]), P(c.R.Points[i])));
+                var rest = c.R.Runs.Where(x => c.ToEnd ? arc[x.To] > c.From : arc[x.From] < c.From).ToList(); if (!c.ToEnd) rest.Reverse();
+                bool open = true;
+                foreach (var x in rest) { if (!Driven(x)) { open = false; break; } if (x.Access is null) return true; }
+                if (!open || (c.ToEnd ? c.R.End : c.R.Start) is not { Kind: "node", OsmNode: long node }) continue;
+                foreach (var o in roads)
+                    if (!MapWriter.IsRail(o) && !seen.Contains(o))
+                        foreach (bool start in new[] { true, false })
+                            if ((start ? o.Start : o.End) is { Kind: "node" } e && e.OsmNode == node && seen.Add(o)) todo.Push((o, start, start ? -1 : float.MaxValue));
+            }
+            return false;
+        }
+        return Leads(true) && Leads(false);
+    }
+
     public static Result Apply(Map map, List<GateEntry> gates, Dictionary<string, GateSpec> specs, List<WallEntry> walls, List<RoadEntry> roads,
-        Dictionary<RoadEntry, ResolvedStyle[]> styles, IEnumerable<JunctionLane> lanes, List<Curve> fences, Ground ground)
+        Dictionary<RoadEntry, ResolvedStyle[]> styles, IEnumerable<JunctionLane> lanes, List<Curve> fences, Ground ground, List<BuildingEntry>? buildings = null)
     {
         int closed = 0, open = 0, leftOut = 0, elsewhere = 0, blocked = 0; var items = new List<MapItem>(); var done = new List<Vector2>();
         var prefabs = lanes.ToList();
+        var boxes = (buildings ?? []).Select(b => { float a = (float)(b.Angle * Math.PI / 180); var u = new Vector2(MathF.Cos(a), MathF.Sin(a)); return (C: P(b.Center), U: u, L: (float)b.Length / 2, W: (float)b.Width / 2); }).ToList();
+        // auf einer Fahrbahn (auch einer Kreuzung) oder in einem Haus? own: die Straße des Tors, neben deren Rand es ohnehin steht
+        bool InWay(Vector2 q, RoadEntry own) => boxes.Any(b => { var d = q - b.C; return MathF.Abs(Vector2.Dot(d, b.U)) < b.L && MathF.Abs(Vector2.Dot(d, new(-b.U.Y, b.U.X))) < b.W; })
+            || prefabs.Any(l => Enumerable.Range(0, Math.Max(0, l.Lane.Points.Count - 1)).Any(i => Vector2.Distance(q, Foot(q, P(l.Lane.Points[i]), P(l.Lane.Points[i + 1])).Q) < l.Edge + 0.3f))
+            || roads.Any(o => styles.TryGetValue(o, out var st) && Enumerable.Range(0, Math.Min(st.Length, o.Points.Count - 1)).Any(i =>
+                Vector2.Distance(q, Foot(q, P(o.Points[i]), P(o.Points[i + 1])).Q) < st[i].Width / 2 + MathF.Abs(st[i].ModelCenter) - (o == own ? 0.1f : 0)));
         foreach (var g in gates)
         {
             var p = P(g.Position);
@@ -133,18 +168,23 @@ internal static class Gates
             {
                 // Weg quert nur daneben einen Fußweg der Karte: kein Tor darauf
                 if (road.Run is { } fr && Headroom.Foot(fr) && !walk && FenceAt(p, walls) is null) { elsewhere++; continue; }
-                bool free = !walk && road.Run is { } x && x.Role != MappingConfig.VisibleRole && x.Access is null && road.St.Secret != true;
+                bool free = !walk && road.Run is { } x && Driven(x) && (x.Access is null && road.St.Secret != true || x.Access is not null && Connects(road.R, road.S, roads));
                 if (!specs.TryGetValue(free ? g.Kind + "_open" : g.Kind, out spec)) { leftOut++; continue; }
                 // in einer Kreuzung läge es quer über den Armen: auf der Straße aus ihrer Fläche heraus
                 bool found = false; at = dir = default; y = 0;
-                foreach (float way in Steps)
+                foreach (var (way, hand) in Steps.SelectMany(w => spec.Width > 0 && spec.Beside ? new[] { (w, 1), (w, -1) } : [(w, 1)]))
                 {
                     if (Along(road.R, styles[road.R], road.S + way) is not { } h || h.St != road.St) continue;
                     // rechts der Linie: in Fahrtrichtung nach Süden (+z) liegt Westen
                     var right = new Vector2(-h.Dir.Y, h.Dir.X); dir = h.Dir;
-                    at = h.Q + right * (h.St.ModelCenter + spec.Offset + (spec.Beside ? h.St.Width / 2 : 0));
+                    at = h.Q + right * (h.St.ModelCenter + hand * (spec.Offset + (spec.Beside ? (h.St.Width + spec.Width) / 2 : 0)));
                     y = spec.Beside && ground.At(at) is { } gy && MathF.Abs(gy - h.Y) < 1 ? MathF.Max(gy, h.Y - 0.3f) : h.Y;
                     var c = at;
+                    if (spec.Beside && spec.Width > 0)
+                    {
+                        if (found = Enumerable.Range(0, 6).All(i => !InWay(c + right * (spec.Width * (i / 5f - 0.5f)), road.R))) break;
+                        continue;
+                    }
                     if (found = !prefabs.Any(l => Enumerable.Range(0, Math.Max(0, l.Lane.Points.Count - 1)).Any(i => Vector2.Distance(c, Foot(c, P(l.Lane.Points[i]), P(l.Lane.Points[i + 1])).Q) < l.Edge + 0.3f))) break;
                 }
                 if (!found) { blocked++; continue; }

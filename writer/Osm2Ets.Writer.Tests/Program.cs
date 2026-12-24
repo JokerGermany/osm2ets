@@ -16,7 +16,7 @@ var tests = new List<(string Name, Action Body)>
     ("Speichern und erneut laden", SaveAndReopen),
     ("Stützmauer: steht am tiefen Boden, Höhe und Reihen nach der Geländestufe, dicht an der Straße auf deren Höhe", RetainingWalls),
     ("Mauern: Lärmschutz neben der Autobahn, Abstand zur Fahrbahn, Lücke an kreuzender Straße, Brücke und weit weg entfallen", WallsFromOsm),
-    ("Zäune, Tore und Schranken: Lücke am Tor, geschlossen nur auf nicht befahrbaren Straßen, offene Schranke neben der Fahrbahn", FencesAndGates),
+    ("Zäune, Tore und Schranken: Lücke am Tor, geschlossen nur auf nicht befahrbaren Straßen, sonst offen neben der Fahrbahn", FencesAndGates),
     ("lanes=3 ohne Richtung: Aufteilung aus 2+1-Nachbar oder zwei Richtungsfahrbahnen, sonst Landstraße", LaneSplitFromNeighbours),
     ("Mod: Manifest, Beschreibung und LIESMICH neben der Karte, eigene Dateien bleiben", ModFilesWritten),
     ("Straßentypen aus .scs-Archiv lesen", LookListerReadsArchive),
@@ -6627,10 +6627,25 @@ static void FencesAndGates()
     var leaf = r.Items.OfType<Model>().Where(m => m.Name.ToString() == "2f00i").ToList();
     Check(leaf.Count > 0 && leaf.All(m => m.Variant.ToString() == "de" && m.Look.ToString() == "default"), $"Tor-Variante: {string.Join(", ", leaf.Select(m => m.Variant))}");
     Vector3 At(Func<Vector3, bool> f) => r.Items.Cast<SingleNodeItem>().Select(i => i.Node.Position).Single(f);
-    Check(r is { Closed: 4, Open: 1, LeftOut: 1, Elsewhere: 2, Blocked: 0 }, $"{r.Closed} zu, {r.Open} offen, {r.LeftOut} ausgelassen, {r.Elsewhere} woanders, {r.Blocked} ohne Platz");
+    Check(r is { Closed: 4, Open: 2, LeftOut: 0, Elsewhere: 2, Blocked: 0 }, $"{r.Closed} zu, {r.Open} offen, {r.LeftOut} ausgelassen, {r.Elsewhere} woanders, {r.Blocked} ohne Platz");
     var bar = r.Items.OfType<Sign>().Single(); float edge = styles[drive][0].ModelCenter + styles[drive][0].Width / 2;
     Check(MathF.Abs(At(p => p.Z > 149 && p.X < 30).X + edge + cfg.Gates!["lift_gate_open"].Offset) < 0.05f && bar.Model.ToString() == cfg.Gates["lift_gate_open"].Sign, $"offene Schranke bei {bar.Node.Position}");
     Check(MathF.Abs(At(p => p.X is > 30 and < 60 && p.Z < 120).X - (40 - styles[seen][0].ModelCenter)) < 0.05f && MathF.Abs(At(p => p.X is > 15 and < 25).Y - 5) < 0.3f, "Tor nicht mittig oder nicht auf dem Boden");
+    // offenes Tor: neben dem rechten Rand; steht dort ein Haus, links
+    var open = cfg.Gates["gate_open"]; float half = styles[drive][0].Width / 2 + open.Offset + open.Width / 2, mid = styles[drive][0].ModelCenter;
+    Check(MathF.Abs(At(p => MathF.Abs(p.X) < 15 && p.Z < 120).X + mid + half) < 0.05f, "offenes Tor nicht neben der Fahrbahn");
+    var house = new BuildingEntry { Center = [-7, 100], Length = 4, Width = 60 };
+    Check(Gates.Apply(map, [gates[3]], cfg.Gates!, [], roads, styles, [], [], ground, [house]) is { Open: 1 } other && ((SingleNodeItem)other.Items[0]).Node.Position.X > 2, "offenes Tor im Haus");
+    // gesperrter Weg: offen, wenn er an beiden Enden auf befahrbare Straßen führt, an einem nur sichtbaren Weg bleibt es zu
+    EndInfo Node(long n) => new() { Kind = "node", OsmNode = n };
+    foreach (var role in new[] { "connector", "visible" })
+    {
+        var a = MakeRoad("a", [[-90, 5, 0], [-60, 5, 0]], MakeRun(0, 1, "residential", "connector")); a.End = Node(71);
+        var b = MakeRoad("b", [[-90, 5, 200], [-60, 5, 200]], MakeRun(0, 1, "residential", role)); b.End = Node(72); shut.Start = Node(71); shut.End = Node(72);
+        List<RoadEntry> net = [a, b, shut]; var ns = net.ToDictionary(x => x, x => new[] { cfg.Resolve(x.Runs[0]) });
+        var got = Gates.Apply(map, [gates[6]], cfg.Gates!, [], net, ns, [], [], ground);
+        Check(got.Open == (role == "connector" ? 1 : 0) && got.Closed == 1 - got.Open, $"gesperrter Weg an {role}: {got.Open} offen");
+    }
     // Kreuzungsfläche quer über der Straße: Das Tor rückt auf ihr heraus
     var cross = new JunctionLane(MakeRoad("j", [[30, 5, 101], [60, 5, 101]], MakeRun(0, 1, "service", "visible")), 3);
     var far = Gates.Apply(map, [gates[1]], cfg.Gates!, [], roads, styles, [cross], [], ground);

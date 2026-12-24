@@ -1370,10 +1370,11 @@ open at gates (2.5 m either side), on company yards and parking rows and farther
 
 `Gates.cs` places `barrier=gate` and `barrier=lift_gate` (`gates` in `mapping.jsonc`) across the road of the map within 3 m, for gates in a fence also across
 one that crosses it within 12 m, otherwise in the fence itself. They are closed
-only where nobody can drive: on roads that are only visible, on roads with restricted access and in fences. On drivable roads an open barrier stands to the right of the
-carriageway instead of a lift gate, and gates are left out (kind `gate_open` in `mapping.jsonc` is not set). A gate inside a junction area moves along the road up to 12 m out of it; footways and company yards stay clear. Full-height turnstiles
+only where nobody can drive: on roads that are only visible, on roads with restricted access and in fences. On drivable roads, and on restricted ones that lead to
+freely drivable roads in both directions, they stand open: the barrier to the right of the carriageway, the gate slid aside next to it (on the left if there is no room on the
+right; `gate_open` in `mapping.jsonc`). A gate inside a junction area moves along the road up to 12 m out of it; footways and company yards stay clear. Full-height turnstiles
 (`barrier=full-height_turnstile`) stand only in a fence or on a footway; the fence comes within 1 m. The models were chosen by name;
-their width and front were not measured. Off: `OSM2ETS_NO_GATES=1`.
+the width of the gate (5 m) is estimated from an editor screenshot, the others and their fronts were not measured. Off: `OSM2ETS_NO_GATES=1`.
 
 ## Pitches, helipads and loading docks
 
