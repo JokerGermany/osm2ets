@@ -617,7 +617,7 @@ def closed_roads(ways: list, edges: list, loc: dict, profile, to_xy, seen=None, 
     ways: diese Wege; edges: Kanten der Karte; to_xy: (lon, lat) → Echtmeter; seen: (lon, lat) → von der Strecke aus zu sehen?
     Je Kante zählen Punkte alle ``step_m``: höchstens ``near_m`` neben einer befahrbaren Straße oder in Sicht. Eine Kante kommt dazu,
     wenn man mindestens 40 % oder ``stretch_m`` von ihr sieht – lange nur bis zum letzten sichtbaren OSM-Knoten –, außerdem kurze
-    Verbindungen (bis ``link_m``) zwischen zwei gezeigten Wegen. Freistehende Stücke unter ``stretch_m`` entfallen. Auf ``yards``
+    Verbindungen (bis ``link_m``, auch aus mehreren Wegen hintereinander) zwischen zwei gezeigten Wegen. Freistehende Stücke unter ``stretch_m`` entfallen. Auf ``yards``
     (Firmenflächen, Umriss in lon/lat) nur Kanten dicht an der Strecke: Dort baut der Writer Depot und Hof; die Fahrgassen
     (``lanes``, OSM-Wege) verbinden dort Parkplätze und bleiben. Auf ``keep_off`` (Umriss in Echtmetern: Tankstellen samt Umgebung) kommt
     keine Kante dazu, die dort liegt oder dort an eine Straße der Karte stößt: Der Writer ersetzt die Wege der Tankstelle durch ihr Prefab
@@ -682,13 +682,36 @@ def closed_roads(ways: list, edges: list, loc: dict, profile, to_xy, seen=None, 
     # Verbindungen zwischen zwei gezeigten Wegen
     for _ in range(5):
         at = set(known)
-        for i, (a, b) in take.items():
-            ids = cand[i].node_ids()
-            at.update((ids[a], ids[b]))
-        more = [i for i, e in enumerate(cand) if i not in take and e.u in at and e.v in at and e.u != e.v and info[i][0][-1] <= link_m]
+        rest: dict = {}                  # Knoten → [(anderer Knoten, Länge, Kante, von, bis)]: was noch fehlt, auch verdeckte Enden gezeigter Wege
+        for i, e in enumerate(cand):
+            ids, cum = e.node_ids(), info[i][0]
+            a, b = take.get(i, (len(ids) - 1, len(ids) - 1))
+            if i in take:
+                at.update((ids[a], ids[b]))
+            for p, q in ((0, a), (b, len(ids) - 1)):
+                if q > p and ids[p] != ids[q]:
+                    rest.setdefault(ids[p], []).append((ids[q], cum[q] - cum[p], i, p, q))
+                    rest.setdefault(ids[q], []).append((ids[p], cum[q] - cum[p], i, p, q))
+        more = []
+        for n in sorted(at.intersection(rest)):
+            # kürzeste Ketten über Wegegrenzen bis zum nächsten gezeigten Weg
+            heap, done = [(0.0, n, ())], set()
+            while heap:
+                d, m, path = heapq.heappop(heap)
+                if m in done:
+                    continue
+                done.add(m)
+                if m != n and m in at:
+                    more.extend(path)
+                    continue
+                for o, length, *piece in rest.get(m, ()):
+                    if o not in done and d + length <= link_m:
+                        heapq.heappush(heap, (d + length, o, path + (tuple(piece),)))
         if not more:
             break
-        take.update({i: (0, len(info[i][0]) - 1) for i in more})
+        for i, p, q in more:
+            a, b = take.get(i, (p, q))
+            take[i] = (min(a, p), max(b, q))
     # freistehende kurze Stücke weg
     parent: dict = {}
 

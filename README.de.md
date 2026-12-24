@@ -407,6 +407,7 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      zu werden (`extras.visible_closed`, `false` = aus). Auf Firmenflächen nur dicht an der Strecke. Nicht dabei sind Umfahrten unter 120 m um ein
      Haus und Wege an einer Tankstelle oder bis 40 m daneben: Der Writer ersetzt sie durch sein Prefab und braucht die Straße davor für die Zufahrt.
      Endet so ein Weg offen neben einem Weg der Karte, kommt ein gewöhnlicher Weg bis 50 m dazwischen (`extras.visible_link_m`) auch dazu.
+     Verdeckte gesperrte Wege zwischen zwei gezeigten kommen bis 150 m dazu (`extras.visible_join_m`), auch über mehrere OSM-Wege hinweg.
    - Setzt eine Grundstückszufahrt einen Service-Weg der Karte an seiner Ecke geradeaus fort, hängt sie dort an ihm, damit der Writer eine
      Einmündung bauen kann.
    - Lücken im Netz bis 50 m werden geschlossen (`extras.visible_link_m`, 0 = aus): Endet ein Stück so dicht vor einem
