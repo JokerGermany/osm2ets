@@ -205,6 +205,32 @@ def test_closed_ways_fill_a_gap_together(profile):
     assert got(100.0) == set()
 
 
+def test_car_park_deck_reaches_the_road_over_a_short_bridge(profile):
+    """Gesperrter Weg vom Parkdeck: ein 6 m langes Stück Fahrgasse und ein 10 m langer Steg verbinden ihn mit der Straße. Über eine längere
+    Brücke kommt er nicht hin, und eine Fahrgasse auf dem Platz bleibt für sich weg."""
+    from array import array
+
+    from osm2ets.extras import closed_roads
+    from osm2ets.geometry import Projector
+    from osm2ets.network import Network
+    from osm2ets.osmread import Way
+    pr = Projector(profile.crs, profile.origin_lonlat)
+
+    def got(bridge):
+        nodes = {81: _pt(-300, 0), 82: _pt(0, 0), 83: _pt(300, 0), 84: _pt(0, bridge), 85: _pt(0, bridge + 6), 86: _pt(0, bridge + 90), 87: _pt(8, bridge + 6)}
+        W = {i: Way(id=i, nodes=array("q", n), tags={"highway": "service", **t}) for i, n, t in (
+            (1, [81, 82, 83], {}), (2, [82, 84], {"bridge": "yes", "layer": "1"}), (3, [84, 85], {}), (4, [85, 86], {}), (5, [85, 87], {}))}
+        roads = Network([W[1]], profile).edges
+        for e in roads:
+            e.role = "visible"
+        out = closed_roads([W[2], W[3], W[4], W[5]], roads, nodes, profile, lambda ll: pr.forward(ll[:, 0], ll[:, 1]), seen=lambda lon, lat: True,
+                           on_lots=frozenset({3, 5}))
+        assert not any("bridge" in e.way.tags for e in out)
+        return {e.way.id for e in out}
+    assert got(10.0) == {2, 3, 4}
+    assert 2 not in got(30.0)
+
+
 def test_short_path_links_two_tracks(tmp_path, profile):
     """Ein 6 m langer Pfad zwischen zwei Feldwegen neben der Autobahn wird Feldweg; der weiter entfernte rückt samt Abzweig so weit weg,
     dass zwei Einmündungen Platz haben. Ein Pfad von 14 m bleibt, wie er ist."""

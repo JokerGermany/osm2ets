@@ -178,26 +178,38 @@ public static partial class Junctions
 
     /// <summary>
     /// Freier Rechtsabbieger, der spitz in eine Kreuzung mit drei anderen Straßen läuft: Für vier Arme in diesem Winkel gibt es kein
-    /// Prefab. Er endet am Fahrbahnrand, die übrigen drei bekommen ihre Einmündung. Ein befahrbarer nur, wenn man ohne ihn auf den anderen Straßen
+    /// Prefab, ebenso an einer 2+1-Straße. Er endet am Fahrbahnrand, die übrigen drei bekommen ihre Einmündung. Ein befahrbarer nur, wenn man ohne ihn auf den anderen Straßen
     /// an sein Ende kommt (höchstens <see cref="SlipDetour"/> m): Die Kreuzung daneben übernimmt das Abbiegen, er ist nur noch zu sehen.
     /// </summary>
     public static int FreeSlips(List<RoadEntry> roads, Func<RunEntry, float> halfWidth, List<string> warnings)
     {
         if (!UseSameSide) return 0;
-        var log = new List<string>();
+        var log = new List<string>(); var ended = new List<RoadEntry>();
+        // zweimal: Ist er an einem Ende gelöst, taugt auch das andere nicht mehr als Einmündung
+        foreach (var pass in new[] { 0, 1 })
         foreach (var (node, l) in EndsOf(roads))
         {
-            if (l.Count != 4 || l.Any(e => e.R.Closed)) continue;
+            if (l.Count is not (3 or 4) || l.Any(e => e.R.Closed)) continue;
             var slip = l.Where(e => RunAt(e.R, e.AtStart) is { Oneway: true } x && x.Highway.EndsWith("_link")).ToList(); var rest = l.Except(slip).ToList();
             if (slip.Count != 1 || rest.Any(e => RunAt(e.R, e.AtStart).Oneway)) continue;
+            // an einer 2+1-Straße gibt es auch für ihn allein kein Prefab: Er läge bis zur Mitte quer über ihren Spuren
+            if (rest.Count == 2 && (rest[0].R == rest[1].R || !rest.Any(e => Class21(RunAt(e.R, e.AtStart)) == 2) && !(pass == 1 && ended.Contains(slip[0].R)))) continue;
             var (r, st) = slip[0]; var d = AwayWithin(r, st, 15); bool sight = l.All(e => e.R.Role == MappingConfig.VisibleRole);
-            if (!sight && ((st ? r.End : r.Start) is not { Kind: "node", OsmNode: long far } || Detour(roads, r, node, far) > SlipDetour)) continue;
+            if (!sight && !Detached.Any(x => x.R == r) && ((st ? r.End : r.Start) is not { Kind: "node", OsmNode: long far } || Detour(roads, r, node, far) > SlipDetour)) continue;
             if (rest.Max(e => Vector2.Dot(d, AwayWithin(e.R, e.AtStart, 15))) < 0.55f) continue;       // steiler als 57° zu jeder: ein richtiger Arm
             float need = rest.Max(e => Overlaps.TrimNeeded(r, st, e.R, halfWidth)); if (need > Overlaps.MaxTrim || Interchanges.ArcLengthOf(r) < need + 5) continue;
             if (need > Overlaps.Tolerance) Overlaps.CutEnd(r, st, need);
             var cut = new EndInfo { Kind = "trimmed", OsmNode = node }; if (st) r.Start = cut; else r.End = cut;
             if (!sight) { r.Role = MappingConfig.VisibleRole; foreach (var x in r.Runs) x.Role = MappingConfig.VisibleRole; }
-            r.LengthM = Interchanges.ArcLengthOf(r); Detached.Add((r, st)); log.Add($"{r.Id} an {node}");
+            r.LengthM = Interchanges.ArcLengthOf(r); Detached.Add((r, st)); ended.Add(r); log.Add($"{r.Id} an {node}");
+            if (rest.Count == 2) JoinPair(roads, rest[0], rest[1]);
+        }
+        // an beiden Enden gekürzt: ein loses Stück neben der Kreuzung, sie übernimmt das Abbiegen
+        var loose = ended.GroupBy(r => r).Where(g => g.Count() == 2).Select(g => g.Key).ToHashSet();
+        if (loose.Count > 0)
+        {
+            roads.RemoveAll(loose.Contains); Detached.RemoveAll(x => loose.Contains(x.R));
+            warnings.Add($"Info: {loose.Count} freie Rechtsabbieger ohne Anschluss an beiden Enden weggelassen: {string.Join(", ", loose.Select(r => r.Id))}");
         }
         if (log.Count > 0) warnings.Add($"Info: {log.Count} freie Rechtsabbieger vor einer Kreuzung am Fahrbahnrand beendet: {string.Join(", ", log)}");
         return log.Count;

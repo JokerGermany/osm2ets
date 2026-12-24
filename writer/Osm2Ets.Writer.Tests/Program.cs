@@ -411,6 +411,10 @@ static void BuildingCatalogShipped()
     Check(Enumerable.Range(0, 20).Any(i => OsmBuildings.Choose(cat, "apartments", 28, 28, 53, $"h{i}") is { } t && t.Model.Max[1] * t.ScaleY > 40), "Hochhaus mit 53 m Höhe nicht gefunden");
     // WC-Haus eines Rastplatzes: das Modell deutscher Rastplätze, obwohl das Rechteck in OSM etwas abweicht
     Check(OsmBuildings.Choose(cat, "toilets", 10.5, 8.7, null, "w3") is { Model.Token: "dlc_fr_139", Tiles: 1 }, "WC-Haus nicht gefunden");
+    // Einzelgarage 6 × 3,5 m und Häuschen 8 × 7,5 m: im zweiten Anlauf stärker verkleinert; ein Büro dieser Größe nicht
+    Check(OsmBuildings.Choose(cat, "garage", 6, 3.5, null, "w4") is { Tiles: 1 } gar && gar.ScaleLong >= OsmBuildings.SmallMinScale - 1e-3f && gar.ScaleShort >= OsmBuildings.SmallMinScale - 1e-3f, "Einzelgarage ohne Modell");
+    Check(OsmBuildings.Choose(cat, "house", 8, 7.5, null, "w5") is not null, "kleines Haus ohne Modell");
+    Check(OsmBuildings.Choose(cat, "commercial", 8, 7.5, null, "w6") is null, "kleines Büro bekam ein zu großes Modell");
     // Winzige Hütte (2 × 1,5 m): kein Modell passt
     Check(OsmBuildings.Choose(cat, "shed", 2, 1.5, null, "w2") is null, "Hütte 2 × 1,5 m bekam ein Modell");
     // Gewächshäuser: Module 9,3 m breit; jede Breite ab 6,5 m lässt sich treffen (0,7…1,45), große Anlagen
@@ -6775,6 +6779,20 @@ static void DriveableSlipEnds()
     Check(Junctions.FreeSlips(l, _ => 4, w) == 1 && l[0] is { Role: "visible", End.Kind: "trimmed" } && l[0].Runs.All(x => x.Role == "visible") && LenOf(l[0]) < 55, $"{l[0].Role}, Ende {l[0].End?.Kind}, {LenOf(l[0]):0} m");
     l = Net(false);
     Check(Junctions.FreeSlips(l, _ => 4, w) == 0 && l[0].Role == "connector", "einzige Verbindung getrennt");
+    // an einer 2+1-Straße auch ohne weitere Kreuzung, die Straße läuft durch; am anderen Ende ebenso gelöst entfällt er. An einer
+    // Landstraße 1+1 allein bleibt er: dort gibt es ein Prefab
+    static List<RoadEntry> Two(bool wide)
+    {
+        var slip = NodeRoad("x", "secondary_link", "visible", 7, 1, [-60, 5, 60], [-60, 5, 30], [-30, 5, 8], [0, 5, 0]); slip.Runs[0].Oneway = true; slip.Runs[0].Lanes = 1;
+        List<RoadEntry> l = [slip, NodeRoad("w", "secondary", "visible", 2, 1, [-90, 5, 0], [0, 5, 0]), NodeRoad("e", "secondary", "visible", 1, 3, [0, 5, 0], [120, 5, 0]),
+                             NodeRoad("n", "tertiary", "visible", 8, 7, [-60, 5, 200], [-60, 5, 60]), NodeRoad("s", "tertiary", "visible", 7, 9, [-60, 5, 60], [-62, 5, 20])];
+        if (wide) foreach (var r in l.Skip(1).Take(2)) { r.Runs[0].Lanes = 3; r.Runs[0].LanesForward = 2; r.Runs[0].LanesBackward = 1; }
+        return l;
+    }
+    Junctions.Detached.Clear(); l = Two(true);
+    Check(Junctions.FreeSlips(l, _ => 3, w) == 2 && l.All(r => r.Id != "x") && l.Count == 2 && l.Any(r => Math.Abs(LenOf(r) - 210) < 0.1), $"{l.Count} Straßen: {string.Join(", ", l.Select(r => $"{r.Id} {LenOf(r):0} m"))}");
+    Junctions.Detached.Clear(); l = Two(false);
+    Check(Junctions.FreeSlips(l, _ => 3, w) == 0 && l.Count == 5, "Einmündung an der Landstraße gelöst"); Junctions.Detached.Clear();
 }
 
 static void LooseEndTrimmed()

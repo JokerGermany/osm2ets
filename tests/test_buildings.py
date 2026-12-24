@@ -120,6 +120,20 @@ def test_buildings_along_access_roads_and_churches_from_afar(tmp_path, profile):
     assert {b["osm"] for b in model["buildings"]} == {"w102", "w103", "w105"}
 
 
+def test_angled_house_leaves_its_yard_free(tmp_path, profile):
+    """Ein Wohnhaus mit deutlichem Winkel (Flügel 7 m breit) kommt als zwei Rechtecke, die Garage in seinem Hof bleibt stehen."""
+    nodes, ways = {}, []
+    _motorway(nodes, ways)
+    for k, (x, y) in enumerate([(0, 0), (22, 0), (22, 7), (7, 7), (7, 20), (0, 20)]):
+        nodes[200 + k] = _pt(x, 60 + y)
+    ways.append((201, [200, 201, 202, 203, 204, 205, 200], {"building": "house"}))
+    _box(nodes, ways, 202, 14, 72, 6, 4, tags={"building": "garage"})
+    model = build(str(write_osm(tmp_path / "h.osm", nodes, ways)), profile, "L1")
+    by_id = {b["osm"]: b for b in model["buildings"]}
+    assert set(by_id) == {"w201/0", "w201/1", "w202"}
+    assert sorted(by_id[k]["width"] for k in ("w201/0", "w201/1")) == pytest.approx([7, 7], abs=0.3)
+
+
 def test_angled_hall_becomes_two_rectangles(tmp_path, profile):
     """Eine große Halle mit Winkel kommt als zwei Rechtecke, die ihre Flügel genau treffen; dazwischen bleibt der Hof frei, und das Haus
     darin fällt nicht weg. Kleine Häuser mit Winkel und volle Rechtecke bleiben ein Stück."""

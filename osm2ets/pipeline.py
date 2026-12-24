@@ -459,7 +459,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     # 5a. Gesperrte Wege und Fahrgassen abseits der Parkplätze, die man von der Strecke aus sieht
     if use_vis and ext.get("visible_closed", True) and excl_access:
         from .extras import FOOT_ONLY as _FOOT, closed_links, closed_roads, split_edges
-        extra, lanes = _closed_ways(input_path, (vis_classes | via) - _FOOT, excl_access, excl_service,
+        extra, lanes, on_lots = _closed_ways(input_path, (vis_classes | via) - _FOOT, excl_access, excl_service,
                                     {w.id for w in all_ways} | {w.id for w in stub_ways})
         cloc = {**vis_loc, **vis_stats["locations"], **read_node_locations(input_path, {n for w in extra for n in w.nodes})}
         if stub_stats:
@@ -469,7 +469,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
             return cpr.forward(ll[:, 0], ll[:, 1])
         found = closed_roads(extra, selected, cloc, profile, real_xy, seen=seen, near_m=vis_near,
                              stretch_m=ext["visible_stretch_m"] * profile.scale_h, link_m=ext["visible_join_m"] * profile.scale_h,
-                             yards=yards if sites else None, lanes=lanes, keep_off=_fuel_sites(input_path, real_xy))
+                             yards=yards if sites else None, lanes=lanes, keep_off=_fuel_sites(input_path, real_xy), on_lots=on_lots)
         vis_stats["closed"] = len(found)
         if found:
             log.info("%d gesperrte Wege und Fahrgassen in Sicht", len(found))
@@ -732,9 +732,9 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     }
 
 
-def _closed_ways(input_path: str, classes: frozenset, excl_access: frozenset, excl_service: frozenset, have: set) -> tuple[list, frozenset]:
+def _closed_ways(input_path: str, classes: frozenset, excl_access: frozenset, excl_service: frozenset, have: set) -> tuple[list, frozenset, frozenset]:
     """Wege für extras.closed_roads: gesperrte Straßen und Feldwege (access=no|private) und Fahrgassen (service=parking_aisle), die zur
-    Hälfte auf keinem Parkplatz liegen (deren OSM-Wege dazu). Sperre und Art fallen weg – man sieht sie nur. Grundstückszufahrten zeichnet
+    Hälfte auf keinem Parkplatz liegen (deren OSM-Wege dazu, ebenso die der übrigen). Sperre und Art fallen weg – man sieht sie nur. Grundstückszufahrten zeichnet
     der Writer."""
     from shapely.geometry import LineString, Polygon
     from shapely.ops import unary_union
@@ -751,7 +751,7 @@ def _closed_ways(input_path: str, classes: frozenset, excl_access: frozenset, ex
             if len(ll) >= 2 and (lots is None or LineString(ll).intersection(lots).length < 0.5 * LineString(ll).length):
                 off.add(w.id)
     return [Way(id=w.id, nodes=w.nodes, tags={k: v for k, v in w.tags.items() if k != "access" and not (k == "service" and v == "parking_aisle")})
-            for w in ways if (w.id in off if w.tags.get("service") == "parking_aisle" else w.tags.get("access") in excl_access)], frozenset(off)
+            for w in ways if w.tags.get("service") == "parking_aisle" or w.tags.get("access") in excl_access], frozenset(off), frozenset(w.id for w in aisles if w.id not in off)
 
 
 FUEL_ROOM_M = 40.0   # Platz um eine Tankstelle für die Einmündung ihrer Zufahrt
