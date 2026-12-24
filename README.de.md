@@ -561,7 +561,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
   `distance_signs[]` und `sign_posts[]` – siehe Schilder an Kreuzungen und Ausfahrten.
 - `street_items[]`: Objekte an der Straße mit `osm`, `kind`, `position` [x, z], `bearing` (OSM `direction` in Grad oder null), bei Haltestellen
   `shelter` und `shelter_position`, bei Containern `materials` – siehe Objekte an der Straße.
-- `walls[]`: Mauern (`barrier=wall`) mit `osm`, `wall`, `material`, `height` (m), `layer`, `points` [x, z].
+- `walls[]`: Mauern (`barrier=wall`, `retaining_wall`) mit `osm`, `barrier`, `wall`, `material`, `height` (m), `layer`, `points` [x, z].
 - `turn_arrows[]`: OSM-Wege der Karte mit `turn:lanes`: `way`, `points` [x, z], `forward`/`backward` (je Fahrstreifen von links seine Richtungen) –
   siehe Fahrbahnmarkierungen.
 - `driveways[]`: Grundstückszufahrten nahe der Strecke mit `osm_way`, `points` [x, z], `surface` – siehe Sichtstücke.
@@ -1373,7 +1373,11 @@ dort kein Platz (Haus, Firmen-Depot), entfällt es. Das Protokoll zählt gesetzt
 `wall=*`, die mindestens 50 m lang sind und zu 70 % höchstens 40 m neben einer Autobahn oder Kraftfahrstraße herlaufen; `material=concrete` als Betonmauer, alles
 andere als Steinmauer. Modelle nur nach ihren Namen gewählt; `height` wird gelesen, aber nicht umgesetzt. Steht die Mauer zu nah an einer Straße der Karte, rückt
 sie bis 6 m an den Rand. Offen bleibt sie, wo eine Straße sie kreuzt, in Häusern, neben Brücken mit tiefer liegendem Boden und an Böschungen über 70 %. Weiter als
-60 m (Lärmschutz 150 m) von jeder Straße und auf Brücken (`layer` > 0) entfällt sie. Stützmauern (`retaining_wall`) fehlen noch. Aus: `OSM2ETS_NO_WALLS=1`.
+60 m (Lärmschutz 150 m) von jeder Straße und auf Brücken (`layer` > 0) entfällt sie. Aus: `OSM2ETS_NO_WALLS=1`.
+
+Stützmauern (`barrier=retaining_wall`, rechts der Linie tiefer) stehen auf dem tieferen Boden und sind 1 oder 2 m hoch, je nach Geländestufe der Karte
+(`retaining_1m`, `retaining_2m`; `height` = Modellhöhe nach dem Namen der Variante). Bei höheren Stufen kommen bis zu vier Reihen übereinander. Das Gelände selbst ändern
+sie nicht.
 
 ## Schilder an Kreuzungen und Ausfahrten
 

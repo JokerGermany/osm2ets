@@ -139,13 +139,13 @@ def street_item_entries(input_path: str, profile, projector) -> tuple[list, dict
 
 
 def wall_entries(input_path: str, profile, projector) -> tuple[list, dict]:
-    """[{osm, wall, material, height, layer, points [[x, z], …]}] – Mauern (barrier=wall) in Wegrichtung, Spielkoordinaten (z = Süden).
+    """[{osm, barrier, wall, material, height, layer, points [[x, z], …]}] – Mauern (barrier=wall) und Stützmauern (retaining_wall, rechts tiefer) in Wegrichtung, Spielkoordinaten (z = Süden).
 
     wall: wall=* (noise_barrier, stone_wall, …), height in Metern; fehlende Angaben sind null. Welches Modell und wo Platz ist, entscheidet der
     Writer. Umgrenzte Flächen (area=yes) sind keine Linien und fehlen."""
     out, length = [], 0.0
     for w in osmium.FileProcessor(input_path, osmium.osm.NODE | osmium.osm.WAY).with_locations():
-        if not w.is_way() or w.tags.get("barrier") != "wall" or w.tags.get("area") == "yes":
+        if not w.is_way() or w.tags.get("barrier") not in ("wall", "retaining_wall") or w.tags.get("area") == "yes":
             continue
         pts = [(nd.lon, nd.lat) for nd in w.nodes if nd.location.valid()]
         if len(pts) < 2:
@@ -155,7 +155,7 @@ def wall_entries(input_path: str, profile, projector) -> tuple[list, dict]:
         m = re.match(r"\s*(\d+(?:[.,]\d+)?)\s*m?\s*$", w.tags.get("height") or "")
         layer = w.tags.get("layer") or "0"
         length += sum(math.dist(a, b) for a, b in zip(line, line[1:]))
-        out.append({"osm": f"w{w.id}", "wall": w.tags.get("wall"), "material": w.tags.get("material"),
+        out.append({"osm": f"w{w.id}", "barrier": w.tags.get("barrier"), "wall": w.tags.get("wall"), "material": w.tags.get("material"),
                     "height": float(m[1].replace(",", ".")) if m else None, "layer": int(layer) if re.fullmatch(r"-?\d+", layer) else 0, "points": line})
     out.sort(key=lambda e: int(e["osm"][1:]))
     return out, {"read": len(out), "length_m": round(length)}

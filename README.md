@@ -553,7 +553,7 @@ This is an approximation from OSM tags, not a survey.
   and `sign_posts[]` – see Signs at junctions and exits.
 - `street_items[]`: roadside objects with `osm`, `kind`, `position` [x, z], `bearing` (OSM `direction` in degrees or null), `shelter` and
   `shelter_position` for bus stops, `materials` for containers – see Roadside objects.
-- `walls[]`: walls (`barrier=wall`) with `osm`, `wall`, `material`, `height` (m), `layer`, `points` [x, z].
+- `walls[]`: walls (`barrier=wall`, `retaining_wall`) with `osm`, `barrier`, `wall`, `material`, `height` (m), `layer`, `points` [x, z].
 - `turn_arrows[]`: OSM ways of the map with `turn:lanes`: `way`, `points` [x, z], `forward`/`backward` (the directions of each lane, from the
   left) – see Lane markings.
 - `driveways[]`: driveways near the route with `osm_way`, `points` [x, z], `surface` – see Visible pieces.
@@ -1313,7 +1313,11 @@ room (house, company depot) it is left out. The log counts what was placed and l
 `wall=*` that are at least 50 m long and run for 70 % within 40 m of a motorway or trunk road; `material=concrete` as a concrete wall, everything else as a stone
 wall. The models were chosen by name only; `height` is read but not used. A wall too close to a road of the map moves up to 6 m to its edge. It stays open where a
 road crosses it, inside houses, beside bridges with lower ground and on slopes above 70 %. Farther than 60 m (noise barriers 150 m) from any road and on bridges
-(`layer` > 0) it is left out. Retaining walls (`retaining_wall`) are still missing. Off: `OSM2ETS_NO_WALLS=1`.
+(`layer` > 0) it is left out. Off: `OSM2ETS_NO_WALLS=1`.
+
+Retaining walls (`barrier=retaining_wall`, lower on the right of the line) stand on the lower ground and are 1 or 2 m high, depending on the step in the terrain of the
+map (`retaining_1m`, `retaining_2m`; `height` = model height by the name of the variant). Higher steps get up to four rows on top of each other. They do not change the
+terrain itself.
 
 ## Signs at junctions and exits
 

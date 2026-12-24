@@ -14,6 +14,7 @@ var tests = new List<(string Name, Action Body)>
     ("Prüfung: kaputte Straßen werden erkannt", ValidateRejectsBrokenRoads),
     ("Aufbau: Stücke, Typwechsel, Startpunkt, Maßstab", BuildProducesExpectedMap),
     ("Speichern und erneut laden", SaveAndReopen),
+    ("Stützmauer: steht am tiefen Boden, Höhe und Reihen nach der Geländestufe, dicht an der Straße auf deren Höhe", RetainingWalls),
     ("Mauern: Lärmschutz neben der Autobahn, Abstand zur Fahrbahn, Lücke an kreuzender Straße, Brücke und weit weg entfallen", WallsFromOsm),
     ("lanes=3 ohne Richtung: Aufteilung aus 2+1-Nachbar oder zwei Richtungsfahrbahnen, sonst Landstraße", LaneSplitFromNeighbours),
     ("Mod: Manifest, Beschreibung und LIESMICH neben der Karte, eigene Dateien bleiben", ModFilesWritten),
@@ -6474,4 +6475,33 @@ static void WallsFromOsm()
     var m = Put(null, 0, [303, 100], [303, 160]);
     Check(m.R is { Plain: 1, Noise: 0 } && m.C[0].Subcurves[0].Model.ToString() == cfg.Walls!["stone"].Model && m.C.All(c => c.Node.Position.X >= 300 + half + cfg.Walls!["stone"].Clearance - 0.05f && c.Node.Position.X < 309), $"Abstand {m.C[0].Node.Position.X}");
     Check(Put("noise_barrier", 1, [20, 100], [20, 160]).R is { Bridge: 1, Items.Count: 0 } && Put(null, 0, [900, 0], [900, 60]).R is { Far: 1, Items.Count: 0 }, "Brücke oder weit weg");
+}
+
+static void RetainingWalls()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    var road = MakeRoad("r", [[40, 10, 0], [40, 10, 200]], MakeRun(0, 1, "residential", "visible"));
+    var styles = new Dictionary<RoadEntry, ResolvedStyle[]> { [road] = [cfg.Resolve(road.Runs[0])] };
+    // Boden: links (x > 20) auf 10 m, rechts um step tiefer; die Linie läuft nach Süden, rechts von ihr liegt Westen
+    List<Curve> Put(float step, double x = 20)
+    {
+        var map = new Map(); map.AddSector(0, 0);
+        var g = Terrain.Add(map, new(20, 10, 10), new(20, 10, 90), "1", 20, 20);
+        foreach (var (t, low) in new[] { (g.Left.Terrain, false), (g.Right.Terrain, true) })
+        {
+            t.QuadData.Offsets.Clear(); t.QuadData.Cols = 1; t.QuadData.Rows = 1;
+            float a = low ? 0 : 0.01f, b = low ? -20 : 20, y = low ? -step : 0;
+            foreach (var (i, j, ox, oz) in new[] { (0, 0, a, 0f), (1, 0, a, 80f), (0, 1, b, 0f), (1, 1, b, 80f) }) t.QuadData.Offsets.Add(new() { X = (ushort)i, Y = (ushort)j, Data = new Vector3(ox, y, oz) });
+        }
+        return Walls.Apply(map, [new WallEntry { Osm = "w9", Barrier = "retaining_wall", Points = [[x, 20], [x, 80]] }], cfg.Walls!, [road], styles, [], [], new Ground(map)).Items;
+    }
+    string V(Curve c) => c.Subcurves[0].CenterPartVariation.ToString();
+    var flat = Put(0); var mid = Put(1.5f); var deep = Put(3.5f);
+    Check(flat.Count == 1 && V(flat[0]) == "1mx4m" && MathF.Abs(flat[0].Node.Position.Y - (10 - Walls.Sink)) < 0.05f, $"eben: {flat.Count} {V(flat[0])} {flat[0].Node.Position.Y}");
+    Check(mid.Count == 1 && V(mid[0]) == "2mx4m" && MathF.Abs(mid[0].Node.Position.Y - (8.5f - Walls.Sink)) < 0.1f, $"1,5 m: {mid.Count} {V(mid[0])} {mid[0].Node.Position.Y}");
+    var ys = deep.Select(c => c.Node.Position.Y).Order().ToList();
+    Check(deep.Count == 2 && MathF.Abs(ys[1] - ys[0] - 2) < 0.01f && ys[1] + 2 > 10 && ys[0] < 6.6f, $"3,5 m: {string.Join(" ", ys)}");
+    // am Straßenrand, wo das Gelände keine Punkte hat: Höhe der Straße
+    var edge = Put(0, 40 - styles[road][0].Width / 2 - 1);
+    Check(edge.Count >= 1 && edge.All(c => MathF.Abs(c.Node.Position.Y - (10 - Walls.Sink)) < 0.05f), "Straßenrand");
 }

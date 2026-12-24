@@ -344,7 +344,10 @@
   "walls": {
     "noise_barrier": { "model": "0u001", "variation": "long", "start": "start1", "end": "end1", "clearance": 1.5, "view_distance": 1000 },
     "concrete": { "model": "de_0v002", "variation": "v1", "start": "start1", "end": "end1", "clearance": 0.8, "view_distance": 500 },
-    "stone": { "model": "0f003", "variation": "default", "start": "start1", "end": "end1", "clearance": 0.8, "view_distance": 400 }
+    "stone": { "model": "0f003", "variation": "default", "start": "start1", "end": "end1", "clearance": 0.8, "view_distance": 400 },
+    // Stützmauern (barrier=retaining_wall): concrete_wall_02_blke, Höhe nach den Namen der Varianten (1mx4m, 2mx4m), Farbe 4 = default
+    "retaining_1m": { "model": "blke_07001", "variation": "1mx4m", "start": "s1mx4m", "end": "e1mx4m", "height": 1, "color": 4, "clearance": 0.8, "view_distance": 500 },
+    "retaining_2m": { "model": "blke_07001", "variation": "2mx4m", "start": "s2mx4m", "end": "e2mx4m", "height": 2, "color": 4, "clearance": 0.8, "view_distance": 500 }
   },
   // Tempolimits nach OSM maxspeed / maxspeed:forward|backward: Schilder mit Verkehrsregel (sign.sii,
   // traffic_rule.limit_NN bzw. limit_end) – das Spiel setzt Tempolimits über solche Schilder. Deutsche

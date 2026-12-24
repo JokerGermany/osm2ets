@@ -62,8 +62,9 @@ def test_walls(tmp_path, profile):
     lon, lat = NODES[2][:2]
     nodes = {**NODES, 920: (lon, lat + 0.001), 921: (lon + 0.001, lat + 0.001), 922: (lon + 0.001, lat + 0.002)}
     ways = list(WAYS) + [(1920, [920, 921, 922], {"barrier": "wall", "wall": "noise_barrier", "height": "3,5 m", "layer": "1"}), (1921, [920, 922], {"barrier": "wall"}),
-                         (1922, [920, 921], {"barrier": "fence"}), (1923, [920, 921, 922, 920], {"barrier": "wall", "area": "yes"})]
+                         (1922, [920, 921], {"barrier": "fence"}), (1923, [920, 921, 922, 920], {"barrier": "wall", "area": "yes"}), (1924, [922, 921], {"barrier": "retaining_wall"})]
     m = build(str(write_osm(tmp_path / "w.osm", nodes, ways)), profile, "L3")
-    a, b = m["walls"]
+    a, b, c = m["walls"]
+    assert (a["barrier"], b["barrier"], c["barrier"]) == ("wall", "wall", "retaining_wall") and c["points"][0] == a["points"][2]
     assert (a["osm"], a["wall"], a["height"], a["layer"], len(a["points"])) == ("w1920", "noise_barrier", 3.5, 1, 3)
-    assert (b["osm"], b["wall"], b["height"], b["layer"]) == ("w1921", None, None, 0) and m["stats"]["walls"]["read"] == 2
+    assert (b["osm"], b["wall"], b["height"], b["layer"]) == ("w1921", None, None, 0) and m["stats"]["walls"]["read"] == 3
