@@ -104,6 +104,44 @@ def test_buildings_near_route(tmp_path, profile):
     assert model["stats"]["buildings"]["nested"] == 1
 
 
+def test_buildings_along_access_roads_and_churches_from_afar(tmp_path, profile):
+    """Auch an Zufahrten zu Firmen stehen Häuser; eine Kirche sieht man weiter als ein Haus."""
+    nodes = {1: _pt(-3000, 0), 2: _pt(-200, 0), 3: _pt(3000, 0), 21: _pt(0, -150), 31: _pt(100, -700), 32: _pt(100, -900)}
+    ways = [(1, [1, 2, 3], {"highway": "motorway", "oneway": "no", "ref": "A 9"}), (2, [2, 21], {"highway": "motorway_link", "oneway": "no"}),
+            (3, [21, 31, 32], {"highway": "unclassified"})]
+    _box(nodes, ways, 101, 100, -960, 150, 100, tags={"landuse": "industrial"})
+    _box(nodes, ways, 102, 100, -950, 50, 40, tags={"building": "industrial", "name": "Huber"})
+    _box(nodes, ways, 103, 130, -720, 12, 9, tags={"building": "house"})
+    _box(nodes, ways, 104, -2000, 900, 12, 9, tags={"building": "house"})
+    _box(nodes, ways, 105, -2000, 950, 25, 12, tags={"building": "church"})
+    _box(nodes, ways, 106, -2000, 1900, 25, 12, tags={"building": "church"})
+    model = build(str(write_osm(tmp_path / "z.osm", nodes, ways)), profile, "L1")
+    assert [c["names"] for c in model["companies"]] == [["Huber"]]
+    assert {b["osm"] for b in model["buildings"]} == {"w102", "w103", "w105"}
+
+
+def test_angled_hall_becomes_two_rectangles(tmp_path, profile):
+    """Eine große Halle mit Winkel kommt als zwei Rechtecke, die ihre Flügel genau treffen; dazwischen bleibt der Hof frei, und das Haus
+    darin fällt nicht weg. Kleine Häuser mit Winkel und volle Rechtecke bleiben ein Stück."""
+    nodes, ways = {}, []
+    _motorway(nodes, ways)
+    ell = [(0, 0), (80, 0), (80, 20), (20, 20), (20, 60), (0, 60)]
+    turn = math.radians(25)
+    for k, (x, y) in enumerate(ell):
+        nodes[200 + k] = _pt(-200 + x * math.cos(turn) - y * math.sin(turn), 60 + x * math.sin(turn) + y * math.cos(turn))
+        nodes[210 + k] = _pt(100 + x / 8, 60 + y / 8)
+    ways += [(201, [200, 201, 202, 203, 204, 205, 200], {"building": "warehouse"}), (202, [210, 211, 212, 213, 214, 215, 210], {"building": "house"})]
+    c = (-200 + 45 * math.cos(turn) - 40 * math.sin(turn), 60 + 45 * math.sin(turn) + 40 * math.cos(turn))
+    _box(nodes, ways, 203, *c, 12, 9, angle_deg=25, tags={"building": "house"})
+    model = build(str(write_osm(tmp_path / "w.osm", nodes, ways)), profile, "L1")
+    by_id = {b["osm"]: b for b in model["buildings"]}
+    assert set(by_id) == {"w201/0", "w201/1", "w202", "w203"} and model["stats"]["buildings"]["split"] == 1
+    sizes = sorted((by_id[k]["length"], by_id[k]["width"]) for k in ("w201/0", "w201/1"))
+    assert sizes in ([pytest.approx((40, 20), abs=0.4), pytest.approx((80, 20), abs=0.4)],
+                     [pytest.approx((60, 20), abs=0.4), pytest.approx((60, 20), abs=0.4)])
+    assert all(b["fill"] > 0.98 for k, b in by_id.items() if "/" in k)
+
+
 def test_greenhouse_rows_fill_area():
     """Reihen entlang der Längsseite, 9,4 m breit, 2,5 m Weg, 1,5 m Rand, mittig; zu schmale Fläche: keine."""
     a = math.radians(30)

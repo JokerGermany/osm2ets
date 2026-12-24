@@ -38,13 +38,13 @@ public static partial class Junctions
     /// <summary>Gebäudebezeichnungen statt Firmennamen (Halle 3, Lager, Verwaltung …).</summary>
     private static readonly Regex DescriptiveRe = R(@"^(\w*halle|\w*gebäude|\w*lager|werk|werkstatt|büro|verwaltung|produktion|anbau|neubau|altbau|silo|tank|tor|pforte|wache|kantine|trafo\w*|umspannwerk|block|bau|haus|teil|hof)([\s\-]*[0-9a-z]{0,3})?$|^[\d\s\-.]*$");
     private static readonly Regex LegalRe = R(@"[\s,]+(gmbh\s*&\s*co\.?\s*kg(aa)?|gmbh|mbh|ag|se|kg|ohg|e\.\s?k\.?|ug(\s*\(haftungsbeschränkt\))?|ltd\.?|inc\.?|s\.\s?a\.?|b\.\s?v\.?|s\.\s?r\.\s?l\.?)$");
-    /// <summary>Längere Namen sind eher Beschreibungen (Franchise-Nehmer …) als Firmennamen.</summary>
-    private const int MaxNameLength = 32;
+    /// <summary>Längere Namen sind auch ohne Rechtsform eher Beschreibungen (Franchise-Nehmer …) als Firmennamen.</summary>
+    private const int MaxNameLength = 34;
 
     /// <summary>
     /// Echter Name für ein Depot dieser Art (<see cref="KindOf"/>): unter den benannten Objekten der Fläche
     /// (Fläche, Gebäude nach Größe, Punkte) das erste, das zur Art passt – Supermarkt für einen Lebensmittel-
-    /// markt, Laden für übrigen Handel, Baufirma, Chemie, Logistik; sonst (nicht bei Handel) das erste
+    /// markt, Laden (sonst ein Gebäude mit building=retail) für übrigen Handel, Baufirma, Chemie, Logistik; sonst (nicht bei Handel) das erste
     /// benannte Firmengebäude oder -objekt. Angezeigt wird die Marke, sonst der Name, sonst der Betreiber,
     /// ohne „Fa.“/„Firma“ davor und „Niederlassung …“ dahinter. Mehrere Marken (brand=Volvo;Renault) sind die Waren eines Händlers,
     /// nicht sein Name: Dann gilt der Name, nur ohne ihn die erste Marke. Flächennamen, die einen Ort nennen (Gewerbegebiet …), und Tankstellen,
@@ -67,7 +67,7 @@ public static partial class Junctions
             int score = (kind, flavor) switch
             {
                 ("retail", "grocery") => Vals("shop").Any(s => s is "supermarket" or "convenience" or "grocery") || MarketRe.IsMatch(all) ? 0 : -1,
-                ("retail", _) => shop ? 0 : -1,
+                ("retail", _) => shop ? 0 : Vals("building").Contains("retail") ? 1 : -1,
                 ("construction", _) => BauRe.IsMatch(all) || Vals("craft").Any(c => c is "builder" or "construction" or "roofer" or "carpenter")
                                        || Vals("industrial").Any(i => i is "construction" or "building_materials") ? 0 : generic ? 1 : -1,
                 ("chemical", _) => ChemRe.IsMatch(all) || Vals("industrial").Any(i => i is "chemical" or "oil" or "refinery") ? 0 : generic ? 1 : -1,
@@ -84,6 +84,7 @@ public static partial class Junctions
         {
             if (string.IsNullOrWhiteSpace(s)) return null;
             s = Regex.Replace(BranchRe.Replace(FirmaRe.Replace(s.Trim(), ""), ""), @"\s+", " ");
+            if (s.Length > MaxNameLength) s = LegalRe.Replace(s, "");
             return s.Length is > 0 and <= MaxNameLength ? s : null;
         }
     }

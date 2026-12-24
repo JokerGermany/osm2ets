@@ -51,51 +51,119 @@ internal static class Triangles
             var bas = roads.FirstOrDefault(r => !IsLink(r) && Len(r) <= MaxBase &&
                 ((Node(r.Start) == a && Node(r.End) == b) || (Node(r.Start) == b && Node(r.End) == a)));
             if (bas is null || !roads.Contains(arms[0]) || !roads.Contains(arms[1])) continue;
-            // Straßenstück in der Mitte teilen (an einem Punkt in der Mitte der Länge)
-            double half = Len(bas) / 2, acc = 0; int k = 0;
-            while (k < bas.Points.Count - 2 && acc + Seg(bas, k) < half) { acc += Seg(bas, k); k++; }
-            double t = Math.Clamp((half - acc) / Math.Max(Seg(bas, k), 1e-6), 0, 1);
-            var p0 = bas.Points[k]; var p1 = bas.Points[k + 1];
-            var mid = new[] { p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t, p0[2] + (p1[2] - p0[2]) * t };
-            long id = synth--;
-            var second = new RoadEntry
-            {
-                Id = bas.Id + "t", Chain = bas.Chain, Piece = bas.Piece, Role = bas.Role,
-                Start = new EndInfo { Kind = "node", OsmNode = id }, End = bas.End,
-                Points = new List<double[]> { mid }.Concat(bas.Points.Skip(k + 1)).ToList(),
-                Runs = bas.Runs.Where(x => x.To > k).Select(x => x.Span(Math.Max(0, x.From - k), x.To - k)).ToList(),
-            };
-            int cnt = k + 2;   // Punkte 0..k und mid
-            bas.Runs = bas.Runs.Where(x => x.From < k + 1).Select(x => x.Span(x.From, Math.Min(x.To, k + 1))).ToList();
-            bas.Points = bas.Points.Take(k + 1).Append(mid).ToList();
-            bas.End = new EndInfo { Kind = "node", OsmNode = id };
-            if (bas.Points.Count != cnt) continue;
-            // Rampe vom Scheitel bis zur Mitte verlängern
-            var apexPt = Node(stem.End) == apex ? stem.Points[^1] : stem.Points[0];
-            var ext = new[] { apexPt[0] + (mid[0] - apexPt[0]) * 0.5, apexPt[1] + (mid[1] - apexPt[1]) * 0.5, apexPt[2] + (mid[2] - apexPt[2]) * 0.5 };
-            if (Node(stem.End) == apex)
-            {
-                stem.Points = stem.Points.Append(ext).Append(mid).ToList();
-                stem.Runs[^1].To = stem.Points.Count - 1;
-                stem.End = new EndInfo { Kind = "node", OsmNode = id };
-            }
-            else
-            {
-                stem.Points = new List<double[]> { mid, ext }.Concat(stem.Points).ToList();
-                foreach (var x in stem.Runs) { x.From += 2; x.To += 2; }
-                stem.Runs[0].From = 0;
-                stem.Start = new EndInfo { Kind = "node", OsmNode = id };
-            }
-            roads.Remove(arms[0]); roads.Remove(arms[1]);
-            roads.Insert(roads.IndexOf(bas) + 1, second);
-            // an den früheren Armenden hängen jetzt nur noch zwei Straßen: zu einer verbinden, sonst
-            // sind die Hälften für die Arme des Einmündungs-Prefabs zu kurz
-            foreach (var (piece, node) in new[] { (bas, Node(bas.Start)), (second, Node(second.End)) })
-                if (node is long nd) Merge(roads, piece, nd);
+            if (ToOne(roads, apex, arms, stem, bas) is not long id) continue;
             warnings.Add($"Info: Rampen-Dreieck am Knoten {apex} zu einer Einmündung zusammengefasst (neuer Knoten {id}; {arms[0].Id}, {arms[1].Id} entfallen)");
             n++;
         }
         return n;
+    }
+
+    /// <summary>Kürzer (m) darf keine Seite eines Dreiecks aus befahrbaren Straßen sein, damit drei Einmündungen Platz haben.</summary>
+    public const double StreetRoom = 24, MaxStreetArm = 45, MaxStreetBase = 45;
+
+    /// <summary>
+    /// Dasselbe an gewöhnlichen Straßen: Eine Straße teilt sich vor einer anderen um eine kleine Insel, jede Seite des Dreiecks ist kürzer als
+    /// der Arm eines Kreuzungs-Prefabs. Nur, wenn alle drei Seiten befahrbar sind und eine zu kurz ist; schmale Straßen in Sichtweite bekommen
+    /// drei kleine Einmündungen. Die kürzere der beiden möglichen Straßen durch die Insel wird Grundlinie: die Seite, die an beiden Enden am
+    /// geradesten weiterführt.
+    /// </summary>
+    public static int CollapseStreets(List<RoadEntry> roads, List<string> warnings)
+    {
+        if (!Enabled) return 0;
+        static bool Drive(RoadEntry r) => r.Runs.All(x => x.Role != MappingConfig.VisibleRole && !x.Oneway && !x.Bridge && !x.Tunnel && !Junctions.IsMinorWay(x)
+            && x.Highway is not ("motorway" or "trunk") && !x.Highway.EndsWith("_link"));
+        int n = 0;
+        for (bool again = true; again;)
+        {
+            again = false;
+            var ends = new Dictionary<long, List<RoadEntry>>();
+            foreach (var r in roads)
+                foreach (var id in new[] { Node(r.Start), Node(r.End) })
+                    if (id is long k) (ends.TryGetValue(k, out var l) ? l : ends[k] = []).Add(r);
+            foreach (var ab in roads)
+            {
+                if (!Drive(ab) || Len(ab) > MaxStreetArm || Node(ab.Start) is not long a || Node(ab.End) is not long b || a == b) continue;
+                foreach (var bc in ends[b].Where(r => r != ab && Drive(r) && Len(r) <= MaxStreetArm).ToList())
+                {
+                    if ((Node(bc.Start) == b ? Node(bc.End) : Node(bc.Start)) is not long c || c == a || c == b) continue;
+                    var ca = ends[c].FirstOrDefault(r => r != bc && r != ab && Drive(r) && Len(r) <= MaxStreetArm && (Node(r.Start) == c ? Node(r.End) : Node(r.Start)) == a);
+                    if (ca is null) continue;
+                    // jede Ecke: die beiden Seiten und genau eine Straße, die weiterführt
+                    var sides = new[] { ab, bc, ca };
+                    RoadEntry? Out(long node) => ends[node].Except(sides).ToList() is { Count: 1 } o ? o[0] : null;
+                    if (Out(a) is not { } oa || Out(b) is not { } ob || Out(c) is not { } oc || new[] { oa, ob, oc }.Distinct().Count() < 3) continue;
+                    if (sides.Min(Len) >= StreetRoom) continue;
+                    // Grundlinie: die Seite, deren beide Enden am geradesten in die Straßen dahinter übergehen
+                    (RoadEntry Base, long Apex, RoadEntry Stem, RoadEntry[] Arms, double Bend)[] ways =
+                    [
+                        (ab, c, oc, [bc, ca], Bend(ab, a, oa) + Bend(ab, b, ob)),
+                        (bc, a, oa, [ab, ca], Bend(bc, b, ob) + Bend(bc, c, oc)),
+                        (ca, b, ob, [ab, bc], Bend(ca, c, oc) + Bend(ca, a, oa)),
+                    ];
+                    var w = ways.MinBy(x => x.Bend);
+                    if (Len(w.Base) > MaxStreetBase || w.Stem.Closed || ToOne(roads, w.Apex, w.Arms, w.Stem, w.Base) is not long id) continue;
+                    warnings.Add($"Info: Straßendreieck um eine Insel am Knoten {w.Apex} zu einer Einmündung zusammengefasst (neuer Knoten {id}; {w.Arms[0].Id}, {w.Arms[1].Id} entfallen)");
+                    n++; again = true; break;
+                }
+                if (again) break;
+            }
+        }
+        return n;
+    }
+
+    /// <summary>Knick (Grad) zwischen der Seite r und der Straße o am Knoten: 0 = geradeaus.</summary>
+    private static double Bend(RoadEntry r, long node, RoadEntry o)
+    {
+        var d = Junctions.AwayWithin(r, Node(r.Start) == node, 10); var e = Junctions.AwayWithin(o, Node(o.Start) == node, 10);
+        return 180 - Math.Acos(Math.Clamp(System.Numerics.Vector2.Dot(d, e), -1, 1)) * 180 / Math.PI;
+    }
+
+    /// <summary>Teilt das Straßenstück <paramref name="bas"/> in der Mitte und führt <paramref name="stem"/> vom Scheitel dorthin; die Arme entfallen.</summary>
+    /// <returns>Nummer des neuen Knotens.</returns>
+    private static long? ToOne(List<RoadEntry> roads, long apex, IReadOnlyList<RoadEntry> arms, RoadEntry stem, RoadEntry bas)
+    {
+        // Straßenstück in der Mitte teilen (an einem Punkt in der Mitte der Länge)
+        double half = Len(bas) / 2, acc = 0; int k = 0;
+        while (k < bas.Points.Count - 2 && acc + Seg(bas, k) < half) { acc += Seg(bas, k); k++; }
+        double t = Math.Clamp((half - acc) / Math.Max(Seg(bas, k), 1e-6), 0, 1);
+        var p0 = bas.Points[k]; var p1 = bas.Points[k + 1];
+        var mid = new[] { p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t, p0[2] + (p1[2] - p0[2]) * t };
+        long id = synth--;
+        var second = new RoadEntry
+        {
+            Id = bas.Id + "t", Chain = bas.Chain, Piece = bas.Piece, Role = bas.Role,
+            Start = new EndInfo { Kind = "node", OsmNode = id }, End = bas.End,
+            Points = new List<double[]> { mid }.Concat(bas.Points.Skip(k + 1)).ToList(),
+            Runs = bas.Runs.Where(x => x.To > k).Select(x => x.Span(Math.Max(0, x.From - k), x.To - k)).ToList(),
+        };
+        int cnt = k + 2;   // Punkte 0..k und mid
+        bas.Runs = bas.Runs.Where(x => x.From < k + 1).Select(x => x.Span(x.From, Math.Min(x.To, k + 1))).ToList();
+        bas.Points = bas.Points.Take(k + 1).Append(mid).ToList();
+        bas.End = new EndInfo { Kind = "node", OsmNode = id };
+        if (bas.Points.Count != cnt) return null;
+        // Rampe vom Scheitel bis zur Mitte verlängern
+        var apexPt = Node(stem.End) == apex ? stem.Points[^1] : stem.Points[0];
+        var ext = new[] { apexPt[0] + (mid[0] - apexPt[0]) * 0.5, apexPt[1] + (mid[1] - apexPt[1]) * 0.5, apexPt[2] + (mid[2] - apexPt[2]) * 0.5 };
+        if (Node(stem.End) == apex)
+        {
+            stem.Points = stem.Points.Append(ext).Append(mid).ToList();
+            stem.Runs[^1].To = stem.Points.Count - 1;
+            stem.End = new EndInfo { Kind = "node", OsmNode = id };
+        }
+        else
+        {
+            stem.Points = new List<double[]> { mid, ext }.Concat(stem.Points).ToList();
+            foreach (var x in stem.Runs) { x.From += 2; x.To += 2; }
+            stem.Runs[0].From = 0;
+            stem.Start = new EndInfo { Kind = "node", OsmNode = id };
+        }
+        roads.Remove(arms[0]); roads.Remove(arms[1]);
+        roads.Insert(roads.IndexOf(bas) + 1, second);
+        // an den früheren Armenden hängen jetzt nur noch zwei Straßen: zu einer verbinden, sonst
+        // sind die Hälften für die Arme des Einmündungs-Prefabs zu kurz
+        foreach (var (piece, node) in new[] { (bas, Node(bas.Start)), (second, Node(second.End)) })
+            if (node is long nd) Merge(roads, piece, nd);
+        return id;
     }
 
     /// <summary>Straße r mit der einzigen anderen Straße am Knoten node verbinden (r wird

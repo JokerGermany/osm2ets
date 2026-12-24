@@ -77,6 +77,7 @@ class Target:
     service: bool = False                       # Rast-/Tankanlage
     reach: float | None = None                  # Weglänge vom Netz (m), wenn angebunden (connect)
     gated: bool = False                         # nur über eine Straße tief in die Fläche erreichbar (GATE_DEPTH_M)
+    site: bool = False                          # Grundstück in einem geteilten Gewerbegebiet (split_sites)
 
 
 # Firmen (Writer: Depot-Prefab mit Firmen-Item): Gewerbe-, Industrie- und Handelsflächen mit mindestens einem
@@ -124,6 +125,9 @@ class CompanyArea:
     # größten Tiefe innen; Tags wie read_ways, ohne access – auch gesperrte Wege (access=private|no,
     # service=driveway): die Pipeline nimmt sie für die Firma mit, sie sind dort die Werkszufahrt
     area_ways: list = field(default_factory=list)
+    # Grundstück einer Firma in einem Gewerbegebiet mit mehreren (split_sites): das ganze Gebiet; Lage der berechneten Umrisspunkte
+    parent: "CompanyArea | None" = None
+    locs: dict = field(default_factory=dict)
 
     @property
     def entrances(self) -> list[int]:
@@ -149,14 +153,15 @@ def _ring_area_m2(ll) -> float:
     return abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(xy, xy[1:]))) / 2
 
 
-def read_company_areas(path: str, entrance_classes: frozenset | None = None) -> list[CompanyArea]:
+def read_company_areas(path: str, entrance_classes: frozenset | None = None, site_m2: float = 0.0, max_sites: int = 4) -> list[CompanyArea]:
     """Firmenflächen (geschlossene Wege landuse=commercial|industrial|retail) mit mindestens einem
     Firmengebäude darin; dazu Namen/Marken und Kategorie-Tags der Fläche, ihrer Gebäude und der Punkte
     (shop/craft/office/company/industrial/…) darin. Geschlossene Wege mit company=transport (Speditionen)
     zählen auch ohne passendes landuse und ohne Gebäude darin als Fläche, wenn sie nicht schon in einer
     Firmenfläche liegen. Multipolygon-Relationen werden (noch) nicht ausgewertet.
     entrance_classes: Straßenklassen, deren Wege als Straße in eine Firmenfläche zählen (CompanyArea.area_ways,
-    siehe GATED_LANDUSE); None = nicht suchen."""
+    siehe GATED_LANDUSE); None = nicht suchen. site_m2, max_sites: Gebiete mit mehreren Firmen in Grundstücke teilen
+    (split_sites; 0 = nicht teilen)."""
     areas, blds, pois, transport, hws = [], [], [], [], []
     road_classes = (entrance_classes or frozenset()) - NO_ENTRANCE_CLASSES
 
@@ -189,7 +194,7 @@ def read_company_areas(path: str, entrance_classes: frozenset | None = None) -> 
             elif is_transport_company(t):
                 transport.append((w.id, dict(t), [n.ref for n in w.nodes], ll))
             if b is not None and b not in NOT_COMPANY_BUILDING:
-                blds.append((ll, dict(t)))
+                blds.append((ll, dict(t), w.id))
             elif _poi(t):
                 pois.append(((sum(p[0] for p in ll[:-1]) / (len(ll) - 1), sum(p[1] for p in ll[:-1]) / (len(ll) - 1)), dict(t)))
 
@@ -218,10 +223,10 @@ def read_company_areas(path: str, entrance_classes: frozenset | None = None) -> 
             return lo0 <= pt[0] <= lo1 and la0 <= pt[1] <= la1 and _inside(_local(pt[0], pt[1], lat0), poly)
 
         inner = []
-        for bl, bt in blds:
+        for bl, bt, bid in blds:
             c = (sum(p[0] for p in bl[:-1]) / (len(bl) - 1), sum(p[1] for p in bl[:-1]) / (len(bl) - 1))
             if inside(c):
-                inner.append((c[0], c[1], round(_ring_area_m2(bl), 1), bt.get("building"), bt))
+                inner.append((c[0], c[1], round(_ring_area_m2(bl), 1), bt.get("building"), bt, bl, bid))
         if not inner and wid not in own:
             continue
         ca = CompanyArea(Target(f"w{wid}", "company", refs), t.get("landuse") or "transport", ll)
@@ -245,12 +250,101 @@ def read_company_areas(path: str, entrance_classes: frozenset | None = None) -> 
         ca.names = ca.names[:12]
         ca.tags = {k: ";".join(v) for k, v in ca.tags.items()}
         ca.buildings = [(x[0], x[1], x[2], x[3]) for x in inner]
-        out.append(ca)
+        streets = [w[2] for w in hws if w[3].get("highway") in STREET_CLASSES and any(inside(p) for p in w[2])]
+        out.extend(split_sites(ca, [(x[5], x[4], x[6], x[2]) for x in inner], site_m2, max_sites, streets) if site_m2 > 0 else [ca])
     if hws:
         _find_entrances([ca for ca in out if ca.landuse in GATED_LANDUSE], hws)
     log.info("Firmenflächen mit Gebäude: %d (von %d Flächen), davon Firmenflächen mit Straße hinein: %d",
              len(out), len(areas), sum(ca.gated for ca in out))
     return out
+
+
+# Grundstücke in Gewerbegebieten mit mehreren Firmen (split_sites): so weit (m) um das Gebäude, Abstand (m) zu den Nachbargebäuden ab
+# SITE_OTHER_M2, Mindestfläche (m²) für ein Depot
+SITE_REACH_M, SITE_GAP_M, SITE_OTHER_M2, SITE_MIN_M2, SITE_WALL_STEP_M = 50.0, 5.0, 400.0, 5000.0, 4.0
+SITE_GATES, SITE_GATES_M = 3, 150.0    # so viele Zufahrten je Grundstück, höchstens so viel m weiter als die nächste (connect)
+SITE_JOINED_M = 2.0          # Gebäude ohne Namen höchstens so weit (m) neben einem der Firma: ein weiterer Bauteil
+# öffentliche Straßen begrenzen ein Grundstück, so weit (m) ab ihrer Mitte
+STREET_CLASSES, SITE_STREET_M = frozenset({"primary", "secondary", "tertiary", "unclassified", "residential", "living_street"}), 5.0
+_next_site_node = -1_800_000_000
+
+
+def split_sites(ca: CompanyArea, buildings: list, min_m2: float, max_sites: int, streets: list = ()) -> list[CompanyArea]:
+    """Ein Gewerbegebiet mit mindestens zwei benannten Firmengebäuden ab ``min_m2`` in Grundstücke teilen: je Firma die Fläche bis
+    SITE_REACH_M um ihr Gebäude samt namenlosen Anbauten, soweit kein anderes Gebäude (ab SITE_OTHER_M2) näher liegt und diesseits der
+    öffentlichen Straßen; höchstens ``max_sites``, die größten zuerst. So bekommt jede ein eigenes Depot statt eines für das ganze Gebiet.
+    buildings: [(Ring [(lon, lat)], Tags, OSM-Weg, m²)], streets: [[(lon, lat)]]. Sonst bleibt es bei der Fläche."""
+    global _next_site_node
+    named, seen = [], set()
+    for ring, tags, wid, area in sorted(buildings, key=lambda b: -b[3]):
+        name = next((tags[k] for k in ("name", "brand", "operator") if tags.get(k)), None)
+        if name is None or area < min_m2 or name.casefold() in seen:
+            continue
+        seen.add(name.casefold())
+        named.append((ring, tags, wid, area))
+    plain = {wid for _, tags, wid, _ in buildings if not any(tags.get(k) for k in ("name", "brand", "operator"))}
+    if len(named) < 2:
+        return [ca]
+    from shapely import voronoi_polygons
+    from shapely.geometry import LineString, MultiPoint, Point, Polygon
+    from shapely.ops import unary_union
+    from shapely.prepared import prep
+    lat0 = sum(p[1] for p in ca.ring) / len(ca.ring)
+    kx, ky = _local(1.0, 1.0, lat0)
+    roads = [LineString([_local(lo, la, lat0) for lo, la in ll]).buffer(SITE_STREET_M) for ll in streets if len(ll) >= 2]
+
+    def poly(ring):
+        g = Polygon([_local(lo, la, lat0) for lo, la in ring])
+        return g if g.is_valid else g.buffer(0)
+
+    whole = poly(ca.ring)
+    shapes = {wid: poly(ring) for ring, _, wid, area in buildings if area >= SITE_OTHER_M2}
+    out = []
+    for ring, tags, wid, area in named:
+        if len(out) >= max_sites:
+            break
+        own, parts_of = poly(ring), {wid}
+        while grown := {w for w, g in shapes.items() if w in plain and w not in parts_of and g.distance(own) <= SITE_JOINED_M}:
+            parts_of |= grown
+            own = unary_union([own] + [shapes[w].buffer(SITE_JOINED_M / 2, join_style=2) for w in grown])
+        reach = own.buffer(SITE_REACH_M, join_style=2)
+        others = [g for w, g in shapes.items() if w not in parts_of and own.intersection(g).area < 0.3 * g.area and g.distance(own) < 2 * SITE_REACH_M]
+        site = reach.intersection(whole)
+        if others:
+            # näher am eigenen Gebäude als an den anderen: Voronoi-Zellen der Punkte auf den Wänden
+            def rim(g):
+                return [g.exterior.interpolate(k * SITE_WALL_STEP_M) for q in getattr(g, "geoms", [g]) if q.geom_type == "Polygon"
+                        for g in [q] for k in range(int(q.exterior.length // SITE_WALL_STEP_M) + 1)]
+
+            near = prep(own.buffer(1e-3))
+            pts = rim(own) + [p for g in others for p in rim(g) if not near.contains(p)]
+            cells = [c for c in voronoi_polygons(MultiPoint(pts), extend_to=reach.envelope).geoms if near.intersects(c)]
+            mine = unary_union([c for c in cells if any(near.contains(p) and c.contains(p) for p in rim(own))])
+            site = site.intersection(mine.buffer(0.01)).difference(unary_union([g.buffer(SITE_GAP_M) for g in others]))
+        if roads:
+            site = site.difference(unary_union(roads))
+        parts = [g for g in getattr(site, "geoms", [site]) if g.geom_type == "Polygon"]
+        if not parts:
+            continue
+        site = max(parts, key=lambda g: (round(g.intersection(own).area), g.area)).simplify(1.0)
+        if site.area < SITE_MIN_M2:
+            continue
+        ll = [(x / kx, y / ky) for x, y in site.exterior.coords]
+        refs = []
+        for _ in ll[:-1]:
+            refs.append(_next_site_node)
+            _next_site_node -= 1
+        refs.append(refs[0])
+        halls = [(sum(p[0] for p in r[:-1]) / (len(r) - 1), sum(p[1] for p in r[:-1]) / (len(r) - 1), a, t.get("building"))
+                 for r, t, w, a in buildings if w in parts_of]
+        names = list(dict.fromkeys(tags[k] for k in COMPANY_NAME_KEYS if tags.get(k)))
+        out.append(CompanyArea(
+            Target(f"w{wid}", "company", refs, site=True), ca.landuse, ll, names=names,
+            named=[{k: tags[k] for k in COMPANY_NAME_KEYS if tags.get(k)}
+                   | {"source": "building", "tags": {k: tags[k] for k in COMPANY_CATEGORY_KEYS if tags.get(k)}}],
+            tags={k: tags[k] for k in COMPANY_CATEGORY_KEYS if tags.get(k) and tags[k] != "yes"},
+            buildings=halls, parent=ca, locs=dict(zip(refs, ll))))
+    return out if len(out) >= 2 else [ca]
 
 
 def _densify(pts, step=GATE_STEP_M):
@@ -444,9 +538,14 @@ def connect(net, network_nodes: set[int], targets: list[Target], loc: dict, clas
     # Bogenlänge von beiden Enden bis zum ersten so tiefen Punkt.
     gate_of: dict = {}
     gated = [ti for ti, t in enumerate(targets) if t.gated and len(t.poly) >= 4]
-    if gated:
+    # Grundstücke ohne Straße hinein (Target.site): auch über eine Straße am Rand, die dort keinen Netzknoten hat
+    sites = [ti for ti, t in enumerate(targets) if t.site and not t.gated and len(t.poly) >= 4]
+    if gated or sites:
         boxes = {ti: (min(p[0] for p in targets[ti].poly), min(p[1] for p in targets[ti].poly),
                       max(p[0] for p in targets[ti].poly), max(p[1] for p in targets[ti].poly)) for ti in gated}
+        boxes.update({ti: (min(p[0] for p in targets[ti].poly) - edge_tol, min(p[1] for p in targets[ti].poly) - edge_tol,
+                           max(p[0] for p in targets[ti].poly) + edge_tol, max(p[1] for p in targets[ti].poly) + edge_tol)
+                      for ti in sites})
         for e in net.edges:
             if (e.highway not in classes or e.highway in NO_ENTRANCE_CLASSES
                     or not (e.role is None or e.role in via_roles or e.role == "taken")):
@@ -456,13 +555,14 @@ def connect(net, network_nodes: set[int], targets: list[Target], loc: dict, clas
                 continue
             x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
             y0, y1 = min(p[1] for p in pts), max(p[1] for p in pts)
-            for ti in gated:
+            for ti in boxes:
                 b = boxes[ti]
                 if x1 < b[0] or x0 > b[2] or y1 < b[1] or y0 > b[3]:
                     continue
                 poly = targets[ti].poly
                 smp = _densify(pts)
-                arcs = [s for p, s in smp if _inside(p, poly) and _ring_dist(p, poly) >= GATE_DEPTH_M]
+                arcs = [s for p, s in smp if (_inside(p, poly) and _ring_dist(p, poly) >= GATE_DEPTH_M if targets[ti].gated
+                                              else _inside(p, poly) or _near(p, poly, edge_tol))]
                 if arcs:
                     gate_of.setdefault(e.idx, []).append((ti, arcs[0], smp[-1][1] - arcs[-1]))
 
@@ -490,6 +590,7 @@ def connect(net, network_nodes: set[int], targets: list[Target], loc: dict, clas
     heap = [(0.0, n) for n in network_nodes]
     heapq.heapify(heap)
     reached: dict = {}            # Ziel -> (Knoten, Abstand, Kante hinein bei Firmenflächenn)
+    ways_in: dict = {}            # Grundstück (Target.site) -> {Kante hinein: (Abstand, Knoten)}
     while heap:
         d, n = heapq.heappop(heap)
         if d > dist.get(n, math.inf):
@@ -502,6 +603,8 @@ def connect(net, network_nodes: set[int], targets: list[Target], loc: dict, clas
                 g = d + (s0 if end == 0 else s1)
                 if ti not in reached or g < reached[ti][1]:
                     reached[ti] = (n, g, ei)
+                if targets[ti].site and g < ways_in.setdefault(ti, {}).get(ei, (math.inf,))[0]:
+                    ways_in[ti][ei] = (g, n)
             L = usable.get(ei)
             if L is None:
                 continue
@@ -531,6 +634,11 @@ def connect(net, network_nodes: set[int], targets: list[Target], loc: dict, clas
         mark(n)
         if gate is not None:
             marked.add(gate)
+            # Grundstück: auch die nächsten anderen Zufahrten, der Writer sucht sich die passende für das Depot aus
+            for ei2, (g2, n2) in sorted(ways_in.get(ti, {}).items(), key=lambda kv: kv[1][0])[:SITE_GATES]:
+                if g2 <= min(max_dist, d + SITE_GATES_M):
+                    mark(n2)
+                    marked.add(ei2)
         t = targets[ti]
         t.reach = d
         if len(t.poly) > 1:

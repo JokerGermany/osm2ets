@@ -91,7 +91,7 @@ public static class TerrainSkirts
         {
             if (it is Road r)
             {
-                var line = Line(r); var (el, er) = styles.TryGetValue(r, out var st) ? TerrainClearance.Edges(st) : (4f, 4f);
+                var line = Line(r); var (el, er) = styles.TryGetValue(r, out var st) ? TerrainClearance.Paved(st) : (TerrainClearance.PavedHalf, TerrainClearance.PavedHalf);
                 Strip(line, el, er, s);
                 Grid(s, edges, r.Left?.Terrain, r.Node.Position, line, -el);
                 Grid(s, edges, r.Right?.Terrain, r.Node.Position, line, er);

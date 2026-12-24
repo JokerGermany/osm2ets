@@ -236,6 +236,8 @@ def parse_profile(data: dict, source: str = "<profil>") -> Profile:
         "visible_through_m": _float(ext, "visible_through_m", "extras", default=60.0, positive=False),
         "visible_join_m": _float(ext, "visible_join_m", "extras", default=150.0, positive=False),
         "visible_link_m": _float(ext, "visible_link_m", "extras", default=50.0, positive=False),
+        "visible_round_m": _float(ext, "visible_round_m", "extras", default=100.0, positive=False),
+        "visible_closed": bool(ext.get("visible_closed", True)),
         "visible_driveway_m": _float(ext, "visible_driveway_m", "extras", default=150.0, positive=False),
         "visible_highway": _str_set(ext.get("visible_highway", drivable_default + [
             "track", "path", "footway", "cycleway", "bridleway", "pedestrian"]), "extras.visible_highway"),
@@ -264,6 +266,7 @@ def parse_profile(data: dict, source: str = "<profil>") -> Profile:
     buildings = {
         "enabled": bool(bd.get("enabled", True)),
         "near_m": _float(bd, "near_m", "buildings", default=300.0, positive=False),
+        "landmark_m": _float(bd, "landmark_m", "buildings", default=1500.0, positive=False),
         "exclude": _str_set(bd.get("exclude", ["roof", "carport", "construction", "ruins", "no", "bridge",
                                                 "tent", "ship", "container", "grandstand", "proposed",
                                                 "demolished", "abandoned", "collapsed"]), "buildings.exclude"),
@@ -351,6 +354,8 @@ def parse_profile(data: dict, source: str = "<profil>") -> Profile:
             "inside_m": float((data.get("industry") or {}).get("inside_m", 150.0)),
             "parking_max_m": float((data.get("industry") or {}).get("parking_max_m", 500.0)),
             "company_max_m": float((data.get("industry") or {}).get("company_max_m", 500.0)),
+            "company_site_m2": float((data.get("industry") or {}).get("company_site_m2", 1500.0)),
+            "company_sites_max": int((data.get("industry") or {}).get("company_sites_max", 4)),
         },
     )
     validate_geometry(profile)

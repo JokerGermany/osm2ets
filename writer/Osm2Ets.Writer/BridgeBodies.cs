@@ -636,11 +636,14 @@ public static class BridgeBodies
     /// <summary>Halbe Breite der Widerlager-Fläche an Stoßstellen (breitester Körper, dlc_no_6).</summary>
     public const float JointHalf = 6.6f;
 
+    private const float WidestRoad = 40f;
     private static bool FootBlocked(RoadEntry r, Vector3 e, Vector2 d, float half, float t0, float t1, Func<RunEntry, ResolvedStyle> resolve,
                                     List<(RoadEntry R, RunEntry Run, Vector3 A, Vector3 B)> segs)
     {
         var e2 = new Vector2(e.X, e.Z);
         var nrm = new Vector2(-d.Y, d.X);
+        // weiter weg liegt keine Fahrbahn mehr am Widerlager (WidestRoad = breiteste Vorlage samt Versatz)
+        float far = MathF.Sqrt(half * half + MathF.Max(t0 * t0, t1 * t1)) + 2 + WidestRoad + FootClear; far *= far;
         foreach (var (or, orun, a, b) in segs)
         {
             if (ReferenceEquals(or, r) || orun.Tunnel || orun.Bridge) continue;
@@ -648,6 +651,7 @@ public static class BridgeBodies
             var a2 = new Vector2(a.X, a.Z); var ab = new Vector2(b.X, b.Z) - a2;
             float l2 = ab.LengthSquared();
             if (l2 < 1e-6f) continue;
+            if (Vector2.DistanceSquared(e2, a2 + ab * Math.Clamp(Vector2.Dot(e2 - a2, ab) / l2, 0, 1)) > far) continue;
             // Modellrand je Seite (rechts = in Fahrtrichtung rechts, wie LaneCentering)
             float limL, limR;
             if (or.Id == JunctionLineId) limL = limR = JunctionLineHalf + FootClear;

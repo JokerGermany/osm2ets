@@ -45,6 +45,8 @@ public sealed class CoverCap
 
     // Quad mit erlaubter Höhe je Ecke (Oberfläche − Rand); Ecken a, b, c, d im Umlauf
     private readonly List<(Vector3 A, Vector3 B, Vector3 C, Vector3 D)> quads = [];
+    /// <summary>Umgebendes Rechteck und höchste Ecke je Quad (die genaue Prüfung ist teuer und meist überflüssig).</summary>
+    private readonly List<(float X0, float Z0, float X1, float Z1, float Top)> boxes = [];
     private readonly Dictionary<(int, int), List<int>> qIndex = [];
     private readonly List<Vector3> src = [];
     /// <summary>Je Quelle: Höhe des Randes für die Böschung nach unten (Oberfläche − TerrainMargin).</summary>
@@ -67,10 +69,20 @@ public sealed class CoverCap
     public static List<(float Ex, float X, float Z)>? Debug = Environment.GetEnvironmentVariable("OSM2ETS_SETTLE_DEBUG") is not null ? [] : null;
     public static float SettledMax;
 
+    private void AddBox()
+    {
+        const float m = 0.02f;   // Spielraum der Dreiecksprüfung (InTri)
+        var (a, b, c, d) = quads[^1];
+        boxes.Add((MathF.Min(MathF.Min(a.X, b.X), MathF.Min(c.X, d.X)) - m, MathF.Min(MathF.Min(a.Z, b.Z), MathF.Min(c.Z, d.Z)) - m,
+                   MathF.Max(MathF.Max(a.X, b.X), MathF.Max(c.X, d.X)) + m, MathF.Max(MathF.Max(a.Z, b.Z), MathF.Max(c.Z, d.Z)) + m,
+                   MathF.Max(MathF.Max(a.Y, b.Y), MathF.Max(c.Y, d.Y)) + m));
+    }
+
     private void AddQuad(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
     {
         int k = quads.Count;
         quads.Add((a, b, c, d));
+        AddBox();
         float x0 = MathF.Min(MathF.Min(a.X, b.X), MathF.Min(c.X, d.X)), x1 = MathF.Max(MathF.Max(a.X, b.X), MathF.Max(c.X, d.X));
         float z0 = MathF.Min(MathF.Min(a.Z, b.Z), MathF.Min(c.Z, d.Z)), z1 = MathF.Max(MathF.Max(a.Z, b.Z), MathF.Max(c.Z, d.Z));
         for (int i = (int)MathF.Floor(x0 / Cell); i <= (int)MathF.Floor(x1 / Cell); i++)
@@ -93,6 +105,7 @@ public sealed class CoverCap
         {
             int k = quads.Count;
             quads.Add((p + new Vector3(-e, 0, -e), p + new Vector3(e, 0, -e), p + new Vector3(e, 0, e), p + new Vector3(-e, 0, e)));
+            AddBox();
             for (int i = (int)MathF.Floor((p.X - e) / Cell); i <= (int)MathF.Floor((p.X + e) / Cell); i++)
                 for (int j = (int)MathF.Floor((p.Z - e) / Cell); j <= (int)MathF.Floor((p.Z + e) / Cell); j++)
                 {
@@ -162,7 +175,7 @@ public sealed class CoverCap
             {
                 var (rd, skip, sg) = chain[k];
                 if (skip) continue;
-                var (eL, eR) = TerrainClearance.Edges(st[Math.Min(sg, st.Length - 1)]);
+                var (eL, eR) = TerrainClearance.Paved(st[Math.Min(sg, st.Length - 1)]);
                 // offenes Ende: Straßenende, Prefab oder Brücke/Tunnel dahinter
                 bool openStart = k == 0 || chain[k - 1].Skip || rd.Node.BackwardItem is not Road;
                 bool openEnd = k == chain.Count - 1 || chain[k + 1].Skip || rd.ForwardNode.ForwardItem is not Road;
@@ -290,6 +303,8 @@ public sealed class CoverCap
         float best = float.NaN;
         foreach (var k in l)
         {
+            var box = boxes[k];
+            if (x < box.X0 || x > box.X1 || z < box.Z0 || z > box.Z1 || box.Top < best) continue;
             var (a, b, c, d) = quads[k];
             float h1 = float.NaN, h2 = float.NaN;
             // Teilung 1: a-b-c / a-c-d, Teilung 2: a-b-d / b-c-d

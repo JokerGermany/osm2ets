@@ -77,7 +77,8 @@ How fill and road terrain fit together:
   the road there (off: `OSM2ETS_NO_TERRAIN_SEAMS=1`). A free edge that then hangs more than 0.3 m above the ground beside it is lowered onto
   it, up to 4.5 m and not at bridge ends (off: `OSM2ETS_NO_TERRAIN_EDGES=1`).
 - Finally (`TerrainSkirts.cs`; off: `OSM2ETS_NO_SKIRTS=1`) every free terrain edge that still lies more than 0.3 m above the surface beside it –
-  next to abutments, at prefabs, between two fill rows – gets a 1 : 1 slope down to the ground, in front of a carriageway as steep as needed;
+  next to abutments, at prefabs, between two fill rows – gets a 1 : 1 slope down to the ground, in front of a carriageway as steep as needed
+  (the asphalt of the rural road reaches 5 m to either side, 1 m more than the templates reckon; the fill stays below it that far, too);
   it fans out around corners, and slits without terrain up to 1.5 m wide are bridged. Terrain is visible only from above, so one looked
   through the map at such steps. Test area L1: 108 m instead of 5.6 km of edge with a step above 0.4 m.
 - Between two carriageways the road terrain runs as a ramp from one height to the other, but only where the other one really lies beyond. Where it
@@ -300,7 +301,7 @@ Exit codes: 0 = everything written, 1 = written but roads skipped (warnings),
 
 Steps 2 and 4 in one go: `scripts/build_map.sh test.osm.pbf osm_test --lod L1`.
 
-`osm2ets-writer info --map <map.mbd>` shows item counts and the steepest road pieces.
+`osm2ets-writer info --map <map.mbd>` shows item counts and the steepest road pieces. `OSM2ETS_TIME=1` prints the running time per stage.
 
 ### 5. Open and test in the editor
 
@@ -339,11 +340,14 @@ In addition, in every level (`extras` and `industry` in the profile):
    `hgv=yes|designated`) are connected the same way, but also directly from the motorway
    carriageway and through all entries and exits, so the loop stays drivable.
    **Company areas** (`landuse=commercial|industrial|retail` as a closed way with at least one
-   building that is not a house or outbuilding) up to `industry.company_max_m` (500 m by road, also
+   building that is not a house or outbuilding) up to `industry.company_max_m` (1000 m by road, also
    over accesses already connected) from the route are included with their access and written to the
    intermediate format with names, brands, category tags (`shop`, `industrial`, `craft`, `office`,
    `man_made`, `product`, `amenity`, `building`) and company buildings (`companies[]`); the writer
-   places a depot there (see below).
+   places a depot there (see below). In an estate with several named company buildings of at least
+   `industry.company_site_m2` (1500 m² footprint, 0 = off) each of them gets a site of its own: 50 m around the
+   building, at most halfway to other buildings, not across public streets; at most `industry.company_sites_max`
+   (4) per estate, the largest first.
 2. **Short links within the level**: a path over other roads, at most 500 m long, that
    connects two roads of the level – e.g. the piece of federal road between two motorway
    ramps in L1. Loops attached to a motorway or expressway carriageway at both ends are
@@ -392,6 +396,12 @@ In addition, in every level (`extras` and `industry` in the profile):
    - Hidden gaps of a road up to 150 m are included (`extras.visible_join_m`, 0 = off; not for tracks and foot ways): if it disappears behind houses
      and a shown piece or a shown road follows, it runs through, straight on at nodes. That way the junction at the other end has all its arms.
      An access road branching off does not count as the continuation, and a closed gap can be the target of the next one.
+   - Where a piece ends in the middle of a way because the rest is hidden and at most 100 m are missing to the next node, the rest belongs to it
+     (`extras.visible_round_m`, 0 = off).
+   - Closed roads and tracks (`access=no|private`) and parking aisles away from car parks that can be seen are included as well, without becoming
+     drivable (`extras.visible_closed`, `false` = off). On company areas only next to the route. Left out are loops under 120 m around a house and
+     ways at a petrol station or within 40 m of it: the writer replaces them by its prefab and needs the road in front for the access.
+   - A driveway that continues a service road of the map straight on at its corner is joined to it there, so that the writer can build a junction.
    - Gaps in the network up to 50 m are closed (`extras.visible_link_m`, 0 = off): a piece that ends that close to a node
      which already has a road continues to it, e.g. the last 10 m of an asphalt track up to the main road. The same holds where exactly one foot
      or cycle way ends at the node: the short piece of track carries it on to the next way.
@@ -534,7 +544,7 @@ This is an approximation from OSM tags, not a survey.
 - `buildings[]`: `osm` (e.g. `w123`, `r45`), `building`, `kind`, `landuse`, `center` [x, z],
   `length`/`width` (smallest enclosing rectangle), `angle` (direction of the long side in degrees,
   x-z plane), `area`, `fill` (footprint / rectangle), `height`, `levels`, `street` (unit vector
-  [x, z] to the nearest street, or null).
+  [x, z] to the nearest street, or null). Pieces of a split building have a number after `osm` (`w123/0`).
 - `forests[]`, `landcover[]`, `water[]`: areas with `osm`, `leaf` or `kind` and the rings `outer`/`inner`
   [x, z] (land cover with rows also `angle`, fields `crop`); `trees[]` (`pos`, `leaf`, `genus`, `height`) and `tree_rows[]` (`points`) – see the sections
   on forests, terrain material and water. `waterways[]`: watercourses with `osm`, `kind`, `name`, `width` and
@@ -544,7 +554,7 @@ This is an approximation from OSM tags, not a survey.
   `operator`, `source` = `area`|`building`|`poi`, the object's `tags`), `tags` (category key → values,
   `;`-separated), `reach_m` (length of the access) and `buildings[]` (`center`, `area`, `building`) – see Companies.
 - `car_parks[]`: ground-level car parks on those areas with `osm_way`, `company` (OSM way of the company area),
-  `points` [x, z], `surface`, `access` – see Car parks on company areas.
+  `points` [x, z], `surface`, `access`, `aisles` [x, z] – see Car parks on company areas.
 - `rest_areas[]`: rest areas with `osm_way`, `name`, `points` [x, z], `parking[]` (`osm_way`, `points`, `hgv`, `capacity`, `capacity_hgv`,
   `surface`) and `furniture[]` (`osm_node`, `kind` = `picnic_table`|`bench`, `position` [x, z]) – see Rest areas.
 - `signs`: signage from OSM (positions [x, z]): `priority[]` (`traffic_sign=DE:301`), `right_of_way[]` (`highway=give_way|stop`: `osm`, `kind`, `position`, `heading` = travel
@@ -554,6 +564,9 @@ This is an approximation from OSM tags, not a survey.
 - `street_items[]`: roadside objects with `osm`, `kind`, `position` [x, z], `bearing` (OSM `direction` in degrees or null), `shelter` and
   `shelter_position` for bus stops, `materials` for containers – see Roadside objects.
 - `gates[]`: gates and lift gates (`barrier=gate`, `lift_gate`, `full-height_turnstile`) with `osm`, `kind`, `position` [x, z].
+- `pitches[]`: football pitches and helipads (`sport=soccer`, `aeroway=helipad`) with `osm`, `kind` (`soccer`, `helipad`), `center` [x, z],
+  `length`/`width`, `angle`; `loading_docks[]`: loading docks (`amenity=loading_dock` on the wall of a building) with `osm`, `building`, `position`
+  [x, z] and `out` (unit vector away from the wall) – see Pitches, helipads and loading docks.
 - `walls[]`: walls and fences (`barrier=wall`, `retaining_wall`, `fence`) with `osm`, `barrier`, `wall` (`fence_type` for fences), `material`, `height` (m), `layer`, `points` [x, z].
 - `turn_arrows[]`: OSM ways of the map with `turn:lanes`: `way`, `points` [x, z], `forward`/`backward` (the directions of each lane, from the
   left) – see Lane markings.
@@ -738,7 +751,10 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - Main road with a gravel track and a paved way opposite: `mod_ger_46` (narrow side arms) if that way is narrow (`ger4`); a wide paved track
   (`ger3`, model 10 m wide) gets `mod_ger_44`, whose side arms are equally wide.
 - On tracks and service roads the transition `ch_4203b` and the crossing `ger_14006` use the variant `no_lines` (no lane markings).
-  The other small junctions only exist as `clean`; their markings are additional parts.
+  The other small junctions only exist as `clean`; their markings are additional parts. T junctions with turning lanes (`un_14022`, `un_14023`, `un_14079`) use
+  the variant `default` with the parts for priority, parking and stop lines.
+- Where a road with a sidewalk at its edge (`sidewalk=both|left|right`) meets a junction prefab, the corner on that side becomes the 3 m sidewalk `sw_a`
+  if the prefab has it, on a T junction also the straight side opposite (off: `OSM2ETS_NO_SW_CORNERS=1`).
 - Where a road changes between asphalt and gravel without a junction, a transition is placed: `2y01o` (10 m) on `ger1`/`ger3`,
   `ch_4202a` (5 m) on `ger4`. It follows the road; behind a bend only the gravel track makes up for the angle. No transition
   less than 20 m from a bridge or where the gravel curve would run into a neighbouring road (`OSM2ETS_NO_SURFACE_TRANS=1` = off).
@@ -778,6 +794,14 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - If two junctions are at most 36 m apart and the link is a residential or minor road that is only a visible piece, the roads of that kind there are built narrow
   (`ger4`), each up to its next junction: there is no room for two wide junctions.
 - Two junctions less than 9 m apart with at most four arms in total become one (off: `OSM2ETS_NO_COLLAPSE=1`).
+- A triangle of drivable streets around an island with a side shorter than 24 m has no room for three prefabs: it becomes one T junction in the middle of
+  the side that runs straightest (`Triangles.cs`; off: `OSM2ETS_NO_TRIANGLES=1`).
+- Ways that are only visible give way to drivable junctions: if a junction of three drivable roads gets no prefab and such a way hangs on it or joins at most
+  30 m beside it, the way ends at the road edge, the road runs through, and the planning starts again (at most three times). The same if the prefab for such a way takes
+  the place of a building of 200 m² or more (off: `OSM2ETS_NO_YIELD=1`). Where a visible road leads through a building, it ends in front of either wall.
+- A slip road that runs into a junction of three other roads at a sharp angle ends at the road edge. A drivable one only if its start can be
+  reached over the other roads within 300 m; the junction then takes over the turn and the slip road is only visible.
+- The open end of a visible piece that lies lengthwise on another carriageway is cut back until they no longer overlap, at most 70 m.
 - Where three one-way roads meet (entries and exits of large roundabouts, bypasses, ramps of a main road), the writer picks a fork prefab by lane count and
   angle; the ring stays round and neighbouring roads give way (off: `OSM2ETS_NO_ONEWAY_FORKS=1`). The pipeline marks the ring with `roundabout` per run.
 - A roundabout with a radius of 7–13 m and exactly three roads becomes the prefab `un_14099` (off: `OSM2ETS_NO_SMALL_ROUNDS=1`).
@@ -891,10 +915,11 @@ company item, so cargo can be picked up and delivered there:
   (`feldbinder`/`feldbinder_t`, Feldbinder DLC), Posped, DAF/Volvo/Scania (truck dealers; Volvo only with a truck
   reference in the name). Otherwise by category: retail (`landuse=retail`, `shop=supermarket|…`, supermarket
   chains) → supermarket (Kaarfor, SellPlan, EuroGoodies), construction (`…bau`, Strabag, Züblin …) → heavy
-  machinery service or construction site (Sanbuilders), chemicals (`…chemie`, Basell, BASF …) → chemical plant
+  machinery service or construction site (Sanbuilders), vehicle builders and truck workshops → heavy machinery service, chemicals (`…chemie`, Basell, BASF …) → chemical plant
   (WGCC, NBFC), else grocery warehouse (Stokes). If the warehouse does not fit, the smaller supermarket is tried
   (then SellPlan). EuroGoodies (a grocery store) only for supermarkets (Aldi, Lidl, Rewe, Edeka …,
-  `shop=supermarket|convenience`), other retail Kaarfor or SellPlan.
+  `shop=supermarket|convenience`), other retail Kaarfor or SellPlan. A chain's logistics centre or wholesale store
+  ("… Logistikzentrum", "… Großhandel") is a warehouse.
 - **Prefabs** (base game, German/Austrian style; outline = largest map polygon of the `.ppd`): grocery warehouse
   `at_0j005` (60 × 80 m), supermarket `at_0j00a`/`at_0j00a1` (60 × 67 m, entrance on different sides), heavy
   machinery service `at_0j00c`/`at_0j00c1` (76 × 129 m), construction site `d_con_1a001` (86 × 90 m), chemical
@@ -911,6 +936,11 @@ company item, so cargo can be picked up and delivered there:
   area, junction on a federal road (`primary`) +40 m, state road (`secondary`) +20 m, district road (`tertiary`) +10 m.
 - **Ways on the area** give way to the depot: tracks, foot and cycle paths, and service/access/residential
   roads with a free end on the area are cut back before the depot; stubs of such roads under 60 m are removed.
+  A place is preferred where the depot covers neither service roads of 60 m or more nor much (40 %) of a hall of at least 2500 m²;
+  if there is none, covered service roads cost 0.3 m of score per metre, and where a depot covers much, the other depot types are tried beside it.
+  Of a building of at least 800 m² the depot replaces only the part it covers; the rest stands beside it as up to three halls.
+  It keeps off car parks (the covered share costs up to 60 m of score): of one with 1000 m² or more, two thirds or 2000 m² remain, otherwise there is no depot.
+  Service ways of the plot between the road and the depot are cut back in front of the access; if that would cut off the access itself, another place is taken.
 - **Surroundings:** OSM buildings (3 m margin), trees and parking triggers inside the depot are dropped; the
   terrain meets the yard with banks (the depot area counts like prefab lanes). The depot is a destination for the
   dead-end barriers (like a fuel station).
@@ -921,9 +951,10 @@ company item, so cargo can be picked up and delivered there:
   companies and cargo themselves come from the game. Files of an earlier run for the same map are removed first.
 - **Real names** (since v353; off: `OSM2ETS_NO_REAL_NAMES=1`): instead of Stokes, EuroGoodies etc. the company is
   named as in OSM when a named object on the area fits the kind of depot – for a grocery store the supermarket
-  (`shop=supermarket|convenience` or a supermarket chain), for other retail the first shop, for construction,
+  (`shop=supermarket|convenience` or a supermarket chain), for other retail the first shop, else a named building with `building=retail`, for construction,
   chemicals and warehouses a name of that trade, otherwise (not for retail) the first named company building or
-  object. Shown is the brand, else the name, else the operator, without a leading "Fa."/"Firma" and a trailing "Niederlassung …";
+  object. Shown is the brand, else the name, else the operator, without a leading "Fa."/"Firma" and a trailing "Niederlassung …",
+  above 34 characters also without the legal form;
   several brands (`brand=Volvo;Renault`) count only without a name, and then the first one. Area names that
   name a place (Gewerbegebiet …, Fachmarktzentrum …), building labels (Halle 3, Lager, Verwaltung …), fuel
   stations, charging points, fast food and the like do not count as a company; the Python stage exports the names
@@ -1081,12 +1112,18 @@ blocks on the marking's 2.5 m grid, 5 per edge row (front 0.3 m before the base 
 `commerce_s` ("[context][zone] Commercial zone - small"): per the SCS wiki more cars park there by day than at night.
 Unchecked in game: how the marking and the grounds look, which way the cars face, whether the pool delivers cars without a country definition at the spot.
 
+Car parks without a depot beside them follow the slope of the ground. The whole area is used: rows on both sides of the aisles from OSM (including plain service
+roads on the car park) and along a one-way loop, the inside of large car parks filled up, cars parked parallel to the kerb in strips about 4 m wide. Every seventh
+place gets a van (`traffic.parked.van`). Car parks of 6000 m² or more get slanted bays for trucks between parallel aisles, every fourth with only a trailer – not
+those for customers or permit holders.
+
 Unchecked: what the building looks like per upgrade level.
 
 ## Buildings (SCS models)
 
 ETS2 has no free-form buildings; osm2ets puts a ready-made SCS model (map item "Model") on every
-OSM building (`building=*`) up to 300 m next to core and ramps of the level (`buildings.near_m`).
+OSM building (`building=*`) up to 300 m next to a drivable road of the level (`buildings.near_m`), on churches up to
+1500 m (`buildings.landmark_m`).
 For each building the Python part writes to the intermediate format (`buildings[]`):
 
 - the smallest enclosing rectangle (centre, length, width, direction of the long side),
@@ -1098,6 +1135,8 @@ For each building the Python part writes to the intermediate format (`buildings[
 - height from `height` or storeys from `building:levels` (rarely mapped),
 - the direction to the nearest street (`street`) – from all OSM streets within 60 m, including
   those not in the map; motorways, driveways and parking aisles do not count.
+
+L- and U-shaped industrial, commercial, retail and apartment buildings of 800 m² or more become up to four rectangles.
 
 Left out: `building=roof`, `carport`, `construction`, `ruins`, `no` and others (`buildings.exclude`),
 `building:part`, and a building whose centre lies inside a larger one (mapped twice).
@@ -1114,7 +1153,7 @@ area counts as greenhouse.
 
 For each building the writer picks from the catalogue `writer/Osm2Ets.Writer/buildings.jsonc` the
 model of its kind (otherwise of a related kind) and variant whose footprint fits best – scaled by at
-most ±15 % per axis, height included. German models come first, then Austria, Switzerland, without
+most ±15 % per axis, height included (churches 0.75 to 1.4). German models come first, then Austria, Switzerland, without
 country, Benelux; a different kind weighs more than a different country. Among almost equally good
 models the choice is spread by OSM ID (first the model, then the variant), and so is the look
 (colour, material) – all pieces of one building get the same. If OSM gives neither `height` nor `building:levels`, a usual height
@@ -1153,7 +1192,7 @@ Limits:
   models within ±15 % – they are missing (227 of 1116 in the test area).
 - Which local axis is the front of an SCS model is unverified (catalogue: `front`, `"-z"` assumed;
   `"+z"` turns all buildings around).
-- Shapes (L, U, courtyard), roof shape, colour and material from OSM are not reproduced; some SCS
+- Other shapes (courtyard, small L), roof shape, colour and material from OSM are not reproduced; some SCS
   models are clearly taller than village houses (e.g. `village_close_03_de`, 15.5 m).
 
 ## Forests and trees
@@ -1331,6 +1370,14 @@ only where nobody can drive: on roads that are only visible, on roads with restr
 carriageway instead of a lift gate, and gates are left out (kind `gate_open` in `mapping.jsonc` is not set). A gate inside a junction area moves along the road up to 12 m out of it; footways and company yards stay clear. Full-height turnstiles
 (`barrier=full-height_turnstile`) stand only in a fence or on a footway; the fence comes within 1 m. The models were chosen by name;
 their width and front were not measured. Off: `OSM2ETS_NO_GATES=1`.
+
+## Pitches, helipads and loading docks
+
+`Pitches.cs` puts a model on every pitch and helipad from OSM near the route (`pitches` in `mapping.jsonc`): of two football pitches the one that fits the area
+better, stretched within its limits. Beside a road or a depot it shrinks to 70 % at the least, otherwise it is left out, as on ground that is too steep. The ground
+below is levelled; buildings, trees and car parks keep clear. The size of the pitches was only read off SCS's own map (50 placements), not measured on the model.
+At a loading dock a parked trailer stands with its rear at the wall of the building model, if the building is on the map and the space in front is free.
+Off: `OSM2ETS_NO_PITCHES=1`.
 
 ## Signs at junctions and exits
 

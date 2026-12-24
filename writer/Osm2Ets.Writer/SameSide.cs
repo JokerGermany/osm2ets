@@ -107,9 +107,79 @@ public static partial class Junctions
         return log.Count;
     }
 
+    /// <summary>Sichtstücke weichen den Kreuzungen befahrbarer Straßen (aus: OSM2ETS_NO_YIELD=1).</summary>
+    public static bool UseYield = Environment.GetEnvironmentVariable("OSM2ETS_NO_YIELD") != "1";
+    /// <summary>So nah (m) an einer Kreuzung aus drei befahrbaren Straßen kann eine Einmündung ihr den Platz nehmen.</summary>
+    public const float YieldM = 30f;
+    /// <summary>An diesen Knoten enden die Wege, die man nur sieht, am Fahrbahnrand (<see cref="YieldVisible"/>); aus dem Anlauf davor.</summary>
+    public static readonly HashSet<long> Yielding = [];
+    /// <summary>Darf die Planung mit weiteren <see cref="Yielding"/>-Knoten von vorn beginnen?</summary>
+    public static bool MayReplan;
+    /// <summary>Kreuzungen neu planen: An diesen Knoten sollen die Wege weichen, die man nur sieht.</summary>
+    public sealed class Replan(HashSet<long> nodes) : Exception
+    {
+        public HashSet<long> Nodes => nodes;
+    }
+    static bool Way((RoadEntry R, bool AtStart) e) => !IsMinorWay(RunAt(e.R, e.AtStart));
+    static bool Sight((RoadEntry R, bool AtStart) e) => RunAt(e.R, e.AtStart).Role == MappingConfig.VisibleRole;
+
     /// <summary>
-    /// Freier Rechtsabbieger, der spitz in eine Kreuzung mit drei anderen Straßen läuft (nur in Sichtweite): Für vier Arme in diesem Winkel gibt es kein
-    /// Prefab. Er endet am Fahrbahnrand, die übrigen drei bekommen ihre Einmündung.
+    /// Je Kreuzung aus mindestens drei befahrbaren Straßen die Knoten, deren Sichtwege weichen könnten, wenn sie kein Prefab bekommt: sie selbst
+    /// und Einmündungen von Sichtwegen höchstens <see cref="YieldM"/> m daneben. Vor <see cref="Find"/> aufrufen.
+    /// </summary>
+    public static Dictionary<long, List<long>> YieldCandidates(List<RoadEntry> roads)
+    {
+        var res = new Dictionary<long, List<long>>(); if (!UseYield) return res;
+        var ends = EndsOf(roads);
+        foreach (var (node, l) in ends)
+        {
+            if (l.Count(e => Way(e) && !Sight(e)) < 3) continue;
+            var c = new List<long>(); if (l.Any(e => Way(e) && Sight(e))) c.Add(node);
+            foreach (var (r, st) in l.Where(e => Way(e) && !Sight(e) && Interchanges.ArcLengthOf(e.R) < YieldM))
+                if ((st ? r.End : r.Start) is { Kind: "node", OsmNode: long far } && far != node && ends.GetValueOrDefault(far) is { } o
+                    && o.Count(e => Way(e) && !Sight(e)) == 2 && o.Any(e => Way(e) && Sight(e))) c.Add(far);
+            if (c.Count > 0) res[node] = c;
+        }
+        return res;
+    }
+
+    /// <summary>
+    /// Ein Weg, der nur zu sehen ist (gesperrt, Grundstück), teilt eine befahrbare Straße dicht neben einer Kreuzung oder hängt an ihr: Für alle
+    /// ist kein Platz, und ohne das Prefab der Kreuzung ist das Straßennetz dort unterbrochen. An den Knoten <see cref="Yielding"/> enden solche Wege
+    /// am Fahrbahnrand, die Straße läuft durch. Welche Knoten das sind, zeigt erst die Planung (<see cref="Replan"/>).
+    /// </summary>
+    public static int YieldVisible(List<RoadEntry> roads, Func<RunEntry, float> halfWidth, List<string> warnings)
+    {
+        var log = new List<string>();
+        foreach (var node in Yielding.Order())
+        {
+            var l = EndsOf(roads).GetValueOrDefault(node, []); var through = l.Where(e => Way(e) && !Sight(e)).ToList();
+            if (through.Count < 2 || through.Count == l.Count || l.Any(e => e.R.Closed)) continue;
+            if (through.Count == 2)
+            {
+                // die erste endet, die zweite beginnt am Knoten (Einbahnstraßen lassen sich nicht umdrehen)
+                through = [.. through.OrderBy(e => e.AtStart)];
+                if (through[0].R == through[1].R || through.Any(e => e.R.Runs.Any(x => x.Oneway)) && (through[0].AtStart || !through[1].AtStart)) continue;
+            }
+            var both = through.Select(e => e.R).ToList();
+            foreach (var (r, st) in l.Except(through))
+            {
+                float need = both.Max(o => Overlaps.TrimNeeded(r, st, o, halfWidth));
+                if (need > Overlaps.MaxTrim || Interchanges.ArcLengthOf(r) < need + 10) { roads.Remove(r); Detached.RemoveAll(x => x.R == r); log.Add($"{r.Id} an {node} (kurz, entfallen)"); continue; }
+                if (need > Overlaps.Tolerance) Overlaps.CutEnd(r, st, need);
+                var cut = new EndInfo { Kind = "trimmed", OsmNode = node }; if (st) r.Start = cut; else r.End = cut;
+                r.LengthM = Interchanges.ArcLengthOf(r); Detached.Add((r, st)); log.Add($"{r.Id} an {node}");
+            }
+            if (through.Count == 2) JoinPair(roads, through[0], through[1]);
+        }
+        if (log.Count > 0) warnings.Add($"Info: {log.Count} Wege, die man nur sieht, enden an oder dicht neben einer Kreuzung befahrbarer Straßen am Fahrbahnrand (sonst dort kein Platz für das Prefab): {string.Join(", ", log)}");
+        return log.Count;
+    }
+
+    /// <summary>
+    /// Freier Rechtsabbieger, der spitz in eine Kreuzung mit drei anderen Straßen läuft: Für vier Arme in diesem Winkel gibt es kein
+    /// Prefab. Er endet am Fahrbahnrand, die übrigen drei bekommen ihre Einmündung. Ein befahrbarer nur, wenn man ohne ihn auf den anderen Straßen
+    /// an sein Ende kommt (höchstens <see cref="SlipDetour"/> m): Die Kreuzung daneben übernimmt das Abbiegen, er ist nur noch zu sehen.
     /// </summary>
     public static int FreeSlips(List<RoadEntry> roads, Func<RunEntry, float> halfWidth, List<string> warnings)
     {
@@ -117,18 +187,40 @@ public static partial class Junctions
         var log = new List<string>();
         foreach (var (node, l) in EndsOf(roads))
         {
-            if (l.Count != 4 || l.Any(e => e.R.Role != MappingConfig.VisibleRole || e.R.Closed)) continue;
+            if (l.Count != 4 || l.Any(e => e.R.Closed)) continue;
             var slip = l.Where(e => RunAt(e.R, e.AtStart) is { Oneway: true } x && x.Highway.EndsWith("_link")).ToList(); var rest = l.Except(slip).ToList();
             if (slip.Count != 1 || rest.Any(e => RunAt(e.R, e.AtStart).Oneway)) continue;
-            var (r, st) = slip[0]; var d = AwayWithin(r, st, 15);
+            var (r, st) = slip[0]; var d = AwayWithin(r, st, 15); bool sight = l.All(e => e.R.Role == MappingConfig.VisibleRole);
+            if (!sight && ((st ? r.End : r.Start) is not { Kind: "node", OsmNode: long far } || Detour(roads, r, node, far) > SlipDetour)) continue;
             if (rest.Max(e => Vector2.Dot(d, AwayWithin(e.R, e.AtStart, 15))) < 0.55f) continue;       // steiler als 57° zu jeder: ein richtiger Arm
             float need = rest.Max(e => Overlaps.TrimNeeded(r, st, e.R, halfWidth)); if (need > Overlaps.MaxTrim || Interchanges.ArcLengthOf(r) < need + 5) continue;
             if (need > Overlaps.Tolerance) Overlaps.CutEnd(r, st, need);
             var cut = new EndInfo { Kind = "trimmed", OsmNode = node }; if (st) r.Start = cut; else r.End = cut;
+            if (!sight) { r.Role = MappingConfig.VisibleRole; foreach (var x in r.Runs) x.Role = MappingConfig.VisibleRole; }
             r.LengthM = Interchanges.ArcLengthOf(r); Detached.Add((r, st)); log.Add($"{r.Id} an {node}");
         }
         if (log.Count > 0) warnings.Add($"Info: {log.Count} freie Rechtsabbieger vor einer Kreuzung am Fahrbahnrand beendet: {string.Join(", ", log)}");
         return log.Count;
+    }
+
+    /// <summary>Umweg (m), auf dem ein weggelassener Rechtsabbieger noch als Teil der Kreuzung daneben gilt.</summary>
+    public const float SlipDetour = 300f;
+    /// <summary>Kürzester Weg (m) auf den befahrbaren Straßen von Knoten zu Knoten ohne <paramref name="skip"/>; Einbahnstraßen in beide Richtungen.</summary>
+    static double Detour(List<RoadEntry> roads, RoadEntry skip, long from, long to)
+    {
+        var next = new Dictionary<long, List<(long N, double L)>>();
+        foreach (var r in roads)
+            if (r != skip && !r.Closed && r.Role != MappingConfig.VisibleRole && r.Start is { Kind: "node", OsmNode: long a } && r.End is { Kind: "node", OsmNode: long b })
+            { double len = Interchanges.ArcLengthOf(r); (next.TryGetValue(a, out var x) ? x : next[a] = []).Add((b, len)); (next.TryGetValue(b, out var y) ? y : next[b] = []).Add((a, len)); }
+        var best = new Dictionary<long, double> { [from] = 0 }; var open = new PriorityQueue<long, double>(); open.Enqueue(from, 0);
+        while (open.TryDequeue(out var n, out var d))
+        {
+            if (n == to) return d;
+            if (d > best[n] || d > SlipDetour) continue;
+            foreach (var (m, len) in next.GetValueOrDefault(n, []))
+                if (d + len < best.GetValueOrDefault(m, double.MaxValue)) { best[m] = d + len; open.Enqueue(m, d + len); }
+        }
+        return double.MaxValue;
     }
 
     /// <summary>Freie Rechtsabbieger neben einer Kreuzung mit Abbiegespuren enden an der Straße, wo sie abzweigen; deren Arm ist am Prefab breiter und

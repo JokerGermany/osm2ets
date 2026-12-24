@@ -49,8 +49,36 @@ public static class MapWriter
     public const float MinSegment = 1.25f;
     public const float MaxSegment = 1000f;
 
+    /// <summary>So oft höchstens beginnt die Planung der Kreuzungen von vorn (<see cref="Junctions.Replan"/>).</summary>
+    public const int Replans = 3;
+
     public static (Map Map, WriteResult Result) Build(IntermediateFile input, MappingConfig mapping,
         Interchanges.PpdSource? prefabs = null, BuildingCatalog? buildings = null)
+    {
+        Junctions.Yielding.Clear();
+        // die Planung verändert die Eingabe (Straßen, gekürzte Hallen …): für einen neuen Anlauf eine unberührte Fassung ohne das große Raster
+        var grid = input.TerrainGrid; string? first = null;
+        if (prefabs is not null && Junctions.UseYield)
+        {
+            input.TerrainGrid = null;
+            first = System.Text.Json.JsonSerializer.Serialize(input, IntermediateFile.JsonOptions);
+            input.TerrainGrid = grid;
+        }
+        for (int pass = 0; ; pass++)
+        {
+            Junctions.MayReplan = first is not null && pass < Replans;
+            try { return BuildOnce(input, mapping, prefabs, buildings); }
+            catch (Junctions.Replan again)
+            {
+                Junctions.Yielding.UnionWith(again.Nodes);
+                var fresh = System.Text.Json.JsonSerializer.Deserialize<IntermediateFile>(first!, IntermediateFile.JsonOptions)!;
+                foreach (var p in typeof(IntermediateFile).GetProperties().Where(p => p.CanRead && p.CanWrite)) p.SetValue(input, p.GetValue(fresh));
+                input.TerrainGrid = grid; if (grid is not null) grid.Post = null;
+            }
+        }
+    }
+
+    static (Map Map, WriteResult Result) BuildOnce(IntermediateFile input, MappingConfig mapping, Interchanges.PpdSource? prefabs, BuildingCatalog? buildings)
     {
         var map = new Map
         {
@@ -94,6 +122,7 @@ public static class MapWriter
         if (flipped21 > 0) warnings.Add($"Info: {flipped21} kurze 2+1-Abschnitte neben der Landstraße mit umgekehrter mittlerer Spur an den folgenden Abschnitt angeglichen");
         if (turnLanes > 0) warnings.Add($"Info: {turnLanes} kurze dreispurige Abschnitte vor Kreuzungen als Abbiegespur gewertet (zweispurig gebaut)");
         Triangles.Collapse(valid, warnings);
+        Triangles.CollapseStreets(valid, warnings);
         Interchanges.LeadSmoothed = 0;
         int rounded = CornerRounding.Apply(valid);
         RProbe("round", valid);
@@ -102,7 +131,7 @@ public static class MapWriter
         // Anschlussstellen mit Prefabs (nur wenn Prefab-Daten verfügbar sind)
         // Modelle mittig auf die OSM-Linie setzen, dann Gegenfahrbahnen höchstens berühren lassen
         Junctions.Stations = input.Areas.Where(a => a.Kind is "fuel" or "services" or "rest_area").ToList();
-        Junctions.CompanySites = input.Companies;
+        Junctions.CompanySites = input.Companies; Junctions.CarParkAreas = input.CarParks;
         Junctions.GaragePlaces = input.Places; Junctions.GarageFields = input.Landcover; Junctions.GarageBuildings = input.Buildings;
         Junctions.GarageCities = mapping.Cities;
         var plain21 = new HashSet<long>();
@@ -118,9 +147,12 @@ public static class MapWriter
             if (SmallRounds.Prepare(valid) is > 0 and var rounds) warnings.Add($"Info: {rounds} kleine Kreisverkehre als Prefab gebaut: Knoten {string.Join(", ", SmallRounds.Nodes)}");
         }
         else { RestAreas.Tees.Clear(); RestAreas.Transitions.Clear(); OneWayForks.Nodes.Clear(); SmallRounds.Nodes.Clear(); TwinMerge.Splits.Clear(); TwinMerge.Tight.Clear(); TwinMerge.Changes.Clear(); }
+        Time("vor Depots");
         if (prefabs is not null) { Junctions.PrepareSlips(valid, warnings); Junctions.PrepareFuel(valid, warnings); Junctions.PrepareDepots(valid, prefabs.Get, input.TerrainGrid, warnings); }
+        RProbe("Depots", valid);
         if (OsmBuildings.EndsBeforeWalls(valid, input.Buildings) is var (wallEnds, wallDrops) && wallEnds + wallDrops > 0)
             warnings.Add($"Info: {wallEnds} Straßen, die in einem Gebäude enden, bis vor die Wand gekürzt, {wallDrops} kurze weggelassen");
+        RProbe("Wände", valid);
         Junctions.JoinSight(valid);
         if (Junctions.JoinAcrossFoot(valid) is > 0 and var footJoins)
             warnings.Add($"Info: {footJoins} kurze Straßenstücke zwischen Kreuzung und querendem Fuß-/Radweg mit der Straße dahinter verbunden");
@@ -225,11 +257,13 @@ public static class MapWriter
             // daneben schließt direkt an sie an (stabile Sortierung, sonst Reihenfolge wie gefunden)
             if (ForkSpread.Apply(valid, run => mapping.Resolve(run).Width) is { Count: > 0 } spread)
                 warnings.Add($"Info: {spread.Count} Gabelungen dicht neben ihrer Straße in zwei Einmündungen aufgeteilt: Knoten {string.Join(", ", spread)}");
+            Junctions.YieldVisible(valid, run => mapping.Resolve(run).Width / 2, warnings);
             int collapsed = Junctions.CollapseShortLinks(valid);
             if (collapsed > 0) warnings.Add($"Info: {collapsed} Kreuzungen dicht nebeneinander (Verbindung unter {Junctions.CollapseMax:0} m) zu einer zusammengefasst");
             Junctions.MergeSameSide(valid, run => mapping.Resolve(run).Width / 2, warnings);
             Junctions.ExtendStubs(valid, warnings);
             Junctions.FreeSlips(valid, run => mapping.Resolve(run).Width / 2, warnings);
+            var yields = Junctions.YieldCandidates(valid);
             var pending = Junctions.Find(valid, TypeAt, warnings).OrderBy(p => Junctions.FuelTees.Contains(p.OsmNode) ? 0 : 1).ToList();
             pending.RemoveAll(p => Overlaps.NoPrefabNodes.Contains(p.OsmNode));
             pending = Junctions.OrderPairs(pending, prefabs);
@@ -255,6 +289,8 @@ public static class MapWriter
                     catch (Exception ex) { lastReason[jp] = $"{ex.GetType().Name}: {ex.Message}"; pending.Remove(jp); if (Junctions.DepotDebug) Console.Error.WriteLine(ex); }
                 }
             }
+            if (Junctions.MayReplan && lastReason.Keys.Where(q => !junctionPlans.Contains(q)).SelectMany(q => yields.GetValueOrDefault(q.OsmNode, []))
+                    .Where(q => !Junctions.Yielding.Contains(q)).ToHashSet() is { Count: > 0 } more) throw new Junctions.Replan(more);
             if (Junctions.SurfaceChanges(valid, junctionPlans, run => mapping.Resolve(run).RoadType, prefabs) is var (sc, noTrans) && sc + noTrans.Count > 0)
                 warnings.Add($"Info: {sc} Wechsel zwischen Asphalt und Schotter mit Übergang, {noTrans.Count} ohne: {string.Join(", ", noTrans)}");
             foreach (var (jp, reason) in lastReason.Where(kv => !junctionPlans.Contains(kv.Key)))
@@ -286,7 +322,7 @@ public static class MapWriter
         {
             // eigene Gehwege (Pipeline: service "sidewalk") an Kreuzungs-Prefabs unterbrechen – sie liefen sonst
             // quer über die Kreuzungsfläche
-            Junctions.SidewalkEnds.Clear(); Junctions.SidewalkCornersSet = 0; Junctions.SidewalksLifted = 0;
+            Junctions.SidewalkEnds.Clear(); Junctions.SidewalkCornersSet = 0; Junctions.RoadSidewalkCorners = 0; Junctions.SidewalksLifted = 0;
             int cut = Junctions.CutSidewalks(valid, junctionPlans);
             if (cut > 0) warnings.Add($"Info: {cut} Gehweg-Abschnitte an Kreuzungen unterbrochen, {Junctions.SidewalkEnds.Values.Sum(l => l.Count)} Enden an Kreuzungen (Gehweg-Ecke), {Junctions.SidewalksLifted} angehoben (Feldweg-Einmündung/Prefab-Rand, {Junctions.SidewalkLift:0.00} m), {Junctions.SidewalksExtended} offene Enden bis an die Kreuzung verlängert, {Junctions.SidewalksLedIn} am Straßenrand bis an einen Seitenarm geführt");
         }
@@ -510,6 +546,7 @@ public static class MapWriter
         if (Overlaps.StepEnds(valid, run => mapping.Resolve(run).Width / 2) is > 0 and var steps)
             warnings.Add($"Info: {steps} freie Straßenenden neben einer höheren oder tieferen Straße gekürzt (Platz für die Böschung)");
 
+        Time("Abzweige");
         // lange Abschnitte teilen, damit die Geländebreite nicht über hunderte Meter
         // an der engsten Stelle hängt
         if (input.TerrainGrid is { Nx: > 1, Nz: > 1 } && TerrainFill.WideRoadTerrain)
@@ -545,6 +582,7 @@ public static class MapWriter
             if (Overlaps.Through.Count > 0) warnings.Add($"Info: {Overlaps.Through.Count} gesperrte Wege zwischen zwei Fahrbahnen als Geheimstraße ohne Sperren");
         }
         if (Overlaps.LoweredRoads > 0) warnings.Add($"Info: {Overlaps.LoweredRoads} Straßen am Abzweig zur Autobahn auf Autobahnhöhe gesenkt (Höhenmodell verschmiert die Böschung)");
+        Time("gesperrte Zufahrten");
         // Brückenkörper (Railing mit Widerlagern) für Paare paralleler Autobahnbrücken über Straßen:
         // nach dem Auseinanderrücken (Abstand der Linien), Brücke des Trägers als ein Stück
         var decks = new List<Headroom.Deck>();
@@ -595,6 +633,7 @@ public static class MapWriter
                 warnings.Add($"Info: Brückenkörper an {singles.Count} einzelnen Brücken ({singles.Count(s => !s.Merged)} aus mehreren Stücken): " +
                              string.Join(", ", singles.GroupBy(s => s.Type.Railing).Select(g => $"{g.Key} {g.Count()}×")));
         }
+        Time("Brückenkörper");
         // noch einmal: Brücken als ein Stück heben ihre Enden, Enden an der Autobahn wurden gesenkt
         foreach (var (ie, ist) in Overlaps.InsideEnds)
             if (ie.Points.Count >= 2) { levels.Add(ToVector(ie.Points[ist ? 0 : ^1])); levels.Add(ToVector(ie.Points[ist ? 1 : ^2])); }
@@ -630,6 +669,7 @@ public static class MapWriter
             if (pl.Kind != "drop") Clear(pl.Ramp, pl.Kind == "exit", true);
         }
         if (separated > 0) warnings.Add($"Info: {separated} Richtungsfahrbahnen seitlich verschoben (OSM-Abstand kleiner als Vorlagenbreite)");
+        Time("Steigungen");
         // Prefab-Flächen als Hindernisse: Strecken von jedem Knoten zur Prefab-Mitte
         var obstacles = new List<(Vector3[] Nodes, float HalfWidth)>();
         foreach (var pl in placed)
@@ -651,12 +691,14 @@ public static class MapWriter
             }
             warnings.Add($"Info: Grundstückszufahrten ohne Kreuzung: {Driveways.Built} Stücke gebaut ({Driveways.Open} Wege ohne Straße der Karte, offenes Ende), {Driveways.Unseen} Wege von der Strecke aus nicht zu sehen, {Driveways.NoRoom} ohne Platz");
         }
+        Time("Grundstückszufahrten");
         TerrainClearance.Share = false; TerrainClearance.SearchRadius = 80f;
         if (input.TerrainGrid is { Nx: > 1, Nz: > 1 } && TerrainFill.WideRoadTerrain) TerrainClearance.Widen(styles);
         string Stat(string n) { var all = styles.Values.SelectMany(x => x).ToList(); return $"{n}: L {all.Average(x => x.TerrainLeft):0.0} R {all.Average(x => x.TerrainRight):0.0} L0 {all.Count(x => x.TerrainLeft <= 0)} R0 {all.Count(x => x.TerrainRight <= 0)}"; }
         if (Environment.GetEnvironmentVariable("OSM2ETS_DEBUG") is not null) Console.Error.WriteLine(Stat("vor"));
         TerrainClearance.HardLimited = 0;
         int terrainClamped = TerrainClearance.Apply(valid, styles, obstacles);
+        Time("Geländebreite");
         int rampTerrainCleared = 0;
         foreach (var (ie, ist) in Overlaps.InsideEnds)
             if (styles.TryGetValue(ie, out var ss) && ss.Length > 0)
@@ -736,8 +778,10 @@ public static class MapWriter
         if (TerrainClearance.HardLimited > 0) warnings.Add($"Info: Straßengelände an {TerrainClearance.HardLimited} Seiten schmaler als 2 m (fremder Fahrbahnrand näher)");
         if (TerrainClearance.Share) terrainClamped += TerrainClearance.ClampCurves(valid, styles);
         if (Environment.GetEnvironmentVariable("OSM2ETS_DEBUG") is not null) Console.Error.WriteLine(Stat("clear"));
+        Time("Kurven");
         Overlaps.ExactRoads = TerrainClearance.Share && UseModelEdges && TerrainFill.GapRamp;
         terrainClamped += Overlaps.EnforceTerrain(valid, styles, obstacles);
+        Time("Gelände begrenzt");
         // Straßengelände endet vor Wasserflächen: dort übernimmt das Füllgelände mit feinen Reihen ums Ufer
         if (water is not null && TerrainFill.WideRoadTerrain)
         {
@@ -766,6 +810,7 @@ public static class MapWriter
         }
         int entriesCut = CarParks.ShortenEntries(input, valid, styles);
         if (entriesCut > 0) warnings.Add($"Info: {entriesCut} Parkplatzeinfahrten kurz hinter dem Rand der Fläche beendet (Rampe auf die Höhe des Platzes)");
+        if (Overlaps.TrimLooseEnds(valid, styles) is > 0 and var loose) warnings.Add($"Info: {loose} offene Wegenden neben einer anderen Fahrbahn gekürzt, bis sie nicht mehr übereinanderliegen");
         RProbe("final", valid);
         // Übergänge Asphalt ↔ Schotter liegen auf ihrer eigenen Straße: nur deren Anschlüsse würden gemeldet
         var surfaceNodes = junctionPlans.Where(p => Junctions.IsSurfaceChange(p.Def)).Select(p => p.NodePos).ToHashSet();
@@ -985,6 +1030,9 @@ public static class MapWriter
         // Neigung aller Prefab-Knoten aus der Prefab-Ebene (das Spiel setzt Prefabs nach dem Ursprungsknoten)
         PrefabFootprint.FixPitch(map);
         if (prefabs is not null) Junctions.FinishDepots(map, prefabs.Get, junctionPlans, warnings);
+        Time("Straßen gesetzt");
+        if (OsmBuildings.CutByDepots(input.Buildings, Junctions.DepotZones) is > 0 and var cutHalls)
+            warnings.Add($"Info: {cutHalls} große Gebäude neben ihrem Firmen-Depot gekürzt (der Rest steht als eigene Halle daneben)");
         // Firmenhöfe auf den OSM-Flächen: vor Gebäuden, Bäumen und Gelände (die halten Abstand, das Gelände wird eben)
         if (prefabs is not null && Yards.Enabled)
         {
@@ -992,9 +1040,14 @@ public static class MapWriter
             if (ny > 0) warnings.Add($"Info: Firmenhöfe: {ny} – Abstellplätze aus dem Depot auf einen eigenen Hof auf der Firmenfläche verlegt");
         }
         // Parkplätze auf Firmenflächen: Untergrund nach OSM-surface, Stellplatz-Markierungen (nach den Höfen)
+        Time("Zufahrten");
         if (prefabs is not null && CarParks.Enabled && input.CarParks.Count > 0)
             CarParks.Plan(map, input, valid, styles, warnings);
+        // Fußball- und Hubschrauberlandeplätze: vor Gebäuden, Bäumen und Gelände
+        if (mapping.Pitches is { Count: > 0 } pitchSpecs && Pitches.Plan(map, input, pitchSpecs, valid, styles) is { } pt && pt.Placed + pt.Blocked.Count > 0)
+            warnings.Add($"Info: Plätze aus OSM: {pt.Placed} von {input.Pitches.Count} gesetzt (sport=soccer, aeroway=helipad){(pt.Blocked.Count > 0 ? "; nicht: " + string.Join("; ", pt.Blocked) : "")}");
         // Rastplätze: Stellplätze für Lkw und Pkw neben den Fahrgassen
+        Time("Parkplätze");
         RestParking.Reset();
         if (prefabs is not null && input.RestAreas.Count > 0)
             RestParking.Plan(map, input, valid, styles, firstItem, lastItem, warnings);
@@ -1002,7 +1055,7 @@ public static class MapWriter
             warnings.Add($"Warnung: {turned.Count} Prefabs, deren Ursprungsknoten nicht in ihre Richtung schaut (das Spiel legte sie falsch): {string.Join(", ", turned.Select(p => $"{p.Model} ({p.Nodes[0].Position.X:0}, {p.Nodes[0].Position.Z:0})"))}");
         if (PrefabFootprint.PitchFixed > 0) warnings.Add($"Info: Neigung von {PrefabFootprint.PitchFixed} Prefab-Knoten an die Prefab-Lage angepasst");
         if (prefabs is not null)
-            warnings.Insert(0, $"Info: Kreuzungen mit Prefabs: {junctionPlans.Count} geplant, {junctionsSet} gesetzt, {Junctions.BridgeShifted} von Brücken weggerückt, {Interchanges.OsmAux} Zusatzspuren mit OSM-Länge, {Overlaps.Transitions} gesperrte Zufahrten schräg an den Autobahnrand geführt, {junctionPlans.Count(q => q.Placed is not null && q.Grade != 0)} Übergänge nach dem Gefälle geneigt, {Junctions.SidewalkCornersSet} Gehweg-Ecken, {FieldTransPlaced} Feldweg-Übergänge (Schotter → Landstraße){(TransBends.Count > 0 ? $", Bogen danach {string.Join("/", TransBends.Select(b => b.ToString("0")))} m" : "")}");
+            warnings.Insert(0, $"Info: Kreuzungen mit Prefabs: {junctionPlans.Count} geplant, {junctionsSet} gesetzt, {Junctions.BridgeShifted} von Brücken weggerückt, {Interchanges.OsmAux} Zusatzspuren mit OSM-Länge, {Overlaps.Transitions} gesperrte Zufahrten schräg an den Autobahnrand geführt, {junctionPlans.Count(q => q.Placed is not null && q.Grade != 0)} Übergänge nach dem Gefälle geneigt, {Junctions.SidewalkCornersSet} Gehweg-Ecken, {Junctions.RoadSidewalkCorners} Ecken mit dem Gehweg der Straße, {FieldTransPlaced} Feldweg-Übergänge (Schotter → Landstraße){(TransBends.Count > 0 ? $", Bogen danach {string.Join("/", TransBends.Select(b => b.ToString("0")))} m" : "")}");
         if (prefabs is not null)
             warnings.Insert(0, $"Info: Anschlussstellen mit Prefabs: {interchangePlans.Count} geplant, {prefabCount / 2} gesetzt");
 
@@ -1076,11 +1129,16 @@ public static class MapWriter
                 Forests.WaterDistance = wd is null ? waterways.Distance : p => MathF.Max(wd(p), waterways.Distance(p));
             }
             // Gebäude vor dem Gelände: am Hang wird das Raster unter ihnen eingeebnet
+            Time("vor Gebäuden");
             if (OsmBuildings.Enabled && buildings is not null && input.Buildings.Count > 0)
             {
                 buildingResult = OsmBuildings.Apply(map, input, valid, styles, buildings, OsmBuildings.PrefabRoom(map), (x, z) => tg2.HeightAt(x, z), firstItem);
+                if (Junctions.MayReplan && OsmBuildings.YieldsFor(junctionPlans, valid).Except(Junctions.Yielding).ToHashSet() is { Count: > 0 } yieldTo) throw new Junctions.Replan(yieldTo);
                 if (buildingResult.Pads.Count > 0) tg2.Post = OsmBuildings.PadPost(buildingResult.Pads, post);
             }
+            Time("Gebäude");
+            if (Pitches.Docks(map, input, valid, styles, (x, z) => tg2.HeightAt(x, z)) is { } dk && dk.Docks + dk.Blocked.Count > 0)
+                warnings.Add($"Info: Laderampen (amenity=loading_dock): {dk.Docks} mit abgestelltem Auflieger{(dk.Blocked.Count > 0 ? "; ohne: " + string.Join("; ", dk.Blocked) : "")}");
             if (RestParking.Pave(input) is > 0 and var restPaved) warnings.Add($"Info: Rastplätze: {restPaved} gepflasterte Flächen um WC-Häuser");
             // Firmenhöfe: eben, Zufahrt als Rampe – als letzte Nachbearbeitung, damit keine Böschung o. Ä. die Ebene
             // wieder verändert; feinere Füllreihen dort. Straßengelände endet vor Hof und Zufahrt und läuft in
@@ -1188,6 +1246,7 @@ public static class MapWriter
                     warnings.Insert(0, $"Info: Unterführungen: {underpasses.Count} Brücken über Straßen – Gelände darunter auf Höhe der unteren Straße, Böschungen von den Brückenenden, {paved} Böschungsquads mit Steinmaterial");
                 }
             }
+            Time("Straßengelände");
             var lanes = PrefabFootprint.All(map);
             RoadCap.PrefabLanes = PrefabFootprint.All3(map);
             var cover = TerrainFill.WideRoadTerrain && CoverCap.Enabled ? CoverCap.Build(valid, firstItem, lastItem, styles) : null;
@@ -1200,7 +1259,9 @@ public static class MapWriter
                 TerrainFill.Hidden = vs.Hidden;
                 vsPrune = vs;
             }
+            Time("Sichtfeld");
             var tf = TerrainFill.Build(map, tg2, valid, styles, obstacles, lanes, cover);
+            Time("Füllgelände");
             TerrainFill.Hidden = null;
             if (TerrainEdges.Close(map, valid, firstItem, lastItem, styles) is { Points: > 0 } edges)
                 warnings.Insert(0, $"Info: Rand des Straßengeländes an {edges.Points} Punkten auf den Boden daneben gesenkt (bis {edges.Max:0.0} m)");
@@ -1233,6 +1294,7 @@ public static class MapWriter
                                    $"; Grund: {bedQuads} Quads, ohne Detailvegetation: {noGrass} Quads");
             }
             // Waldwände und Baumreihen zuletzt auf das fertige Gelände (Höhen samt eingeebneter Gebäudeflächen)
+            Time("Wasser");
             if (Forests.Enabled && (input.Forests.Count > 0 || input.TreeRows.Count > 0 || input.Trees.Count > 0 || input.Landcover.Any(e => e.Kind == "orchard")))
                 forestResult = Forests.Apply(map, input, valid, styles, PrefabFootprint.All(map), (x, z) => tg2.HeightAt(x, z));
             if (cover is not null)
@@ -1260,11 +1322,13 @@ public static class MapWriter
                 Console.Error.WriteLine($"T {a.X:0.0}..{b.X:0.0} z {a.Z:0.0} y {a.Y:0.0}/{b.Y:0.0} L {t.Left.Terrain.Size:0.0} R {t.Right.Terrain.Size:0.0} offs {t.Left.Terrain.QuadData.Offsets.Count}/{t.Right.Terrain.QuadData.Offsets.Count} cols {t.Left.Terrain.QuadData.Cols} rows {t.Left.Terrain.QuadData.Rows}/{t.Right.Terrain.QuadData.Rows}");
             }
         }
+        Time("Wald");
         // Stufen im Gelände schließen, sobald alles Gelände steht (Abstände und Höhen ändern sich danach nicht mehr)
         TerrainSkirts.Result? CloseSteps() => TerrainSkirts.Enabled && input.TerrainGrid is { Nx: > 1, Nz: > 1 }
             ? TerrainSkirts.Apply(map, speedInfo.ToDictionary(kv => kv.Key, kv => kv.Value.Style), TerrainFill.Material()) : null;
         if (CloseSteps() is { Items: > 0 } sk)
             warnings.Add($"Info: Stufen im Gelände geschlossen: {sk.Items} Böschungen auf {sk.Metres:0} m Kante, höchste {sk.Highest:0.0} m");
+        Time("Stufen");
         if (vsPrune is not null)
         {
             var pr = Viewshed.Prune(map, vsPrune);
@@ -1283,6 +1347,7 @@ public static class MapWriter
         foreach (var rd in map.MapItems.Values.OfType<Road>())
             if (rd.Secret && rd.GpsAvoid) { rd.GpsAvoid = false; secretGps++; }
         if (secretGps > 0) warnings.Add($"Info: {secretGps} Geheimstraßen-Stücke ohne „GPS meiden“");
+        Time("Erreichbarkeit");
         var (sigSet, sigMissing) = TrafficSignals.Apply(map, input.Areas.Where(a => a.Kind is "traffic_signals" or TrafficSignals.Pedestrian).ToList());
         var (partSet, partZebra, partPmg) = PrefabParts.Apply(map, input.Areas.Where(a => a.Kind == "zebra_crossing").ToList(), prefabs,
             junctionPlans.Where(x => x.TrackOnly && !RestAreas.IsTee(x.Def) && x.Placed is not null).Select(x => x.Placed!).ToHashSet(), input.Areas.Where(a => a.Kind == "marked_crossing").ToList());
@@ -1301,6 +1366,7 @@ public static class MapWriter
         DeadEndsPlaced = DeadEnds.Apply(map, valid, styles, firstItem, lastItem);
         if (DeadEndsPlaced.Count > 0) warnings.Add($"Info: {DeadEndsPlaced.Count} Sperrbaken an Straßenenden, die ins Nichts führen (davon {DeadEnds.Networks} vor Sackgassen-Netzen)");
         DeadEndsPlaced.AddRange(mapEnds);
+        Time("Sperrbaken");
         var towns = new List<Cities.City>();
         var passed = new List<Cities.City>();
         // alles Gelände steht: Schilder auf den Boden stellen
@@ -1831,8 +1897,9 @@ public static class MapWriter
                 if (end?.Kind != "node" || end.OsmNode is not long id || ends.GetValueOrDefault(id) < 3) continue;
                 var run = atStart ? r.Runs[0] : r.Runs[^1];
                 var before = r.Runs.Count < 2 ? null : atStart ? r.Runs[1] : r.Runs[^2];
-                // Sichtstück, das noch vor dem schmaleren Abschnitt abgeschnitten ist: ebenso
-                bool sight = before is null && r.Role == MappingConfig.VisibleRole && (atStart ? r.End : r.Start)?.Kind == "cut";
+                // Sichtstück, das noch vor dem schmaleren Abschnitt abgeschnitten ist oder ganz dreispurig von Kreuzung zu Kreuzung führt: ebenso
+                // (es fährt dort niemand, und an der dreispurigen Straße fände die Kreuzung kein Prefab)
+                bool sight = before is null && r.Role == MappingConfig.VisibleRole;
                 if (run.Oneway || run.Lanes != 3 || !(sight || before is { Lanes: null or <= 2 })) continue;
                 double len = 0;
                 for (int i = run.From; i < run.To; i++)
@@ -1840,7 +1907,7 @@ public static class MapWriter
                     var a = r.Points[i]; var b = r.Points[i + 1];
                     len += Math.Sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[2] - a[2]) * (b[2] - a[2]));
                 }
-                if (len > TurnLaneMax) continue;
+                if (len > (sight ? 2 : 1) * TurnLaneMax) continue;
                 run.Lanes = 2; run.LanesForward = null; run.LanesBackward = null;
                 n++;
             }
@@ -1870,8 +1937,17 @@ public static class MapWriter
         }
         return res;
     }
+    /// <summary>Laufzeit je Abschnitt auf stderr (Umgebungsvariable OSM2ETS_TIME).</summary>
+    internal static void Time(string stage)
+    {
+        if (!TimeStages) return;
+        Console.Error.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"ZEIT {stage} {(clock ??= System.Diagnostics.Stopwatch.StartNew()).Elapsed.TotalSeconds:0.0}"));
+    }
+    private static readonly bool TimeStages = Environment.GetEnvironmentVariable("OSM2ETS_TIME") is not null;
+    private static System.Diagnostics.Stopwatch? clock;
     static void RProbe(string stage, List<RoadEntry> roads)
     {
+        Time(stage);
         if (Environment.GetEnvironmentVariable("OSM2ETS_RPROBE") is not { } ids) return;
         var want = ids.Split(',');
         foreach (var e in roads.Where(e => want.Contains(e.Id)))

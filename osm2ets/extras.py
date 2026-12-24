@@ -506,6 +506,10 @@ SAME_WAY_GAP_M = 100.0
 DRIVEWAY_LINK_M = 90.0
 
 
+#: Zufahrt an der Ecke eines Service-Wegs (corner_driveways): Mindestlänge (m), Knick des Wegs und Abweichung der Zufahrt (Grad)
+CORNER_MIN_M, CORNER_TURN, CORNER_OFF = 15.0, 50.0, 30.0
+
+
 def driveway_links(ways: list, edges: list, loc: dict, profile, max_m: float = DRIVEWAY_LINK_M) -> list:
     """Zufahrten (highway=service, service=driveway), über die ein Service-Weg der Karte erst an eine Straße kommt.
 
@@ -545,6 +549,186 @@ def driveway_links(ways: list, edges: list, loc: dict, profile, max_m: float = D
     for e in res:
         e.role = roles[e.way.id]
     return res
+
+
+def corner_driveways(ways: list, edges: list, loc: dict, profile, max_m: float = DRIVEWAY_LINK_M) -> list:
+    """Zufahrten (service=driveway) an der Ecke eines Service-Wegs, die ihn dort geradeaus fortsetzen: Der Weg biegt an dem Knoten um
+    mindestens CORNER_TURN Grad ab, die Zufahrt weicht höchstens CORNER_OFF Grad von einem seiner beiden Schenkel ab. Als gewöhnlicher
+    Service-Weg entsteht dort eine Einmündung; sonst würde die Ecke gerundet und die Zufahrt hinge daneben. Rückgabe: Kanten."""
+    import numpy as np
+    from .network import ROLE_CONNECTOR, ROLE_RAIL, ROLE_VISIBLE, Network, is_bridge, is_tunnel
+    from .osmread import Way
+    used, touch = {e.way.id for e in edges}, {}
+    for e in edges:
+        if e.role != ROLE_RAIL and e.highway not in FOOT_ONLY:
+            for n in e.node_ids():
+                touch.setdefault(n, []).append(e)
+    xy = local_xy(loc)
+
+    def heading(ids, at):
+        """Richtung ab ids[0] über mindestens ``at`` m."""
+        a = np.array(xy[ids[0]])
+        for n in ids[1:]:
+            d = np.array(xy[n]) - a
+            if np.hypot(*d) >= at:
+                break
+        return d / max(float(np.hypot(*d)), 1e-9)
+
+    def turn(a, b):
+        return math.degrees(math.acos(max(-1.0, min(1.0, float(a @ b)))))
+
+    found, roles = [], {}
+    for w in ways:
+        if w.tags.get("service") != "driveway" or w.id in used or is_bridge(w.tags) or is_tunnel(w.tags) or any(n not in xy for n in w.nodes) \
+                or w.nodes[0] == w.nodes[-1]:
+            continue
+        length = sum(math.dist(xy[p], xy[q]) for p, q in zip(w.nodes, w.nodes[1:]))
+        if not CORNER_MIN_M <= length <= max_m:
+            continue
+        for ids in (list(w.nodes), list(w.nodes)[::-1]):
+            at = touch.get(ids[0], [])
+            if len(at) != 1 or at[0].highway != "service" or ids[0] in (at[0].u, at[0].v) or any(n in touch for n in ids[1:]):
+                continue
+            road = at[0].node_ids()
+            if any(n not in xy for n in road):
+                continue
+            k = road.index(ids[0])
+            back, on, off = heading(road[k::-1], 8.0), heading(road[k:], 8.0), heading(ids, 8.0)
+            if 180 - turn(back, on) >= CORNER_TURN and 180 - max(turn(off, back), turn(off, on)) <= CORNER_OFF:
+                found.append(Way(id=w.id, nodes=w.nodes, tags={k: v for k, v in w.tags.items() if k != "service"}))
+                roles[w.id] = ROLE_VISIBLE if at[0].role == ROLE_VISIBLE else ROLE_CONNECTOR
+                break
+    if not found:
+        return []
+    res = Network(found, profile).edges
+    for e in res:
+        e.role = roles[e.way.id]
+    return res
+
+
+SMALL_RING_M = 120.0   # kürzere gesperrte Wege im Kreis zeichnet closed_roads nicht
+
+
+def closed_roads(ways: list, edges: list, loc: dict, profile, to_xy, seen=None, near_m: float = 60.0, stretch_m: float = 50.0,
+                 link_m: float = 150.0, yards=None, lanes=frozenset(), step_m: float = 10.0, keep_off=None) -> list:
+    """Wege, die im Netz fehlen, aber neben der Strecke zu sehen sind: gesperrte (access=no|private) und Fahrgassen abseits der
+    Parkplätze. Befahrbar werden sie nicht, sie bekommen die Rolle 'visible'.
+
+    ways: diese Wege; edges: Kanten der Karte; to_xy: (lon, lat) → Echtmeter; seen: (lon, lat) → von der Strecke aus zu sehen?
+    Je Kante zählen Punkte alle ``step_m``: höchstens ``near_m`` neben einer befahrbaren Straße oder in Sicht. Eine Kante kommt dazu,
+    wenn man mindestens 40 % oder ``stretch_m`` von ihr sieht – lange nur bis zum letzten sichtbaren OSM-Knoten –, außerdem kurze
+    Verbindungen (bis ``link_m``) zwischen zwei gezeigten Wegen. Freistehende Stücke unter ``stretch_m`` entfallen. Auf ``yards``
+    (Firmenflächen, Umriss in lon/lat) nur Kanten dicht an der Strecke: Dort baut der Writer Depot und Hof; die Fahrgassen
+    (``lanes``, OSM-Wege) verbinden dort Parkplätze und bleiben. Auf ``keep_off`` (Umriss in Echtmetern: Tankstellen samt Umgebung) kommt
+    keine Kante dazu, die dort liegt oder dort an eine Straße der Karte stößt: Der Writer ersetzt die Wege der Tankstelle durch ihr Prefab
+    und braucht für dessen Zufahrt eine freie Straße davor."""
+    import numpy as np
+    from shapely import STRtree
+    from shapely.geometry import LineString, Point
+    from .network import ROLE_RAIL, ROLE_VISIBLE, Network, is_bridge, is_tunnel
+    roads = [e for e in edges if e.role != ROLE_RAIL]
+    known = {n for e in roads for n in e.node_ids()}
+    used = {e.way.id for e in roads}
+    ways = [w for w in ways if w.id not in used and not is_bridge(w.tags) and not is_tunnel(w.tags) and all(n in loc for n in w.nodes)]
+    if not ways:
+        return []
+    lines = []
+    for e in roads:
+        if e.role == ROLE_VISIBLE or e.highway in FOOT_ONLY:
+            continue
+        pl = [loc[n] for n in e.node_ids() if n in loc]
+        if len(pl) >= 2:
+            lines.append(LineString(to_xy(np.array(pl, float))))
+    tree = STRtree(lines) if lines else None
+    cand = split_edges(Network(ways, profile).edges, known)
+    if keep_off is not None and not keep_off.is_empty:
+        def barred(e):
+            xy = np.asarray(to_xy(np.array([loc[n] for n in e.node_ids()], float)), float)
+            line = LineString(xy)
+            return (any(n in known and keep_off.contains(Point(p)) for n, p in ((e.u, xy[0]), (e.v, xy[-1])))
+                    or line.intersection(keep_off).length > 0.5 * line.length)
+        cand = [e for e in cand if not barred(e)]
+    LONG, SHARE = 200.0, 0.4
+    info = []
+    for e in cand:
+        ll = np.array([loc[n] for n in e.node_ids()], float)
+        xy = np.asarray(to_xy(ll), float)
+        cum = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+        if e.u == e.v and cum[-1] < SMALL_RING_M:
+            info.append((cum, np.zeros(1), np.zeros(1, bool)))   # Umfahrt um ein Haus: 4,5 m breit läge sie an seinen Wänden und auf der Zufahrt
+            continue
+        n = max(1, int(np.ceil(cum[-1] / step_m)))
+        s = np.linspace(0.0, cum[-1], n + 1)
+        P = np.column_stack([np.interp(s, cum, xy[:, k]) for k in (0, 1)])
+        L = np.column_stack([np.interp(s, cum, ll[:, k]) for k in (0, 1)])
+        near = np.array([tree is not None and len(tree.query(Point(p), predicate="dwithin", distance=near_m)) > 0 for p in P])
+        inside = yards is not None and e.way.id not in lanes and cum[-1] > 0 and LineString(ll).intersection(yards).length >= 0.5 * LineString(ll).length
+        ok = near.copy()
+        if seen is not None and not inside:
+            for k in np.flatnonzero(~near):
+                ok[k] = seen(*L[k])
+        info.append((cum, s, ok))
+    take: dict = {}                      # Kante → (erster, letzter Knoten)
+    for i, (e, (cum, s, ok)) in enumerate(zip(cand, info)):
+        length, shown = cum[-1], ok.mean() * cum[-1]
+        if not ok.any() or shown < SHARE * length and shown < stretch_m:
+            continue
+        a, b = 0, len(cum) - 1
+        if length > LONG and shown < 0.8 * length:
+            a = int(np.searchsorted(cum, s[ok][0], side="right")) - 1
+            b = int(np.searchsorted(cum, s[ok][-1], side="left"))
+        if b > a:
+            take[i] = (a, b)
+    # Verbindungen zwischen zwei gezeigten Wegen
+    for _ in range(5):
+        at = set(known)
+        for i, (a, b) in take.items():
+            ids = cand[i].node_ids()
+            at.update((ids[a], ids[b]))
+        more = [i for i, e in enumerate(cand) if i not in take and e.u in at and e.v in at and e.u != e.v and info[i][0][-1] <= link_m]
+        if not more:
+            break
+        take.update({i: (0, len(info[i][0]) - 1) for i in more})
+    # freistehende kurze Stücke weg
+    parent: dict = {}
+
+    def find(n):
+        while parent.setdefault(n, n) != n:
+            parent[n] = parent[parent[n]]
+            n = parent[n]
+        return n
+
+    ends = {}
+    for i, (a, b) in take.items():
+        ids = cand[i].node_ids()
+        ends[i] = (ids[a], ids[b])
+        parent[find(ids[a])] = find(ids[b])
+    total: dict = {}
+    fixed = {find(n) for n in list(parent) if n in known}
+    for i, (a, b) in take.items():
+        total[find(ends[i][0])] = total.get(find(ends[i][0]), 0.0) + info[i][0][b] - info[i][0][a]
+    out = []
+    from dataclasses import replace
+    for i, (a, b) in sorted(take.items()):
+        r = find(ends[i][0])
+        if r not in fixed and total[r] < stretch_m:
+            continue
+        e = cand[i]
+        out.append(replace(e, i0=e.i0 + a, i1=e.i0 + b, role=ROLE_VISIBLE))
+    # Stummel unter 15 m, die frei enden
+    use: dict = {}
+    for e in out:
+        for n in (e.u, e.v):
+            use[n] = use.get(n, 0) + 1
+    xy_of = {n: to_xy(np.array([loc[n]], float))[0] for e in out for n in e.node_ids()}
+    keep = []
+    for e in out:
+        ids = e.node_ids()
+        if sum(math.dist(xy_of[p], xy_of[q]) for p, q in zip(ids, ids[1:])) < 15.0 \
+                and any(use[n] == 1 and n not in known for n in (e.u, e.v)):
+            continue
+        keep.append(e)
+    return keep
 
 
 def split_edges(edges: list, nodes: set, keep: list = ()) -> list:
@@ -678,7 +862,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                   cut_nodes=frozenset(), cut_m: float = 0.0, label: str = "Sichtstücke",
                   bend_gap: float = BEND_GAP, in_sight=None, sight_m: float = 0.0, through_m: float = 0.0,
                   link_m: float = 0.0, join_m: float = 0.0, stretch_m: float = 0.0, rests=None, near_only=frozenset(),
-                  twins=None) -> dict:
+                  twins=None, round_m: float = 0.0) -> dict:
     """5. Straßen, die man von der Strecke aus sieht oder die unmittelbar daneben liegen.
 
     Straßen, die nicht zur Auswahl gehören (Klasse in ``classes``), werden mit aufgenommen:
@@ -718,6 +902,9 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
     - Mit ``link_m``: Lücken im Netz bis zu dieser Länge – vom Ende eines aufgenommenen Stücks bis zum nächsten
       Knoten mit einer aufgenommenen Straße, oder eine ganze Kante zwischen zwei solchen Knoten. Einer der Knoten darf auch das
       Ende eines aufgenommenen Fußwegs sein, der dort sonst aufhört (``twins``: dessen eigener Knoten → OSM-Knoten).
+
+    - Mit ``round_m``: Hört ein mindestens ``min_m`` langes Stück mitten auf einer Kante auf und fehlen bis zum nächsten Knoten höchstens
+      so viele Meter, gehört auch der Rest dazu – ein Feldweg soll nicht mitten in der Wiese enden, nur weil eine Kuppe ihn verdeckt.
 
     An Knoten einer Autobahn-/Kraftfahrstraßenfahrbahn (z. B. Betriebszufahrten) enden die
     Stücke ``keep_off_m`` davor – ebenerdige Einmündungen in die Fahrbahn gibt es im Spiel nicht.
@@ -1281,6 +1468,24 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                             stats["joined_m"] += y - x
                             more = True
         stats["joined_m"] = round(stats["joined_m"])
+
+    # --- Reste: Hört ein Stück mitten auf einer Kante auf, geht es die letzten Meter bis zum nächsten Knoten weiter
+    stats["rounded_m"] = 0.0
+    if round_m > 0:
+        for ei in sorted(cover):
+            if ei in near_only or geo(ei) is None:
+                continue
+            ids, _, cum = geo(ei)
+            lo, hi = remain[ei][:2] if ei in remain else (0.0, cum[-1])
+            m = _merge(cover[ei], gap_m)
+            if sum(b - a for a, b in m) < min_m and not (m[0][0] <= tol_m and ids[0] in sel_nodes or m[-1][1] >= cum[-1] - tol_m and ids[-1] in sel_nodes):
+                continue
+            for a, b in ((lo, m[0][0]), (m[-1][1], hi)):
+                if tol_m < b - a <= round_m and not any(x < b and y > a for x, y in steep.get(ei, [])) \
+                        and not any(ids[k] in cut_nodes and a - cut_m <= cum[k] <= b + cut_m for k in range(len(ids))):
+                    add(ei, a, b, False)
+                    stats["rounded_m"] += b - a
+        stats["rounded_m"] = round(stats["rounded_m"])
 
     # --- Einmündungen: Bleiben an einem Knoten nur eine Straße und ein abzweigender Schotterweg übrig, fehlt die Einmündung
     # (Landstraße knickt in einen Schotterweg). Dann ein kurzes Stück der geradeaus weiterführenden Straße dazunehmen.

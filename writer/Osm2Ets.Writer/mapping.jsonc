@@ -362,6 +362,17 @@
     // Drehkreuz im Zaun oder auf einem Fußweg: gate turnstile 09 shr, Farbe 1 = Grau
     "full-height_turnstile": { "model": "tx_1j01v", "color": 1 }
   },
+  // Fußballplätze (leisure=pitch, sport=soccer): sport football field big 03 und small 04 (model.sports.sii, Grundspiel). Die Modelldateien
+  // lagen nicht vor: length (in Blickrichtung) und width sind an der SCS-Karte abgelesen – so dicht stehen Zäune und Flutlichtmasten um die 50
+  // bzw. 15 Plätze dort, die auf das 0,5- bis 1,4-Fache (klein: bis 2,3) gestreckt sind. Hubschrauberlandeplatz (aeroway=helipad): helipad 01
+  // blkw, aus der .pmg gemessen, eine 33 cm hohe Betonplatte.
+  "pitches": {
+    "soccer": [
+      { "model": "dlc_fr_354", "length": 97, "width": 53, "min_scale": 0.5, "max_scale": 1.4, "lift": 0.03, "view_distance": 500 },
+      { "model": "dlc_fr_353", "length": 24, "width": 15, "min_scale": 0.7, "max_scale": 2.3, "lift": 0.03, "view_distance": 300 }
+    ],
+    "helipad": [ { "model": "blkw_1r018", "length": 14.4, "width": 16.3, "min_scale": 0.9, "max_scale": 1.3, "view_distance": 500 } ]
+  },
   // Tempolimits nach OSM maxspeed / maxspeed:forward|backward: Schilder mit Verkehrsregel (sign.sii,
   // traffic_rule.limit_NN bzw. limit_end) – das Spiel setzt Tempolimits über solche Schilder. Deutsche
   // Modelle mit Pfosten (signs/de); 110 gibt es nicht. "end" = „no limits de“ (Zeichen 282).

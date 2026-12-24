@@ -116,10 +116,10 @@ public static partial class Junctions
     public static bool UseSlipJoints = Environment.GetEnvironmentVariable("OSM2ETS_NO_SLIPJOINT") != "1";
     public static bool UseSlipDrop = Environment.GetEnvironmentVariable("OSM2ETS_NO_SLIPDROP") != "1";
     // Universal-Einmündung, an deren einem durchgehenden Arm die zweite Spur einer 2+1-Straße beginnt
-    // (un_14023 „un cross 1-1 / 2-1 t 1-1 mirrored“: Nebenstraße links; un_14022 rechts). Variante
-    // no_lines (ohne Markierung, die universelle passt nicht zu deutschen Straßen). Test: OSM2ETS_UN_T=1.
-    public static readonly Def UNTL = new(new("un_14023", "/prefab2/cross_temp/un/un_cross_1-1_2-1_t_1-1_mirrored.ppd", "no_lines", "asp_rough_05"), [0, 2], [1]);
-    public static readonly Def UNTR = new(new("un_14022", "/prefab2/cross_temp/un/un_cross_1-1_2-1_t_1-1.ppd", "no_lines", "asp_rough_05"), [0, 1], [2]);
+    // (un_14023 „un cross 1-1 / 2-1 t 1-1 mirrored“: Nebenstraße links; un_14022 rechts). Variante im Editor
+    // gewählt, die Linien sind Zusatzteile (PrefabParts). Test: OSM2ETS_UN_T=1.
+    public static readonly Def UNTL = new(new("un_14023", "/prefab2/cross_temp/un/un_cross_1-1_2-1_t_1-1_mirrored.ppd", "default", "asp_rough_05"), [0, 2], [1]);
+    public static readonly Def UNTR = new(new("un_14022", "/prefab2/cross_temp/un/un_cross_1-1_2-1_t_1-1.ppd", "default", "asp_rough_05"), [0, 1], [2]);
     // Einmündung in eine durchgehende 2+1-Straße (un_14079 „un cross 1-2 t 1-1“, un_1407n gespiegelt; 37,5 m, alle drei
     // Spuren laufen durch, Raster 4,5 m wie ger24/ger25): Knoten 0 = Arm, aus dem zwei Spuren ins Prefab laufen. Nebenstraße
     // links der Fahrt von dort (Seite mit einer Spur) bzw. gespiegelt rechts (Seite mit zwei Spuren).
@@ -1107,6 +1107,10 @@ public static partial class Junctions
                     break;
                 }
                 if (minor.Count == 0) continue;
+                // eine der beiden setzt sich im Feldweg gerade fort: Dort mündet die andere nur ein, sie sind keine durchgehende Straße
+                float Turn((RoadEntry R, bool AtStart) p, (RoadEntry R, bool AtStart) q) =>
+                    180 - MathF.Acos(Math.Clamp(Vector2.Dot(AwayWithin(p.R, p.AtStart, 4), AwayWithin(q.R, q.AtStart, 4)), -1, 1)) * 180 / MathF.PI;
+                if (turn > 45 && minor.Any(m => major.Any(e => Turn(m, e) < turn - 30))) continue;
                 bool toJunction = major.Any(e => Interchanges.ArcLengthOf(e.R) < MinorJoinShort
                     && (e.AtStart ? e.R.End : e.R.Start) is { Kind: "node", OsmNode: long f } && f != node
                     && ends.TryGetValue(f, out var fl) && fl.Where(x => !Minor(x)).ToList() is { Count: 3 or 4 } fm && Real(fm) && !fl.Any(Fast));
@@ -1301,6 +1305,7 @@ public static partial class Junctions
         r1.End = r2.End;
         r1.LengthM = Interchanges.ArcLengthOf(r1);
         roads.Remove(r2);
+        foreach (var d in DepotPlans) if (d.Access == r2) d.Access = r1;   // Zufahrt eines Depots: gehört jetzt zur ersten Straße
         return off;
     }
 
@@ -1970,7 +1975,8 @@ public static partial class Junctions
             {
                 if (link.Start?.OsmNode is not long a || link.End?.OsmNode is not long b || a == b) continue;
                 if (link.Start.Kind != "node" || link.End.Kind != "node") continue;
-                if (Interchanges.ArcLengthOf(link) >= CollapseMax || link.Runs.Any(x => x.Oneway)) continue;
+                // eine Einbahnstraße nur, wenn man sie bloß sieht (Fahrgasse, die sich 5 m hinter der Straße teilt)
+                if (Interchanges.ArcLengthOf(link) >= CollapseMax || link.Runs.Any(x => x.Oneway && x.Role != MappingConfig.VisibleRole)) continue;
                 int da = deg.GetValueOrDefault(a), db = deg.GetValueOrDefault(b);
                 if (da < 3 || db < 3 || da + db - 2 > 4) continue;
                 if (link.Runs.Any(x => x.Highway is "motorway" or "trunk" or "motorway_link" or "trunk_link")) continue;
@@ -2069,7 +2075,43 @@ public static partial class Junctions
         }
         return set;
     }
-    public static int SidewalkCornersSet;
+    public static int SidewalkCornersSet, RoadSidewalkCorners;
+
+    /// <summary>Gehweg am Fahrbahnrand (OSM sidewalk=both/left/right) geht an der Kreuzung weiter: Ecke k, an der ein Arm auf der ihr
+    /// zugewandten Seite einen Gehweg hat, wird „sw_a“ (der 3-m-Gehweg der Straßen, im Editor gewählt), falls das Prefab sie hat und dort
+    /// nicht schon die Ecke eines eigenen Gehwegs sitzt. Bei der Einmündung ist auch die gerade Seite gegenüber eine Ecke.</summary>
+    private static int CornersOfRoadSidewalks(Plan p, Prefab pf, Interchanges.PpdSource src)
+    {
+        if (!UseRoadSidewalkCorners || pf.PrefabNodes is not { } pn || p.NodePos.Length < 3) return 0;
+        int n = p.NodePos.Length, set = 0;
+        var c = new Vector2(p.NodePos.Average(q => q.X), p.NodePos.Average(q => q.Z));
+        var ang = p.NodePos.Select(q => MathF.Atan2(q.Z - c.Y, q.X - c.X)).ToArray();
+        for (int k = 0; k < Math.Min(n, pn.Length); k++)
+        {
+            int m = (k + 1) % n;
+            if (!string.IsNullOrEmpty(pn[k].Model.ToString())) continue;
+            // im Uhrzeigersinn (x nach rechts, z nach unten) von k nach m, wenn dazwischen kein anderer Knoten liegt
+            bool cw = !Enumerable.Range(0, n).Any(j => j != k && j != m && Turn(ang[j] - ang[k]) < Turn(ang[m] - ang[k]));
+            if (!SidewalkAt(p, k, cw) && !SidewalkAt(p, m, !cw)) continue;
+            if (src.CornerToken(p.Def.Prefab.Unit, k, "sw_a") is not { } tok) continue;
+            pn[k].Model = tok; pn[k].Look = "ger_1"; pn[k].Variant = src.CornerVariant(tok) ?? "default";
+            set++;
+        }
+        return set;
+        static float Turn(float a) { while (a < 0) a += 2 * MathF.PI; while (a >= 2 * MathF.PI) a -= 2 * MathF.PI; return a; }
+    }
+    public static bool UseRoadSidewalkCorners = Environment.GetEnvironmentVariable("OSM2ETS_NO_SW_CORNERS") is null;
+
+    /// <summary>Hat der Arm am .ppd-Knoten <paramref name="node"/> rechts bzw. links (von der Kreuzung weg gesehen) einen Gehweg am
+    /// Fahrbahnrand?</summary>
+    internal static bool SidewalkAt(Plan p, int node, bool right)
+    {
+        int arm = Array.IndexOf(p.NodeOf, (ushort)node);
+        if (arm < 0 || p.Arms[arm].Road is not { Runs.Count: > 0 } r) return false;
+        bool away = StartsAt(r, p.NodePos[node]);
+        var side = (away ? r.Runs[0] : r.Runs[^1]).Sidewalk;
+        return side == "both" || side == (right == away ? "right" : "left");
+    }
     public const float SidewalkArmHalf = 5f, SidewalkThroughHalf = 6f;
     /// <summary>Anhebung (m) eines Gehwegs, der über eine Feldweg-Einmündung läuft (OSM2ETS_SIDEWALK_LIFT).</summary>
     public static float SidewalkLift = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_SIDEWALK_LIFT"), System.Globalization.CultureInfo.InvariantCulture, out var swl) ? swl : 0.2f;
@@ -3449,7 +3491,7 @@ public static partial class Junctions
             Console.Error.WriteLine($"FORKSHIFT {p.OsmNode} {found:0} m (w {w:0.0}, half {half:0.0}) anchor ({np[0]:0.0},{np[2]:0.0})");
     }
 
-    private static float HeightAt(RoadEntry r, bool fromStart, float s)
+    internal static float HeightAt(RoadEntry r, bool fromStart, float s)
     {
         var pts = fromStart ? r.Points : Enumerable.Reverse(r.Points).ToList();
         for (int i = 1; i < pts.Count; i++)
@@ -4539,6 +4581,7 @@ public static partial class Junctions
             pf.Nodes[k].Rotation = MathEx.GetNodeRotation(StartsAt(p.Arms[i].Road, pf.Nodes[k].Position) ? -inward : inward);
         }
         SidewalkCornersSet += SidewalkCorners(p, pf, src);
+        RoadSidewalkCorners += CornersOfRoadSidewalks(p, pf, src);
         if (p.Origin != 0) pf.ChangeOrigin(p.Origin);
         // ChangeOrigin ordnet die Knoten um und kann ihre Drehungen dabei neu setzen. Danach
         // passten Knotenrichtung und Straße an 36 Stellen nicht mehr (86–179° daneben): Die

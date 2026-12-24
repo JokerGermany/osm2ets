@@ -79,7 +79,8 @@ Wie Füll- und Straßengelände zusammenpassen:
   ihn, bis 4,5 m und nicht an Brückenenden (aus: `OSM2ETS_NO_TERRAIN_EDGES=1`).
 - Zum Schluss (`TerrainSkirts.cs`; aus: `OSM2ETS_NO_SKIRTS=1`) bekommt jeder freie Geländerand, der noch mehr als 0,3 m über der Fläche
   daneben liegt – neben Widerlagern, an Prefabs, zwischen zwei Füllreihen –, eine Böschung 1 : 1 bis auf den Boden, vor einer Fahrbahn so
-  steil wie nötig; an Ecken läuft sie als Fächer herum, Spalten ohne Gelände bis 1,5 m werden überbrückt. Gelände ist nur von oben
+  steil wie nötig (der Asphalt der Landstraße reicht 5 m zu jeder Seite, 1 m weiter, als die Vorlagen rechnen; bis dorthin bleibt auch das
+  Füllgelände darunter); an Ecken läuft sie als Fächer herum, Spalten ohne Gelände bis 1,5 m werden überbrückt. Gelände ist nur von oben
   sichtbar, an solchen Stufen sah man deshalb durch die Karte. Testgebiet L1: 108 m statt 5,6 km Kante mit mehr als 0,4 m Stufe.
 - Zwischen zwei Fahrbahnen läuft das Straßengelände als Rampe von der einen zur anderen Höhe, aber nur, wo die andere wirklich jenseits liegt.
   Liegt sie seitlich (zwei Arme einer Einmündung) und weicht der Boden mehr als 0,8 m von der Fahrbahn ab, folgt das Gelände dem Boden
@@ -301,7 +302,7 @@ nennt fünf Pflichtdateien je Sektor, TruckLib schreibt `.layer` nur bei Bedarf.
 Rückgabewerte: 0 = alles geschrieben, 1 = geschrieben, aber Straßen übersprungen
 (Warnungen), 3 = Prüfung mit `--verify` fehlgeschlagen, 4 = nichts geschrieben.
 
-Schritte 2 und 4 in einem: `scripts/build_map.sh test.osm.pbf osm_test --lod L1`.
+Schritte 2 und 4 in einem: `scripts/build_map.sh test.osm.pbf osm_test --lod L1`. `OSM2ETS_TIME=1` gibt die Laufzeit je Abschnitt aus.
 
 ### 5. Im Editor öffnen und testen
 
@@ -341,11 +342,14 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
    ebenso angebunden, aber auch direkt von der Autobahnfahrbahn aus und über alle Zu- und
    Abfahrten, damit die Schleife befahrbar bleibt.
    **Firmenflächen** (`landuse=commercial|industrial|retail` als geschlossener Weg mit mindestens
-   einem Gebäude, das kein Wohnhaus/Nebengebäude ist) bis `industry.company_max_m` (500 m Weg, auch
+   einem Gebäude, das kein Wohnhaus/Nebengebäude ist) bis `industry.company_max_m` (1000 m Weg, auch
    über schon angebundene Zufahrten) von der Strecke werden samt Zufahrt aufgenommen und mit Namen,
    Marken, Kategorie-Tags (`shop`, `industrial`, `craft`, `office`, `man_made`, `product`, `amenity`,
    `building`) und Firmengebäuden ins Zwischenformat geschrieben (`companies[]`); der Writer setzt dort
-   ein Depot (siehe unten).
+   ein Depot (siehe unten). Stehen in einem Gewerbegebiet mehrere benannte Firmengebäude mit mindestens
+   `industry.company_site_m2` (1500 m² Grundfläche, 0 = aus), bekommt jedes ein eigenes Grundstück: 50 m um das
+   Gebäude, höchstens halb bis zu anderen Gebäuden, nicht über öffentliche Straßen; je Gebiet höchstens
+   `industry.company_sites_max` (4), die größten zuerst.
 2. **Kurze Verbindungen gleicher Stufe**: ein Weg über andere Straßen, höchstens 500 m
    lang, der zwei Straßen der Stufe verbindet, z. B. das Stück Bundesstraße zwischen zwei
    Autobahnrampen in L1. Schleifen, die an beiden Enden an einer Autobahn- oder
@@ -397,6 +401,13 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
    - Verdeckte Lücken einer Straße bis 150 m gehören dazu (`extras.visible_join_m`, 0 = aus; nicht bei Feld- und Fußwegen): Verschwindet sie hinter
      Häusern und kommt danach wieder ein gezeigtes Stück oder eine gezeigte Straße, läuft sie durch, an Knoten geradeaus. So hat auch die Kreuzung
      am anderen Ende alle Arme. Eine abzweigende Einfahrt zählt nicht als Fortsetzung, und eine geschlossene Lücke kann das Ziel der nächsten sein.
+   - Hört ein Stück mitten auf einem Weg auf, weil der Rest verdeckt ist, und fehlen bis zum nächsten Knoten höchstens 100 m, gehört der Rest dazu
+     (`extras.visible_round_m`, 0 = aus).
+   - Gesperrte Straßen und Feldwege (`access=no|private`) und Fahrgassen abseits der Parkplätze, die man sieht, kommen ebenso dazu, ohne befahrbar
+     zu werden (`extras.visible_closed`, `false` = aus). Auf Firmenflächen nur dicht an der Strecke. Nicht dabei sind Umfahrten unter 120 m um ein
+     Haus und Wege an einer Tankstelle oder bis 40 m daneben: Der Writer ersetzt sie durch sein Prefab und braucht die Straße davor für die Zufahrt.
+   - Setzt eine Grundstückszufahrt einen Service-Weg der Karte an seiner Ecke geradeaus fort, hängt sie dort an ihm, damit der Writer eine
+     Einmündung bauen kann.
    - Lücken im Netz bis 50 m werden geschlossen (`extras.visible_link_m`, 0 = aus): Endet ein Stück so dicht vor einem
      Knoten, an dem schon eine Straße liegt, geht es bis dorthin weiter – etwa die letzten 10 m eines asphaltierten
      Feldwegs bis zur Landstraße. Hört an dem Knoten genau ein Fuß- oder Radweg auf, gilt das ebenso: Das kurze Stück Feldweg führt ihn
@@ -542,7 +553,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 - `buildings[]`: `osm` (z. B. `w123`, `r45`), `building`, `kind`, `landuse`, `center` [x, z],
   `length`/`width` (kleinstes umschließendes Rechteck), `angle` (Richtung der Längsseite in Grad,
   x-z-Ebene), `area`, `fill` (Grundfläche / Rechteck), `height`, `levels`, `street` (Einheitsvektor
-  [x, z] zur nächsten Straße oder null).
+  [x, z] zur nächsten Straße oder null). Teile eines zerlegten Gebäudes tragen hinter `osm` eine Nummer (`w123/0`).
 - `forests[]`, `landcover[]`, `water[]`: Flächen mit `osm`, `leaf` bzw. `kind` und den Ringen
   `outer`/`inner` [x, z] (Bodenbedeckung mit Reihen zusätzlich `angle`, Äcker `crop`); `trees[]` (`pos`, `leaf`, `genus`, `height`) und `tree_rows[]` (`points`) –
   siehe die Abschnitte zu Wäldern, Geländematerial und Wasser. `waterways[]`: Wasserläufe mit `osm`, `kind`,
@@ -552,7 +563,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
   `source` = `area`|`building`|`poi`, `tags` des Objekts), `tags` (Kategorie-Schlüssel → Werte, `;`-getrennt),
   `reach_m` (Weglänge der Zufahrt) und `buildings[]` (`center`, `area`, `building`) – siehe Firmen.
 - `car_parks[]`: ebenerdige Parkplätze auf diesen Flächen mit `osm_way`, `company` (OSM-Weg der Firmenfläche),
-  `points` [x, z], `surface`, `access` – siehe Parkplätze auf Firmenflächen.
+  `points` [x, z], `surface`, `access`, `aisles` [x, z] – siehe Parkplätze auf Firmenflächen.
 - `rest_areas[]`: Rastplätze mit `osm_way`, `name`, `points` [x, z], `parking[]` (`osm_way`, `points`, `hgv`, `capacity`, `capacity_hgv`,
   `surface`) und `furniture[]` (`osm_node`, `kind` = `picnic_table`|`bench`, `position` [x, z]) – siehe Rastplätze.
 - `signs`: Beschilderung aus OSM (Positionen [x, z]): `priority[]` (`traffic_sign=DE:301`), `right_of_way[]` (`highway=give_way|stop`: `osm`, `kind`, `position`, `heading`
@@ -562,6 +573,9 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 - `street_items[]`: Objekte an der Straße mit `osm`, `kind`, `position` [x, z], `bearing` (OSM `direction` in Grad oder null), bei Haltestellen
   `shelter` und `shelter_position`, bei Containern `materials` – siehe Objekte an der Straße.
 - `gates[]`: Tore und Schranken (`barrier=gate`, `lift_gate`, `full-height_turnstile`) mit `osm`, `kind`, `position` [x, z].
+- `pitches[]`: Fußballplätze und Hubschrauberlandeplätze (`sport=soccer`, `aeroway=helipad`) mit `osm`, `kind` (`soccer`, `helipad`), `center` [x, z],
+  `length`/`width`, `angle`; `loading_docks[]`: Laderampen (`amenity=loading_dock` an der Wand eines Gebäudes) mit `osm`, `building`, `position`
+  [x, z] und `out` (Einheitsvektor von der Wand weg) – siehe Sportplätze, Landeplätze und Laderampen.
 - `walls[]`: Mauern und Zäune (`barrier=wall`, `retaining_wall`, `fence`) mit `osm`, `barrier`, `wall` (bei Zäunen `fence_type`), `material`, `height` (m), `layer`, `points` [x, z].
 - `turn_arrows[]`: OSM-Wege der Karte mit `turn:lanes`: `way`, `points` [x, z], `forward`/`backward` (je Fahrstreifen von links seine Richtungen) –
   siehe Fahrbahnmarkierungen.
@@ -753,7 +767,10 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
 - Landstraße mit Schotterweg und befestigtem Weg gegenüber: `mod_ger_46` (schmale Seitenarme), wenn dieser schmal ist (`ger4`); ein
   breiter asphaltierter Feldweg (`ger3`, 10 m Modellbreite) bekommt `mod_ger_44`, dessen Seitenarme ebenso breit sind.
 - An Feld- und Service-Wegen haben der Übergang `ch_4203b` und die Kreuzung `ger_14006` die Variante `no_lines` (ohne
-  Fahrbahnmarkierung). Die anderen kleinen Kreuzungen gibt es nur als `clean`; dort sind die Markierungen Zusatzteile.
+  Fahrbahnmarkierung). Die anderen kleinen Kreuzungen gibt es nur als `clean`; dort sind die Markierungen Zusatzteile. Einmündungen mit
+  Abbiegespur (`un_14022`, `un_14023`, `un_14079`) bekommen die Variante `default` mit den Teilen für Vorfahrt, Parken und Haltlinien.
+- Trifft eine Straße mit Gehweg am Fahrbahnrand (`sidewalk=both|left|right`) auf ein Kreuzungs-Prefab, wird die Ecke auf dieser Seite der 3-m-Gehweg
+  `sw_a`, wenn das Prefab ihn hat, an der Einmündung auch die gerade Seite gegenüber (aus: `OSM2ETS_NO_SW_CORNERS=1`).
 - Wechselt eine Straße ohne Kreuzung zwischen Asphalt und Schotter, sitzt dort ein Übergang: `2y01o` (10 m) an `ger1`/`ger3`,
   `ch_4202a` (5 m) an `ger4`. Er liegt in Richtung der Straße, hinter einem Knick gleicht der Schotterweg allein aus. Ohne
   Übergang bleibt der Wechsel unter 20 m vor einer Brücke und wo der Schotterbogen in eine Nachbarstraße liefe
@@ -794,6 +811,15 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
 - Liegen zwei Kreuzungen höchstens 36 m auseinander und ist die Verbindung eine Wohn- oder Nebenstraße, die nur Sichtstück ist, werden die Straßen dieser Art
   dort schmal gebaut (`ger4`), jede bis zu ihrer nächsten Kreuzung: Für zwei breite Kreuzungen reichte der Platz nicht.
 - Zwei Kreuzungen mit weniger als 9 m Abstand und zusammen höchstens vier Armen werden eine (aus: `OSM2ETS_NO_COLLAPSE=1`).
+- Ein Dreieck aus befahrbaren Straßen um eine Insel, von dem eine Seite kürzer als 24 m ist, hat keinen Platz für drei Prefabs: Es wird eine Einmündung in
+  der Mitte der Seite, die am geradesten durchläuft (`Triangles.cs`; aus: `OSM2ETS_NO_TRIANGLES=1`).
+- Wege, die man nur sieht, weichen befahrbaren Kreuzungen: Bekommt eine Kreuzung aus drei befahrbaren Straßen kein Prefab und hängt so ein Weg an ihr oder mündet
+  höchstens 30 m daneben, endet er am Fahrbahnrand, die Straße läuft durch, und die Planung beginnt von vorn (höchstens dreimal). Dasselbe, wenn das
+  Prefab für so einen Weg einem Gebäude ab 200 m² den Platz nimmt (aus: `OSM2ETS_NO_YIELD=1`). Führt eine solche Straße durch ein Gebäude, endet sie vor
+  seinen Wänden.
+- Ein freier Rechtsabbieger, der spitz in eine Kreuzung mit drei anderen Straßen läuft, endet am Fahrbahnrand. Ein befahrbarer nur, wenn man auf den anderen
+  Straßen nach höchstens 300 m an seinen Anfang kommt; dann übernimmt die Kreuzung das Abbiegen, und man sieht ihn nur noch.
+- Das offene Ende eines Sichtstücks, das längs auf einer anderen Fahrbahn liegt, wird zurückgenommen, bis sich beide nicht mehr überdecken, höchstens 70 m.
 - Laufen an einem Knoten drei Einbahnstraßen zusammen (Ein- und Ausfahrten großer Kreisverkehre, Bypässe, Rampen einer Bundesstraße), wählt der Writer nach
   Spurzahl und Winkel ein Gabel-Prefab; der Ring bleibt rund, Nachbarstraßen weichen ihm aus (aus: `OSM2ETS_NO_ONEWAY_FORKS=1`). Der Kreisverkehr kommt
   als `roundabout` je Lauf aus der Pipeline.
@@ -912,10 +938,11 @@ Firmen-Item, damit dort Fracht abgeholt und abgeliefert werden kann:
   (`feldbinder`/`feldbinder_t`, Feldbinder-DLC), Posped, DAF/Volvo/Scania (Lkw-Händler; Volvo nur mit Lkw-Bezug im
   Namen). Sonst nach Kategorie: Handel (`landuse=retail`, `shop=supermarket|…`, Supermarktketten) → Supermarkt
   (Kaarfor, SellPlan, EuroGoodies), Bau (`…bau`, Strabag, Züblin …) → Baumaschinen-Service bzw. Baustelle
-  (Sanbuilders), Chemie (`…chemie`, Basell, BASF …) → Chemiewerk (WGCC, NBFC), sonst Großhandelslager
+  (Sanbuilders), Fahrzeugbau und Lkw-Werkstätten → Baumaschinen-Service, Chemie (`…chemie`, Basell, BASF …) → Chemiewerk (WGCC, NBFC), sonst Großhandelslager
   (Stokes). Passt das Lager nicht, wird der kleinere Supermarkt versucht (dann SellPlan). EuroGoodies (ein
   Lebensmittelmarkt) nur für Supermärkte (Aldi, Lidl, Rewe, Edeka …, `shop=supermarket|convenience`), übriger
-  Handel Kaarfor bzw. SellPlan.
+  Handel Kaarfor bzw. SellPlan. Logistikzentrum und Großhandel einer Kette („… Logistikzentrum“, „… Großhandel“) sind
+  Lager.
 - **Prefabs** (Grundspiel, deutsche/österreichische Ausführung; Umriss = größtes Kartenpolygon der `.ppd`):
   Großhandelslager `at_0j005` (60 × 80 m), Supermarkt `at_0j00a`/`at_0j00a1` (60 × 67 m, Eingang auf
   verschiedenen Seiten), Baumaschinen-Service `at_0j00c`/`at_0j00c1` (76 × 129 m), Baustelle `d_con_1a001`
@@ -934,6 +961,11 @@ Firmen-Item, damit dort Fracht abgeholt und abgeliefert werden kann:
   +20 m, Kreisstraße (`tertiary`) +10 m.
 - **Wege auf der Fläche** weichen dem Depot: Feld-, Fuß- und Radwege sowie Service-/Erschließungs-/Wohnstraßen
   mit freiem Ende auf der Fläche werden vor dem Depot gekürzt; Stummel solcher Straßen unter 60 m entfallen.
+  Zuerst sucht der Writer eine Stelle, an der das Depot weder Service-Wege ab 60 m noch viel (40 %) von einer Halle ab 2500 m² überdeckt. Gibt es keine,
+  kostet jeder überdeckte Meter Service-Weg 0,3 m Wertung, und überdeckt ein Depot viel, werden daneben auch die übrigen Depots versucht.
+  Von einem Gebäude ab 800 m² ersetzt das Depot nur den Teil, den es überdeckt; der Rest steht als bis zu drei Hallen daneben.
+  Parkplätze lässt es möglichst frei (der überdeckte Anteil kostet bis 60 m Wertung): Von einem ab 1000 m² bleiben zwei Drittel oder 2000 m², sonst gibt es kein Depot.
+  Service-Wege des Grundstücks zwischen Straße und Depot enden vor der Zufahrt; verlöre sie dadurch selbst ihren Anschluss, wird eine andere Stelle genommen.
 - **Umgebung:** OSM-Gebäude (3 m Abstand), Bäume und Parkplatz-Auslöser im Depot entfallen; das Gelände
   schließt mit Böschungen an den Hof an (Depotfläche zählt wie Prefab-Spuren). Das Depot ist für die
   Sperrbaken ein Ziel (wie eine Tankstelle).
@@ -945,10 +977,10 @@ Firmen-Item, damit dort Fracht abgeholt und abgeliefert werden kann:
   für dieselbe Karte werden vorher entfernt.
 - **Echte Namen** (seit v353; aus: `OSM2ETS_NO_REAL_NAMES=1`): Statt Stokes, EuroGoodies usw. heißt die Firma wie
   in OSM, wenn auf der Fläche ein benanntes Objekt zur Art des Depots passt – für einen Lebensmittelmarkt der
-  Supermarkt (`shop=supermarket|convenience` oder Supermarktkette), für übrigen Handel der erste Laden, für Bau,
+  Supermarkt (`shop=supermarket|convenience` oder Supermarktkette), für übrigen Handel der erste Laden, sonst ein benanntes Gebäude mit `building=retail`, für Bau,
   Chemie und Lager ein Name dieser Branche, sonst (nicht bei Handel) das erste benannte Firmengebäude oder
   -objekt. Gezeigt wird die Marke, sonst der Name, sonst der Betreiber, ohne „Fa.“/„Firma“ davor und
-  „Niederlassung …“ dahinter; mehrere Marken (`brand=Volvo;Renault`) nur, wenn ein Name fehlt, und dann die erste. Nicht als
+  „Niederlassung …“ dahinter, über 34 Zeichen auch ohne Rechtsform; mehrere Marken (`brand=Volvo;Renault`) nur, wenn ein Name fehlt, und dann die erste. Nicht als
   Firma zählen Flächennamen, die einen Ort nennen (Gewerbegebiet …, Fachmarktzentrum …), Gebäudebezeichnungen
   (Halle 3, Lager, Verwaltung …), Tankstellen, Ladesäulen, Imbisse und Ähnliches; die Python-Stufe gibt dafür
   die Namen je Objekt mit dessen Tags aus (`companies[].named`). Die Firma bekommt ein eigenes Token
@@ -1111,13 +1143,18 @@ Parkplatz liegt die Kontextfläche `commerce_s` („[context][zone] Commercial z
 tagsüber mehr Autos als nachts.
 Ungeprüft im Spiel: Aussehen der Markierung und der Untergründe, Richtung der Autos, ob der Pool ohne Landesangabe am Ort Autos liefert.
 
+Parkplätze ohne Depot daneben folgen der Neigung des Geländes. Belegt wird die ganze Fläche: Reihen beiderseits der Fahrgassen aus OSM (auch gewöhnlicher
+Service-Wege auf dem Platz) und entlang einer Einbahn-Schleife, das Innere großer Plätze aufgefüllt, in rund 4 m breiten Streifen Autos längs am Bordstein.
+Auf jedem siebten Platz steht ein Transporter (`traffic.parked.van`). Plätze ab 6000 m² bekommen zwischen parallelen Fahrgassen schräge Stände für Lkw, jeder vierte nur
+mit einem Auflieger – nicht auf Plätzen für Kunden oder mit Berechtigung.
+
 Ungeprüft: wie das Gebäude je Ausbaustufe aussieht.
 
 ## Gebäude (SCS-Modelle)
 
 ETS2 kennt keine frei geformten Gebäude; osm2ets setzt auf jedes OSM-Gebäude (`building=*`) bis
-300 m neben Kern und Rampen der Stufe (`buildings.near_m`) ein fertiges SCS-Modell (Map-Item
-„Model“). Der Python-Teil schreibt je Gebäude ins Zwischenformat (`buildings[]`):
+300 m neben einer befahrbaren Straße der Stufe (`buildings.near_m`), auf Kirchen bis 1500 m (`buildings.landmark_m`), ein fertiges
+SCS-Modell (Map-Item „Model“). Der Python-Teil schreibt je Gebäude ins Zwischenformat (`buildings[]`):
 
 - das kleinste umschließende Rechteck (Mitte, Länge, Breite, Richtung der Längsseite),
 - die Art `kind`: house, apartments, garage, shed, industrial, commercial, retail, farm, church,
@@ -1129,6 +1166,8 @@ ETS2 kennt keine frei geformten Gebäude; osm2ets setzt auf jedes OSM-Gebäude (
 - Höhe aus `height` bzw. Stockwerke aus `building:levels` (selten erfasst),
 - die Richtung zur nächsten Straße (`street`) – aus allen OSM-Straßen bis 60 m, auch solchen, die
   nicht in der Karte sind; Autobahnen, Einfahrten und Parkplatzgassen zählen nicht.
+
+L- und U-förmige Industrie-, Gewerbe- und Handelsgebäude und Mehrfamilienhäuser ab 800 m² werden bis zu vier Rechtecke.
 
 Nicht übernommen: `building=roof`, `carport`, `construction`, `ruins`, `no` u. a. (`buildings.exclude`),
 `building:part` und Gebäude, deren Mitte in einem größeren liegt (doppelt erfasst).
@@ -1145,7 +1184,7 @@ breit, 2,5 m Weg dazwischen, 1,5 m Rand, jede Reihe so lang, wie die Fläche üb
 
 Der Writer wählt aus dem Katalog `writer/Osm2Ets.Writer/buildings.jsonc` je Gebäude das Modell
 seiner Art (sonst einer verwandten) samt Variante, dessen Grundfläche am besten passt – je Achse
-höchstens ±15 % skaliert, auch in der Höhe. Deutsche Modelle haben Vorrang, danach Österreich, Schweiz,
+höchstens ±15 % skaliert, auch in der Höhe (Kirchen 0,75 bis 1,4). Deutsche Modelle haben Vorrang, danach Österreich, Schweiz,
 ohne Land, Benelux; eine andere Art wiegt schwerer als ein anderes Land. Unter fast gleich guten
 Modellen wird nach OSM-ID gestreut (erst das Modell, dann die Variante), ebenso beim Look (Farbe,
 Material) – alle Stücke eines Gebäudes bekommen denselben. Nennt OSM weder `height` noch `building:levels`, gilt eine übliche
@@ -1186,7 +1225,7 @@ Grenzen:
   in ±15 % – sie fehlen (im Testgebiet 227 von 1116).
 - Welche lokale Achse die Vorderseite eines SCS-Modells ist, ist ungeprüft (Katalog: `front`, `"-z"`
   angenommen; `"+z"` dreht alle Gebäude um).
-- Formen (L-, U-Form, Innenhof), Dachform, Farbe und Material aus OSM werden nicht nachgebildet; manche
+- Andere Formen (Innenhof, kleine L-Form), Dachform, Farbe und Material aus OSM werden nicht nachgebildet; manche
   SCS-Modelle sind deutlich höher als Häuser im Dorf (z. B. `village_close_03_de` mit 15,5 m).
 
 ## Wälder und Bäume
@@ -1390,6 +1429,14 @@ die ihn bis 12 m daneben kreuzt, sonst in den Zaun selbst. Geschlossen stehen si
 der Schranke eine offene rechts neben der Fahrbahn, Tore entfallen (Art `gate_open` in `mapping.jsonc` nicht belegt). Aus einer Kreuzungsfläche rückt ein Tor auf der Straße bis 12 m heraus; Fußwege und Firmenhöfe bleiben frei. Mannshohe Drehkreuze (`barrier=full-height_turnstile`) stehen nur im Zaun oder auf einem Fußweg; der Zaun reicht
 bis 1 m heran. Die Modelle sind nach
 ihren Namen gewählt, Breite und Vorderseite nicht gemessen. Aus: `OSM2ETS_NO_GATES=1`.
+
+## Sportplätze, Landeplätze und Laderampen
+
+`Pitches.cs` setzt auf jeden Fußballplatz und Hubschrauberlandeplatz aus OSM nahe der Strecke ein Modell (`pitches` in `mapping.jsonc`): von zwei Fußballplätzen
+den, der besser auf die Fläche passt, gestreckt in seinen Grenzen. Neben einer Straße oder einem Depot schrumpft er höchstens auf 70 %, sonst entfällt er, ebenso
+auf zu steilem Gelände. Der Boden darunter wird eben; Gebäude, Bäume und Parkplätze halten Abstand. Die Maße der Fußballplätze sind nur aus der Karte von
+SCS abgelesen (50 Stück), nicht am Modell gemessen. An einer Laderampe steht ein abgestellter Auflieger mit dem Heck an der Wand des Gebäudemodells, wenn das Gebäude in
+der Karte steht und der Platz davor frei ist. Aus: `OSM2ETS_NO_PITCHES=1`.
 
 ## Schilder an Kreuzungen und Ausfahrten
 

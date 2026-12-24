@@ -60,7 +60,7 @@ public static partial class Junctions
     static bool MoveBranch(List<RoadEntry> roads, (RoadEntry R, bool AtStart) m, (RoadEntry R, bool AtStart) t, float arm, float from, float to, float mRest, float tRest, out long node, bool beside = false, float radius = BranchRadius)
     {
         node = 0;
-        if (!UseBranchMoves || m.R == t.R || m.R.Closed || t.R.Closed) return false;
+        if (!UseBranchMoves || m.R == t.R || m.R.Closed || t.R.Closed || IsAccess(m.R) || IsAccess(t.R)) return false;
         float ml = (float)Interchanges.ArcLengthOf(m.R), tl = (float)Interchanges.ArcLengthOf(t.R), mOwn = SameSurface(m.R, m.AtStart), tOwn = FirstRun(t.R, t.AtStart);
         to = MathF.Min(to, MathF.Min(mOwn - 5, ml - mRest));
         float rMax = MathF.Min(BranchNew, MathF.Min(tOwn < tl - 0.5f ? tOwn - 1 : tl, tl - tRest));

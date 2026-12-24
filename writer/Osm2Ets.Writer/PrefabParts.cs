@@ -35,7 +35,27 @@ internal static class PrefabParts
         // un_cross_0-1_t_1-1_enter_mirrored (Rastplatz-Fahrgasse); un_14080 ist das Spiegelbild dazu
         ["un_1407z"] = ["_crs", "_prk"],
         ["un_14080"] = ["_crs", "_prk"],
+        // un_cross_1-1_2-1_t_1-1 und Spiegelbild, un_cross_1-2_t_1-1
+        ["un_14022"] = ["_crs", "_gvra", "_gvrb", "_prk", "_smp", "_snga", "_sngb", "_stla", "_stlb"],
+        ["un_14023"] = ["_crs", "_gvra", "_gvrb", "_prk", "_smp", "_snga", "_sngb", "_stla", "_stlb"],
+        ["un_14079"] = ["_brk", "_crs", "_cty", "_gvra", "_gvrb", "_prk", "_smp", "_snga", "_sngb", "_stla", "_stlb"],
     };
+    /// <summary>Einmündungen und Kreuzungen, deren durchgehende Straße im Prefab ohne Mittel- und Randlinien liegt (ger_r1_narrow_x_r1_minim_t,
+    /// ger_r1_narrow_x_r1_minim, ger_r1_x_r1_t_narrow, ger_r1_x_r1_narrow; Teile aus der .pmg): die Linien nur, wo auch die Straße davor
+    /// oder dahinter eine Mittellinie hat (<see cref="Lined"/>). Durchgehend ist der Arm Nr. 0.</summary>
+    private static readonly Dictionary<string, string[]> KnownLined = new()
+    {
+        ["mod_ger_45"] = ["_midlines", "_parking"],
+        ["mod_ger_46"] = ["_midlines", "_parking"],
+        ["mod_ger_67"] = ["_midlines", "_parking", "_stopline", "_semaphores", "_giveroad"],
+        ["mod_ger_63"] = ["_midlines_a", "_midlines_b", "_giveroad_a", "_giveroad_b", "_stopline_a", "_stopline_b", "_parking", "_semaphores"],
+    };
+    /// <summary>Varianten der Fahrbahn mit Mittellinie (mapping.jsonc: markings).</summary>
+    static readonly HashSet<string> LinedVariants = ["city_de", "broken_de", "single_de", "warn_de"];
+
+    /// <summary>Hat eine Straße am Prefab eine Mittellinie?</summary>
+    static bool Lined(Prefab p) => p.Nodes.SelectMany(n => new[] { n.ForwardItem, n.BackwardItem }).OfType<Road>()
+        .Any(r => LinedVariants.Contains(r.Right.Variant.ToString()) || LinedVariants.Contains(r.Left.Variant.ToString()));
     public const float ZebraReach = 6f;
     /// <summary>Teile für einzelne Arme (_a/_b), die der durchgehenden Straße (Def.Through) Vorfahrt geben – im Editor
     /// geprüft: ohne Ampel / mit Ampel.</summary>
@@ -43,9 +63,10 @@ internal static class PrefabParts
     {
         // _b: Mittellinie auf den Knoten 1/3, Vorfahrt achten bzw. Haltlinie an 0/2
         ["ger_r1_x_r1_narrow_tmpl"] = (["_midlines_b", "_giveroad_b"], ["_midlines_b", "_stopline_a", "_stopline_b"]),
-        // im Editor gewählt: _snga Mittellinie der durchgehenden Straße, _crs Randlinie über die Einmündung des
-        // Seitenarms (keine Vorfahrt-achten-Linie, _sngb wäre die Linie im Seitenarm)
-        ["un_cross_1-1_2-1_t_1-1"] = (["_snga", "_crs"], ["_snga", "_stla", "_stlb"]),
+        // im Editor gewählt: _sngb Mittellinie der durchgehenden Straße, _crs Randlinie über die Einmündung des
+        // Seitenarms (keine Vorfahrt-achten-Linie, _snga wäre die Linie im Seitenarm bzw. für eine abknickende Hauptstraße)
+        ["un_cross_1-1_2-1_t_1-1"] = (["_sngb", "_crs"], ["_sngb", "_stla", "_stlb"]),
+        ["un_cross_1-1_2-1_t_1-1_mirrored"] = (["_sngb", "_crs"], ["_sngb", "_stla", "_stlb"]),
         // im Editor gewählt: _brk Spurlinien der 2+1-Straße, _crs gestrichelte Linien über die Einmündung
         ["un_cross_1-2_t_1-1"] = (["_brk", "_crs"], ["_brk", "_stla", "_stlb"]),
         // Kette Rücken an Rücken (Test, noch nicht im Editor gewählt): Spurlinien durchgezogen, Rand gestrichelt
@@ -123,6 +144,7 @@ internal static class PrefabParts
                 else if (ArmParts.TryGetValue(stem, out var ap)) arm = ap;
             }
             if (parts is null && Known.TryGetValue(p.Model.ToString(), out var kn0)) parts = kn0;
+            if (KnownLined.TryGetValue(p.Model.ToString(), out var kn1)) parts = Lined(p) ? parts ?? kn1 : null;
             if (parts is null) continue;
             bool any = false;
             void Add(string part)

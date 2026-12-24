@@ -393,6 +393,24 @@ public static class RestParking
     }
 
     /// <summary>Ein Parkplatz: Raster der freien Fläche, darauf die Stellplätze.</summary>
+    /// <summary>Drehung eines Knotens auf einer geneigten Fläche: Blick nach <paramref name="d"/>, samt Quer- und Längsneigung.</summary>
+    internal static Quaternion On(Vector2 d, Vector2 grad) => Quaternion.CreateFromYawPitchRoll(MathF.Atan2(-d.Y, d.X) - MathF.PI / 2,
+        MathF.Atan(Vector2.Dot(grad, d)), MathF.Atan(Vector2.Dot(grad, new Vector2(-d.Y, d.X))));
+
+    /// <summary>Markierung schräger Lkw-Plätze (<see cref="TruckCurve"/>): Grundlinie ab <paramref name="o"/> in Richtung <paramref name="u"/>, die
+    /// Plätze auf der Seite <paramref name="n"/>.</summary>
+    internal static void TruckLines(Map map, Vector2 o, Vector2 u, Vector2 n, int stalls, Func<Vector2, float> top, Vector2 grad, uint seed)
+    {
+        var a = o + u * TruckLead; var b = a + u * ((stalls + 2) * TruckW);
+        var cv = Curve.Add(map, new Vector3(a.X, top(a), a.Y), new Vector3(b.X, top(b), b.Y), TruckCurve);
+        var sc = cv.Subcurves[0];
+        sc.FirstPart = "start"; sc.CenterPartVariation = "var1"; sc.LastPart = "end"; sc.Look = "default";
+        sc.Stretch = 1; sc.Scale = 1; sc.FixedStep = TruckW; sc.Seed = seed;
+        sc.InvertGeometry = Vector2.Dot(n, new Vector2(-u.Y, u.X)) < 0;     // Plätze links der Kurve
+        cv.UseLinearPath = true; cv.Collision = true; cv.Shadows = true; cv.ViewDistance = 400;
+        cv.Node.Rotation = cv.ForwardNode.Rotation = On(u, grad);
+    }
+
     internal sealed class Lot
     {
         const float Cell = 0.25f, Pad = 6f;
@@ -705,10 +723,6 @@ public static class RestParking
             return det < 1 || g.Length() > CarParks.SlopeMax ? null : (c, my, g);
         }
 
-        /// <summary>Drehung eines Knotens auf einer geneigten Fläche: Blick nach <paramref name="d"/>, samt Quer- und Längsneigung.</summary>
-        static Quaternion On(Vector2 d, Vector2 grad) => Quaternion.CreateFromYawPitchRoll(MathF.Atan2(-d.Y, d.X) - MathF.PI / 2,
-            MathF.Atan(Vector2.Dot(grad, d)), MathF.Atan(Vector2.Dot(grad, new Vector2(-d.Y, d.X))));
-
         /// <summary>Setzt alles in die Karte; zurück: Umriss der Fläche.</summary>
         public Vector2[] Build(Map map, IntermediateFile input)
         {
@@ -769,14 +783,7 @@ public static class RestParking
             Vector3 V(Vector2 p, float y) => new(p.X, y, p.Y);
             foreach (var ((o, u, n, stalls, _), flat) in Blocks.Zip(blockFlat))
             {
-                var a = o + u * TruckLead; var b = a + u * ((stalls + 2) * TruckW);
-                var cv = Curve.Add(map, V(a, flat.At(a)), V(b, flat.At(b)), TruckCurve);
-                var sc = cv.Subcurves[0];
-                sc.FirstPart = "start"; sc.CenterPartVariation = "var1"; sc.LastPart = "end"; sc.Look = "default";
-                sc.Stretch = 1; sc.Scale = 1; sc.FixedStep = TruckW; sc.Seed = (uint)src.OsmWay;
-                sc.InvertGeometry = Vector2.Dot(n, new Vector2(-u.Y, u.X)) < 0;     // Plätze links der Kurve
-                cv.UseLinearPath = true; cv.Collision = true; cv.Shadows = true; cv.ViewDistance = 400;
-                cv.Node.Rotation = cv.ForwardNode.Rotation = On(u, flat.Grad);
+                TruckLines(map, o, u, n, stalls, flat.At, flat.Grad, (uint)src.OsmWay);
                 foreach (int j in Taken(stalls))
                 {
                     var front = o + u * ((j + 0.5f) * TruckW) + (u + n) * TruckFront;

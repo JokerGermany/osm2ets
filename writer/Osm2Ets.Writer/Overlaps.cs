@@ -299,12 +299,15 @@ public static class Overlaps
 
     /// <summary>Liegt p zwischen den Rändern von o, mindestens <paramref name="inside"/> m vom Rand? Ohne Rundung an den Enden
     /// (ein Weg, der die Straße geradeaus fortsetzt, liegt nicht auf ihr).</summary>
+    /// <summary>So weit (m) neben der Linie liegt sicher keine Fahrbahn mehr (breiteste Vorlage samt Versatz).</summary>
+    private const float WidestReach = 40f;
     private static bool OnRoad(Vector3 p, RoadEntry o, Func<RunEntry, float> halfWidth, float inside)
     {
         var q = new Vector2(p.X, p.Z);
         for (int i = 0; i + 1 < o.Points.Count; i++)
         {
             Vector2 a = P(o.Points[i]), b = P(o.Points[i + 1]), ab = b - a; float l2 = ab.LengthSquared(); if (l2 < 1e-6f) continue;
+            if (Vector2.DistanceSquared(q, a + ab * Math.Clamp(Vector2.Dot(q - a, ab) / l2, 0, 1)) > WidestReach * WidestReach) continue;
             var run = o.Runs.FirstOrDefault(x => x.From <= i && i < x.To) ?? o.Runs[^1];
             var sh = Right(a, b) * CenterOf(run); float reach = halfWidth(run) - inside;
             float t = Vector2.Dot(q - a - sh, ab) / l2;
@@ -692,7 +695,19 @@ public static class Overlaps
                 if (shallow)
                 {
                     var target = near.Where(major.Contains).DefaultIfEmpty(near[0]).MinBy(x => DistToRoad(x, p))!;
-                    if (ShallowEnd(r, atStart, target, halfWidth, out float cut))
+                    // an Rampen (schmaler Seitenstreifen): im Bogen rechtwinklig an die Randlinie, kein Stück der Zufahrt auf der Fahrspur
+                    bool ramp = near.All(o => o.Runs.All(x => x.Highway is "motorway_link" or "trunk_link" && LaneHalf(x) > 0));
+                    if (ramp && RampEnd(r, atStart, target, halfWidth, out float bent))
+                    {
+                        LiftEnd(r, atStart, near, perpendicular: false, lift: StubLift);
+                        SplitAtEdge(r, atStart, target, halfWidth, StubLift);
+                        Pin(r, atStart);
+                        fitted.Add((r, atStart));
+                        warnings.Add($"Info: gesperrte Zufahrt {r.Id} im Bogen an die Randlinie der Rampe geführt ({bent:0} m gekürzt) bei ({p.X:0},{p.Y:0})");
+                        trimmed++;
+                        continue;
+                    }
+                    if (!ramp && ShallowEnd(r, atStart, target, halfWidth, out float cut))
                     {
                         LiftEnd(r, atStart, near, perpendicular: false, lift: StubLift);
                         SplitAtEdge(r, atStart, target, halfWidth, StubLift);
@@ -824,6 +839,63 @@ public static class Overlaps
         }
         return trimmed;
     }
+
+    /// <summary>Offene Enden (Sichtstück, das mitten im Weg aufhört), die längs auf einer anderen Fahrbahn liegen: zurücknehmen, bis zwischen
+    /// den Rändern <see cref="LooseGap"/> m frei sind. Zwei Feldwege dicht nebeneinander, von denen der eine dort nur ein Stück gezeigt wird,
+    /// lagen sonst bis zum Schnitt übereinander. Höchstens <see cref="LooseMax"/> m, mindestens <see cref="LooseKeep"/> m bleiben. Nach allen
+    /// Änderungen der Lage, vor dem Schreiben.</summary>
+    public static int TrimLooseEnds(List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles)
+    {
+        int n = 0;
+        foreach (var r in roads)
+            foreach (bool st in new[] { true, false })
+            {
+                if ((st ? r.Start : r.End)?.Kind != "cut" || r.Closed || r.Role != MappingConfig.VisibleRole || !styles.TryGetValue(r, out var own) || own.Length != r.Points.Count - 1) continue;
+                float total = (float)ArcLength(r), half = own[st ? 0 : ^1].Width / 2 + MathF.Abs(own[st ? 0 : ^1].Offset);
+                var e = P(st ? r.Points[0] : r.Points[^1]);
+                var near = roads.Where(o => o != r && !o.Closed && styles.ContainsKey(o) && DistToRoad(o, e) < LooseMax + 15).ToList();
+                // überlappt an der Stelle s (m vom Ende) eine Fahrbahn, die etwa in dieselbe Richtung läuft (Kosinus mindestens along)?
+                bool Covered(float s, float along)
+                {
+                    var p = Junctions.PointAlong(r, st, s); var d = Junctions.PointAlong(r, st, MathF.Min(total, s + 2)) - Junctions.PointAlong(r, st, MathF.Max(0, s - 2));
+                    if (d.LengthSquared() < 0.01f) return false;
+                    d = Vector2.Normalize(d); double y = Junctions.HeightAt(r, st, s);
+                    foreach (var o in near)
+                    {
+                        var os = styles[o];
+                        for (int i = 0; i + 1 < o.Points.Count && i < os.Length; i++)
+                        {
+                            var a = P(o.Points[i]); var b = P(o.Points[i + 1]); var ab = b - a; float l2 = ab.LengthSquared();
+                            if (l2 < 1e-4f || MathF.Abs(Vector2.Dot(ab / MathF.Sqrt(l2), d)) < along) continue;
+                            float t = Vector2.Dot(p - a, ab) / l2;
+                            if (t is < 0 or > 1 || Vector2.Distance(p, a + ab * t) >= half + os[i].Width / 2 + MathF.Abs(os[i].Offset) + LooseGap) continue;
+                            if (Math.Abs(o.Points[i][1] + (o.Points[i + 1][1] - o.Points[i][1]) * t - y) < 2) return true;
+                        }
+                    }
+                    return false;
+                }
+                if (!Enumerable.Range(0, 6).Any(k => Covered(k, 0.94f))) continue;
+                float cut = 0;
+                for (float s = 0; s <= LooseMax && s < total; s += 0.5f) if (Covered(s, 0.5f)) cut = s + 0.5f; else if (s > cut + 5) break;
+                if (cut <= 0 || cut >= LooseMax || total - cut < LooseKeep) continue;
+                // Punkte und Stile gemeinsam kürzen
+                var pts = st ? r.Points : Enumerable.Reverse(r.Points).ToList(); var sty = st ? own : Enumerable.Reverse(own).ToArray();
+                double acc = 0; int seg = 0;
+                while (acc + Dist(pts[seg], pts[seg + 1]) < cut) { acc += Dist(pts[seg], pts[seg + 1]); seg++; }
+                double len = Dist(pts[seg], pts[seg + 1]), f = (cut - acc) / Math.Max(1e-6, len);
+                if (len * (1 - f) < 1.5 && seg + 2 < pts.Count) { seg++; f = 0; }
+                var rest = new List<double[]> { pts[seg].Zip(pts[seg + 1], (a, b) => a + (b - a) * f).ToArray() };
+                rest.AddRange(pts.Skip(seg + 1));
+                int gone = r.Points.Count - rest.Count, last = rest.Count - 1;
+                var ks = sty.Skip(seg).ToArray();
+                if (st) r.Runs = [.. r.Runs.Where(x => x.To > gone).Select(x => x.Span(Math.Max(0, x.From - gone), x.To - gone))];
+                else { rest.Reverse(); Array.Reverse(ks); r.Runs = [.. r.Runs.Where(x => x.From < last).Select(x => x.Span(x.From, Math.Min(x.To, last)))]; }
+                r.Points = rest; styles[r] = ks; r.LengthM = ArcLength(r);
+                n++;
+            }
+        return n;
+    }
+    public const float LooseGap = 0.3f, LooseMax = 70f, LooseKeep = 20f;
 
     /// <summary>So weit (m) ragt eine steil auftreffende gesperrte Zufahrt in den Modellrand der Autobahn.</summary>
     public const float SteepOverlap = 2.6f;
@@ -986,6 +1058,67 @@ public static class Overlaps
         cut = a1;
         Transitions++;
         return true;
+    }
+
+    /// <summary>Bogen einer flach auf eine Rampe treffenden gesperrten Zufahrt: Halbmesser (m), gerades Stück dahinter (m), Abstand des Endes
+    /// von der Randlinie (m), höchstens so viel (m) wird dafür weggenommen.</summary>
+    public const float RampBend = 8f, RampStraight = 1.5f, RampLineGap = 0.45f, RampMaxCut = 45f;
+
+    /// <summary>Flach auf eine Rampe treffende gesperrte Zufahrt: so weit zurücknehmen, dass sie in einem Bogen rechtwinklig vor die Rampe
+    /// schwenkt und gerade an deren Randlinie endet. Die Endkante liegt dann längs der Linie, keine Ecke ragt auf die Fahrspur. false, wenn sie
+    /// dafür nicht weit genug von der Rampe wegführt.</summary>
+    private static bool RampEnd(RoadEntry r, bool atStart, RoadEntry o, Func<RunEntry, float> halfWidth, out float cut)
+    {
+        cut = 0;
+        int n = r.Points.Count; float total = (float)ArcLength(r);
+        Vector2 At(float s) => Junctions.PointAlong(r, atStart, s);
+        // Abstand eines Punkts bis zur Randlinie auf seiner Seite und Richtung dorthin
+        (float Gap, Vector2 In) ToLine(Vector2 q)
+        {
+            var a = AxisRel(o, q, halfWidth);
+            if (a.Tg == Vector2.Zero || a.Dist < 0.1f) return (float.NegativeInfinity, Vector2.Zero);
+            int seg = 0; float bd = float.MaxValue;
+            for (int i = 0; i + 1 < o.Points.Count; i++) if (DistPointSeg(q, P(o.Points[i]), P(o.Points[i + 1])) is var d && d < bd) (bd, seg) = (d, i);
+            var (l, rt) = LaneExt(o.Runs.FirstOrDefault(x => x.From <= seg && seg < x.To) ?? o.Runs[0]);
+            bool right = Vector2.Dot(q - a.Foot, new Vector2(-a.Tg.Y, a.Tg.X)) >= 0;
+            return (a.Dist - (right ? rt : l), Vector2.Normalize(a.Foot - q));
+        }
+        for (float s = 0; s <= RampMaxCut && total >= s + 5; s += 0.5f)
+        {
+            var from = At(s); var dir = At(MathF.Max(0, s - 2)) - At(MathF.Min(total, s + 2));
+            if (dir.LengthSquared() < 0.01f) continue;
+            dir = Vector2.Normalize(dir);
+            var (gap, aim) = ToLine(from);
+            if (gap < RampStraight) continue;
+            // Richtung quer zur Rampe dort, wo der Bogen endet: zweimal nachführen, die Rampe ist gebogen
+            var pts = new List<Vector2>(); Vector2 b = from;
+            for (int it = 0; it < 3; it++)
+            {
+                float turn = MathF.Acos(Math.Clamp(Vector2.Dot(dir, aim), -1, 1));
+                if (turn > 0.6f * MathF.PI) { pts.Clear(); break; }
+                var side = aim - dir * Vector2.Dot(aim, dir); side = side.LengthSquared() < 1e-6f ? Vector2.Zero : Vector2.Normalize(side);
+                Vector2 Arc(float w) => from + dir * (RampBend * MathF.Sin(w)) + side * (RampBend * (1 - MathF.Cos(w)));
+                int parts = Math.Max(1, (int)MathF.Ceiling(turn / 0.45f));
+                pts = [.. Enumerable.Range(0, parts + 1).Select(k => Arc(turn * k / parts))];
+                b = pts[^1]; aim = ToLine(b).In;
+                if (aim == Vector2.Zero) { pts.Clear(); break; }
+            }
+            if (pts.Count == 0 || ToLine(b).Gap is var left && left < RampStraight + RampLineGap) continue;
+            pts.Add(b + aim * (ToLine(b).Gap - RampLineGap));
+            if (Vector2.Distance(pts[0], pts[1]) < 1.3f) pts.RemoveAt(1);
+            CutEnd(r, atStart, s);
+            double y = (atStart ? r.Points[0] : r.Points[^1])[1];
+            var add = pts.Skip(1).Select(q => new double[] { q.X, y, q.Y }).ToList();     // Höhe setzt LiftEnd
+            if (atStart)
+            {
+                add.Reverse(); r.Points.InsertRange(0, add);
+                foreach (var run in r.Runs) { if (run != r.Runs[0]) run.From += add.Count; run.To += add.Count; }
+            }
+            else { r.Points.AddRange(add); r.Runs[^1].To += add.Count; }
+            cut = s; Transitions++;
+            return true;
+        }
+        return false;
     }
 
     /// <summary>Freies Ende einer gesperrten Zufahrt auf die Höhe der Fahrbahn heben, in die es ragt
