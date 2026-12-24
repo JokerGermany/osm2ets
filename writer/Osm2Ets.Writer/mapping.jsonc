@@ -358,7 +358,9 @@
   "gates": {
     "gate": { "model": "2f00i" },
     "lift_gate": { "model": "0z00m", "color": 2 },
-    "lift_gate_open": { "sign": "de_4200i", "beside": true, "offset": 0.6 }
+    "lift_gate_open": { "sign": "de_4200i", "beside": true, "offset": 0.6 },
+    // Drehkreuz im Zaun oder auf einem Fußweg: gate turnstile 09 shr, Farbe 1 = Grau
+    "full-height_turnstile": { "model": "tx_1j01v", "color": 1 }
   },
   // Tempolimits nach OSM maxspeed / maxspeed:forward|backward: Schilder mit Verkehrsregel (sign.sii,
   // traffic_rule.limit_NN bzw. limit_end) – das Spiel setzt Tempolimits über solche Schilder. Deutsche

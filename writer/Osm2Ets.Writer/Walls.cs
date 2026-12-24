@@ -59,7 +59,7 @@ internal static class Walls
     public const float NoiseLength = 50f, NoiseBeside = 40f, NoiseShare = 0.7f;
     public const float MaxShift = 6f, Sink = 0.15f;
     /// <summary>Kürzere Reste (m) entfallen; längste Stücke; Abweichung des Bodens und der Linie von einem geraden Stück; seitliches Rücken je m.</summary>
-    const float MinLength = 4f, MaxPiece = 60f, HeightTol = 0.25f, LineTol = 0.15f, Ease = 0.1f;
+    const float MinLength = 4f, MaxPiece = 60f, HeightTol = 0.25f, LineTol = 0.15f, Ease = 0.1f, TurnstileReach = 6f;
     /// <summary>So nah (m) neben einer Brücke und so viel tiefer als sie ist die Mauer offen; ebenso an steileren Böschungen als MaxSlope.</summary>
     const float BridgeReach = 15f, BridgeDrop = 2f, MaxSlope = 0.7f;
     /// <summary>Stützmauern ragen so weit (m) über den hohen Boden; höchstens so viele Reihen übereinander.</summary>
@@ -68,11 +68,11 @@ internal static class Walls
     const float Step = 1f, Cell = 25f;
 
     public sealed record Result(int Noise, int Plain, int Retaining, int Fences, float Length, float Moved, float Open, int Far, int Bridge, List<Curve> Items);
-    readonly record struct Seg(Vector2 A, Vector2 B, float Ya, float Yb, float Half, bool Major, bool Bridge);
+    readonly record struct Seg(Vector2 A, Vector2 B, float Ya, float Yb, float Half, bool Major, bool Bridge, bool Foot = false);
     static Vector2 P(double[] p) => new((float)p[0], (float)p[^1]);
 
     public static Result Apply(Map map, List<WallEntry> walls, Dictionary<string, WallSpec> specs, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles,
-        IEnumerable<JunctionLane> lanes, List<BuildingEntry> buildings, Ground ground, List<Vector2>? gates = null)
+        IEnumerable<JunctionLane> lanes, List<BuildingEntry> buildings, Ground ground, List<Gates.Opening>? gates = null)
     {
         var segs = new List<Seg>(); var grid = new Dictionary<(int, int), List<int>>();
         void Add(Seg s)
@@ -107,7 +107,7 @@ internal static class Walls
                     if (arc is null || k == 0 || k == parts) return (Vector2.Lerp(a, b, t) + side, (float)(r.Points[i][1] + (r.Points[i + 1][1] - r.Points[i][1]) * t));
                     var (q, right) = AreaCheck.Hermite(arc, t); return (new Vector2(q.X, q.Z) + right * st.ModelCenter, q.Y);
                 }
-                for (int k = 0; k < parts; k++) { var (p, ya) = At(k); var (q, yb) = At(k + 1); Add(new(p, q, ya, yb, half, major, run?.Bridge == true)); }
+                for (int k = 0; k < parts; k++) { var (p, ya) = At(k); var (q, yb) = At(k + 1); Add(new(p, q, ya, yb, half, major, run?.Bridge == true, run is not null && Headroom.Foot(run))); }
             }
         foreach (var (r, edge, _) in lanes)
             for (int i = 0; i + 1 < r.Points.Count; i++) Add(new(P(r.Points[i]), P(r.Points[i + 1]), (float)r.Points[i][1], (float)r.Points[i + 1][1], edge, false, false));
@@ -170,7 +170,7 @@ internal static class Walls
             }
             for (int i = 0; i < n; i++) off[i] = Beside(line[i]) || Steep(i) || Off(line[i]) ? float.NaN : Room(line[i], side[i], 0, 0);
             // an Toren offen; ein Zaun auch abseits der Straßen (großes Gelände), ohne Boden darunter und auf Firmenhöfen und Stellplätzen
-            bool Off(Vector2 p) => gates is not null && gates.Any(g => Vector2.Distance(g, p) < Gates.FenceGap) || fence && (Floor(p) is null || Junctions.InDepot(p, 0) || !Around(p, NoiseNear).Any());
+            bool Off(Vector2 p) => gates is not null && gates.Any(g => Vector2.Distance(g.At, p) < g.Gap) || fence && (Floor(p) is null || Junctions.InDepot(p, 0) || !Around(p, NoiseNear).Any());
             // neben einer Brücke liegt der Boden tief unter der Straße, an der die Mauer steht: dort offen
             bool Beside(Vector2 p) => Floor(p) is { } y && Around(p, BridgeReach).Any(q => q.S.Bridge && q.Y - y > BridgeDrop);
             bool Steep(int i)
@@ -180,12 +180,13 @@ internal static class Walls
             }
             float Room(Vector2 p0, Vector2 s, float start, int sign)
             {
-                float o = start;
+                float o = start; bool turnstile = gates is not null && gates.Any(g => g.Walk && Vector2.Distance(g.At, p0) < TurnstileReach);
                 for (int round = 0; round < 6; round++)
                 {
                     var p = p0 + s * o; float y = Floor(p) ?? float.NaN; float miss = 0; int to = 0;
                     foreach (var q in Around(p, 20))
                     {
+                        if (q.S.Foot && turnstile) continue;            // der Fußweg geht durch das Drehkreuz
                         float lack = q.S.Half + spec.Clearance - q.Dist;
                         if (lack <= 0.02f || !float.IsNaN(y) && MathF.Abs(q.Y - y) > 4) continue;
                         var dir = Vector2.Normalize(q.S.B - q.S.A);

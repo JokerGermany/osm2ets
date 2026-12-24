@@ -6540,6 +6540,15 @@ static void FencesAndGates()
     var lane = MakeRoad("l", [[10, 5, 108], [30, 5, 108]], MakeRun(0, 1, "service", "visible")); roads.Add(lane); styles[lane] = [cfg.Resolve(lane.Runs[0])];
     Check(Gates.InFences([gates[0]], fences, roads, styles).Count == 0 && Gates.Apply(map, [gates[0]], cfg.Gates!, fences, roads, styles, [], w.Items, ground) is { Closed: 1 } side
         && ((SingleNodeItem)side.Items[0]).Node.Position is { X: > 19.9f and < 20.1f, Z: > 106 and < 110 }, "Tor nicht auf der Zufahrt");
+    // Drehkreuz: Zaun quert den Fußweg bis 1 m heran; ohne Zaun auf dem Weg, auf einer Straße gar nicht
+    var pathway = MakeRoad("q", [[10, 5, 40], [30, 5, 40]], MakeRun(0, 1, "path", "visible")); roads.Add(pathway); styles[pathway] = [cfg.Resolve(pathway.Runs[0])];
+    List<WallEntry> ring = [new() { Osm = "w3", Barrier = "fence", Points = [[20, 20], [20, 60]] }];
+    GateEntry Turn(double x, double z) => new() { Osm = "n9", Kind = Gates.Turnstile, Position = [x, z] };
+    var tw = Walls.Apply(map, ring, cfg.Walls!, roads, styles, [], [], ground, Gates.InFences([Turn(20, 40)], ring, roads, styles));
+    float hole = tw.Items.SelectMany(c => new[] { c.Node.Position.Z, c.ForwardNode.Position.Z }).Min(z => MathF.Abs(z - 40));
+    var tg = Gates.Apply(map, [Turn(20, 40), Turn(27, 40), Turn(40, 60)], cfg.Gates!, ring, roads, styles, [], tw.Items, ground);
+    Check(hole is >= 1 and < 2.1f && tw.Items.Count >= 2, $"Zaun endet {hole:0.0} m neben dem Drehkreuz");
+    Check(tg is { Closed: 2, LeftOut: 1 } && tg.Items.OfType<Model>().All(m => m.Name.ToString() == cfg.Gates!["full-height_turnstile"].Model), $"Drehkreuze: {tg.Closed} gesetzt, {tg.LeftOut} ausgelassen");
 }
 
 static void RetainingWalls()

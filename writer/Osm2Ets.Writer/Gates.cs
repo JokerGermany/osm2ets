@@ -4,7 +4,7 @@ using TruckLib.ScsMap;
 
 namespace Osm2Ets.Writer;
 
-/// <summary>Tor oder Schranke aus OSM (barrier=gate, lift_gate).</summary>
+/// <summary>Tor, Schranke oder Drehkreuz aus OSM (barrier=gate, lift_gate, full-height_turnstile).</summary>
 public sealed class GateEntry
 {
     public string Osm { get; set; } = "";
@@ -41,13 +41,16 @@ public sealed class GateSpec
 /// <summary>
 /// Tore und Schranken aus OSM quer über den Straßen der Karte. Wo man fahren kann, darf nichts den Weg versperren: Dort steht nur die offene
 /// Schranke neben der Fahrbahn (<c>lift_gate_open</c>), Tore entfallen. Auf Straßen, die nur zu sehen sind, auf gesperrten Wegen und in
-/// Zäunen ohne Straße stehen beide geschlossen. Aus: OSM2ETS_NO_GATES=1.
+/// Zäunen ohne Straße stehen beide geschlossen. Drehkreuze (<see cref="Turnstile"/>) stehen nur im Zaun oder auf Fußwegen. Aus: OSM2ETS_NO_GATES=1.
 /// </summary>
 internal static class Gates
 {
     public static bool Enabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_GATES") != "1";
     /// <summary>Höchstabstand (m) zur Straßenmitte bzw. zur Linie des Zauns; Aside: Straße, die den Zaun neben dem Tor kreuzt; Lücke im Zaun beiderseits eines Tors.</summary>
-    public const float OnRoad = 3f, OnFence = 1f, Aside = 12f, FenceGap = 2.5f;
+    public const float OnRoad = 3f, OnFence = 1f, Aside = 12f, FenceGap = 2.5f, TurnstileGap = 1f;
+    /// <summary>Art der mannshohen Drehkreuze: nur für Fußgänger, nie auf einer Straße; der Zaun reicht bis <see cref="TurnstileGap"/> heran, auch über den Fußweg.</summary>
+    public const string Turnstile = "full-height_turnstile";
+    public readonly record struct Opening(Vector2 At, float Gap, bool Walk);
     /// <summary>So weit (m) rückt ein Tor auf der Straße aus einer Kreuzung heraus.</summary>
     public const int MaxMove = 12;
 
@@ -55,13 +58,15 @@ internal static class Gates
     static Vector2 P(double[] p) => new((float)p[0], (float)p[^1]);
 
     /// <summary>Tore in Zäunen ohne Straße der Karte hindurch: dort lässt <see cref="Walls"/> eine Lücke (an einer Straße bleibt der Zaun ohnehin offen).</summary>
-    public static List<Vector2> InFences(List<GateEntry> gates, List<WallEntry> walls, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles)
-        => gates.Select(g => P(g.Position)).Where(p => FenceAt(p, walls) is not null && RoadAt(p, walls, roads, styles) is not { D: > OnRoad }).ToList();
+    public static List<Opening> InFences(List<GateEntry> gates, List<WallEntry> walls, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles)
+        => gates.Select(g => (P: P(g.Position), Walk: g.Kind == Turnstile)).Where(g => FenceAt(g.P, walls) is not null
+            && (g.Walk ? RoadAt(g.P, [], roads, styles, foot: false) is null : RoadAt(g.P, walls, roads, styles) is not { D: > OnRoad }))
+            .Select(g => new Opening(g.P, g.Walk ? TurnstileGap : FenceGap, g.Walk)).ToList();
 
     sealed record Place(float D, Vector2 Q, float Y, Vector2 Dir, ResolvedStyle St, RunEntry? Run, RoadEntry R, float S);
 
     /// <summary>Straße am Tor. Im Zaun auch eine, die ihn bis <see cref="Aside"/> daneben kreuzt: Auf der Karte liegen Zufahrten oft etwas versetzt.</summary>
-    static Place? RoadAt(Vector2 p, List<WallEntry> walls, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles)
+    static Place? RoadAt(Vector2 p, List<WallEntry> walls, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles, bool? foot = null)
     {
         Place? on = null, by = null; var fence = FenceAt(p, walls);
         foreach (var r in roads)
@@ -73,6 +78,7 @@ internal static class Gates
                 Vector2 a = P(r.Points[i]), b = P(r.Points[i + 1]); len = Vector2.Distance(a, b); float far = fence is null ? OnRoad : Aside + MaxMove;
                 if (len < 1e-3f || MathF.Min(a.X, b.X) > p.X + far || MathF.Max(a.X, b.X) < p.X - far || MathF.Min(a.Y, b.Y) > p.Y + far || MathF.Max(a.Y, b.Y) < p.Y - far) continue;
                 var dir = (b - a) / len; int k = i; var run = r.Runs.FirstOrDefault(x => x.From <= k && k < x.To);
+                if (foot is { } only && (run is not null && Headroom.Foot(run)) != only) continue;
                 Place Make(float d, float t) => new(d, Vector2.Lerp(a, b, t), (float)(r.Points[k][1] + (r.Points[k + 1][1] - r.Points[k][1]) * t), dir, st[k], run, r, s0 + len * t);
                 bool across = fence is not { } al || MathF.Abs(Vector2.Dot(al, dir)) < 0.7f;
                 var (q, t) = Foot(p, a, b); float d = Vector2.Distance(p, q);
@@ -118,13 +124,16 @@ internal static class Gates
         foreach (var g in gates)
         {
             var p = P(g.Position);
-            var on = RoadAt(p, walls, roads, styles);
+            bool walk = g.Kind == Turnstile;
+            if (walk && RoadAt(p, [], roads, styles, foot: false) is not null) { leftOut++; continue; }
+            var path = walk ? RoadAt(p, [], roads, styles, foot: true) : null;
+            var on = !walk ? RoadAt(p, walls, roads, styles) : FenceAt(p, walls) is null ? path : null;
             GateSpec? spec; Vector2 at, dir; float y; bool isOpen = false;
             if (on is { } road)
             {
                 // Weg quert nur daneben einen Fußweg der Karte: kein Tor darauf
-                if (road.Run is { } fr && Headroom.Foot(fr) && FenceAt(p, walls) is null) { elsewhere++; continue; }
-                bool free = road.Run is { } x && x.Role != MappingConfig.VisibleRole && x.Access is null && road.St.Secret != true;
+                if (road.Run is { } fr && Headroom.Foot(fr) && !walk && FenceAt(p, walls) is null) { elsewhere++; continue; }
+                bool free = !walk && road.Run is { } x && x.Role != MappingConfig.VisibleRole && x.Access is null && road.St.Secret != true;
                 if (!specs.TryGetValue(free ? g.Kind + "_open" : g.Kind, out spec)) { leftOut++; continue; }
                 // in einer Kreuzung läge es quer über den Armen: auf der Straße aus ihrer Fläche heraus
                 bool found = false; at = dir = default; y = 0;
@@ -144,7 +153,7 @@ internal static class Gates
             else if (FenceAt(p, walls) is { } along && specs.TryGetValue(g.Kind, out spec) && !spec.Beside && ground.At(p) is { } gy
                      && fences.Any(c => Vector2.Distance(p, Foot(p, new(c.Node.Position.X, c.Node.Position.Z), new(c.ForwardNode.Position.X, c.ForwardNode.Position.Z)).Q) < FenceGap + 2))
             {
-                dir = new(-along.Y, along.X); at = p + new Vector2(-dir.Y, dir.X) * spec.Offset; y = gy;
+                dir = new(-along.Y, along.X); at = p + new Vector2(-dir.Y, dir.X) * spec.Offset; y = path is null ? gy : MathF.Max(gy, path.Y);
             }
             else { elsewhere++; continue; }
             if (Junctions.InDepot(at, 0, rows: false) || done.Any(q => Vector2.Distance(q, at) < 2)) { blocked++; continue; }

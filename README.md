@@ -553,7 +553,7 @@ This is an approximation from OSM tags, not a survey.
   and `sign_posts[]` – see Signs at junctions and exits.
 - `street_items[]`: roadside objects with `osm`, `kind`, `position` [x, z], `bearing` (OSM `direction` in degrees or null), `shelter` and
   `shelter_position` for bus stops, `materials` for containers – see Roadside objects.
-- `gates[]`: gates and lift gates (`barrier=gate`, `lift_gate`) with `osm`, `kind`, `position` [x, z].
+- `gates[]`: gates and lift gates (`barrier=gate`, `lift_gate`, `full-height_turnstile`) with `osm`, `kind`, `position` [x, z].
 - `walls[]`: walls and fences (`barrier=wall`, `retaining_wall`, `fence`) with `osm`, `barrier`, `wall` (`fence_type` for fences), `material`, `height` (m), `layer`, `points` [x, z].
 - `turn_arrows[]`: OSM ways of the map with `turn:lanes`: `way`, `points` [x, z], `forward`/`backward` (the directions of each lane, from the
   left) – see Lane markings.
@@ -1328,7 +1328,8 @@ open at gates (2.5 m either side), on company yards and parking rows and farther
 `Gates.cs` places `barrier=gate` and `barrier=lift_gate` (`gates` in `mapping.jsonc`) across the road of the map within 3 m, for gates in a fence also across
 one that crosses it within 12 m, otherwise in the fence itself. They are closed
 only where nobody can drive: on roads that are only visible, on roads with restricted access and in fences. On drivable roads an open barrier stands to the right of the
-carriageway instead of a lift gate, and gates are left out (kind `gate_open` in `mapping.jsonc` is not set). A gate inside a junction area moves along the road up to 12 m out of it; footways and company yards stay clear. The models were chosen by name;
+carriageway instead of a lift gate, and gates are left out (kind `gate_open` in `mapping.jsonc` is not set). A gate inside a junction area moves along the road up to 12 m out of it; footways and company yards stay clear. Full-height turnstiles
+(`barrier=full-height_turnstile`) stand only in a fence or on a footway; the fence comes within 1 m. The models were chosen by name;
 their width and front were not measured. Off: `OSM2ETS_NO_GATES=1`.
 
 ## Signs at junctions and exits
