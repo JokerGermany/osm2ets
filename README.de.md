@@ -80,7 +80,9 @@ Wie Füll- und Straßengelände zusammenpassen:
 - Zum Schluss (`TerrainSkirts.cs`; aus: `OSM2ETS_NO_SKIRTS=1`) bekommt jeder freie Geländerand, der noch mehr als 0,3 m über der Fläche
   daneben liegt – neben Widerlagern, an Prefabs, zwischen zwei Füllreihen –, eine Böschung 1 : 1 bis auf den Boden, vor einer Fahrbahn so
   steil wie nötig (der Asphalt der Landstraße reicht 5 m zu jeder Seite, 1 m weiter, als die Vorlagen rechnen; bis dorthin bleibt auch das
-  Füllgelände darunter); an Ecken läuft sie als Fächer herum, Spalten ohne Gelände bis 1,5 m werden überbrückt. Gelände ist nur von oben
+  Füllgelände darunter); an Ecken läuft sie als Fächer herum, Spalten ohne Gelände bis 1,5 m werden überbrückt.
+  Stufen bis 0,8 m bleiben offen, wenn der tiefere Boden unter dem höheren weiterläuft: Dort sieht man nirgends hindurch, und die kurze steile
+  Böschung fiel als dunkler Keil im Gras auf (`OSM2ETS_SKIRT_LOW`, 0 = alle schließen). Gelände ist nur von oben
   sichtbar, an solchen Stufen sah man deshalb durch die Karte. Testgebiet L1: 108 m statt 5,6 km Kante mit mehr als 0,4 m Stufe.
 - Zwischen zwei Fahrbahnen läuft das Straßengelände als Rampe von der einen zur anderen Höhe, aber nur, wo die andere wirklich jenseits liegt.
   Liegt sie seitlich (zwei Arme einer Einmündung) und weicht der Boden mehr als 0,8 m von der Fahrbahn ab, folgt das Gelände dem Boden

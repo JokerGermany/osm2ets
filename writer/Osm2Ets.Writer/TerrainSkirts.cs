@@ -17,6 +17,11 @@ public static class TerrainSkirts
     public static bool Enabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_SKIRTS") is null;
     /// <summary>Kleinere Stufen bleiben (m).</summary>
     public const float Limit = 0.3f;
+    /// <summary>Bis zu dieser Höhe (m) bleibt eine Stufe offen, wenn die tiefere Fläche unter der höheren weiterläuft (<see cref="Backed"/>): Man sieht
+    /// dort nur Boden, eine kurze steile Böschung fiele als dunkler Keil im Gras auf.</summary>
+    public static float Low = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_SKIRT_LOW"), System.Globalization.CultureInfo.InvariantCulture, out var low) ? low : 0.8f;
+    /// <summary>So weit muss sie weiterlaufen, je m Stufe: so flach blickt man höchstens unter die Kante.</summary>
+    const float LowReach = 8f;
     /// <summary>Größte waagrechte Ausdehnung einer Böschung (m).</summary>
     const float Reach = 12f;
     /// <summary>Platz zwischen Böschungsfuß und Fahrbahn (m).</summary>
@@ -60,6 +65,25 @@ public static class TerrainSkirts
             for (int n = 0; n < tris.Count; n++) { var (a, b, c, d) = Cells(tris[n]); for (int j = c; j <= d; j++) for (int i = a; i <= b; i++) index[next[j * nx + i]++] = n; }
         }
 
+        /// <summary>Höhe der Fläche, die dort am nächsten an y liegt (NaN: keine).</summary>
+        public float Near(float x, float z, float y)
+        {
+            float best = float.NaN;
+            int i = (int)((x - x0) / Cell), j = (int)((z - z0) / Cell);
+            if (x < x0 || z < z0 || i >= nx || j >= nz) return best;
+            for (int k = start[j * nx + i]; k < start[j * nx + i + 1]; k++)
+            {
+                var (a, b, c, _) = tris[index[k]];
+                float det = (b.Z - c.Z) * (a.X - c.X) + (c.X - b.X) * (a.Z - c.Z);
+                if (MathF.Abs(det) < 1e-7f) continue;
+                float u = ((b.Z - c.Z) * (x - c.X) + (c.X - b.X) * (z - c.Z)) / det, v = ((c.Z - a.Z) * (x - c.X) + (a.X - c.X) * (z - c.Z)) / det, w = 1 - u - v;
+                if (u < -1e-4f || v < -1e-4f || w < -1e-4f) continue;
+                float h = u * a.Y + v * b.Y + w * c.Y;
+                if (!(MathF.Abs(h - y) >= MathF.Abs(best - y))) best = h;
+            }
+            return best;
+        }
+
         /// <summary>Höhe der obersten Fläche höchstens <see cref="Headroom"/> über y (NaN: keine) und ob sie eine Fahrbahn ist: Eine
         /// Brücke darüber verdeckt nichts.</summary>
         public (float Y, bool Road) Top(float x, float z, float y)
@@ -79,6 +103,25 @@ public static class TerrainSkirts
             }
             return (best, road);
         }
+    }
+
+    /// <summary>Läuft unter der höheren Fläche einer Stufe (Kante p, nach außen o) die tiefere weiter, bis sie wieder die oberste ist oder weit genug?</summary>
+    static bool Backed(Surfaces s, Vector3 p, Vector2 o, float gap)
+    {
+        // geradeaus und schräg nach beiden Seiten
+        foreach (float side in new[] { 0, 0.7f, -0.7f })
+        {
+            var v = new Vector2(o.X - o.Y * side, o.Y + o.X * side); if (side != 0) v /= MathF.Sqrt(1 + side * side) * o.Length();
+            float low = p.Y - gap;
+            for (float d = 0.1f; d <= gap * LowReach; d += 0.2f)
+            {
+                float x = p.X - v.X * d, z = p.Z - v.Y * d, y = s.Near(x, z, low);
+                if (!(MathF.Abs(y - low) < 0.25f)) return false;         // dort ist die tiefere Fläche zu Ende
+                low = y;
+                if (d > 0.3f && s.Top(x, z, p.Y).Y - low < 0.03f) break;   // sie liegt wieder oben: keine Stufe mehr
+            }
+        }
+        return true;
     }
 
     /// <summary>Freie Kante eines Geländestreifens: Punkte und die Seite, auf der der Streifen liegt.</summary>
@@ -223,6 +266,7 @@ public static class TerrainSkirts
             else
                 for (float d = 0.2f; slit[i] == 0 && d <= Slit; d += 0.12f)
                     if (Y(d) is var over && !float.IsNaN(over)) { if (MathF.Abs(p[i].Y - over) > Reach) break; slit[i] = d; gap[i] = p[i].Y - over; }
+            if (slit[i] == 0 && gap[i] > Limit && gap[i] <= Low && Backed(s, p[i], o[i], gap[i])) gap[i] = 0;
             any |= Open(i);
         }
         if (!any) yield break;
