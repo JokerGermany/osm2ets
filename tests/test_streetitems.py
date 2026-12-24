@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Objekte an der Straße (streetitems): Bushaltestellen, Laternen, Briefkästen, Container, Hydranten, Notrufsäulen; Abbiegepfeile."""
+import pytest
+
 from osm2ets.pipeline import build
 from osm2ets.streetitems import bearing, kind_of, turn_lanes, way_turns
 
@@ -60,11 +62,15 @@ def test_entries(tmp_path, profile):
 
 def test_walls(tmp_path, profile):
     lon, lat = NODES[2][:2]
-    nodes = {**NODES, 920: (lon, lat + 0.001), 921: (lon + 0.001, lat + 0.001), 922: (lon + 0.001, lat + 0.002)}
+    nodes = {**NODES, 920: (lon, lat + 0.001), 921: (lon + 0.001, lat + 0.001), 922: (lon + 0.001, lat + 0.002), 923: (lon, lat + 0.003, {"barrier": "lift_gate"})}
     ways = list(WAYS) + [(1920, [920, 921, 922], {"barrier": "wall", "wall": "noise_barrier", "height": "3,5 m", "layer": "1"}), (1921, [920, 922], {"barrier": "wall"}),
-                         (1922, [920, 921], {"barrier": "fence"}), (1923, [920, 921, 922, 920], {"barrier": "wall", "area": "yes"}), (1924, [922, 921], {"barrier": "retaining_wall"})]
+                         (1922, [920, 921], {"barrier": "fence", "fence_type": "wood"}), (1925, [920, 921], {"barrier": "gate"}), (1923, [920, 921, 922, 920], {"barrier": "wall", "area": "yes"}), (1924, [922, 921], {"barrier": "retaining_wall"})]
     m = build(str(write_osm(tmp_path / "w.osm", nodes, ways)), profile, "L3")
-    a, b, c = m["walls"]
+    a, b, f, c = m["walls"]
+    assert (f["barrier"], f["wall"]) == ("fence", "wood")
+    g = {x["osm"]: x for x in m["gates"]}
+    assert set(g) == {"n923", "w1925"} and g["n923"]["kind"] == "lift_gate" and g["w1925"]["kind"] == "gate"
+    assert g["w1925"]["position"][0] == pytest.approx((f["points"][0][0] + f["points"][1][0]) / 2, abs=0.05) and m["stats"]["gates"]["by_kind"] == {"gate": 1, "lift_gate": 1}
     assert (a["barrier"], b["barrier"], c["barrier"]) == ("wall", "wall", "retaining_wall") and c["points"][0] == a["points"][2]
     assert (a["osm"], a["wall"], a["height"], a["layer"], len(a["points"])) == ("w1920", "noise_barrier", 3.5, 1, 3)
-    assert (b["osm"], b["wall"], b["height"], b["layer"]) == ("w1921", None, None, 0) and m["stats"]["walls"]["read"] == 3
+    assert (b["osm"], b["wall"], b["height"], b["layer"]) == ("w1921", None, None, 0) and m["stats"]["walls"]["read"] == 4

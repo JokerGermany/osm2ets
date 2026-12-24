@@ -16,6 +16,7 @@ var tests = new List<(string Name, Action Body)>
     ("Speichern und erneut laden", SaveAndReopen),
     ("Stützmauer: steht am tiefen Boden, Höhe und Reihen nach der Geländestufe, dicht an der Straße auf deren Höhe", RetainingWalls),
     ("Mauern: Lärmschutz neben der Autobahn, Abstand zur Fahrbahn, Lücke an kreuzender Straße, Brücke und weit weg entfallen", WallsFromOsm),
+    ("Zäune, Tore und Schranken: Lücke am Tor, geschlossen nur auf nicht befahrbaren Straßen, offene Schranke neben der Fahrbahn", FencesAndGates),
     ("lanes=3 ohne Richtung: Aufteilung aus 2+1-Nachbar oder zwei Richtungsfahrbahnen, sonst Landstraße", LaneSplitFromNeighbours),
     ("Mod: Manifest, Beschreibung und LIESMICH neben der Karte, eigene Dateien bleiben", ModFilesWritten),
     ("Straßentypen aus .scs-Archiv lesen", LookListerReadsArchive),
@@ -6485,6 +6486,48 @@ static void WallsFromOsm()
     var m = Put(null, 0, [303, 100], [303, 160]);
     Check(m.R is { Plain: 1, Noise: 0 } && m.C[0].Subcurves[0].Model.ToString() == cfg.Walls!["stone"].Model && m.C.All(c => c.Node.Position.X >= 300 + half + cfg.Walls!["stone"].Clearance - 0.05f && c.Node.Position.X < 309), $"Abstand {m.C[0].Node.Position.X}");
     Check(Put("noise_barrier", 1, [20, 100], [20, 160]).R is { Bridge: 1, Items.Count: 0 } && Put(null, 0, [900, 0], [900, 60]).R is { Far: 1, Items.Count: 0 }, "Brücke oder weit weg");
+}
+
+static void FencesAndGates()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    // befahrbare Straße nach Süden, nur sichtbare 40 m daneben, Fußweg weiter weg
+    var drive = MakeRoad("d", [[0, 5, 0], [0, 5, 100], [0, 5, 200]], MakeRun(0, 2, "service", "connector"));
+    var seen = MakeRoad("v", [[40, 5, 0], [40, 5, 100], [40, 5, 200]], MakeRun(0, 2, "service", "visible"));
+    var shut = MakeRoad("p", [[-60, 5, 0], [-60, 5, 200]], MakeRun(0, 1, "service", "connector")); shut.Runs[0].Access = "private";
+    var foot = MakeRoad("f", [[80, 5, 0], [80, 5, 200]], MakeRun(0, 1, "footway", "visible"));
+    List<RoadEntry> roads = [drive, seen, shut, foot];
+    var styles = roads.ToDictionary(r => r, r => Enumerable.Range(0, r.Points.Count - 1).Select(i => cfg.Resolve(r.Runs.First(x => x.From <= i && i < x.To))).ToArray());
+    var map = new Map(); map.AddSector(0, 0);
+    var g = Terrain.Add(map, new(20, 5, 10), new(20, 5, 190), "1", 20, 20);
+    foreach (var (t, left) in new[] { (g.Left.Terrain, true), (g.Right.Terrain, false) })
+    {
+        t.QuadData.Offsets.Clear(); t.QuadData.Cols = 1; t.QuadData.Rows = 1; float b = left ? 20 : -20;
+        foreach (var (i, j, ox, oz) in new[] { (0, 0, 0f, 0f), (1, 0, 0f, 180f), (0, 1, b, 0f), (1, 1, b, 180f) }) t.QuadData.Offsets.Add(new() { X = (ushort)i, Y = (ushort)j, Data = new Vector3(ox, 0, oz) });
+    }
+    List<GateEntry> gates = [new() { Osm = "n1", Kind = "gate", Position = [20, 100] }, new() { Osm = "n2", Kind = "gate", Position = [40.5, 100] }, new() { Osm = "n3", Kind = "lift_gate", Position = [40, 150] },
+        new() { Osm = "n4", Kind = "gate", Position = [0, 100] }, new() { Osm = "n5", Kind = "lift_gate", Position = [0, 150] }, new() { Osm = "n6", Kind = "gate", Position = [80, 100] },
+        new() { Osm = "n7", Kind = "gate", Position = [-60, 100] }, new() { Osm = "n8", Kind = "gate", Position = [200, 100] }];
+    List<WallEntry> fences = [new() { Osm = "w1", Barrier = "fence", Points = [[20, 60], [20, 140]] }, new() { Osm = "w2", Barrier = "fence", Wall = "wood", Points = [[25, 60], [25, 90]] }];
+    var ground = new Ground(map);
+    var w = Walls.Apply(map, fences, cfg.Walls!, roads, styles, [], [], ground, Gates.InFences(gates, fences, roads, styles));
+    string Kind(string k) => cfg.Walls![k].Model;
+    Check(w.Fences == 2 && w.Plain == 0 && w.Items.Any(c => c.Subcurves[0].Model.ToString() == Kind("fence")) && w.Items.Any(c => c.Subcurves[0].Model.ToString() == Kind("fence_wood")), $"{w.Fences} Zäune");
+    Check(w.Items.All(c => MathF.Abs(c.Node.Position.X - 20) > 1 || (c.Node.Position.Z < 98 && c.ForwardNode.Position.Z < 98) || (c.Node.Position.Z > 102 && c.ForwardNode.Position.Z > 102)), "keine Lücke am Tor");
+    var r = Gates.Apply(map, gates, cfg.Gates!, fences, roads, styles, [], w.Items, ground);
+    Vector3 At(Func<Vector3, bool> f) => r.Items.Cast<SingleNodeItem>().Select(i => i.Node.Position).Single(f);
+    Check(r is { Closed: 4, Open: 1, LeftOut: 1, Elsewhere: 2, Blocked: 0 }, $"{r.Closed} zu, {r.Open} offen, {r.LeftOut} ausgelassen, {r.Elsewhere} woanders, {r.Blocked} ohne Platz");
+    var bar = r.Items.OfType<Sign>().Single(); float edge = styles[drive][0].ModelCenter + styles[drive][0].Width / 2;
+    Check(MathF.Abs(At(p => p.Z > 149 && p.X < 30).X + edge + cfg.Gates!["lift_gate_open"].Offset) < 0.05f && bar.Model.ToString() == cfg.Gates["lift_gate_open"].Sign, $"offene Schranke bei {bar.Node.Position}");
+    Check(MathF.Abs(At(p => p.X is > 30 and < 60 && p.Z < 120).X - (40 - styles[seen][0].ModelCenter)) < 0.05f && MathF.Abs(At(p => p.X is > 15 and < 25).Y - 5) < 0.3f, "Tor nicht mittig oder nicht auf dem Boden");
+    // Kreuzungsfläche quer über der Straße: Das Tor rückt auf ihr heraus
+    var cross = new JunctionLane(MakeRoad("j", [[30, 5, 101], [60, 5, 101]], MakeRun(0, 1, "service", "visible")), 3);
+    var far = Gates.Apply(map, [gates[1]], cfg.Gates!, [], roads, styles, [cross], [], ground);
+    Check(far.Closed == 1 && ((SingleNodeItem)far.Items[0]).Node.Position.Z is > 96.5f and < 97.7f, "Tor in der Kreuzung");
+    // Zufahrt quert den Zaun 8 m neben dem Tor aus OSM: Das Tor steht auf ihr, der Zaun behält dort keine zweite Lücke
+    var lane = MakeRoad("l", [[10, 5, 108], [30, 5, 108]], MakeRun(0, 1, "service", "visible")); roads.Add(lane); styles[lane] = [cfg.Resolve(lane.Runs[0])];
+    Check(Gates.InFences([gates[0]], fences, roads, styles).Count == 0 && Gates.Apply(map, [gates[0]], cfg.Gates!, fences, roads, styles, [], w.Items, ground) is { Closed: 1 } side
+        && ((SingleNodeItem)side.Items[0]).Node.Position is { X: > 19.9f and < 20.1f, Z: > 106 and < 110 }, "Tor nicht auf der Zufahrt");
 }
 
 static void RetainingWalls()

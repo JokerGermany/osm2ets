@@ -1331,11 +1331,18 @@ public static class MapWriter
             warnings.Add($"Info: Objekte an der Straße aus OSM: {N(si.Placed)}" + (si.Shelters > 0 ? $", Wartehäuschen {si.Shelters}" : "") + $"; {si.Moved} vom Fahrbahnrand weggerückt" +
                          (si.Far.Count > 0 ? $"; weiter als {StreetItems.NearRoad:0} m von einer Straße der Karte: {N(si.Far)}" : "") + (si.Blocked.Count > 0 ? $"; ohne Platz: {N(si.Blocked)}" : ""));
         }
+        var fenceItems = new List<Curve>();
         if (mapping.Walls is { Count: > 0 } wallSpecs && Walls.Enabled && input.Walls.Count > 0)
         {
-            var wl = Walls.Apply(map, input.Walls, wallSpecs, valid, styles, junctionLanes, input.Buildings, signGround);
-            warnings.Add($"Info: Mauern aus OSM (barrier=wall|retaining_wall): {wl.Noise} Lärmschutzwände, {wl.Retaining} Stützmauern, {wl.Plain} andere, zusammen {wl.Length:0} m in {wl.Items.Count} Stücken" + (wl.Moved > 0 ? $"; {wl.Moved:0} m vom Straßenrand weggerückt" : "")
+            var wl = Walls.Apply(map, input.Walls, wallSpecs, valid, styles, junctionLanes, input.Buildings, signGround, Gates.Enabled && mapping.Gates is not null ? Gates.InFences(input.Gates, input.Walls, valid, styles) : null);
+            fenceItems = wl.Items;
+            warnings.Add($"Info: Mauern und Zäune aus OSM (barrier=wall|retaining_wall|fence): {wl.Noise} Lärmschutzwände, {wl.Retaining} Stützmauern, {wl.Fences} Zäune, {wl.Plain} andere, zusammen {wl.Length:0} m in {wl.Items.Count} Stücken" + (wl.Moved > 0 ? $"; {wl.Moved:0} m vom Straßenrand weggerückt" : "")
                          + (wl.Open > 0 ? $"; {wl.Open:0} m offen (Straße, Haus oder kein Platz)" : "") + (wl.Far > 0 ? $"; {wl.Far} zu weit von einer Straße der Karte" : "") + (wl.Bridge > 0 ? $"; {wl.Bridge} auf Brücken ausgelassen" : ""));
+        }
+        if (mapping.Gates is { Count: > 0 } gateSpecs && Gates.Enabled && input.Gates.Count > 0)
+        {
+            var gt = Gates.Apply(map, input.Gates, gateSpecs, input.Walls, valid, styles, junctionLanes, fenceItems, signGround);
+            warnings.Add($"Info: Tore und Schranken aus OSM: {gt.Closed} geschlossen, {gt.Open} offen neben befahrbaren Straßen; {gt.LeftOut} Tore auf befahrbaren Straßen ausgelassen, {gt.Elsewhere} an Wegen, die nicht auf der Karte sind, {gt.Blocked} ohne Platz (Kreuzung, Firmenhof)");
         }
         HeightsPlaced = [];
         if (mapping.Signs is { } sgs && Signage.Enabled)

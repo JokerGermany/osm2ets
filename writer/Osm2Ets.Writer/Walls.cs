@@ -4,13 +4,13 @@ using TruckLib.ScsMap;
 
 namespace Osm2Ets.Writer;
 
-/// <summary>Mauer aus OSM (barrier=wall oder retaining_wall).</summary>
+/// <summary>Mauer oder Zaun aus OSM (barrier=wall, retaining_wall, fence).</summary>
 public sealed class WallEntry
 {
     public string Osm { get; set; } = "";
-    /// <summary>wall oder retaining_wall (Stützmauer: rechts der Linie liegt der Boden tiefer).</summary>
+    /// <summary>wall, fence oder retaining_wall (Stützmauer: rechts der Linie liegt der Boden tiefer).</summary>
     public string Barrier { get; set; } = "wall";
-    /// <summary>wall=* (noise_barrier, stone_wall, …) und material=*; null = nicht angegeben.</summary>
+    /// <summary>wall=* (noise_barrier, stone_wall, …) bzw. fence_type=* und material=*; null = nicht angegeben.</summary>
     public string? Wall { get; set; }
     public string? Material { get; set; }
     public double? Height { get; set; }
@@ -67,12 +67,12 @@ internal static class Walls
     const float EdgeStrip = 1.2f;
     const float Step = 1f, Cell = 25f;
 
-    public sealed record Result(int Noise, int Plain, int Retaining, float Length, float Moved, float Open, int Far, int Bridge, List<Curve> Items);
+    public sealed record Result(int Noise, int Plain, int Retaining, int Fences, float Length, float Moved, float Open, int Far, int Bridge, List<Curve> Items);
     readonly record struct Seg(Vector2 A, Vector2 B, float Ya, float Yb, float Half, bool Major, bool Bridge);
     static Vector2 P(double[] p) => new((float)p[0], (float)p[^1]);
 
     public static Result Apply(Map map, List<WallEntry> walls, Dictionary<string, WallSpec> specs, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles,
-        IEnumerable<JunctionLane> lanes, List<BuildingEntry> buildings, Ground ground)
+        IEnumerable<JunctionLane> lanes, List<BuildingEntry> buildings, Ground ground, List<Vector2>? gates = null)
     {
         var segs = new List<Seg>(); var grid = new Dictionary<(int, int), List<int>>();
         void Add(Seg s)
@@ -83,13 +83,31 @@ internal static class Walls
                 for (int z = (int)MathF.Floor(lo.Y / Cell); z <= (int)MathF.Floor(hi.Y / Cell); z++)
                     (grid.TryGetValue((x, z), out var l) ? l : grid[(x, z)] = []).Add(segs.Count - 1);
         }
+        // zwischen zwei Knoten läuft die Straße der Karte im Bogen, neben der geraden Verbindung
+        var written = map.MapItems.Values.OfType<Road>().ToLookup(r => (X: (int)MathF.Round(r.Node.Position.X), Z: (int)MathF.Round(r.Node.Position.Z)));
+        Road? Written(Vector2 a, Vector2 b)
+        {
+            for (int x = -1; x <= 1; x++)
+                for (int z = -1; z <= 1; z++)
+                    foreach (var r in written[((int)MathF.Round(a.X) + x, (int)MathF.Round(a.Y) + z)])
+                        if (r.ForwardNode is { } f && Vector2.Distance(a, new(r.Node.Position.X, r.Node.Position.Z)) < 0.2f && Vector2.Distance(b, new(f.Position.X, f.Position.Z)) < 0.2f) return r;
+            return null;
+        }
         foreach (var r in roads.Where(styles.ContainsKey))
             for (int i = 0; i + 1 < r.Points.Count && i < styles[r].Length; i++)
             {
                 var st = styles[r][i]; Vector2 a = P(r.Points[i]), b = P(r.Points[i + 1]), d = b - a; if (d.LengthSquared() < 1e-4f) continue;
                 var side = Vector2.Normalize(new Vector2(-d.Y, d.X)) * st.ModelCenter;
                 var run = r.Runs.FirstOrDefault(x => x.From <= i && i < x.To); bool major = run?.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link";
-                Add(new(a + side, b + side, (float)r.Points[i][1], (float)r.Points[i + 1][1], st.RoadType is "ger1" or "ger3" ? MathF.Max(st.Width / 2, 5.25f) : st.Width / 2, major, run?.Bridge == true));
+                float half = st.RoadType is "ger1" or "ger3" ? MathF.Max(st.Width / 2, 5.25f) : st.Width / 2;
+                var arc = d.Length() > 6 ? Written(a, b) : null; int parts = arc is null ? 1 : Math.Clamp((int)(d.Length() / 4), 2, 16);
+                (Vector2 P, float Y) At(int k)
+                {
+                    float t = k / (float)parts;
+                    if (arc is null || k == 0 || k == parts) return (Vector2.Lerp(a, b, t) + side, (float)(r.Points[i][1] + (r.Points[i + 1][1] - r.Points[i][1]) * t));
+                    var (q, right) = AreaCheck.Hermite(arc, t); return (new Vector2(q.X, q.Z) + right * st.ModelCenter, q.Y);
+                }
+                for (int k = 0; k < parts; k++) { var (p, ya) = At(k); var (q, yb) = At(k + 1); Add(new(p, q, ya, yb, half, major, run?.Bridge == true)); }
             }
         foreach (var (r, edge, _) in lanes)
             for (int i = 0; i + 1 < r.Points.Count; i++) Add(new(P(r.Points[i]), P(r.Points[i + 1]), (float)r.Points[i][1], (float)r.Points[i + 1][1], edge, false, false));
@@ -116,16 +134,16 @@ internal static class Walls
         var boxes = buildings.Select(b => { float a = (float)(b.Angle * Math.PI / 180); return (C: P(b.Center), U: new Vector2(MathF.Cos(a), MathF.Sin(a)), L: (float)b.Length / 2, W: (float)b.Width / 2); }).ToList();
         bool InHouse(Vector2 p) => boxes.Any(b => { var d = p - b.C; return MathF.Abs(Vector2.Dot(d, b.U)) < b.L && MathF.Abs(Vector2.Dot(d, new(-b.U.Y, b.U.X))) < b.W; });
 
-        int noise = 0, plain = 0, retaining = 0, far = 0, bridge = 0; float length = 0, moved = 0, open = 0; var items = new List<Curve>();
+        int noise = 0, plain = 0, retaining = 0, fences = 0, far = 0, bridge = 0; float length = 0, moved = 0, open = 0; var items = new List<Curve>();
         foreach (var w in walls)
         {
             var line = Sample(w.Points.Select(P).ToList());
             if (line.Count < 2) continue;
             if (w.Layer > 0) { bridge++; continue; }            // auf einer Brücke: Sie hat ein eigenes Geländer, am Boden darunter wäre die Mauer falsch
             float total = (line.Count - 1) * Vector2.Distance(line[0], line[1]);
-            bool holds = w.Barrier == "retaining_wall", isNoise = !holds && (w.Wall == "noise_barrier" || w.Wall is null && total >= NoiseLength && line.Count(p => Around(p, NoiseBeside).Any(n => n.S.Major)) >= NoiseShare * line.Count);
+            bool holds = w.Barrier == "retaining_wall", fence = w.Barrier == "fence", isNoise = !holds && !fence && (w.Wall == "noise_barrier" || w.Wall is null && total >= NoiseLength && line.Count(p => Around(p, NoiseBeside).Any(n => n.S.Major)) >= NoiseShare * line.Count);
             if (!line.Where((_, i) => i % 5 == 0).Any(p => Around(p, isNoise ? NoiseNear : Near).Any())) { far++; continue; }
-            string kind = isNoise ? "noise_barrier" : w.Material is "concrete" || w.Wall is "concrete" ? "concrete" : "stone";
+            string kind = fence ? (w.Wall is "wood" or "split_rail" || w.Material == "wood") ? "fence_wood" : "fence" : isNoise ? "noise_barrier" : w.Material is "concrete" || w.Wall is "concrete" ? "concrete" : "stone";
             // Stützmauer: das niedrigste Modell, das die Geländestufe deckt (Mehrheit der Stellen), sonst das höchste in mehreren Reihen
             if (holds)
             {
@@ -150,7 +168,9 @@ internal static class Walls
             {
                 var d = Vector2.Normalize(line[Math.Min(i + 1, n - 1)] - line[Math.Max(i - 1, 0)]); side[i] = new(-d.Y, d.X);
             }
-            for (int i = 0; i < n; i++) off[i] = Beside(line[i]) || Steep(i) ? float.NaN : Room(line[i], side[i], 0, 0);
+            for (int i = 0; i < n; i++) off[i] = Beside(line[i]) || Steep(i) || Off(line[i]) ? float.NaN : Room(line[i], side[i], 0, 0);
+            // an Toren offen; ein Zaun auch abseits der Straßen (großes Gelände), ohne Boden darunter und auf Firmenhöfen und Stellplätzen
+            bool Off(Vector2 p) => gates is not null && gates.Any(g => Vector2.Distance(g, p) < Gates.FenceGap) || fence && (Floor(p) is null || Junctions.InDepot(p, 0) || !Around(p, NoiseNear).Any());
             // neben einer Brücke liegt der Boden tief unter der Straße, an der die Mauer steht: dort offen
             bool Beside(Vector2 p) => Floor(p) is { } y && Around(p, BridgeReach).Any(q => q.S.Bridge && q.Y - y > BridgeDrop);
             bool Steep(int i)
@@ -203,7 +223,7 @@ internal static class Walls
                 if ((e - i) * gap >= MathF.Min(MinLength, total - gap)) placed += Place(i, e); else open += (e - i + 1) * gap;
                 i = e + 1;
             }
-            if (placed > 0) { if (holds) retaining++; else if (isNoise) noise++; else plain++; }
+            if (placed > 0) { if (holds) retaining++; else if (fence) fences++; else if (isNoise) noise++; else plain++; }
 
             int Place(int from, int to)
             {
@@ -262,7 +282,7 @@ internal static class Walls
                 return made;
             }
         }
-        return new(noise, plain, retaining, length, moved, open, far, bridge, items);
+        return new(noise, plain, retaining, fences, length, moved, open, far, bridge, items);
     }
 
     static uint StableSeed(string s) { uint h = 2166136261; foreach (char c in s) h = (h ^ c) * 16777619; return h >> 8; }

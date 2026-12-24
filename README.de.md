@@ -561,7 +561,8 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
   `distance_signs[]` und `sign_posts[]` – siehe Schilder an Kreuzungen und Ausfahrten.
 - `street_items[]`: Objekte an der Straße mit `osm`, `kind`, `position` [x, z], `bearing` (OSM `direction` in Grad oder null), bei Haltestellen
   `shelter` und `shelter_position`, bei Containern `materials` – siehe Objekte an der Straße.
-- `walls[]`: Mauern (`barrier=wall`, `retaining_wall`) mit `osm`, `barrier`, `wall`, `material`, `height` (m), `layer`, `points` [x, z].
+- `gates[]`: Tore und Schranken (`barrier=gate`, `lift_gate`) mit `osm`, `kind`, `position` [x, z].
+- `walls[]`: Mauern und Zäune (`barrier=wall`, `retaining_wall`, `fence`) mit `osm`, `barrier`, `wall` (bei Zäunen `fence_type`), `material`, `height` (m), `layer`, `points` [x, z].
 - `turn_arrows[]`: OSM-Wege der Karte mit `turn:lanes`: `way`, `points` [x, z], `forward`/`backward` (je Fahrstreifen von links seine Richtungen) –
   siehe Fahrbahnmarkierungen.
 - `driveways[]`: Grundstückszufahrten nahe der Strecke mit `osm_way`, `points` [x, z], `surface` – siehe Sichtstücke.
@@ -1378,6 +1379,16 @@ sie bis 6 m an den Rand. Offen bleibt sie, wo eine Straße sie kreuzt, in Häuse
 Stützmauern (`barrier=retaining_wall`, rechts der Linie tiefer) stehen auf dem tieferen Boden und sind 1 oder 2 m hoch, je nach Geländestufe der Karte
 (`retaining_1m`, `retaining_2m`; `height` = Modellhöhe nach dem Namen der Variante). Bei höheren Stufen kommen bis zu vier Reihen übereinander. Das Gelände selbst ändern
 sie nicht.
+
+## Zäune, Tore und Schranken
+
+Zäune (`barrier=fence`) baut `Walls.cs` nach denselben Regeln wie Mauern: `fence_type=wood|split_rail` als Holzzaun, alles andere als grünen Drahtzaun. Offen bleiben sie
+auch an Toren (2,5 m beiderseits), auf Firmenhöfen und Stellplätzen und weiter als 150 m von jeder Straße.
+
+`Gates.cs` setzt `barrier=gate` und `barrier=lift_gate` (`gates` in `mapping.jsonc`) quer über die Straße der Karte, die höchstens 3 m entfernt ist; im Zaun auch über eine,
+die ihn bis 12 m daneben kreuzt, sonst in den Zaun selbst. Geschlossen stehen sie nur, wo man nicht fahren kann: auf Straßen, die nur zu sehen sind, auf gesperrten Straßen und in Zäunen. Auf befahrbaren Straßen steht statt
+der Schranke eine offene rechts neben der Fahrbahn, Tore entfallen (Art `gate_open` in `mapping.jsonc` nicht belegt). Aus einer Kreuzungsfläche rückt ein Tor auf der Straße bis 12 m heraus; Fußwege und Firmenhöfe bleiben frei. Die Modelle sind nach
+ihren Namen gewählt, Breite und Vorderseite nicht gemessen. Aus: `OSM2ETS_NO_GATES=1`.
 
 ## Schilder an Kreuzungen und Ausfahrten
 
