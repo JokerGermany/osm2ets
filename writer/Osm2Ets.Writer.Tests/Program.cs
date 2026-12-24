@@ -3693,6 +3693,14 @@ static void CityLimitSigns()
 {
     var cfg = MappingConfig.Load(ShippedMapping());
     var sp = cfg.SpeedLimits!;
+    // vorbeikommen reicht: Richtung unklar (beiderseits 100) zählt für die Stadt mit, eine Straße außerhalb der Weltkarte nicht
+    foreach (bool shown in new[] { true, false })
+    {
+        var pm = new Map(); var run = new RunEntry { Highway = "secondary", SpeedForward = 100, SpeedBackward = 100 }; var ps = cfg.Resolve(run);
+        var pr = Road.Add(pm, new Vector3(0, 0, 0), new Vector3(200, 0, 0), ps.RoadType, 5, 5); pr.ShowInUiMap = shown;
+        var pass = SpeedLimits.Apply(pm, new() { [pr] = new(run, ps) }, sp, [new CityLimitEntry { Position = [100, 1], Name = "Testdorf" }, new CityLimitEntry { Position = [100, 90], Name = "Fern" }]);
+        Check(pass.CityUnclear == 1 && pass.CityFar == 1 && pass.Passed.Select(c => c.Name).SequenceEqual(shown ? ["Testdorf"] : []), $"passierte Ortstafeln: {string.Join(", ", pass.Passed.Select(c => c.Name))}");
+    }
     var map = new Map();
     RunEntry Run(int? f, int? b) => new() { Highway = "secondary", SpeedForward = f, SpeedBackward = b };
     var style = cfg.Resolve(Run(100, 100));
@@ -3866,6 +3874,10 @@ static void CityAreasAndDefs()
     Check(With().Count == 0, "Stadt nur wegen einer Autobahn");
     Check(With(new Cities.Need(new(150, 100), "a"), new Cities.Need(new(150, 0), "a")).SequenceEqual(["Nah", "Zwei"]), "zwei gleiche Depots");
     Check(With(new Cities.Need(new(150, 1300), null)).SequenceEqual(["Groß"]), "großer Ort zieht weiter");
+    // Ortstafel an befahrbarer Straße: Ort zählt, auch weit weg; ein Weiler ohne eigenen Eintrag kommt als Dorf dazu
+    var m3 = new Map(); Road.Add(m3, new Vector3(0, 5, 0), new Vector3(300, 5, 0), "ger1", 5, 5).ShowInUiMap = true;
+    var signed = Cities.Apply(m3, three, spec, null, _ => false, [new("Stadt Groß", "town", null, new(0, 0), "ortstafel"), new("Weiler", "hamlet", null, new(100, 50), "ortstafel"), new("weiler", "hamlet", null, new(100, 50), "ortstafel")]);
+    Check(signed.BySign == 2 && signed.Far == 2 && signed.Placed.Select(t => (t.City.Name, t.City.Kind)).SequenceEqual([("Groß", "village"), ("Weiler", "village")]), "Stadt aus der Ortstafel: " + string.Join(", ", signed.Placed.Select(t => t.City.Name)));
 }
 
 
