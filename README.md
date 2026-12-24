@@ -369,7 +369,7 @@ In addition, in every level (`extras` and `industry` in the profile):
      except around a grade-separated crossing (30 m along the way, 30 m / sin α at a skewed
      crossing), at bridges including 60 m before and after, beside and below bridges of the level (ways in the valley), and for
      gaps up to 40 m within a piece or before a node with further pieces (otherwise e.g. 16 m of the St 2183 next to the
-     A 70 bridge or a junction went missing); up to 80 m where a 1 : 1 slope is enough.
+     A 70 bridge or a junction went missing); up to 80 m where a 1 : 1 slope is enough, up to 160 m and also at a free end where 1 : 1.25 is.
      Where the way runs
      almost parallel (≤ 30°) to a road of a higher class and at most 3 m higher or lower, at least
      3 m of distance count: the writer leads it in a wider arc there (otherwise 40 m of the
@@ -407,6 +407,8 @@ In addition, in every level (`extras` and `industry` in the profile):
    - Gaps in the network up to 50 m are closed (`extras.visible_link_m`, 0 = off): a piece that ends that close to a node
      which already has a road continues to it, e.g. the last 10 m of an asphalt track up to the main road. The same holds where exactly one foot
      or cycle way ends at the node: the short piece of track carries it on to the next way.
+   - A path of up to 10 m from one track to another becomes a track itself. Where the two tracks run nearly parallel, the one farther from the
+     drivable roads moves away at that point until 24 game metres lie between them, room for two junctions; side tracks on that side move along.
    - Classes: everything L5 shows (`extras.visible_highway`). At motorway carriageways the pieces
      end 15 m before (no at-grade junction). In the game: road type as usual, but not on the
      map/GPS, GPS avoids; AI traffic as usual (`visible` in `mapping.jsonc`).
@@ -836,7 +838,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   prefabs are attached directly to each other; the fork moves at most 8 m for that. Behind it the tracks turn tightly (radius
   from 8 m if possible) back onto their OSM line. A fork that would put more than 55 m² extra into water is left out. Where the
   third track branches off at less than 45°, the fork moves up to 45 m towards it until its side arm meets it squarely
-  (off: `OSM2ETS_NO_FORK_MOVE=1`). Roads that end at their own start node are split in the middle for this. Every paved arm with gravel right behind it gets a
+  (off: `OSM2ETS_NO_FORK_MOVE=1`); of four tracks, the one leaving that close beside another branches off behind the junction. Roads that end at their own start node are split in the middle for this. Every paved arm with gravel right behind it gets a
   transition (`2y01o` or `ch_4202a`), also where the track runs along the wall of a house (which then moves aside a little). A wide paved track (`ger3`) joining from the side gets `mod_ger_47` instead of `mod_ger_67`.
   `OSM2ETS_NO_GRAVEL_T=1` disables this.
 - Tracks (`highway=track`, two-way, from 35 m, before a gravel fork from 15 m) at a through country road (two opposite ordinary arms, each from

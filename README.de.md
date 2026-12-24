@@ -374,7 +374,7 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      Kreuzung (30 m längs des Wegs, bei schräger Kreuzung 30 m / sin α), an Brücken samt 60 m davor
      und dahinter, neben und unter Brücken der Stufe (Wege im Tal) und bei Lücken bis 40 m mitten in einem Stück
      oder vor einem Knoten mit weiteren Stücken (sonst fehlte z. B. ein 16-m-Stück der St 2183 neben der
-     A-70-Brücke oder eine Einmündung); bis 80 m, wo eine Böschung 1 : 1 reicht.
+     A-70-Brücke oder eine Einmündung); bis 80 m, wo eine Böschung 1 : 1 reicht, bis 160 m und auch am freien Ende, wo 1 : 1,25 reicht.
      Läuft der Weg fast parallel (≤ 30°) neben einer Straße
      höherer Klasse und höchstens 3 m höher oder tiefer, zählen mindestens 3 m Abstand: Dort führt
      ihn der Writer in größerem Bogen (sonst fehlten 40 m der Fuhrmannshöhe neben der Rampe am
@@ -414,6 +414,9 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      Knoten, an dem schon eine Straße liegt, geht es bis dorthin weiter – etwa die letzten 10 m eines asphaltierten
      Feldwegs bis zur Landstraße. Hört an dem Knoten genau ein Fuß- oder Radweg auf, gilt das ebenso: Das kurze Stück Feldweg führt ihn
      bis zum nächsten Weg weiter.
+   - Ein Pfad bis 10 m von einem Feldweg zu einem anderen wird selbst Feldweg. Laufen die beiden dort fast parallel, rückt der von den
+     befahrbaren Straßen weiter entfernte an dieser Stelle weg, bis 24 Spielmeter dazwischen liegen, Platz für zwei Einmündungen; Abzweige
+     auf derselben Seite gehen mit.
    - Klassen: alles, was L5 zeigt (`extras.visible_highway`). An Autobahnfahrbahnen enden die
      Stücke 15 m davor (keine ebenerdige Einmündung). Im Spiel: Straßentyp wie sonst, aber nicht
      auf Karte/Navi, Navi meidet; KI-Verkehr wie sonst (`visible` in `mapping.jsonc`).
@@ -857,7 +860,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   beieinander, dass kein Straßenstück dazwischen passt, hängen die Prefabs direkt aneinander; die Gabelung rückt dafür höchstens
   8 m. Die Wege biegen dahinter eng (Radius möglichst ab 8 m) auf ihre OSM-Linie ein. Läge eine Gabelung dabei mit mehr als
   55 m² zusätzlich in einem Gewässer, entfällt sie. Zweigt der dritte Weg flacher als 45° ab, rückt die Gabelung ihm bis 45 m
-  entgegen, bis ihr Seitenarm quer auf ihn trifft (aus: `OSM2ETS_NO_FORK_MOVE=1`). Straßen, die an ihrem Anfangsknoten wieder
+  entgegen, bis ihr Seitenarm quer auf ihn trifft (aus: `OSM2ETS_NO_FORK_MOVE=1`); von vier Schotterwegen zweigt der, der so
+  flach neben einem anderen abgeht, erst hinter der Einmündung ab. Straßen, die an ihrem Anfangsknoten wieder
   enden, werden dafür in der Mitte geteilt. An jedem Asphalt-Arm, hinter dem gleich Schotter beginnt, sitzt ein Übergang (`2y01o` bzw. `ch_4202a`), auch wo der
   Weg an einer Hauswand entlangführt (das Haus rückt dann ein Stück zur Seite). Mündet ein
   breiter asphaltierter Feldweg (`ger3`) seitlich ein, kommt `mod_ger_47` statt `mod_ger_67`. Aus: `OSM2ETS_NO_GRAVEL_T=1`.

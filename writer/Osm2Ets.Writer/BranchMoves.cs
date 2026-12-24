@@ -221,6 +221,7 @@ public static partial class Junctions
     /// </summary>
     static bool MoveFlatFork(List<RoadEntry> roads, long node, List<(RoadEntry R, bool AtStart)> l)
     {
+        if (UseBranchMoves && l.Count == 4 && Usable(l) && l.All(e => IsDirtTrack(RunAt(e.R, e.AtStart)))) return MoveFlatFourth(roads, l);
         if (!UseBranchMoves || l.Count != 3 || !Usable(l)) return false;
         var d = l.Select(e => AwayWithin(e.R, e.AtStart, SmallAway)).ToArray();
         var (i, j) = new[] { (A: 0, B: 1), (A: 0, B: 2), (A: 1, B: 2) }.MaxBy(q => Vector2.Dot(d[q.A], d[q.B]));
@@ -232,14 +233,7 @@ public static partial class Junctions
         int trunk = Vector2.Dot(d[i], d[k]) <= Vector2.Dot(d[j], d[k]) ? i : j;
         if (paved && l.Count(e => RunAt(e.R, e.AtStart).Highway == "service") == 1 && third.Highway != "service") trunk = RunAt(l[i].R, l[i].AtStart).Highway == "service" ? j : i;
         int branch = i + j - trunk;
-        // hinter der Gabelung Platz für ein Prefab am anderen Ende (an befestigten Straßen mit Übergang), an einem offenen Ende genügt ein
-        // kurzes Stück; davor der Arm und, wenn der dritte Weg befestigt ist, der Übergang
-        float Rest((RoadEntry R, bool AtStart) e)
-        {
-            if ((e.AtStart ? e.R.End : e.R.Start) is not { Kind: "node", OsmNode: long far }) return MinTail;
-            var at = roads.Where(o => o != e.R).SelectMany(o => new[] { (R: o, S: true), (R: o, S: false) }).Where(o => (o.S ? o.R.Start : o.R.End) is { Kind: "node" } x && x.OsmNode == far).ToList();
-            return at.Count == 0 ? MinTail : paved ? 2 * PavedArm + MinTail : GravelArm + MinTail + (at.Any(o => !IsDirtTrack(RunAt(o.R, o.S))) ? SmallArmLength : GravelArm);
-        }
+        float Rest((RoadEntry R, bool AtStart) e) => RestBehind(roads, e, paved);
         if (paved)
         {
             // wo der Platz für den Bogen nicht reicht, so eng wie im Prefab selbst
@@ -253,6 +247,31 @@ public static partial class Junctions
         if (!Fork(ForkLead) && !Fork(0)) return false;
         JoinAt(roads, node);
         return true;
+    }
+
+    /// <summary>Vier Schotterwege, von denen zwei flacher als <see cref="FlatFork"/> nebeneinander abgehen: Der, der keinen der anderen geradeaus
+    /// fortsetzt, zweigt erst hinter dem Prefab des Knotens ab, dort bleibt eine Einmündung.</summary>
+    static bool MoveFlatFourth(List<RoadEntry> roads, List<(RoadEntry R, bool AtStart)> l)
+    {
+        var d = l.Select(e => AwayWithin(e.R, e.AtStart, SmallAway)).ToArray();
+        var pairs = from a in Enumerable.Range(0, 4) from b in Enumerable.Range(a + 1, 3 - a) select (A: a, B: b);
+        var (i, j) = pairs.MaxBy(q => Vector2.Dot(d[q.A], d[q.B]));
+        if (Vector2.Dot(d[i], d[j]) < MathF.Cos(FlatFork * MathF.PI / 180)) return false;
+        // von zwei fast gleich geraden Wegen ist der längere der durchgehende
+        float Straight(int q) => Enumerable.Range(0, 4).Where(o => o != i && o != j).Min(o => Vector2.Dot(d[q], d[o]));
+        float si = Straight(i), sj = Straight(j);
+        int trunk = MathF.Abs(si - sj) < 0.1f ? l[i].R.LengthM >= l[j].R.LengthM ? i : j : si < sj ? i : j;
+        var (m, t) = (l[trunk], l[i + j - trunk]);
+        return MoveBranch(roads, m, t, GravelArm, 2 * GravelArm + MinTail, BranchMax, RestBehind(roads, m, false), RestBehind(roads, t, false), out _, beside: true);
+    }
+
+    /// <summary>Hinter der Gabelung Platz für ein Prefab am anderen Ende (an befestigten Straßen mit Übergang), an einem offenen Ende
+    /// genügt ein kurzes Stück.</summary>
+    static float RestBehind(List<RoadEntry> roads, (RoadEntry R, bool AtStart) e, bool paved)
+    {
+        if ((e.AtStart ? e.R.End : e.R.Start) is not { Kind: "node", OsmNode: long far }) return MinTail;
+        var at = roads.Where(o => o != e.R).SelectMany(o => new[] { (R: o, S: true), (R: o, S: false) }).Where(o => (o.S ? o.R.Start : o.R.End) is { Kind: "node" } x && x.OsmNode == far).ToList();
+        return at.Count == 0 ? MinTail : paved ? 2 * PavedArm + MinTail : GravelArm + MinTail + (at.Any(o => !IsDirtTrack(RunAt(o.R, o.S))) ? SmallArmLength : GravelArm);
     }
 
     /// <summary>So viel Weg (m) soll zwischen einer weitergerückten Gabelung und der nächsten Kreuzung mehr bleiben, als die Prefabs brauchen.</summary>

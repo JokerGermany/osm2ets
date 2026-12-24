@@ -205,6 +205,26 @@ def test_closed_ways_fill_a_gap_together(profile):
     assert got(100.0) == set()
 
 
+def test_short_path_links_two_tracks(tmp_path, profile):
+    """Ein 6 m langer Pfad zwischen zwei Feldwegen neben der Autobahn wird Feldweg; der weiter entfernte rückt samt Abzweig so weit weg,
+    dass zwei Einmündungen Platz haben. Ein Pfad von 14 m bleibt, wie er ist."""
+    def model(d):
+        nodes = {911: _pt(-300, -40), 912: _pt(0, -40), 913: _pt(300, -40), 921: _pt(-300, -80), 922: _pt(0, -40 - d), 923: _pt(300, -80),
+                 931: _pt(30, -60 - d), 932: _pt(60, -140)}
+        ways = [(911, [911, 912, 913], {"highway": "track"}), (921, [921, 922, 923], {"highway": "track"}),
+                (931, [912, 922], {"highway": "path"}), (932, [922, 931, 932], {"highway": "track"})]
+        _motorway(nodes, ways)
+        roads = _visible(build(str(write_osm(tmp_path / "p.osm", nodes, ways)), profile, "L1"))
+        return {n: r[k]["osm_node"] and r["points"][i] for r in roads for k, i in (("start", 0), ("end", -1)) if (n := r[k].get("osm_node"))}, \
+            {w for r in roads for x in r["runs"] if x["highway"] == "track" for w in x["osm_ways"]}
+    at, tracks = model(6.0)
+    assert 931 in tracks and {912, 922} <= set(at)
+    from osm2ets.extras import TRACK_LINK_ROOM_M
+    a, b = at[912], at[922]
+    assert abs(((a[0] - b[0]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5 - TRACK_LINK_ROOM_M) < 1.5
+    assert 931 not in model(14.0)[1]
+
+
 def test_closed_way_is_linked_to_the_map(tmp_path, profile):
     """Zwischen einem gesperrten Weg und einem gezeigten liegen 15 m eines gewöhnlichen Wegs: Er gehört dazu, sonst endete der
     gesperrte Weg offen daneben. Ein kurzer Weg, der nirgends hinführt, nicht."""
