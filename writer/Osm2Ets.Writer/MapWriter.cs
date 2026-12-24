@@ -1365,7 +1365,7 @@ public static class MapWriter
             CitiesPlaced = cr;
             warnings.Add($"Info: Städte auf der Weltkarte: {cr.Placed.Count} ({cr.Placed.Count(t => t.City.Source == "osm")} aus OSM-Orten, {cr.Placed.Count(t => t.City.Source != "osm")} nur aus Ortstafeln" +
                          (cr.Placed.Count > 0 ? ": " + string.Join(", ", cr.Placed.Take(40).Select(t => t.City.Name)) : "") +
-                         $"); {cr.Far} weiter als {cs.NearRoad:0} m von einer Straße der Karte, {cr.Duplicate} Namen doppelt");
+                         $"); {cr.Far} zu weit von einer Straße der Weltkarte (über {cs.NearRoad:0} m, große Orte mehr), {cr.Duplicate} Namen doppelt");
         }
         // Firmen der Depots: Stadt und Firma (braucht die Städte)
         if (Junctions.DepotPlans.Count > 0)

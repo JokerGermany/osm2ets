@@ -51,9 +51,9 @@ public static class Cities
             if (!grid.TryGetValue(k, out var l)) grid[k] = l = [];
             l.Add(p);
         }
-        (float D, float Y) Nearest(Vector2 at)
+        (float D, float Y) Nearest(Vector2 at, float far)
         {
-            int cx = (int)MathF.Floor(at.X / Cell), cz = (int)MathF.Floor(at.Y / Cell), reach = (int)MathF.Ceiling(spec.NearRoad / Cell) + 1;
+            int cx = (int)MathF.Floor(at.X / Cell), cz = (int)MathF.Floor(at.Y / Cell), reach = (int)MathF.Ceiling(far / Cell) + 1;
             float best = float.MaxValue, y = 0;
             for (int i = cx - reach; i <= cx + reach; i++)
                 for (int j = cz - reach; j <= cz + reach; j++)
@@ -71,8 +71,8 @@ public static class Cities
         {
             if (!spec.Size.TryGetValue(c.Kind, out float size)) { res.NoKind++; continue; }
             if (!names.Add(c.Name)) { res.Duplicate++; continue; }
-            var (d, y) = Nearest(c.At);
-            if (d > spec.NearRoad) { res.Far++; names.Remove(c.Name); continue; }
+            float far = spec.Reach(c.Population); var (d, y) = Nearest(c.At, far);
+            if (d > far) { res.Far++; names.Remove(c.Name); continue; }
             string token = TokenFor(spec.Prefix, c.Name, tokens);
             var area = CityArea.Add(map, new Vector3(c.At.X, y, c.At.Y), token, size, size);
             area.ShowInUi = true;
