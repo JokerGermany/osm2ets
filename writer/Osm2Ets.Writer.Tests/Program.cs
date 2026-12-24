@@ -6601,6 +6601,8 @@ static void FencesAndGates()
     Check(w.Fences == 2 && w.Plain == 0 && w.Items.Any(c => c.Subcurves[0].Model.ToString() == Kind("fence")) && w.Items.Any(c => c.Subcurves[0].Model.ToString() == Kind("fence_wood")), $"{w.Fences} Zäune");
     Check(w.Items.All(c => MathF.Abs(c.Node.Position.X - 20) > 1 || (c.Node.Position.Z < 98 && c.ForwardNode.Position.Z < 98) || (c.Node.Position.Z > 102 && c.ForwardNode.Position.Z > 102)), "keine Lücke am Tor");
     var r = Gates.Apply(map, gates, cfg.Gates!, fences, roads, styles, [], w.Items, ground);
+    var leaf = r.Items.OfType<Model>().Where(m => m.Name.ToString() == "2f00i").ToList();
+    Check(leaf.Count > 0 && leaf.All(m => m.Variant.ToString() == "de" && m.Look.ToString() == "default"), $"Tor-Variante: {string.Join(", ", leaf.Select(m => m.Variant))}");
     Vector3 At(Func<Vector3, bool> f) => r.Items.Cast<SingleNodeItem>().Select(i => i.Node.Position).Single(f);
     Check(r is { Closed: 4, Open: 1, LeftOut: 1, Elsewhere: 2, Blocked: 0 }, $"{r.Closed} zu, {r.Open} offen, {r.LeftOut} ausgelassen, {r.Elsewhere} woanders, {r.Blocked} ohne Platz");
     var bar = r.Items.OfType<Sign>().Single(); float edge = styles[drive][0].ModelCenter + styles[drive][0].Width / 2;
