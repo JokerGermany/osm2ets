@@ -360,6 +360,9 @@
     // hat keine Variante default; in der SCS-Karte steht es als de (green, default, dark, blue) und var2 bis var5
     "gate": { "model": "2f00i", "variant": "de" },
     "gate_open": { "gate": "sld_01", "opening": 10, "reach": 20 },
+    // hat das Schiebetor keinen Platz: Drehtor, Durchfahrt nach der Zaunlücke an seinem einzigen Platz in der SCS-Karte (Mitte 0,55 m rechts
+    // des Ursprungs). Der Flügel (swing, m) hängt links (nach den Streben im Vorschaubild) und schwenkt nach vorn auf (angenommen, nicht gemessen)
+    "gate_open_narrow": { "gate": "rot_01", "opening": 5.9, "reach": 2.95, "swing": 6, "offset": -0.55 },
     "lift_gate": { "model": "0z00m", "color": 2 },
     "lift_gate_open": { "sign": "de_4200i", "beside": true, "offset": 0.6 },
     // Drehkreuz im Zaun oder auf einem Fußweg: gate turnstile 09 shr, Farbe 1 = Grau
