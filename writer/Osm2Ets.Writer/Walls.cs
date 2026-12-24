@@ -4,10 +4,12 @@ using TruckLib.ScsMap;
 
 namespace Osm2Ets.Writer;
 
-/// <summary>Mauer aus OSM (barrier=wall).</summary>
+/// <summary>Mauer aus OSM (barrier=wall oder retaining_wall).</summary>
 public sealed class WallEntry
 {
     public string Osm { get; set; } = "";
+    /// <summary>wall oder retaining_wall (Stützmauer: rechts der Linie liegt der Boden tiefer).</summary>
+    public string Barrier { get; set; } = "wall";
     /// <summary>wall=* (noise_barrier, stone_wall, …) und material=*; null = nicht angegeben.</summary>
     public string? Wall { get; set; }
     public string? Material { get; set; }
@@ -27,9 +29,15 @@ public sealed class WallSpec
     /// <summary>Mindestabstand (m) der Mauer vom Rand einer Straße.</summary>
     public float Clearance { get; set; } = 1f;
     public ushort ViewDistance { get; set; } = 400;
+    /// <summary>Höhe des Modells (m), nur für Stützmauern: Danach richten sich Wahl und Lage.</summary>
+    public float? Height { get; set; }
+    /// <summary>Farbe des Modells (ab 1, 0 = keine).</summary>
+    public int Color { get; set; }
 
     internal void Validate(string name, List<string> errors)
     {
+        if (name.Contains("retaining") && Height is not (> 0 and <= 20)) errors.Add($"{name}.height: 0–20 erwartet");
+        if (Color is < 0 or > 15) errors.Add($"{name}.color: 0–15 erwartet");
         StyleSpec.CheckToken(Model, $"{name}.model", errors); StyleSpec.CheckToken(Variation, $"{name}.variation", errors);
         StyleSpec.CheckToken(Start, $"{name}.start", errors); StyleSpec.CheckToken(End, $"{name}.end", errors);
         if (Clearance is < 0 or > 20) errors.Add($"{name}.clearance: 0–20 erwartet");
@@ -54,9 +62,12 @@ internal static class Walls
     const float MinLength = 4f, MaxPiece = 60f, HeightTol = 0.25f, LineTol = 0.15f, Ease = 0.1f;
     /// <summary>So nah (m) neben einer Brücke und so viel tiefer als sie ist die Mauer offen; ebenso an steileren Böschungen als MaxSlope.</summary>
     const float BridgeReach = 15f, BridgeDrop = 2f, MaxSlope = 0.7f;
+    /// <summary>Stützmauern ragen so weit (m) über den hohen Boden; höchstens so viele Reihen übereinander.</summary>
+    const float Rise = 0.2f; const int MaxRows = 4;
+    const float EdgeStrip = 1.2f;
     const float Step = 1f, Cell = 25f;
 
-    public sealed record Result(int Noise, int Plain, float Length, float Moved, float Open, int Far, int Bridge, List<Curve> Items);
+    public sealed record Result(int Noise, int Plain, int Retaining, float Length, float Moved, float Open, int Far, int Bridge, List<Curve> Items);
     readonly record struct Seg(Vector2 A, Vector2 B, float Ya, float Yb, float Half, bool Major, bool Bridge);
     static Vector2 P(double[] p) => new((float)p[0], (float)p[^1]);
 
@@ -95,19 +106,42 @@ internal static class Walls
                         if (Vector2.Distance(p, q) is var d && d <= reach) yield return (s, q, s.Ya + (s.Yb - s.Ya) * t, d);
                     }
         }
+        // Boden; dicht am Rand einer Straße deren Höhe: Der erste Streifen ihres Geländes hat keine eigenen Punkte, Ground sähe dort nur das Füllgelände darunter
+        float? Floor(Vector2 p)
+        {
+            float? y = ground.At(p);
+            foreach (var q in Around(p, 15)) if (!q.S.Bridge && q.Dist <= q.S.Half + EdgeStrip && !(y > q.Y)) y = q.Y;
+            return y;
+        }
         var boxes = buildings.Select(b => { float a = (float)(b.Angle * Math.PI / 180); return (C: P(b.Center), U: new Vector2(MathF.Cos(a), MathF.Sin(a)), L: (float)b.Length / 2, W: (float)b.Width / 2); }).ToList();
         bool InHouse(Vector2 p) => boxes.Any(b => { var d = p - b.C; return MathF.Abs(Vector2.Dot(d, b.U)) < b.L && MathF.Abs(Vector2.Dot(d, new(-b.U.Y, b.U.X))) < b.W; });
 
-        int noise = 0, plain = 0, far = 0, bridge = 0; float length = 0, moved = 0, open = 0; var items = new List<Curve>();
+        int noise = 0, plain = 0, retaining = 0, far = 0, bridge = 0; float length = 0, moved = 0, open = 0; var items = new List<Curve>();
         foreach (var w in walls)
         {
             var line = Sample(w.Points.Select(P).ToList());
             if (line.Count < 2) continue;
             if (w.Layer > 0) { bridge++; continue; }            // auf einer Brücke: Sie hat ein eigenes Geländer, am Boden darunter wäre die Mauer falsch
             float total = (line.Count - 1) * Vector2.Distance(line[0], line[1]);
-            bool isNoise = w.Wall == "noise_barrier" || w.Wall is null && total >= NoiseLength && line.Count(p => Around(p, NoiseBeside).Any(n => n.S.Major)) >= NoiseShare * line.Count;
+            bool holds = w.Barrier == "retaining_wall", isNoise = !holds && (w.Wall == "noise_barrier" || w.Wall is null && total >= NoiseLength && line.Count(p => Around(p, NoiseBeside).Any(n => n.S.Major)) >= NoiseShare * line.Count);
             if (!line.Where((_, i) => i % 5 == 0).Any(p => Around(p, isNoise ? NoiseNear : Near).Any())) { far++; continue; }
             string kind = isNoise ? "noise_barrier" : w.Material is "concrete" || w.Wall is "concrete" ? "concrete" : "stone";
+            // Stützmauer: das niedrigste Modell, das die Geländestufe deckt (Mehrheit der Stellen), sonst das höchste in mehreren Reihen
+            if (holds)
+            {
+                var steps = line.Select((p, i) => StepAt(p, Normal(i))).Where(s => s is not null).Select(s => s!.Value.High - s.Value.Low).Order().ToList();
+                float high = steps.Count == 0 ? 0 : steps[steps.Count * 3 / 4];
+                var fits = specs.Where(s => s.Key.StartsWith("retaining")).OrderBy(s => s.Value.Height).ToList(); if (fits.Count == 0) continue;
+                kind = fits.FirstOrDefault(s => s.Value.Height >= high + Rise, fits[^1]).Key;
+            }
+            Vector2 Normal(int i) { var d = Vector2.Normalize(line[Math.Min(i + 1, line.Count - 1)] - line[Math.Max(i - 1, 0)]); return new(-d.Y, d.X); }
+            (float High, float Low)? StepAt(Vector2 p, Vector2 right)
+            {
+                float hi = float.MinValue, lo = float.MaxValue;
+                foreach (float o in new[] { 0f, 1, 2 }) if (Floor(p - right * o) is { } y) hi = MathF.Max(hi, y);
+                foreach (float o in new[] { 0f, 1, 2 }) if (Floor(p + right * o) is { } y) lo = MathF.Min(lo, y);
+                return hi == float.MinValue || lo == float.MaxValue ? null : (hi, MathF.Min(lo, hi));
+            }
             if (!specs.TryGetValue(kind, out var spec)) continue;
 
             // Seitliches Rücken je Stelle (rechts der Linie positiv); NaN = offen
@@ -118,18 +152,18 @@ internal static class Walls
             }
             for (int i = 0; i < n; i++) off[i] = Beside(line[i]) || Steep(i) ? float.NaN : Room(line[i], side[i], 0, 0);
             // neben einer Brücke liegt der Boden tief unter der Straße, an der die Mauer steht: dort offen
-            bool Beside(Vector2 p) => ground.At(p) is { } y && Around(p, BridgeReach).Any(q => q.S.Bridge && q.Y - y > BridgeDrop);
+            bool Beside(Vector2 p) => Floor(p) is { } y && Around(p, BridgeReach).Any(q => q.S.Bridge && q.Y - y > BridgeDrop);
             bool Steep(int i)
             {
                 int a = Math.Max(0, i - 2), b = Math.Min(n - 1, i + 2);
-                return ground.At(line[a]) is { } ya && ground.At(line[b]) is { } yb && MathF.Abs(yb - ya) > MaxSlope * Vector2.Distance(line[a], line[b]);
+                return Floor(line[a]) is { } ya && Floor(line[b]) is { } yb && MathF.Abs(yb - ya) > MaxSlope * Vector2.Distance(line[a], line[b]);
             }
             float Room(Vector2 p0, Vector2 s, float start, int sign)
             {
                 float o = start;
                 for (int round = 0; round < 6; round++)
                 {
-                    var p = p0 + s * o; float y = ground.At(p) ?? float.NaN; float miss = 0; int to = 0;
+                    var p = p0 + s * o; float y = Floor(p) ?? float.NaN; float miss = 0; int to = 0;
                     foreach (var q in Around(p, 20))
                     {
                         float lack = q.S.Half + spec.Clearance - q.Dist;
@@ -169,15 +203,21 @@ internal static class Walls
                 if ((e - i) * gap >= MathF.Min(MinLength, total - gap)) placed += Place(i, e); else open += (e - i + 1) * gap;
                 i = e + 1;
             }
-            if (placed > 0) { if (isNoise) noise++; else plain++; }
+            if (placed > 0) { if (holds) retaining++; else if (isNoise) noise++; else plain++; }
 
             int Place(int from, int to)
             {
-                var pts = new List<Vector3>();
+                var pts = new List<Vector3>(); var need = new List<float>();
                 for (int i = from; i <= to; i++)
                 {
                     var p = line[i] + side[i] * want[i];
-                    float y = ground.At(p) ?? Around(p, NoiseNear).OrderBy(q => q.Dist).Select(q => q.Y).FirstOrDefault();
+                    float y = Floor(p) ?? Around(p, NoiseNear).OrderBy(q => q.Dist).Select(q => q.Y).FirstOrDefault();
+                    // Stützmauer: steht auf dem tiefen Boden; reicht sie so nicht über den hohen, hängt sie an ihm und weitere Reihen gehen hinab
+                    if (holds)
+                    {
+                        var s = StepAt(p, side[i]) ?? (y, y); float hang = s.High + Rise - spec.Height!.Value + Sink; y = MathF.Max(s.Low, hang);
+                        need.Add((y - Sink - s.Low) / spec.Height.Value);
+                    }
                     pts.Add(new(p.X, y - Sink, p.Y)); if (MathF.Abs(want[i]) > 0.02f) moved += gap;
                 }
                 // gerade Stücke, solange Boden und Linie darauf passen
@@ -200,21 +240,29 @@ internal static class Walls
                 // sehr kurze Stücke meiden: Sie streckten ein Wandteil von mehreren Metern zusammen
                 for (int k = 1; k + 1 < idx.Count;)
                     if ((idx[k] - idx[k - 1]) * gap < MinLength || k + 2 == idx.Count && (idx[k + 1] - idx[k]) * gap < MinLength) idx.RemoveAt(k); else k++;
-                var cur = Curve.Add(map, pts[idx[0]], pts[idx[1]], spec.Model); var chain = new List<Curve> { cur };
-                for (int k = 2; k < idx.Count; k++) chain.Add(cur = cur.Append(pts[idx[k]], cloneSettings: true));
+                // einzelne Ausreißer im Gelände zählen nicht
+                int rows = need.Count == 0 ? 1 : Math.Clamp(1 + (int)MathF.Ceiling(need.Order().ElementAt(need.Count * 9 / 10)), 1, MaxRows);
+                int made = 0;
+                for (int row = 0; row < rows; row++)
+                {
+                var down = new Vector3(0, -row * (spec.Height ?? 0), 0);
+                var cur = Curve.Add(map, pts[idx[0]] + down, pts[idx[1]] + down, spec.Model); var chain = new List<Curve> { cur };
+                for (int k = 2; k < idx.Count; k++) chain.Add(cur = cur.Append(pts[idx[k]] + down, cloneSettings: true));
                 for (int k = 0; k < chain.Count; k++)
                 {
                     var c = chain[k]; var sc = c.Subcurves[0];
                     sc.CenterPartVariation = spec.Variation; sc.FirstPart = k == 0 ? spec.Start ?? "" : ""; sc.LastPart = k == chain.Count - 1 ? spec.End ?? "" : "";
-                    sc.Stretch = 1; sc.Scale = 1; sc.Seed = (uint)(StableSeed(w.Osm) + k);
+                    sc.Stretch = 1; sc.Scale = 1; sc.Seed = (uint)(StableSeed(w.Osm) + k + row * 1000); c.ColorVariant = (TruckLib.Nibble)spec.Color;
                     c.UseLinearPath = true; c.Collision = true; c.Shadows = true; c.ViewDistance = spec.ViewDistance;
                     map.AddSector(Map.GetSectorOfCoordinate((c.Node.Position + c.ForwardNode.Position) / 2f));
                 }
-                items.AddRange(chain); length += (to - from) * gap;
-                return chain.Count;
+                items.AddRange(chain); made += chain.Count;
+                }
+                length += (to - from) * gap;
+                return made;
             }
         }
-        return new(noise, plain, length, moved, open, far, bridge, items);
+        return new(noise, plain, retaining, length, moved, open, far, bridge, items);
     }
 
     static uint StableSeed(string s) { uint h = 2166136261; foreach (char c in s) h = (h ^ c) * 16777619; return h >> 8; }

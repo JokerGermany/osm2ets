@@ -1334,7 +1334,7 @@ public static class MapWriter
         if (mapping.Walls is { Count: > 0 } wallSpecs && Walls.Enabled && input.Walls.Count > 0)
         {
             var wl = Walls.Apply(map, input.Walls, wallSpecs, valid, styles, junctionLanes, input.Buildings, signGround);
-            warnings.Add($"Info: Mauern aus OSM (barrier=wall): {wl.Noise} Lärmschutzwände, {wl.Plain} andere, zusammen {wl.Length:0} m in {wl.Items.Count} Stücken" + (wl.Moved > 0 ? $"; {wl.Moved:0} m vom Straßenrand weggerückt" : "")
+            warnings.Add($"Info: Mauern aus OSM (barrier=wall|retaining_wall): {wl.Noise} Lärmschutzwände, {wl.Retaining} Stützmauern, {wl.Plain} andere, zusammen {wl.Length:0} m in {wl.Items.Count} Stücken" + (wl.Moved > 0 ? $"; {wl.Moved:0} m vom Straßenrand weggerückt" : "")
                          + (wl.Open > 0 ? $"; {wl.Open:0} m offen (Straße, Haus oder kein Platz)" : "") + (wl.Far > 0 ? $"; {wl.Far} zu weit von einer Straße der Karte" : "") + (wl.Bridge > 0 ? $"; {wl.Bridge} auf Brücken ausgelassen" : ""));
         }
         HeightsPlaced = [];
