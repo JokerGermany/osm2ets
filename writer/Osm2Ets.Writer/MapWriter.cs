@@ -164,6 +164,7 @@ public static class MapWriter
         {
             int pg = Junctions.PaveGaps(valid);
             if (pg > 0) warnings.Add($"Info: {pg} kurze Feldwegstücke ohne surface zwischen befestigten Straßen als Straße gebaut");
+            Junctions.WidenLaybys(valid, warnings);
             Junctions.PrepareFieldTees(valid, warnings);
             int gf = Junctions.PrepareGravelForks(valid);
             if (gf > 0) warnings.Add($"Info: {gf} Gabelungen von Schotterwegen{(Junctions.ForksMoved > 0 ? $", {Junctions.ForksMoved} davon einem flach abzweigenden Weg entgegengerückt" : "")}");

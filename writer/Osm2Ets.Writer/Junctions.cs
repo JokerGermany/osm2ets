@@ -2387,7 +2387,7 @@ public static partial class Junctions
 
             // kleine Prefabs an Schotterwegen (Arme unter 10 m): Richtung der ersten Meter, sonst machen kurvige Wege daneben ein S
             bool near = gravelFork || DirtSides.Contains(node) || DirtCrossings.Contains(node) || NearTees.Contains(node);
-            var arms = list.Select(e => new Arm(e.R, near ? AwayWithin(e.R, e.AtStart, SmallAway) : Away(e.R, e.AtStart), LoopAway(e.R, e.AtStart))).ToArray();
+            var arms = list.Select(e => new Arm(e.R, near ? AwayWithin(e.R, e.AtStart, SmallAway) : Laybys.Contains(e.R) ? AwayWithin(e.R, e.AtStart, LaybyRound) : Away(e.R, e.AtStart), LoopAway(e.R, e.AtStart))).ToArray();
             if (arms.Any(a => a.Away.LengthSquared() < 0.5f)) continue;
             // durchgehendes Paar: zweispurig in beide Richtungen, möglichst gegenüberliegend
             (int A, int B) best = (-1, -1);
@@ -4306,7 +4306,7 @@ public static partial class Junctions
                 float d0 = Vector2.Distance(n2, P(V(MapWriter.ToVector(a.Road.Points[0])))), d1 = Vector2.Distance(n2, P(V(MapWriter.ToVector(a.Road.Points[^1]))));
                 atStart = d0 < d1; rad = MathF.Min(d0, d1);
             }
-            if ((Driveways.TightLead(a.Road) || p.Def == TwinMerge.Short && i == 2 && RunAt(a.Road, atStart).Highway == "service") && Driveways.Lead(a.Road, atStart, n, -inward)
+            if (Laybys.Contains(a.Road) && Driveways.Lead(a.Road, atStart, n, -inward, LaybyRound) || (Driveways.TightLead(a.Road) || p.Def == TwinMerge.Short && i == 2 && RunAt(a.Road, atStart).Highway == "service") && Driveways.Lead(a.Road, atStart, n, -inward)
                 || TightGravel(p, a.Road) && Driveways.Lead(a.Road, atStart, n, -inward, GravelRadius))
             {
                 if (atStart) a.Road.Start = new EndInfo { Kind = "prefab" }; else a.Road.End = new EndInfo { Kind = "prefab" };

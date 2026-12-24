@@ -201,6 +201,7 @@ var tests = new List<(string Name, Action Body)>
     ("Straßen, die an einer Ecke aneinanderstoßen: eine Straße, der Fußweg am Knoten endet daneben; Sichtstücke lösen Fußwege ebenso", StreetCorners),
     ("Abgeschnittener Straßenrest an einer Kreuzung: verlängert, wenn Platz ist; dreispuriger Rest zweispurig", ShortStubsAtJunction),
     ("Wendeschleife zwischen zwei Kreuzungen: Einmündung nach dem Anfang der Schleife", TurningLoop),
+    ("Nebenfahrbahn dicht neben der Straße: rückt hinaus und mündet an beiden Enden quer", LaybyWidened),
     ("Gelöster Weg vor einem Prefab: bis an den Rand, schräg ankommend quer eingebogen, auf dessen Höhe", DetachedWayReachesPrefab),
     ("Zufahrt, deren Straße in der Karte weiter außen liegt: endet dort, kein Stück jenseits davon", DrivewayStopsAtMovedRoad),
     ("Gesperrte Verbindung zwischen zwei Rampen: bleibt gerade, wird von ihnen nicht weggeschoben", LinkBetweenRampsStays),
@@ -6451,6 +6452,28 @@ static void ShortStubsAtJunction()
     var south = Seen(TwoWay("s", "tertiary", 2, 3, 3, (0, 0), (0, 44))); south.End = new() { Kind = "cut", Open = true }; l = [.. Build().Where(r => r.Id != "s"), south];
     Check(MapWriter.TurnLaneRuns(l) == 1 && south.Runs[0].Lanes == 2, "Rest bleibt dreispurig");
     south.Role = "core"; south.Runs[0].Lanes = 3; Check(MapWriter.TurnLaneRuns(l) == 0, "befahrbarer Abschnitt verschmälert");
+}
+
+static void LaybyWidened()
+{
+    // Straße nach Osten, der Weg läuft 7 m daneben von (0, 0) nach (75, 0)
+    static List<RoadEntry> Net(double off, double len) =>
+        [TwoWay("w", "primary", 1, 2, null, (-80, 0), (0, 0)), TwoWay("m", "primary", 2, 3, null, (0, 0), (len, 0)), TwoWay("e", "primary", 3, 4, null, (len, 0), (len + 80, 0)),
+         TwoWay("lay", "service", 2, 3, null, (0, 0), (10, off), (len - 10, off), (len, 0))];
+    var houses = Driveways.Houses;
+    try
+    {
+        Driveways.Houses = []; var l = Net(7, 75); var w = new List<string>();
+        Check(Junctions.WidenLaybys(l, w) == 1, "nicht hinausgerückt");
+        var p = l[3].Points; Check(Math.Abs(p.Max(q => q[2]) - 18) < 0.01 && Math.Abs(p[1][0]) < 0.01 && Math.Abs(p[^2][0] - 75) < 0.01 && l[3].Runs[^1].To == p.Count - 1, $"Weg über {string.Join(" ", p.Select(q => $"({q[0]:0}, {q[2]:0})"))}");
+        Check(p.Zip(p.Skip(1)).All(q => Math.Abs(q.First[0] - q.Second[0]) < 9), "langes Stück ohne Zwischenpunkte");
+        Check(Junctions.WidenLaybys(l = Net(14, 75), w) == 0, "weit genug entfernter Weg verlegt");
+        Check(Junctions.WidenLaybys(l = Net(7, 45), w) == 0, "zu kurzer Weg verlegt");
+        // Haus bei 18 m: der Weg bleibt davor
+        Driveways.Houses = [new BuildingEntry { Osm = "w1", Center = [37, 24], Length = 20, Width = 9 }];
+        Check(Junctions.WidenLaybys(l = Net(7, 75), w) == 1 && l[3].Points.Max(q => q[2]) < 17, "Weg führt durchs Haus");
+    }
+    finally { Driveways.Houses = houses; Junctions.WidenLaybys([], []); }
 }
 
 static void TurningLoop()

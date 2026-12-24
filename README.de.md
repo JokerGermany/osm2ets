@@ -827,6 +827,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
 - Ein freier Rechtsabbieger, der spitz in eine Kreuzung mit drei anderen Straßen läuft, endet am Fahrbahnrand. Ein befahrbarer nur, wenn man auf den anderen
   Straßen nach höchstens 300 m an seinen Anfang kommt; dann übernimmt die Kreuzung das Abbiegen, und man sieht ihn nur noch. An einer
   2+1-Straße gilt das auch ohne weitere Straße (dafür gibt es kein Prefab); ein an beiden Enden gelöster entfällt.
+- Ein Service-Weg, der von einer Straße abgeht, weniger als 13 m neben ihr herläuft und wieder in sie mündet, rückt auf 15 bis 18 m hinaus. So mündet
+  er an beiden Enden quer und bekommt eine Kreuzung; Häuser und andere Straßen begrenzen den Abstand.
 - Das offene Ende eines Sichtstücks, das längs auf einer anderen Fahrbahn liegt, wird zurückgenommen, bis sich beide nicht mehr überdecken, höchstens 70 m.
 - Laufen an einem Knoten drei Einbahnstraßen zusammen (Ein- und Ausfahrten großer Kreisverkehre, Bypässe, Rampen einer Bundesstraße), wählt der Writer nach
   Spurzahl und Winkel ein Gabel-Prefab; der Ring bleibt rund, Nachbarstraßen weichen ihm aus (aus: `OSM2ETS_NO_ONEWAY_FORKS=1`). Der Kreisverkehr kommt

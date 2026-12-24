@@ -266,15 +266,18 @@ public static partial class Junctions
         for (float x = 15; x <= MathF.Min(BranchMax, ml - 2 * PavedArm - MinTail); x += 0.5f)
         {
             Vector2 v = PointAlong(m, ms, x), w = Vector2.Normalize(to - v), side = new Vector2(-w.Y, w.X) * 3;
+            // nicht durch ein Haus, aber vielleicht ein Stück weiter; streift die Straße nur eine Ecke, kann das Haus ihr noch ausweichen
+            int Hit(float margin) => Driveways.HousesHit([[v.X, 0, v.Y], [to.X, 0, to.Y]], true, 40, margin);
+            if (Hit(0.8f) > 0) continue;
             // mit Platz bis zu den Häusern daneben, notfalls ein paar Meter weiter
-            float q = Vector2.Distance(v, to) + (new[] { -side, side }.Any(o => Driveways.HousesHit([[v.X + o.X, 0, v.Y + o.Y], [to.X + o.X, 0, to.Y + o.Y]], true, 40) > 0) ? 4 : 0);
+            float q = Vector2.Distance(v, to) + (new[] { -side, side }.Any(o => Driveways.HousesHit([[v.X + o.X, 0, v.Y + o.Y], [to.X + o.X, 0, to.Y + o.Y]], true, 40) > 0) ? 4 : 0) + (Hit(3) > 0 ? 4 : 0);
             if (q < best) (at, best) = (x, q);
         }
+        if (best == float.MaxValue) return false;
         best = Vector2.Distance(PointAlong(m, ms, at), to);
         // Platz für beide Prefab-Arme, und wirklich quer (nicht am Rand des Suchbereichs)
         if (best is < 2 * PavedArm - 1.5f or > 32) return false;
-        var p = PointAlong(m, ms, at); var u = Vector2.Normalize(PointAlong(m, ms, at + 4) - PointAlong(m, ms, at - 4)); if (MathF.Abs(Vector2.Dot(u, Vector2.Normalize(to - p))) > 0.45f) return false;
-        if (Driveways.HousesHit([[p.X, 0, p.Y], [to.X, 0, to.Y]], true, best) > 0) return false;
+        var p = PointAlong(m, ms, at); var u = Vector2.Normalize(PointAlong(m, ms, at + 4) - PointAlong(m, ms, at - 4)); if (MathF.Abs(Vector2.Dot(u, Vector2.Normalize(to - p))) > 0.5f) return false;
         if (roads.Any(o => o != m && o != t && Enumerable.Range(1, o.Points.Count - 1).Any(k => LinesMeet(p, Vector2.Lerp(p, to, 0.9f), P(o.Points[k - 1]), P(o.Points[k]), out _, out _)))) return false;
         long id = synthField--; if (!ms) Connector.Reverse(m);
         if (SplitAtArc(m, at, id) is not { } rest) return false;

@@ -217,7 +217,7 @@ public static class ParkEdges
 
     /// <summary>Streifen bis zu dieser mittleren Breite (m) belegen in jedem Geländestück eine Reihe.</summary>
     public const float StripWidth = 6f;
-    const float StripGap = 0.3f;
+    const float StripGap = 0.3f, StripCross = 30f;      // schräg gequert ist er länger als breit
 
     /// <summary>Schmaler Streifen (Längsparker am Straßenrand): Punkt für Punkt gezogen läge er in einer Spalte zwischen anderen Reihen als in
     /// der nächsten, und das Quad dazwischen bliebe grün. Deshalb nehmen alle Spalten, die er nacheinander quert, dieselben zwei Punkte; die
@@ -245,7 +245,7 @@ public static class ParkEdges
             }
             if (hits.Count == 0) continue;
             hits.Sort();
-            if (hits.Count == 2 && hits[1] - hits[0] is > StripGap and < 2 * StripWidth && hits[0] > StripGap && hits[1] < at[i][nj] - StripGap) cut[i] = (hits[0], hits[1]); else all = false;
+            if (hits.Count == 2 && hits[1] - hits[0] is > StripGap and < StripCross && hits[0] > StripGap && hits[1] < at[i][nj] - StripGap) cut[i] = (hits[0], hits[1]); else all = false;
         }
         // Punkte eines anderen Streifens in derselben Spalte bleiben liegen, dieser braucht Reihen davor oder dahinter
         bool Fits(int c, int row, float a, float b)
