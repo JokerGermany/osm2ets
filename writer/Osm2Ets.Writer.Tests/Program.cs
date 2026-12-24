@@ -4665,12 +4665,12 @@ static void StepsClosed()
             Check(g.At(new(x, z)) is { } y && y is > 1.9f and < 2.9f, $"{(under ? "unter der Brücke" : "frei")}: Böschung bei ({x},{z}) auf {g.At(new(x, z)):0.00} statt 2,5");
         Check(g.At(new(12, 14.6f)) is { } f && MathF.Abs(f) < 0.05f, "Böschung reicht über ihren Fuß hinaus");
     }
-    // Stufe von 0,5 m: Läuft der Boden darunter weiter, bleibt sie offen; endet er an ihr, sähe man hindurch
-    foreach (bool goesOn in new[] { true, false })
+    // niedrige Stufen bleiben offen, hohe nicht
+    foreach (var (step, closed) in new[] { (0.5f, false), (1.8f, false), (2.5f, true) })
     {
-        var map = new Map(); Sheet(map, 0, 20, 0, 10, 0.5f); Sheet(map, -20, 60, goesOn ? -20 : 9.9f, 30, 0);
+        var map = new Map(); Sheet(map, 0, 20, 0, 10, step); Sheet(map, -20, 60, -20, 30, 0);
         var res = TerrainSkirts.Apply(map, new Dictionary<Road, ResolvedStyle>(), TerrainFill.Material());
-        Check(res.Items > 0 != goesOn, $"0,5 m, Boden läuft {(goesOn ? "" : "nicht ")}weiter: {res.Items} Böschungen");
+        Check(res.Items > 0 == closed, $"{step} m: {res.Items} Böschungen");
     }
     // 0,6 m breiter Spalt ohne Gelände zwischen zwei Stücken, eines 0,2 m höher
     var gap = new Map(); Sheet(gap, 0, 20, 0, 10, 0); Sheet(gap, 0, 20, 10.6f, 20, 0.2f);
