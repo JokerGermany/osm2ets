@@ -1236,7 +1236,8 @@ Grenzen:
 - Welche lokale Achse die Vorderseite eines SCS-Modells ist, ist ungeprüft (Katalog: `front`, `"-z"`
   angenommen; `"+z"` dreht alle Gebäude um).
 - Häuser, Wohnblocks, Schuppen und Hallen ab 90 m², die ihr Rechteck zu weniger als 78 % füllen, werden bis zu drei Rechtecke ab 6 m
-  Breite: Der Hof und was darin steht, bleibt frei. Andere Formen, Dachform, Farbe und Material aus OSM werden nicht nachgebildet; manche
+  Breite: Der Hof und was darin steht, bleibt frei. Überdecken sich die Rechtecke zweier Gebäude um mehr als 2 m², wird eins an dieser
+  Seite gekürzt (höchstens 40 %). Andere Formen, Dachform, Farbe und Material aus OSM werden nicht nachgebildet; manche
   SCS-Modelle sind deutlich höher als Häuser im Dorf (z. B. `village_close_03_de` mit 15,5 m).
 
 ## Wälder und Bäume

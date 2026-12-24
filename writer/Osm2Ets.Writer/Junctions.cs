@@ -3764,18 +3764,23 @@ public static partial class Junctions
 
     /// <summary>Richtung von Schleifen nach ihrem Anfang (aus: OSM2ETS_NO_LOOPAWAY=1); eine Straße, die so viel länger ist als der Abstand ihrer Enden, ist eine.</summary>
     static readonly bool UseLoopAway = Environment.GetEnvironmentVariable("OSM2ETS_NO_LOOPAWAY") != "1";
-    const float LoopArc = 1.5f;
+    const float LoopArc = 1.5f, LoopSpare = 10f;
 
     /// <summary>Schleife, die nach wenigen Metern zurückkommt (Wendeschleife zwischen zwei Kreuzungen): Ihr Ende liegt nicht in der Richtung, in der sie abgeht.
     /// Diese reicht bis dorthin, wo sie umkehrt; null, wenn die Straße keine Schleife ist.</summary>
     static Vector2? LoopAway(RoadEntry r, bool atStart)
     {
         var l = (atStart ? r.Points : Enumerable.Reverse(r.Points)).Select(P).ToList(); Vector2 a = l[0], b = a;
-        if (!UseLoopAway || l.Any(q => Vector2.Distance(a, q) > AwayReach) || Interchanges.ArcLengthOf(r) < LoopArc * Vector2.Distance(a, l[^1])) return null;
+        if (!UseLoopAway || l.Any(q => Vector2.Distance(a, q) > AwayReach + LoopSpare) || Interchanges.ArcLengthOf(r) < LoopArc * Vector2.Distance(a, l[^1])) return null;
+        Vector2? first = null;      // die ersten Meter: Eine rund laufende Schleife dreht je Stück nur wenig gegen die Sehne, kommt aber ebenso zurück
         foreach (var q in l.Skip(1))
         {
             Vector2 step = q - b, so = b - a;
-            if (so.Length() > 6 && step.LengthSquared() > 1e-6f && Vector2.Dot(Vector2.Normalize(so), Vector2.Normalize(step)) < 0.5f) break;
+            if (so.Length() > 6 && step.LengthSquared() > 1e-6f)
+            {
+                first ??= Vector2.Normalize(so); var dir = Vector2.Normalize(step);
+                if (Vector2.Dot(Vector2.Normalize(so), dir) < 0.5f || Vector2.Dot(first.Value, dir) < 0.5f) break;
+            }
             b = q;
         }
         return Vector2.Distance(a, b) > 0.1f ? Vector2.Normalize(b - a) : null;

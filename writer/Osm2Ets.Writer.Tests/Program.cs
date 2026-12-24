@@ -985,6 +985,16 @@ static void DragArmAcrossPlainNode()
 
 void ParkEdgeSnap()
 {
+    // zwei 3 m breite Streifen, 8° schräg durch 5-m-Reihen: in jeder Spalte zwischen denselben zwei Punkten, also lückenlos
+    {
+        System.Numerics.Vector2 Q(float x, float off) => new(x, off + x * MathF.Tan(8 * MathF.PI / 180));
+        var strips = new[] { 8f, 21f }.Select(o => new[] { Q(-5, o), Q(45, o), Q(45, o + 3), Q(-5, o + 3) }).ToArray();
+        var h = new System.Numerics.Vector3[11, 9]; for (int i = 0; i <= 10; i++) for (int j = 0; j <= 8; j++) h[i, j] = new(4 * i, 5, 5 * j);
+        if (ParkEdges.Snap(h, strips) == 0) throw new Exception("Streifen: nichts verschoben");
+        foreach (var o in new[] { 8f, 21f })
+            Check(Enumerable.Range(1, 7).Any(j => Enumerable.Range(0, 11).All(i => MathF.Abs(h[i, j].Z - Q(h[i, j].X, o).Y) < 0.02f && MathF.Abs(h[i, j + 1].Z - Q(h[i, j].X, o + 3).Y) < 0.02f)), $"Streifen bei {o} hat Lücken");
+        Check(Enumerable.Range(0, 11).All(i => Enumerable.Range(0, 8).All(j => h[i, j + 1].Z > h[i, j].Z + 0.01f)), "Reihen überkreuz");
+    }
     // 6° gedrehtes Rechteck 20 × 30 m im 4 × 2-m-Raster
     var (sn, cs) = MathF.SinCos(6 * MathF.PI / 180);
     System.Numerics.Vector2 R(float x, float y) => new(x * cs - y * sn, x * sn + y * cs);
@@ -6459,6 +6469,11 @@ static void TurningLoop()
         var p = plans.Single(q => q.OsmNode == node); Check(p.Def == Junctions.TMM && p.Arms[2].Road.Id == "loop" && Junctions.Prepare(p, src, out why), $"Knoten {node}: {why}");
         var side = p.NodePos[p.NodeOf[2]]; Check(p.Looped && side.X > 7.5f && MathF.Abs(side.Z - (node == 2 ? 0 : 25)) < 3, $"Knoten {node}: Seitenarm bei {side}");
     }
+    // rund laufende Schleife, deren Enden 39 m auseinanderliegen (Bayreuth): dreht je Stück nur wenig, zählt aber ebenso nach ihrem Anfang
+    roads = [TwoWay("n", "unclassified", 3, 4, null, (3, -38.8), (4, -100)), TwoWay("m", "unclassified", 2, 3, null, (0, 0), (3, -38.8)), TwoWay("s", "unclassified", 1, 2, null, (-10, 109), (0, 0)),
+             TwoWay("loop", "service", 2, 3, null, (0, 0), (12.5, 0), (18.4, -3), (22.3, -13.7), (22, -27.3), (19.3, -33.8), (12.7, -38.3), (3, -38.8))];
+    Junctions.Reset(); var arm = Junctions.Find(roads, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []).Single(q => q.OsmNode == 2).Arms.Single(a => a.Road.Id == "loop");
+    Check(arm.Loop is { } first && first.X > 0.95f, $"Schleife geht nach {arm.Loop} ab");
     Junctions.Reset();
 }
 

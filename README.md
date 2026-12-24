@@ -1201,7 +1201,8 @@ Limits:
 - Which local axis is the front of an SCS model is unverified (catalogue: `front`, `"-z"` assumed;
   `"+z"` turns all buildings around).
 - Houses, flats, sheds and halls from 90 m² that fill less than 78 % of their rectangle become up to three rectangles at least 6 m wide, so
-  that the yard and what stands in it stays free. Other shapes, roof shape, colour and material from OSM are not reproduced; some SCS
+  that the yard and what stands in it stays free. Of two buildings whose rectangles overlap by more than 2 m², one is cut back at that
+  side (at most 40 %). Other shapes, roof shape, colour and material from OSM are not reproduced; some SCS
   models are clearly taller than village houses (e.g. `village_close_03_de`, 15.5 m).
 
 ## Forests and trees
