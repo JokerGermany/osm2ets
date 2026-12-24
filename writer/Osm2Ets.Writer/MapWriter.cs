@@ -1409,8 +1409,8 @@ public static class MapWriter
         }
         if (mapping.Gates is { Count: > 0 } gateSpecs && Gates.Enabled && input.Gates.Count > 0)
         {
-            var gt = Gates.Apply(map, input.Gates, gateSpecs, input.Walls, valid, styles, junctionLanes, fenceItems, signGround);
-            warnings.Add($"Info: Tore, Schranken und Drehkreuze aus OSM: {gt.Closed} geschlossen, {gt.Open} offen neben befahrbaren Straßen; {gt.LeftOut} Tore auf befahrbaren Straßen ausgelassen, {gt.Elsewhere} an Wegen, die nicht auf der Karte sind, {gt.Blocked} ohne Platz (Kreuzung, Firmenhof)");
+            var gt = Gates.Apply(map, input.Gates, gateSpecs, input.Walls, valid, styles, junctionLanes, fenceItems, signGround, input.Buildings);
+            warnings.Add($"Info: Tore, Schranken und Drehkreuze aus OSM: {gt.Closed} geschlossen, {gt.Open} offen neben befahrbaren Straßen; {gt.LeftOut} auf befahrbaren Straßen ausgelassen, {gt.Elsewhere} an Wegen, die nicht auf der Karte sind, {gt.Blocked} ohne Platz (Kreuzung, Firmenhof)");
         }
         HeightsPlaced = [];
         if (mapping.Signs is { } sgs && Signage.Enabled)

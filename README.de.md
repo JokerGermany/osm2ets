@@ -1431,10 +1431,11 @@ Zäune (`barrier=fence`) baut `Walls.cs` nach denselben Regeln wie Mauern: `fenc
 auch an Toren (2,5 m beiderseits), auf Firmenhöfen und Stellplätzen und weiter als 150 m von jeder Straße.
 
 `Gates.cs` setzt `barrier=gate` und `barrier=lift_gate` (`gates` in `mapping.jsonc`) quer über die Straße der Karte, die höchstens 3 m entfernt ist; im Zaun auch über eine,
-die ihn bis 12 m daneben kreuzt, sonst in den Zaun selbst. Geschlossen stehen sie nur, wo man nicht fahren kann: auf Straßen, die nur zu sehen sind, auf gesperrten Straßen und in Zäunen. Auf befahrbaren Straßen steht statt
-der Schranke eine offene rechts neben der Fahrbahn, Tore entfallen (Art `gate_open` in `mapping.jsonc` nicht belegt). Aus einer Kreuzungsfläche rückt ein Tor auf der Straße bis 12 m heraus; Fußwege und Firmenhöfe bleiben frei. Mannshohe Drehkreuze (`barrier=full-height_turnstile`) stehen nur im Zaun oder auf einem Fußweg; der Zaun reicht
+die ihn bis 12 m daneben kreuzt, sonst in den Zaun selbst. Geschlossen stehen sie nur, wo man nicht fahren kann: auf Straßen, die nur zu sehen sind, auf gesperrten Straßen und in Zäunen. Auf befahrbaren Straßen
+und auf gesperrten, die in beide Richtungen auf frei befahrbare führen, stehen sie offen: die Schranke rechts neben der Fahrbahn, das Tor zur Seite geschoben daneben (links, wenn rechts kein
+Platz ist; `gate_open` in `mapping.jsonc`). Aus einer Kreuzungsfläche rückt ein Tor auf der Straße bis 12 m heraus; Fußwege und Firmenhöfe bleiben frei. Mannshohe Drehkreuze (`barrier=full-height_turnstile`) stehen nur im Zaun oder auf einem Fußweg; der Zaun reicht
 bis 1 m heran. Die Modelle sind nach
-ihren Namen gewählt, Breite und Vorderseite nicht gemessen. Aus: `OSM2ETS_NO_GATES=1`.
+ihren Namen gewählt, die Breite des Tors (5 m) ist an einem Bild aus dem Editor abgeschätzt, die der anderen und die Vorderseiten sind nicht gemessen. Aus: `OSM2ETS_NO_GATES=1`.
 
 ## Sportplätze, Landeplätze und Laderampen
 
