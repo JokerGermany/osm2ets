@@ -12,7 +12,7 @@ public sealed class GateEntry
     public double[] Position { get; set; } = [0, 0];
 }
 
-/// <summary>Modell eines Tors (Zuordnung "gates"): sign oder model wie bei <see cref="StreetItemSpec"/>.</summary>
+/// <summary>Modell eines Tors (Zuordnung "gates"): sign oder model wie bei <see cref="StreetItemSpec"/>, oder gate.</summary>
 public sealed class GateSpec
 {
     public string? Sign { get; set; }
@@ -26,24 +26,28 @@ public sealed class GateSpec
     /// <summary>Lage quer zur Straße (m, rechts positiv) ab der Mitte; mit <see cref="Beside"/> ab dem rechten Rand.</summary>
     public float Offset { get; set; }
     public bool Beside { get; set; }
-    /// <summary>Breite (m) eines Tors, das offen neben der Straße steht (mit <see cref="Beside"/>): Es beginnt <see cref="Offset"/> m neben dem Rand.</summary>
-    public float Width { get; set; }
+    /// <summary>Statt sign und model: Gate-Item (gate_model.sii), dauerhaft offen, mit der Straße in der Mitte.</summary>
+    public string? Gate { get; set; }
+    /// <summary>Durchfahrt (m) des Gate-Items und wie weit (m ab der Mitte) es offen nach rechts reicht.</summary>
+    public float Opening { get; set; } = 10;
+    public float Reach { get; set; } = 20;
     public ushort ViewDistance { get; set; } = 400;
 
     internal void Validate(string name, List<string> errors)
     {
-        if (Sign is null == Model is null) errors.Add($"{name}: genau eins von sign und model erwartet");
+        if (new[] { Sign, Model, Gate }.Count(x => x is not null) != 1) errors.Add($"{name}: genau eins von sign, model und gate erwartet");
+        StyleSpec.CheckToken(Gate, $"{name}.gate", errors);
         StyleSpec.CheckToken(Sign, $"{name}.sign", errors); StyleSpec.CheckToken(Model, $"{name}.model", errors);
         StyleSpec.CheckToken(Look, $"{name}.look", errors); StyleSpec.CheckToken(Variant, $"{name}.variant", errors);
         if (Color is < 0 or > 15) errors.Add($"{name}.color: 0–15 erwartet");
-        if (Width is < 0 or > 20) errors.Add($"{name}.width: 0–20 erwartet");
+        if (Opening is < 3 or > 30 || Reach < Opening / 2 || Reach > 60) errors.Add($"{name}: opening 3–30 und reach opening/2–60 erwartet");
         if (Offset is < -20 or > 20) errors.Add($"{name}.offset: −20–20 erwartet");
     }
 }
 
 /// <summary>
-/// Tore und Schranken aus OSM quer über den Straßen der Karte. Wo man fahren kann, darf nichts den Weg versperren: Dort stehen Schranke und Tor
-/// offen neben der Fahrbahn (<c>lift_gate_open</c>, <c>gate_open</c>), ebenso auf einem gesperrten Weg, der befahrbare Straßen verbindet. Auf Straßen, die nur zu sehen sind, auf anderen gesperrten Wegen und in
+/// Tore und Schranken aus OSM quer über den Straßen der Karte. Wo man fahren kann, darf nichts den Weg versperren: Dort steht die Schranke
+/// offen neben der Fahrbahn (<c>lift_gate_open</c>) und das Tor offen darüber (<c>gate_open</c>), ebenso auf einem gesperrten Weg, der befahrbare Straßen verbindet. Auf Straßen, die nur zu sehen sind, auf anderen gesperrten Wegen und in
 /// Zäunen ohne Straße stehen beide geschlossen. Drehkreuze (<see cref="Turnstile"/>) stehen nur im Zaun oder auf Fußwegen. Aus: OSM2ETS_NO_GATES=1.
 /// </summary>
 internal static class Gates
@@ -56,6 +60,8 @@ internal static class Gates
     public readonly record struct Opening(Vector2 At, float Gap, bool Walk);
     /// <summary>So weit (m) rückt ein Tor auf der Straße aus einer Kreuzung heraus.</summary>
     public const int MaxMove = 12;
+    /// <summary>So viel (m) höher oder tiefer als die Straße darf der Boden unter einem aufgeschobenen Tor liegen.</summary>
+    public const float GateStep = 1f;
 
     public sealed record Result(int Closed, int Open, int LeftOut, int Elsewhere, int Blocked, List<MapItem> Items);
     static Vector2 P(double[] p) => new((float)p[0], (float)p[^1]);
@@ -151,7 +157,7 @@ internal static class Gates
         int closed = 0, open = 0, leftOut = 0, elsewhere = 0, blocked = 0; var items = new List<MapItem>(); var done = new List<Vector2>();
         var prefabs = lanes.ToList();
         var boxes = (buildings ?? []).Select(b => { float a = (float)(b.Angle * Math.PI / 180); var u = new Vector2(MathF.Cos(a), MathF.Sin(a)); return (C: P(b.Center), U: u, L: (float)b.Length / 2, W: (float)b.Width / 2); }).ToList();
-        // auf einer Fahrbahn (auch einer Kreuzung) oder in einem Haus? own: die Straße des Tors, neben deren Rand es ohnehin steht
+        // auf einer Fahrbahn (auch einer Kreuzung) oder in einem Haus? own: die Straße des Tors, deren Rand der Pfosten berühren darf
         bool InWay(Vector2 q, RoadEntry own) => boxes.Any(b => { var d = q - b.C; return MathF.Abs(Vector2.Dot(d, b.U)) < b.L && MathF.Abs(Vector2.Dot(d, new(-b.U.Y, b.U.X))) < b.W; })
             || prefabs.Any(l => Enumerable.Range(0, Math.Max(0, l.Lane.Points.Count - 1)).Any(i => Vector2.Distance(q, Foot(q, P(l.Lane.Points[i]), P(l.Lane.Points[i + 1])).Q) < l.Edge + 0.3f))
             || roads.Any(o => styles.TryGetValue(o, out var st) && Enumerable.Range(0, Math.Min(st.Length, o.Points.Count - 1)).Any(i =>
@@ -172,17 +178,20 @@ internal static class Gates
                 if (!specs.TryGetValue(free ? g.Kind + "_open" : g.Kind, out spec)) { leftOut++; continue; }
                 // in einer Kreuzung läge es quer über den Armen: auf der Straße aus ihrer Fläche heraus
                 bool found = false; at = dir = default; y = 0;
-                foreach (var (way, hand) in Steps.SelectMany(w => spec.Width > 0 && spec.Beside ? new[] { (w, 1), (w, -1) } : [(w, 1)]))
+                foreach (var (way, hand) in Steps.SelectMany(w => spec.Gate is not null ? new[] { (w, 1), (w, -1) } : [(w, 1)]))
                 {
                     if (Along(road.R, styles[road.R], road.S + way) is not { } h || h.St != road.St) continue;
                     // rechts der Linie: in Fahrtrichtung nach Süden (+z) liegt Westen
                     var right = new Vector2(-h.Dir.Y, h.Dir.X); dir = h.Dir;
-                    at = h.Q + right * (h.St.ModelCenter + hand * (spec.Offset + (spec.Beside ? (h.St.Width + spec.Width) / 2 : 0)));
+                    at = h.Q + right * (h.St.ModelCenter + spec.Offset + (spec.Beside ? h.St.Width / 2 : 0));
                     y = spec.Beside && ground.At(at) is { } gy && MathF.Abs(gy - h.Y) < 1 ? MathF.Max(gy, h.Y - 0.3f) : h.Y;
                     var c = at;
-                    if (spec.Beside && spec.Width > 0)
+                    if (spec.Gate is not null)
                     {
-                        if (found = Enumerable.Range(0, 6).All(i => !InWay(c + right * (spec.Width * (i / 5f - 0.5f)), road.R))) break;
+                        // linker Pfosten, rechter Pfosten und das aufgeschobene Tor; hand −1: umgedreht, es liegt links der Straße
+                        right *= hand; dir *= hand; int steps = (int)MathF.Ceiling(spec.Reach - spec.Opening / 2);
+                        if (found = Enumerable.Range(0, steps + 1).Select(i => MathF.Min(spec.Opening / 2 + i, spec.Reach)).Prepend(-spec.Opening / 2).Select(o => c + right * o)
+                            .All(q => !InWay(q, road.R) && !(ground.At(q) is { } gy && MathF.Abs(gy - h.Y) > GateStep))) break;
                         continue;
                     }
                     if (found = !prefabs.Any(l => Enumerable.Range(0, Math.Max(0, l.Lane.Points.Count - 1)).Any(i => Vector2.Distance(c, Foot(c, P(l.Lane.Points[i]), P(l.Lane.Points[i + 1])).Q) < l.Edge + 0.3f))) break;
@@ -201,7 +210,11 @@ internal static class Gates
             float turn = spec.Turn * MathF.PI / 180; var f = new Vector3(dir.X * MathF.Cos(turn) - dir.Y * MathF.Sin(turn), 0, dir.X * MathF.Sin(turn) + dir.Y * MathF.Cos(turn));
             SingleNodeItem it;
             var pos = new Vector3(at.X, y, at.Y);
-            if (spec.Sign is { } sign)
+            if (spec.Gate is { } unit)
+            {
+                var o = Gate.Add(map, pos, unit, GateType.AlwaysOpen); o.ViewDistance = spec.ViewDistance; it = o;
+            }
+            else if (spec.Sign is { } sign)
             {
                 var s = Sign.Add(map, pos, sign); s.ViewDistance = spec.ViewDistance; if (spec.Look is { } l) s.Look = l; if (spec.Variant is { } v) s.Variant = v; s.ItemFile = ItemFile.Base; it = s;
             }

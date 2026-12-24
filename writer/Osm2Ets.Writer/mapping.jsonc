@@ -352,13 +352,14 @@
     "fence": { "model": "0700h", "variation": "center", "start": "start1", "end": "end1", "color": 2, "clearance": 0.6, "view_distance": 300 },
     "fence_wood": { "model": "4r002", "variation": "default", "start": "start1", "end": "end1", "clearance": 0.6, "view_distance": 300 }
   },
-  // Tore und Schranken (barrier=gate, lift_gate). *_open gilt auf Straßen, die man befahren kann: Schranke und Tor stehen offen neben der
-  // Fahrbahn, das Tor zur Seite geschoben (width: seine Breite in m, am Bild aus dem Editor abgeschätzt). Modelle nach Namen gewählt (gate_industrial_01_de, gate_barrier_01_closed_de, toll gate static
+  // Tore und Schranken (barrier=gate, lift_gate). *_open gilt auf Straßen, die man befahren kann: Schranke steht offen neben der Fahrbahn,
+  // statt des Tors ein Schiebetor (gate: Gate-Item aus gate_model.sii, dauerhaft offen) mit der Straße in der Mitte: opening = Durchfahrt,
+  // reach = Platz (m ab der Mitte) nach rechts, wohin es aufgeschoben ist; an den Schiebetoren der SCS-Karte gemessen. Modelle nach Namen gewählt (gate_industrial_01_de, gate_barrier_01_closed_de, toll gate static
   // open de), Breite, Ursprung und Vorderseite nicht gemessen: offset (m quer, rechts positiv) und turn (Grad) stellen sie nach.
   "gates": {
     // hat keine Variante default; in der SCS-Karte steht es als de (green, default, dark, blue) und var2 bis var5
     "gate": { "model": "2f00i", "variant": "de" },
-    "gate_open": { "model": "2f00i", "variant": "de", "beside": true, "offset": 0.3, "width": 5 },
+    "gate_open": { "gate": "sld_01", "opening": 10, "reach": 20 },
     "lift_gate": { "model": "0z00m", "color": 2 },
     "lift_gate_open": { "sign": "de_4200i", "beside": true, "offset": 0.6 },
     // Drehkreuz im Zaun oder auf einem Fußweg: gate turnstile 09 shr, Farbe 1 = Grau
