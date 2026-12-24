@@ -838,7 +838,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   prefabs are attached directly to each other; the fork moves at most 8 m for that. Behind it the tracks turn tightly (radius
   from 8 m if possible) back onto their OSM line. A fork that would put more than 55 m² extra into water is left out. Where the
   third track branches off at less than 45°, the fork moves up to 45 m towards it until its side arm meets it squarely
-  (off: `OSM2ETS_NO_FORK_MOVE=1`); of four tracks, the one leaving that close beside another branches off behind the junction. Roads that end at their own start node are split in the middle for this. Every paved arm with gravel right behind it gets a
+  (off: `OSM2ETS_NO_FORK_MOVE=1`); a paved track that turns to gravel right behind the fork pulls it up to 80°, just until
+  the end of the side arm lies on it; of four tracks, the one leaving that close beside another branches off behind the junction. Roads that end at their own start node are split in the middle for this. Every paved arm with gravel right behind it gets a
   transition (`2y01o` or `ch_4202a`), also where the track runs along the wall of a house (which then moves aside a little). A wide paved track (`ger3`) joining from the side gets `mod_ger_47` instead of `mod_ger_67`.
   `OSM2ETS_NO_GRAVEL_T=1` disables this.
 - Tracks (`highway=track`, two-way, from 35 m, before a gravel fork from 15 m) at a through country road (two opposite ordinary arms, each from

@@ -5280,6 +5280,11 @@ static void FlatGravelFork()
         Check(p.Zip(p.Skip(1), p.Skip(2)).All(q => Math.Acos(Math.Clamp(((q.Second[0] - q.First[0]) * (q.Third[0] - q.Second[0]) + (q.Second[2] - q.First[2]) * (q.Third[2] - q.Second[2])) / Math.Sqrt((Math.Pow(q.Second[0] - q.First[0], 2) + Math.Pow(q.Second[2] - q.First[2], 2)) * (Math.Pow(q.Third[0] - q.Second[0], 2) + Math.Pow(q.Third[2] - q.Second[2], 2))), -1, 1)) < 0.53), $"{what}: Ecke im Bogen");
         Check(side.Runs[0].From == 0 && side.Runs[^1].To == side.Points.Count - 1 && side.Runs.Zip(side.Runs.Skip(1), (x, y) => x.To == y.From && x.To > x.From).All(x => x), $"{what}: Abschnitte lückenhaft");
         Check(surface == "gravel" ? side.Runs.Count == 1 : side.Runs.Count == 2 && Junctions.IsDirtTrack(end ? side.Runs[1] : side.Runs[0]) && (end ? side.Runs[0] : side.Runs[1]).Surface == "asphalt", $"{what}: Belag");
+
+        // Asphalt schräg (60°): Die Gabelung rückt einmal so weit, dass das Ende des Arms auf dem Weg liegt; der Rest am alten Knoten ist ein Weg
+        var slant = Way("s", "asphalt", 60, end, 3); roads = [Way("a", "gravel", 180, false, 1), Way("b", "gravel", 0, end, 2), slant]; n = Junctions.PrepareGravelForks(roads);
+        p = slant.Points.ToList(); if (end) p.Reverse();
+        Check(n == 1 && Junctions.ForksMoved == 1 && roads.Count == 3 && p[0][0] is > 4 and < 5 && p[1][2] > Junctions.GravelArm - 1.1 && p[1][2] < Junctions.GravelArm + 0.5 && p.Skip(5).All(q => Math.Abs(q[2] - q[0] * Math.Tan(Math.PI / 3)) < 0.1), $"60° Asphalt: {roads.Count} Straßen, Anfang {p[0][0]:0.0}, Arm {p[1][0]:0.0}/{p[1][2]:0.0}");
     }
     Junctions.GravelForks.Clear();
 }

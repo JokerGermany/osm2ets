@@ -860,7 +860,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   beieinander, dass kein Straßenstück dazwischen passt, hängen die Prefabs direkt aneinander; die Gabelung rückt dafür höchstens
   8 m. Die Wege biegen dahinter eng (Radius möglichst ab 8 m) auf ihre OSM-Linie ein. Läge eine Gabelung dabei mit mehr als
   55 m² zusätzlich in einem Gewässer, entfällt sie. Zweigt der dritte Weg flacher als 45° ab, rückt die Gabelung ihm bis 45 m
-  entgegen, bis ihr Seitenarm quer auf ihn trifft (aus: `OSM2ETS_NO_FORK_MOVE=1`); von vier Schotterwegen zweigt der, der so
+  entgegen, bis ihr Seitenarm quer auf ihn trifft (aus: `OSM2ETS_NO_FORK_MOVE=1`); einem Asphaltweg, der gleich hinter der Gabelung in Schotter
+  übergeht, kommt sie bis 80° entgegen, nur bis das Ende des Seitenarms auf ihm liegt; von vier Schotterwegen zweigt der, der so
   flach neben einem anderen abgeht, erst hinter der Einmündung ab. Straßen, die an ihrem Anfangsknoten wieder
   enden, werden dafür in der Mitte geteilt. An jedem Asphalt-Arm, hinter dem gleich Schotter beginnt, sitzt ein Übergang (`2y01o` bzw. `ch_4202a`), auch wo der
   Weg an einer Hauswand entlangführt (das Haus rückt dann ein Stück zur Seite). Mündet ein
