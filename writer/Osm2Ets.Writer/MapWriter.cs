@@ -1331,6 +1331,12 @@ public static class MapWriter
             warnings.Add($"Info: Objekte an der Straße aus OSM: {N(si.Placed)}" + (si.Shelters > 0 ? $", Wartehäuschen {si.Shelters}" : "") + $"; {si.Moved} vom Fahrbahnrand weggerückt" +
                          (si.Far.Count > 0 ? $"; weiter als {StreetItems.NearRoad:0} m von einer Straße der Karte: {N(si.Far)}" : "") + (si.Blocked.Count > 0 ? $"; ohne Platz: {N(si.Blocked)}" : ""));
         }
+        if (mapping.Walls is { Count: > 0 } wallSpecs && Walls.Enabled && input.Walls.Count > 0)
+        {
+            var wl = Walls.Apply(map, input.Walls, wallSpecs, valid, styles, junctionLanes, input.Buildings, signGround);
+            warnings.Add($"Info: Mauern aus OSM (barrier=wall): {wl.Noise} Lärmschutzwände, {wl.Plain} andere, zusammen {wl.Length:0} m in {wl.Items.Count} Stücken" + (wl.Moved > 0 ? $"; {wl.Moved:0} m vom Straßenrand weggerückt" : "")
+                         + (wl.Open > 0 ? $"; {wl.Open:0} m offen (Straße, Haus oder kein Platz)" : "") + (wl.Far > 0 ? $"; {wl.Far} zu weit von einer Straße der Karte" : "") + (wl.Bridge > 0 ? $"; {wl.Bridge} auf Brücken ausgelassen" : ""));
+        }
         HeightsPlaced = [];
         if (mapping.Signs is { } sgs && Signage.Enabled)
         {

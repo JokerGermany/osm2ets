@@ -338,6 +338,14 @@
     "hydrant": { "sign": "dlc_fr_168", "turn": 180, "clearance": 0.8, "view_distance": 200 },
     "emergency_phone": { "model": "ch_01002", "turn": 180, "clearance": 1.2 }
   },
+  // Mauern (barrier=wall) als Kurven, Token aus curve_model.sii (Grundspiel, Namen auf _de): noise_barrier = barrier_antinoise_03_de für
+  // wall=noise_barrier und lange Mauern neben der Autobahn, concrete = wall_concrete_01_de bei material=concrete, stone = wall_stone_low_01_de
+  // für alle anderen. Nur nach Namen gewählt, Höhe und Vorderseite der Modelle nicht gemessen.
+  "walls": {
+    "noise_barrier": { "model": "0u001", "variation": "long", "start": "start1", "end": "end1", "clearance": 1.5, "view_distance": 1000 },
+    "concrete": { "model": "de_0v002", "variation": "v1", "start": "start1", "end": "end1", "clearance": 0.8, "view_distance": 500 },
+    "stone": { "model": "0f003", "variation": "default", "start": "start1", "end": "end1", "clearance": 0.8, "view_distance": 400 }
+  },
   // Tempolimits nach OSM maxspeed / maxspeed:forward|backward: Schilder mit Verkehrsregel (sign.sii,
   // traffic_rule.limit_NN bzw. limit_end) – das Spiel setzt Tempolimits über solche Schilder. Deutsche
   // Modelle mit Pfosten (signs/de); 110 gibt es nicht. "end" = „no limits de“ (Zeichen 282).
