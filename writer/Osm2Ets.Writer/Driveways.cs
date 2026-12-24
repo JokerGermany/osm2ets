@@ -464,8 +464,8 @@ internal static class Driveways
 
     static bool NearHouse(BuildingEntry b, Vector2 q) => InHouse(b, q, Half);
 
-    /// <summary>So viele Häuser stehen auf den ersten <paramref name="reach"/> m einer Straße in der Fahrbahn (3 m um ihre Mitte).</summary>
-    public static int HousesHit(List<double[]> points, bool atStart, float reach)
+    /// <summary>So viele Häuser stehen auf den ersten <paramref name="reach"/> m einer Straße in der Fahrbahn (<paramref name="margin"/> m um ihre Mitte).</summary>
+    public static int HousesHit(List<double[]> points, bool atStart, float reach, float margin = 3)
     {
         var hit = new HashSet<int>(); double acc = 0; int n = points.Count;
         for (int k = 1; k < n && acc < reach; k++)
@@ -475,7 +475,7 @@ internal static class Driveways
             for (int i = 0; i <= m && acc + len * i / m <= reach; i++)
             {
                 var q = Vector2.Lerp(a, b, i / (float)m);
-                for (int h = 0; h < _buildings.Count; h++) if (InHouse(_buildings[h], q, 3)) hit.Add(h);
+                for (int h = 0; h < _buildings.Count; h++) if (InHouse(_buildings[h], q, margin)) hit.Add(h);
             }
             acc += len;
         }
