@@ -77,6 +77,8 @@ SPLIT_AREA, SPLIT_FILL, SPLIT_DONE, SPLIT_PARTS, SPLIT_SIDE, SPLIT_GAIN = 800.0,
 # SPLIT_SMALL_PARTS Teile ab SPLIT_SMALL_SIDE m Breite: Ihr ganzes Rechteck läge sonst im Hof, über dem Nachbarhaus oder auf der Straße
 SPLIT_SMALL_KINDS = SPLIT_KINDS | {"house", "shed", "farm"}
 SPLIT_SMALL_AREA, SPLIT_SMALL_FILL, SPLIT_SMALL_PARTS, SPLIT_SMALL_SIDE, SPLIT_SMALL_GAIN = 90.0, 0.78, 3, 6.0, 0.12
+# Überdeckung zweier Gebäude: ab so viel m² kürzen, höchstens um diesen Anteil einer Seite, übrig bleiben so viele Meter
+PART_AREA, PART_MAX, PART_SIDE = 2.0, 0.4, 3.5
 TOILETS_MIN_AREA = 40.0
 
 
@@ -239,6 +241,61 @@ def split_shape(g: np.ndarray, scale: float = 1.0, max_parts: int = SPLIT_PARTS,
     if len(parts) < 2:
         return []
     return [(np.array(rotate(box(*p.bounds), ang, origin=(0, 0), use_radians=True).exterior.coords)[:-1], p.area) for p in parts]
+
+
+def _rect(e: dict):
+    from shapely.geometry import Polygon
+    a = math.radians(e["angle"])
+    u, v = np.array([math.cos(a), math.sin(a)]) * e["length"] / 2, np.array([-math.sin(a), math.cos(a)]) * e["width"] / 2
+    c = np.array(e["center"])
+    return Polygon([c - u - v, c + u - v, c + u + v, c - u + v])
+
+
+def part_neighbours(entries: list[dict], scale: float = 1.0) -> int:
+    """Ein Rechteck ist größer als sein Grundriss und ragt sonst ins Nachbarhaus: Von zwei Gebäuden, die sich um mehr als PART_AREA m²
+    überdecken, wird eins an der Seite zum anderen gekürzt – das, dem es am wenigsten Grundfläche nimmt (leeres Rechteck zählt nicht),
+    höchstens um PART_MAX. Ändert die Einträge; Rückgabe: Zahl der gekürzten."""
+    from shapely import STRtree
+    rects = [_rect(e) for e in entries]
+    if not rects:
+        return 0
+    pairs = sorted({(int(min(i, j)), int(max(i, j))) for i, j in zip(*STRtree(rects).query(rects, predicate="intersects")) if i != j})
+    count = 0
+    for i, j in pairs:
+        if entries[i]["osm"].split("/")[0] == entries[j]["osm"].split("/")[0]:
+            continue
+        both = _rect(entries[i]).intersection(_rect(entries[j]))
+        if both.area * scale * scale <= PART_AREA:
+            continue
+        best = None
+        for e in (entries[i], entries[j]):
+            if e["kind"] in LANDMARK_KINDS:
+                continue
+            a = math.radians(e["angle"])
+            q = np.array(both.exterior.coords) - e["center"]
+            whole = e["length"] * e["width"]
+            for axis, side, other in ((0, "length", "width"), (1, "width", "length")):
+                t = q @ (np.array([math.cos(a), math.sin(a)]) if axis == 0 else np.array([-math.sin(a), math.cos(a)]))
+                for sign in (1, -1):
+                    cut = e[side] / 2 - float((sign * t).min())
+                    if cut > PART_MAX * e[side] or (e[side] - cut) * scale < PART_SIDE:
+                        continue
+                    loss = max(0.0, cut * e[other] - (whole - e["area"])) + 0.1 * cut * e[other]
+                    if best is None or loss < best[0]:
+                        best = (loss, e, axis, side, sign, cut)
+        if best is None:
+            continue
+        _, e, axis, side, sign, cut = best
+        a = math.radians(e["angle"]) + (math.pi / 2 if axis else 0)
+        e["center"] = [round(e["center"][0] - sign * cut / 2 * math.cos(a), 2), round(e["center"][1] - sign * cut / 2 * math.sin(a), 2)]
+        e[side] = round(e[side] - cut, 2)
+        if e["length"] < e["width"]:
+            e["length"], e["width"], e["angle"] = e["width"], e["length"], round(e["angle"] + (90 if e["angle"] <= 0 else -90), 2)
+        whole = e["length"] * e["width"]
+        e["area"] = round(min(e["area"], whole), 1)
+        e["fill"] = round(e["area"] / max(whole, 1e-6), 3)
+        count += 1
+    return count
 
 
 def greenhouse_rows(g: np.ndarray, scale: float = 1.0) -> list[tuple[float, float, float, float, float]]:
@@ -535,6 +592,7 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
             continue
         kept.append(e)
     out = sorted(kept, key=lambda e: e["osm"])
+    stats["parted"] = part_neighbours(out, scale)
     stats.update(near=len(out), nested=nested, greenhouse_rows=synthetic,
                  by_kind=dict(sorted(((k, v) for k, v in by_kind.items() if v), key=lambda kv: -kv[1])))
     log.info("Gebäude: %d gelesen, %d bis %.0f m neben der Strecke (%s)", stats["read"], len(out), near,

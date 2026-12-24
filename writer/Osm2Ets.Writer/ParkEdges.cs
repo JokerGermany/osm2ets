@@ -143,6 +143,7 @@ public static class ParkEdges
                 }
                 return best;
             }
+            if (SnapStrip(p, on, ring, ref moved)) continue;
             // 1. Ecken des Umrisses: nächster Punkt des Quads, in dem sie liegen
             foreach (var c in ring)
                 for (int i = 0; i < ni; i++)
@@ -212,6 +213,81 @@ public static class ParkEdges
             }
         }
         return moved;
+    }
+
+    /// <summary>Streifen bis zu dieser mittleren Breite (m) belegen in jedem Geländestück eine Reihe.</summary>
+    public const float StripWidth = 6f;
+    const float StripGap = 0.3f;
+
+    /// <summary>Schmaler Streifen (Längsparker am Straßenrand): Punkt für Punkt gezogen läge er in einer Spalte zwischen anderen Reihen als in
+    /// der nächsten, und das Quad dazwischen bliebe grün. Deshalb nehmen alle Spalten, die er nacheinander quert, dieselben zwei Punkte; die
+    /// übrigen rücken entlang ihrer Spalte aus dem Weg. Wahr, wenn alle Spalten, die er berührt, versorgt sind.</summary>
+    static bool SnapStrip(Vector3[,] p, bool[,] on, Vector2[] ring, ref int moved)
+    {
+        int ni = p.GetLength(0) - 1, nj = p.GetLength(1) - 1;
+        float area = 0, around = 0;
+        for (int k = 0; k < ring.Length; k++) { var a = ring[k]; var b = ring[(k + 1) % ring.Length]; area += Cross(a, b) / 2; around += Vector2.Distance(a, b); }
+        if (nj < 3 || around < 1 || 2 * MathF.Abs(area) / around > StripWidth) return false;
+        // je Spalte: Bogenlängen der Punkte und die beiden Schnitte mit dem Rand
+        var at = new float[ni + 1][]; var cut = new (float A, float B)?[ni + 1]; bool all = true;
+        for (int i = 0; i <= ni; i++)
+        {
+            at[i] = new float[nj + 1]; var hits = new List<float>();
+            for (int j = 0; j < nj; j++)
+            {
+                var a = new Vector2(p[i, j].X, p[i, j].Z); var ab = new Vector2(p[i, j + 1].X, p[i, j + 1].Z) - a; float len = ab.Length(); at[i][j + 1] = at[i][j] + len;
+                for (int k = 0; k < ring.Length && len > Eps; k++)
+                {
+                    var r0 = ring[k]; var rd = ring[(k + 1) % ring.Length] - r0; float den = Cross(ab, rd); if (MathF.Abs(den) < 1e-7f) continue;
+                    float t = Cross(r0 - a, rd) / den, s = Cross(r0 - a, ab) / den;
+                    if (t >= 0 && t < 1 && s >= 0 && s < 1) hits.Add(at[i][j] + t * len);
+                }
+            }
+            if (hits.Count == 0) continue;
+            hits.Sort();
+            if (hits.Count == 2 && hits[1] - hits[0] is > StripGap and < 2 * StripWidth && hits[0] > StripGap && hits[1] < at[i][nj] - StripGap) cut[i] = (hits[0], hits[1]); else all = false;
+        }
+        // Punkte eines anderen Streifens in derselben Spalte bleiben liegen, dieser braucht Reihen davor oder dahinter
+        bool Fits(int c, int row, float a, float b)
+        {
+            if (on[c, row] || on[c, row + 1]) return false;
+            for (int m = 0; m <= nj; m++)
+                if ((on[c, m] || m == 0 || m == nj) && (m < row ? at[c][m] > a - (row - m) * StripGap : m > row + 1 && at[c][m] < b + (m - row - 1) * StripGap)) return false;
+            return true;
+        }
+        for (int i = 0, e; i <= ni; i = e + 1)
+        {
+            for (e = i; e <= ni && cut[e] is not null; e++) { }
+            if (e == i) continue;
+            int row = -1; float best = float.MaxValue;
+            for (int j = 1; j + 1 < nj; j++)
+            {
+                float cost = 0;
+                for (int c = i; c < e && cost < best; c++)
+                {
+                    var (a, b) = cut[c]!.Value; cost += MathF.Abs(at[c][j] - a) + MathF.Abs(at[c][j + 1] - b);
+                    if (!Fits(c, j, a, b)) cost = float.MaxValue;
+                }
+                if (cost < best) { best = cost; row = j; }
+            }
+            if (row < 0) { all = false; continue; }
+            for (int c = i; c < e; c++)
+            {
+                var (a, b) = cut[c]!.Value; var old = Enumerable.Range(0, nj + 1).Select(j => p[c, j]).ToArray();
+                int lo = row, hi = row + 1; while (lo > 0 && !on[c, lo]) lo--; while (hi < nj && !on[c, hi]) hi++;
+                for (int j = lo + 1; j < hi; j++)
+                {
+                    float s = j <= row ? j == row ? a : MathF.Max(MathF.Min(at[c][j], a - (row - j) * StripGap), at[c][lo]) : j == row + 1 ? b : MathF.Min(MathF.Max(at[c][j], b + (j - row - 1) * StripGap), at[c][hi]);
+                    if (MathF.Abs(s - at[c][j]) > 1e-4f)
+                    {
+                        int m = 0; while (m + 1 < nj && at[c][m + 1] < s) m++;
+                        p[c, j] = Vector3.Lerp(old[m], old[m + 1], (s - at[c][m]) / MathF.Max(1e-6f, at[c][m + 1] - at[c][m])); moved++;
+                    }
+                    if (j == row || j == row + 1) on[c, j] = true;
+                }
+            }
+        }
+        return all;
     }
 
     /// <summary>Eine Geländeseite anpassen (Offsets = Lage zum Anfangsknoten, Weltachsen). Straßengelände hat keine

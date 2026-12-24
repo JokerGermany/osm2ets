@@ -134,6 +134,19 @@ def test_angled_house_leaves_its_yard_free(tmp_path, profile):
     assert sorted(by_id[k]["width"] for k in ("w201/0", "w201/1")) == pytest.approx([7, 7], abs=0.3)
 
 
+def test_overlapping_neighbours_are_parted():
+    """Zwei Rechtecke überdecken sich um 2 m: Gekürzt wird das, dessen Grundriss sein Rechteck schlechter füllt; Teile eines Gebäudes bleiben."""
+    from osm2ets.buildings import part_neighbours
+
+    def entry(osm, x, length, area):
+        return {"osm": osm, "kind": "house", "center": [x, 0.0], "length": length, "width": 10.0, "angle": 0.0, "area": area, "fill": 1.0}
+    a, b = entry("w1", 0.0, 20.0, 200.0), entry("w2", 16.0, 16.0, 120.0)
+    assert part_neighbours([a, b]) == 1
+    assert (a["length"], a["center"]) == (20.0, [0.0, 0.0])
+    assert b["length"] == pytest.approx(14.0) and b["center"][0] == pytest.approx(17.0)
+    assert part_neighbours([entry("w3/0", 0.0, 20.0, 200.0), entry("w3/1", 16.0, 16.0, 160.0)]) == 0
+
+
 def test_angled_hall_becomes_two_rectangles(tmp_path, profile):
     """Eine große Halle mit Winkel kommt als zwei Rechtecke, die ihre Flügel genau treffen; dazwischen bleibt der Hof frei, und das Haus
     darin fällt nicht weg. Kleine Häuser mit Winkel und volle Rechtecke bleiben ein Stück."""

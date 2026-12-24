@@ -69,6 +69,10 @@ internal static class OsmBuildings
     public const float MaxScale = 1.15f;     // je Achse höchstens ±15 %
     /// <summary>Kleine Häuser, Garagen und Schuppen, für die so nichts passt: im zweiten Anlauf bis auf dieses Maß verkleinert bzw. vergrößert.</summary>
     public const float SmallMinScale = 0.72f, SmallMaxScale = 1.25f;
+    /// <summary>Ein kleineres Gebäude entfällt, wenn ein vor der Straße gewichenes mehr als diesen Anteil von ihm überdeckt.</summary>
+    const float HiddenShare = 0.4f;
+    /// <summary>So viel seiner Grundfläche darf ein Gebäude, das der Straße weicht, in Nachbarhäusern stehen.</summary>
+    const float BesideShare = 0.25f;
     static readonly HashSet<string> SmallKinds = ["house", "garage", "shed"];
     /// <summary>Aufschlag je Land: Jedes passende deutsche Modell (Kosten aus der Skalierung höchstens
     /// 2 · ln 1,15 ≈ 0,28) schlägt jedes ausländische; danach Österreich, Schweiz, ohne Land, Benelux.</summary>
@@ -781,14 +785,16 @@ internal static class OsmBuildings
             (houses.TryGetValue(key, out var l) ? l : houses[key] = []).Add(b);
         }
         // Fläche (m²), auf der das Rechteck in Nachbarhäusern steht
+        // schon gewichene Häuser zählen dort, wo sie jetzt stehen
+        var movedTo = new Dictionary<BuildingEntry, BuildingEntry>();
         float Crowd(BuildingEntry own, Vector2 c, Vector2 u, float l, float w)
         {
             float sum = 0; int kx = (int)MathF.Floor(c.X / cell), kz = (int)MathF.Floor(c.Y / cell);
             for (int dx = -2; dx <= 2; dx++)
                 for (int dz = -2; dz <= 2; dz++)
                     if (houses.TryGetValue((kx + dx, kz + dz), out var list))
-                        foreach (var o in list)
-                            if (o != own && Vector2.Distance(c, new((float)o.Center[0], (float)o.Center[1])) < (l + w + o.Length + o.Width) / 2) sum += Overlap(Corners(c, u, l, w), o);
+                        foreach (var o0 in list)
+                            if (o0 != own && movedTo.GetValueOrDefault(o0, o0) is var o && Vector2.Distance(c, new((float)o.Center[0], (float)o.Center[1])) < (l + w + o.Length + o.Width) / 2) sum += Overlap(Corners(c, u, l, w), o) * (o.Osm.Split('/')[0] == own.Osm.Split('/')[0] ? 0.2f : 1);   // Flügel desselben Hauses dürfen ineinander stehen
             return sum;
         }
         // Darf das Gebäude so stehen? Grund, warum nicht (road, prefab, depot, path), sonst null; dazu die Mitten der Kacheln und die
@@ -839,7 +845,7 @@ internal static class OsmBuildings
             var why = Blocked(b, ch, center0, u, len0, wid0, false, tiles, out hmin, out hmax);
             if (why is not null && (why != "depot" || wc))      // das Depot bringt seine Gebäude mit: nicht daneben schieben
             {
-                float crowd0 = Crowd(b, center0, u, len0, wid0) + 1;
+                float crowd0 = MathF.Min(Crowd(b, center0, u, len0, wid0), BesideShare * len0 * wid0) + 1;
                 bool Shift(Vector2 v, float f, bool apart)
                 {
                     if (apart && Crowd(b, center0 + v, u, len0 * f, wid0 * f) > crowd0 || Blocked(b, ch, center0 + v, u, len0 * f, wid0 * f, v != Vector2.Zero, tiles, out hmin, out hmax) is not null) return false;
@@ -868,15 +874,14 @@ internal static class OsmBuildings
                     return false;
                 }
                 var far = ShiftsFor(u, new Vector2(-u.Y, u.X)).ToLookup(v => v.Length() > MaxShift + 0.01f); var shifts = far[false].ToList();
+                // geht es nicht ohne ein Nachbarhaus, dann dorthin, wo es am wenigsten davon überdeckt; steckte es dort großenteils darin, entfällt es
+                float[] sizes = [1f, 0.9f, 0.8f];
+                bool Apart(IEnumerable<Vector2> to) => sizes.Any(f => to.Any(v => Shift(v, f, true)));
+                bool Beside() => sizes.SelectMany(f => shifts.Select(v => (V: v, F: f, On: MathF.Round(Crowd(b, center0 + v, u, len0 * f, wid0 * f)))))
+                    .Where(t => t.On <= BesideShare * len0 * wid0 * t.F * t.F).OrderBy(t => t.On).Any(t => Shift(t.V, t.F, false));
+                bool Tight(Func<bool> place) { tight = true; bool ok = place(); tight = false; return ok; }
                 bool found = shifts.Any(v => v != Vector2.Zero && v.Length() <= NearShift + 0.01f && Shift(v, 1, true)) || !wc && Trim()
-                    || new[] { true, false }.Any(apart => new[] { 1f, 0.9f, 0.8f }.Any(f => shifts.Any(v => Shift(v, f, apart))));
-                if (!found)
-                {
-                    tight = true;
-                    found = new[] { true, false }.Any(apart => new[] { 1f, 0.9f, 0.8f }.Any(f => shifts.Any(v => Shift(v, f, apart))));
-                    tight = false;
-                }
-                found = found || new[] { 1f, 0.9f, 0.8f }.Any(f => far[true].Any(v => Shift(v, f, true)));
+                    || Apart(shifts) || Apart(far[true]) || Beside() || Tight(() => Apart(shifts)) || Tight(Beside);
                 if (Debug) Console.Error.WriteLine($"BPLACE {b.Kind} {b.Osm} {why} {(found ? $"verschoben {Vector2.Distance(center, center0):0.0} m, {bl:0.0} × {bw:0.0} statt {len0:0.0} × {wid0:0.0} m" : "kein Platz")}");
                 if (found) why = null;
             }
@@ -887,6 +892,13 @@ internal static class OsmBuildings
                 if (Debug) Console.Error.WriteLine($"{(why is "road" or "path" ? "BROAD" : "BPREFAB")} {b.Kind} {b.Osm} {why}");
                 continue;
             }
+            // ein anderes Haus ist vor der Straße hierher gewichen und überdeckt dieses zum größten Teil
+            if (movedTo.Values.Any(o => Vector2.Distance(center, new((float)o.Center[0], (float)o.Center[1])) < (bl + bw + o.Length + o.Width) / 2 && Overlap(Corners(center, along, bl, bw), o) > HiddenShare * bl * bw))
+            {
+                onRoad++; if (Debug) Console.Error.WriteLine($"BHIDDEN {b.Kind} {b.Osm}");
+                continue;
+            }
+            if (center != center0) movedTo[b] = (new BuildingEntry { Osm = b.Osm, Center = [center.X, center.Y], Length = bl, Width = bw, Angle = MathF.Atan2(along.Y, along.X) * 180 / Math.PI });
             var m = ch.Model; u = along;
             var nrm = new Vector2(-u.Y, u.X);
             // Vorderseite zur nächsten Straße: aus OSM (auch Straßen außerhalb der Karte), sonst die nächste
