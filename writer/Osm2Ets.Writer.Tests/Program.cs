@@ -16,7 +16,7 @@ var tests = new List<(string Name, Action Body)>
     ("Speichern und erneut laden", SaveAndReopen),
     ("Stützmauer: steht am tiefen Boden, Höhe und Reihen nach der Geländestufe, dicht an der Straße auf deren Höhe", RetainingWalls),
     ("Mauern: Lärmschutz neben der Autobahn, Abstand zur Fahrbahn, Lücke an kreuzender Straße, Brücke und weit weg entfallen", WallsFromOsm),
-    ("Zäune, Tore und Schranken: Lücke am Tor, geschlossen nur auf nicht befahrbaren Straßen, sonst offen neben der Fahrbahn", FencesAndGates),
+    ("Zäune, Tore und Schranken: Lücke am Tor, geschlossen nur auf nicht befahrbaren Straßen, sonst offen", FencesAndGates),
     ("lanes=3 ohne Richtung: Aufteilung aus 2+1-Nachbar oder zwei Richtungsfahrbahnen, sonst Landstraße", LaneSplitFromNeighbours),
     ("Mod: Manifest, Beschreibung und LIESMICH neben der Karte, eigene Dateien bleiben", ModFilesWritten),
     ("Straßentypen aus .scs-Archiv lesen", LookListerReadsArchive),
@@ -6631,11 +6631,14 @@ static void FencesAndGates()
     var bar = r.Items.OfType<Sign>().Single(); float edge = styles[drive][0].ModelCenter + styles[drive][0].Width / 2;
     Check(MathF.Abs(At(p => p.Z > 149 && p.X < 30).X + edge + cfg.Gates!["lift_gate_open"].Offset) < 0.05f && bar.Model.ToString() == cfg.Gates["lift_gate_open"].Sign, $"offene Schranke bei {bar.Node.Position}");
     Check(MathF.Abs(At(p => p.X is > 30 and < 60 && p.Z < 120).X - (40 - styles[seen][0].ModelCenter)) < 0.05f && MathF.Abs(At(p => p.X is > 15 and < 25).Y - 5) < 0.3f, "Tor nicht mittig oder nicht auf dem Boden");
-    // offenes Tor: neben dem rechten Rand; steht dort ein Haus, links
-    var open = cfg.Gates["gate_open"]; float half = styles[drive][0].Width / 2 + open.Offset + open.Width / 2, mid = styles[drive][0].ModelCenter;
-    Check(MathF.Abs(At(p => MathF.Abs(p.X) < 15 && p.Z < 120).X + mid + half) < 0.05f, "offenes Tor nicht neben der Fahrbahn");
-    var house = new BuildingEntry { Center = [-7, 100], Length = 4, Width = 60 };
-    Check(Gates.Apply(map, [gates[3]], cfg.Gates!, [], roads, styles, [], [], ground, [house]) is { Open: 1 } other && ((SingleNodeItem)other.Items[0]).Node.Position.X > 2, "offenes Tor im Haus");
+    // offenes Tor: Schiebetor mit der Straße in der Mitte, rechts (Westen) aufgeschoben; steht dort ein Haus, links; sonst gar keins
+    Vector3 Leaf(Gate x) => Vector3.Transform(Vector3.UnitX, x.Node.Rotation);
+    var slide = r.Items.OfType<Gate>().Single();
+    Check(slide.Type == GateType.AlwaysOpen && slide.Model.ToString() == cfg.Gates["gate_open"].Gate && MathF.Abs(slide.Node.Position.X + styles[drive][0].ModelCenter) < 0.05f && Leaf(slide).X < -0.99f, $"offenes Tor {slide.Node.Position} nach {Leaf(slide)}");
+    BuildingEntry House(double x) => new() { Center = [x, 100], Length = 4, Width = 60 };
+    var other = Gates.Apply(map, [gates[3]], cfg.Gates!, [], roads.Where(q => q == drive).ToList(), styles, [], [], new Ground(new Map()), [House(-12)]);
+    Check(other.Open == 1 && Leaf((Gate)other.Items[0]).X > 0.99f, "offenes Tor im Haus");
+    Check(Gates.Apply(map, [gates[3]], cfg.Gates!, [], roads, styles, [], [], ground, [House(-12), House(12)]) is { Open: 0, Blocked: 1 }, "offenes Tor ohne Platz");
     // gesperrter Weg: offen, wenn er an beiden Enden auf befahrbare Straßen führt, an einem nur sichtbaren Weg bleibt es zu
     EndInfo Node(long n) => new() { Kind = "node", OsmNode = n };
     foreach (var role in new[] { "connector", "visible" })
