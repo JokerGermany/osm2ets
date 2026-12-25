@@ -401,6 +401,8 @@ public sealed class RunEntry
     public string? Service { get; set; }
     /// <summary>OSM surface=* (nur bei highway=track ausgegeben), sonst null.</summary>
     public string? Surface { get; set; }
+    /// <summary>Trampelpfad (OSM informal=yes, ohne befestigte Oberfläche; nur bei Fuß- und Radwegen).</summary>
+    public bool? Informal { get; set; }
     /// <summary>Durchfahrtshöhe laut OSM maxheight=* (m), sonst null.</summary>
     public double? Maxheight { get; set; }
     /// <summary>Fahrbahnmarkierungen nach OSM lane_markings=*, sonst nach lanes und Klasse; null = unbekannt oder keine Straße.</summary>

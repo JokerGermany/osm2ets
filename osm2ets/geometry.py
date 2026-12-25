@@ -11,7 +11,7 @@ import numpy as np
 from pyproj import Transformer
 
 from .config import GAME_MIN_SEGMENT_M
-from .network import Chain, is_bridge, is_tunnel, parse_lanes, parse_layer
+from .network import FOOT_ONLY, Chain, is_bridge, is_tunnel, parse_lanes, parse_layer
 
 NO_NODE = -(2 ** 63)  # Platzhalter für berechnete Punkte (kollidiert nicht mit OSM-IDs)
 
@@ -203,12 +203,17 @@ def run_key(part, role: str) -> tuple:
         parse_markings(tags, part.edge.highway),
         "no" if tags.get("overtaking") == "no" else None,
         True if tags.get("junction") in ("roundabout", "circular") else None,
+        # Trampelpfad (nie angelegt, nur ausgetreten); mit befestigter Oberfläche wie jeder andere Fußweg
+        True if tags.get("informal") == "yes" and part.edge.highway in FOOT_ONLY and tags.get("surface") not in PAVED else None,
     )
 
 
 RUN_FIELDS = ("highway", "role", "oneway", "lanes", "bridge", "tunnel", "layer", "ref", "maxspeed", "service",
               "access", "shoulder", "width", "lanes_forward", "lanes_backward", "sidewalk",
-              "speed_forward", "speed_backward", "surface", "maxheight", "markings", "overtaking", "roundabout")
+              "speed_forward", "speed_backward", "surface", "maxheight", "markings", "overtaking", "roundabout", "informal")
+
+#: befestigte Oberflächen (OSM surface=*)
+PAVED = frozenset({"asphalt", "concrete", "paved", "paving_stones", "sett", "concrete:plates", "concrete:lanes", "wood", "metal"})
 
 
 def _lane_count(raw):

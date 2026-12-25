@@ -141,11 +141,11 @@ public sealed class MappingConfig
     public ResolvedStyle Resolve(RunEntry run)
     {
         var key = ((run.Highway, run.Role, run.Oneway, run.Bridge, run.Tunnel, run.Lanes, run.LanesForward),
-                   (run.LanesBackward, run.Width, run.Ref, run.Service, run.Surface, run.Access, run.Shoulder), (run.Sidewalk, run.Hatched, run.Narrow));
+                   (run.LanesBackward, run.Width, run.Ref, run.Service, run.Surface, run.Access, run.Shoulder), (run.Sidewalk, run.Hatched, run.Narrow, run.Informal));
         if (!resolved.TryGetValue(key, out var s)) resolved[key] = s = Find(run);
         return s;
     }
-    private readonly Dictionary<((string, string, bool, bool, bool, int?, int?), (int?, double?, string?, string?, string?, string?, string?), (string?, bool, bool)), ResolvedStyle> resolved = [];
+    private readonly Dictionary<((string, string, bool, bool, bool, int?, int?), (int?, double?, string?, string?, string?, string?, string?), (string?, bool, bool, bool?)), ResolvedStyle> resolved = [];
 
     private ResolvedStyle Find(RunEntry run)
     {
@@ -595,6 +595,8 @@ public sealed class MatchSpec
     public List<string>? Service { get; set; }
     /// <summary>OSM surface=* (nur bei Feldwegen vorhanden)</summary>
     public List<string>? Surface { get; set; }
+    /// <summary>Trampelpfad (OSM informal=yes ohne befestigte Oberfläche)</summary>
+    public bool? Informal { get; set; }
     /// <summary>Gesperrter Kfz-Zugang (private, no); "none" = frei.</summary>
     public List<string>? Access { get; set; }
 
@@ -626,6 +628,7 @@ public sealed class MatchSpec
         if (refRegex is not null && !refRegex.IsMatch(run.Ref ?? "")) return false;
         if (Service is not null && (run.Service is null || !Service.Contains(run.Service))) return false;
         if (Surface is not null && (run.Surface is null || !Surface.Contains(run.Surface))) return false;
+        if (Informal is not null && Informal != (run.Informal ?? false)) return false;
         if (Access is not null && !Access.Contains(run.Access ?? "none")) return false;
         return true;
     }
