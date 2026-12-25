@@ -494,6 +494,34 @@ public static class Overlaps
         return done.Count;
     }
 
+    /// <summary>So weit (m) vor dem Straßenende beginnt ein Weg, der dort seitlich abgeht: Sonst stünde seine halbe Breite über das Ende hinaus.</summary>
+    public const float SideStart = 0.9f, SideStartDrop = 0.1f;
+
+    /// <summary>Fuß- und Radwege, die am Ende einer Straße oder eines Feldwegs beginnen (eigener Knoten an derselben Stelle): Sie tauchen dort unter die
+    /// Fahrbahn – gleich hoch lag ihr Geländestreifen auf deren Ecke. Gehen sie seitlich ab, beginnen sie ein Stück weiter innen.</summary>
+    public static int FootFromRoadEnds(List<RoadEntry> roads)
+    {
+        if (!FootToEdge) return 0;
+        int n = 0;
+        var ends = roads.Where(o => !o.Closed && o.Points.Count >= 2 && !o.Runs.All(IsFoot) && !MapWriter.IsRail(o))
+                        .SelectMany(o => new[] { (R: o, P: o.Points[0], In: P(o.Points[1]) - P(o.Points[0])), (R: o, P: o.Points[^1], In: P(o.Points[^2]) - P(o.Points[^1])) }).ToList();
+        foreach (var r in roads.Where(x => !x.Closed && x.Points.Count >= 2 && x.Runs.All(IsFoot)))
+            foreach (bool atStart in new[] { true, false })
+            {
+                if ((atStart ? r.Start : r.End)?.Kind != "cut" || (atStart ? r.Runs[0] : r.Runs[^1]) is { Bridge: true } or { Tunnel: true }) continue;
+                var p = atStart ? r.Points[0] : r.Points[^1]; var next = atStart ? r.Points[1] : r.Points[^2];
+                var at = ends.Where(e => Vector2.Distance(P(e.P), P(p)) < 0.3f && Math.Abs(e.P[1] - p[1]) < 1).ToList();
+                if (at.Count != 1 || at[0].In.Length() < 2 * SideStart) continue;       // zwei Enden: die Straße läuft weiter, dort gilt FootUnderRoads
+                var (_, end, inward) = at[0]; inward = Vector2.Normalize(inward);
+                var away = Vector2.Normalize(P(next) - P(p)); var q = P(p);
+                if (Vector2.Dot(away, inward) > -MinorPush.MinParallel && Vector2.Distance(P(next), q) > 3) q += inward * SideStart;
+                double[] point = [q.X, end[1] - SideStartDrop, q.Y];
+                if (atStart) r.Points[0] = point; else r.Points[^1] = point;
+                r.LengthM = ArcLength(r); n++;
+            }
+        return n;
+    }
+
     /// <summary>Punkt des Wegs <paramref name="d"/> m vor seinem Ende (kürzer: das andere Ende).</summary>
     private static Vector2 PointBack(RoadEntry r, bool atStart, float d)
     {
