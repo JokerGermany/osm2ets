@@ -828,6 +828,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
 - Ein freier Rechtsabbieger, der spitz in eine Kreuzung mit drei anderen Straßen läuft, endet am Fahrbahnrand. Ein befahrbarer nur, wenn man auf den anderen
   Straßen nach höchstens 300 m an seinen Anfang kommt; dann übernimmt die Kreuzung das Abbiegen, und man sieht ihn nur noch. An einer
   2+1-Straße gilt das auch ohne weitere Straße (dafür gibt es kein Prefab); ein an beiden Enden gelöster entfällt.
+- Zwei Zufahrten weniger als 10 m nebeneinander auf derselben Seite einer nur sichtbaren Straße: Eine behält die Einmündung, die kürzere endet davor.
+  Die Ecke einer Straße mit drei oder mehr Spuren dicht neben einem querenden Weg wird als eine Straße gerundet.
 - Ein Service-Weg, der von einer Straße abgeht, weniger als 13 m neben ihr herläuft und wieder in sie mündet, rückt auf 15 bis 18 m hinaus. So mündet
   er an beiden Enden quer und bekommt eine Kreuzung; Häuser und andere Straßen begrenzen den Abstand.
 - Das offene Ende eines Sichtstücks, das längs auf einer anderen Fahrbahn liegt, wird zurückgenommen, bis sich beide nicht mehr überdecken, höchstens 70 m.
