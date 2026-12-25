@@ -195,7 +195,7 @@ public static class Overlaps
                     // schmaler anderer Weg (Trampelpfad): bis zu seiner Mitte statt davor zu enden
                     if (need <= Tolerance && streets.Count > 0 && streets.All(o => IsFoot(o.Runs[0])))
                     {
-                        LiftEnd(br.R, br.AtStart, streets, perpendicular: false, lift: -FootDrop);
+                        LiftEnd(br.R, br.AtStart, streets, perpendicular: false, lift: WayOnWay);      // darüber: Darunter verschwände er schon unter dessen weichem Rand
                         var onWay = new EndInfo { Kind = "trimmed", OsmNode = node };
                         if (br.AtStart) br.R.Start = onWay; else br.R.End = onWay;
                         FootEnds++; trimmed++;
@@ -257,6 +257,8 @@ public static class Overlaps
         return trimmed;
     }
 
+    /// <summary>So viel (m) höher endet ein Weg auf einem Trampelpfad. Dessen Rand geht auf 1 m weich ins Gras über.</summary>
+    public const float WayOnWay = 0.03f;
     /// <summary>Kürzere (m) sind meist nur der Übergang vom Weg zur Straße daneben und liegen ganz auf ihr.</summary>
     public const float WayBranchMin = 8f;
     /// <summary>Fuß- und Radwege enden auch an einem anderen Weg erst an dessen Rand statt eine halbe Wegbreite davor.</summary>
@@ -494,28 +496,35 @@ public static class Overlaps
         return done.Count;
     }
 
-    /// <summary>So weit (m) vor dem Straßenende beginnt ein Weg, der dort seitlich abgeht: Sonst stünde seine halbe Breite über das Ende hinaus.</summary>
-    public const float SideStart = 0.9f, SideStartDrop = 0.1f;
+    /// <summary>Ein Weg, der am Ende einer Straße seitlich abgeht, beginnt so weit (m) vor diesem Ende an ihrem Seitenrand (halbe Breite eines
+    /// Trampelpfads samt weichem Rand), und so weit (m) reicht er unter ihren Rand.</summary>
+    public const float SideStart = 1.2f, EndReach = 0.25f;
 
-    /// <summary>Fuß- und Radwege, die am Ende einer Straße oder eines Feldwegs beginnen (eigener Knoten an derselben Stelle): Sie tauchen dort unter die
-    /// Fahrbahn – gleich hoch lag ihr Geländestreifen auf deren Ecke. Gehen sie seitlich ab, beginnen sie ein Stück weiter innen.</summary>
-    public static int FootFromRoadEnds(List<RoadEntry> roads)
+    /// <summary>Fuß- und Radwege, die am Ende einer Straße oder eines Feldwegs beginnen (eigener Knoten an derselben Stelle): Seitlich abgehende beginnen
+    /// an ihrem Seitenrand, sonst lägen sie auf ihrer Ecke und stünden über das Ende hinaus; geradeaus führende genau an ihrem Ende. Auf Höhe der
+    /// Straßenmitte: Der Rand der Fahrbahn und ihr Geländestreifen liegen etwas tiefer, unter ihnen verschwände der Weg stückweise.</summary>
+    public static int FootFromRoadEnds(List<RoadEntry> roads, Func<RunEntry, float> halfWidth)
     {
         if (!FootToEdge) return 0;
         int n = 0;
         var ends = roads.Where(o => !o.Closed && o.Points.Count >= 2 && !o.Runs.All(IsFoot) && !MapWriter.IsRail(o))
-                        .SelectMany(o => new[] { (R: o, P: o.Points[0], In: P(o.Points[1]) - P(o.Points[0])), (R: o, P: o.Points[^1], In: P(o.Points[^2]) - P(o.Points[^1])) }).ToList();
+                        .SelectMany(o => new[] { (Run: o.Runs[0], P: o.Points[0], Q: o.Points[1]), (Run: o.Runs[^1], P: o.Points[^1], Q: o.Points[^2]) }).ToList();
         foreach (var r in roads.Where(x => !x.Closed && x.Points.Count >= 2 && x.Runs.All(IsFoot)))
             foreach (bool atStart in new[] { true, false })
             {
                 if ((atStart ? r.Start : r.End)?.Kind != "cut" || (atStart ? r.Runs[0] : r.Runs[^1]) is { Bridge: true } or { Tunnel: true }) continue;
-                var p = atStart ? r.Points[0] : r.Points[^1]; var next = atStart ? r.Points[1] : r.Points[^2];
+                var p = atStart ? r.Points[0] : r.Points[^1]; var next = P(atStart ? r.Points[1] : r.Points[^2]);
                 var at = ends.Where(e => Vector2.Distance(P(e.P), P(p)) < 0.3f && Math.Abs(e.P[1] - p[1]) < 1).ToList();
-                if (at.Count != 1 || at[0].In.Length() < 2 * SideStart) continue;       // zwei Enden: die Straße läuft weiter, dort gilt FootUnderRoads
-                var (_, end, inward) = at[0]; inward = Vector2.Normalize(inward);
-                var away = Vector2.Normalize(P(next) - P(p)); var q = P(p);
-                if (Vector2.Dot(away, inward) > -MinorPush.MinParallel && Vector2.Distance(P(next), q) > 3) q += inward * SideStart;
-                double[] point = [q.X, end[1] - SideStartDrop, q.Y];
+                if (at.Count != 1) continue;       // zwei Enden: die Straße läuft weiter, dort gilt FootUnderRoads
+                var (run, end, before) = at[0]; float length = Vector2.Distance(P(before), P(end)), half = halfWidth(run);
+                if (length < 2 * SideStart) continue;
+                var inward = (P(before) - P(end)) / length; var away = Vector2.Normalize(next - P(end));
+                var side = new Vector2(-inward.Y, inward.X); if (Vector2.Dot(side, away) < 0) side = -side;
+                bool aside = Vector2.Dot(side, away) > 0.7f && Vector2.Dot(next - P(end), side) > half + 2;
+                float back = aside ? SideStart : 0; var q = P(end) + inward * back;
+                if (aside) q += side * (half - EndReach);
+                double y = end[1] + (before[1] - end[1]) * back / length;
+                double[] point = [q.X, y, q.Y];
                 if (atStart) r.Points[0] = point; else r.Points[^1] = point;
                 r.LengthM = ArcLength(r); n++;
             }
