@@ -35,6 +35,12 @@ public static class TerrainSkirts
 
     public sealed record Result(int Items, float Metres, float Highest);
 
+    /// <summary>Kleinste Stufe (m), die eine Unterlage bekommt, und deren Tiefe unter die obere Fläche: Stufe × Faktor in Grenzen (m).</summary>
+    static readonly float LiningMin = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_LMIN"), System.Globalization.CultureInfo.InvariantCulture, out var lm) ? lm : 0.05f; const float LiningDeep = 7f, LiningLeast = 0.6f, LiningMost = 6f;
+    /// <summary>Unterlagen beim letzten Lauf: Stücke und Länge (m).</summary>
+    public static (int Items, float Metres) Linings { get; private set; }
+    public static bool Lining = Environment.GetEnvironmentVariable("OSM2ETS_NO_LININGS") is null;
+
     readonly record struct Tri(Vector3 A, Vector3 B, Vector3 C, bool Road);
 
     /// <summary>Alle Flächen von oben: Gelände, Fahrbahnen, Prefabs; gesucht wird die oberste an einem Punkt.</summary>
@@ -61,6 +67,24 @@ public static class TerrainSkirts
             for (int k = 0; k < nx * nz; k++) start[k + 1] += start[k];
             index = new int[start[^1]]; var next = start.ToArray();
             for (int n = 0; n < tris.Count; n++) { var (a, b, c, d) = Cells(tris[n]); for (int j = c; j <= d; j++) for (int i = a; i <= b; i++) index[next[j * nx + i]++] = n; }
+        }
+
+        /// <summary>Liegt mehr als 1 cm unter y noch eine Fläche (höchstens <paramref name="deep"/> tiefer)?</summary>
+        public bool Below(float x, float z, float y, float deep)
+        {
+            int i = (int)((x - x0) / Cell), j = (int)((z - z0) / Cell);
+            if (x < x0 || z < z0 || i >= nx || j >= nz) return false;
+            for (int k = start[j * nx + i]; k < start[j * nx + i + 1]; k++)
+            {
+                var (a, b, c, _) = tris[index[k]];
+                float det = (b.Z - c.Z) * (a.X - c.X) + (c.X - b.X) * (a.Z - c.Z);
+                if (MathF.Abs(det) < 1e-7f) continue;
+                float u = ((b.Z - c.Z) * (x - c.X) + (c.X - b.X) * (z - c.Z)) / det, v = ((c.Z - a.Z) * (x - c.X) + (a.X - c.X) * (z - c.Z)) / det, w = 1 - u - v;
+                if (u < -1e-4f || v < -1e-4f || w < -1e-4f) continue;
+                float h = u * a.Y + v * b.Y + w * c.Y;
+                if (h < y - 0.01f && h > y - deep) return true;
+            }
+            return false;
         }
 
         /// <summary>Höhe der obersten Fläche höchstens <see cref="Headroom"/> über y (NaN: keine) und ob sie eine Fahrbahn ist: Eine
@@ -113,6 +137,10 @@ public static class TerrainSkirts
         }
         s.Build();
         int items = 0; float metres = 0, highest = 0;
+        Linings = default;
+        if (Lining)
+            foreach (var e in edges)
+                foreach (var run in LiningRuns(s, e)) { var (n, m, _) = Place(map, run, material, grass: false); Linings = (Linings.Items + n, Linings.Metres + m); }
         foreach (var e in edges)
             foreach (var run in Runs(s, e))
             {
@@ -188,10 +216,48 @@ public static class TerrainSkirts
 
     readonly record struct Foot(Vector3 Top, Vector3 Bottom, float Gap);
 
-    /// <summary>Zusammenhängende Stücke einer Kante, unter denen eine Stufe offen ist, mit dem Fuß der Böschung.</summary>
-    static IEnumerable<List<Foot>> Runs(Surfaces s, Edge e)
+    /// <summary>Niedrige Stufen, an denen der untere Boden endet: Sie bekommen keine Böschung (<see cref="Low"/>), aber flach gesehen wäre unter der
+    /// oberen Kante ein schwarzer Spalt. Der untere Boden läuft deshalb ein Stück unter der oberen Fläche weiter – waagrecht, so ist er so hell wie
+    /// das Gras davor und fällt nicht auf.</summary>
+    static IEnumerable<List<Foot>> LiningRuns(Surfaces s, Edge e)
     {
-        // Kante verdichten, Richtung nach außen je Punkt
+        var (p, o) = Dense(e, fans: false);
+        if (p.Count < 2) yield break;
+        var low = new float[p.Count]; var need = new bool[p.Count];
+        for (int i = 0; i < p.Count; i++)
+        {
+            low[i] = float.NaN;
+            if (s.Top(p[i].X - o[i].X * 0.04f, p[i].Z - o[i].Y * 0.04f, p[i].Y).Y > p[i].Y + 0.06f) continue;   // unter einer anderen Fläche
+            var (y, road) = s.Top(p[i].X + o[i].X * 0.08f, p[i].Z + o[i].Y * 0.08f, p[i].Y);
+            if (float.IsNaN(y) || road) continue;
+            low[i] = y; float gap = p[i].Y - y;
+            need[i] = gap > LiningMin && gap <= Low && !s.Below(p[i].X - o[i].X * 0.15f, p[i].Z - o[i].Y * 0.15f, p[i].Y - 0.005f, gap + 1);
+        }
+        Foot F(int i)
+        {
+            float gap = float.IsNaN(low[i]) ? 0 : MathF.Max(0, p[i].Y - low[i]), deep = Math.Clamp(gap * LiningDeep, LiningLeast, LiningMost), y = p[i].Y - gap - 0.015f, to = y;
+            // unter der oberen Fläche bleiben, auch wenn sie nach innen fällt
+            for (float w = 0.25f; w <= 1; w += 0.25f)
+                if (s.Top(p[i].X - o[i].X * deep * w, p[i].Z - o[i].Y * deep * w, p[i].Y).Y is var h && !float.IsNaN(h)) to = MathF.Min(to, y + (h - 0.04f - y) / w);
+            return new(new(p[i].X + o[i].X * 0.06f, y, p[i].Z + o[i].Y * 0.06f), new(p[i].X - o[i].X * deep, to, p[i].Z - o[i].Y * deep), gap);
+        }
+        for (int i = 0; i < p.Count; i++)
+        {
+            if (!need[i]) continue;
+            int b = i; while (b + 1 < p.Count && (need[b + 1] || b + 2 < p.Count && need[b + 2])) b++;
+            // bis dahin, wo sie ausläuft, und einen Punkt weiter
+            int a = i, c = b; bool More(int k) => !float.IsNaN(low[k]) && p[k].Y - low[k] is > 0.005f and <= 2f;
+            while (a > 0 && More(a - 1)) a--;
+            while (c + 1 < p.Count && More(c + 1)) c++;
+            a = Math.Max(0, a - 1); b = c; c = Math.Min(p.Count - 1, c + 1);
+            yield return Enumerable.Range(a, c - a + 1).Select(F).ToList();
+            i = b;
+        }
+    }
+
+    /// <summary>Kante verdichtet, mit der Richtung nach außen je Punkt; mit <paramref name="fans"/> an ausspringenden Ecken mehrere.</summary>
+    static (List<Vector3> P, List<Vector2> O) Dense(Edge e, bool fans)
+    {
         var p = new List<Vector3>(); var o = new List<Vector2>();
         for (int k = 0; k + 1 < e.P.Count; k++)
         {
@@ -200,7 +266,7 @@ public static class TerrainSkirts
             var n = new Vector2(-d.Y, d.X) / len; var inner = (e.Inner[k] + e.Inner[k + 1] - a - b) / 2;
             if (n.X * inner.X + n.Y * inner.Z > 0) n = -n;
             // ausspringende Ecke: Fächer aus mehreren Richtungen am selben Punkt
-            if (p.Count > 0 && Vector2.Dot(d, o[^1]) < 0)
+            if (fans && p.Count > 0 && Vector2.Dot(d, o[^1]) < 0)
             {
                 var from = o[^1]; float turn = MathF.Acos(Math.Clamp(Vector2.Dot(from, n), -1, 1));
                 int f = (int)MathF.Ceiling(turn / FanStep);
@@ -214,6 +280,13 @@ public static class TerrainSkirts
             int m = Math.Max(1, (int)MathF.Ceiling(len / Spacing));
             for (int i = p.Count == 0 ? 0 : 1; i <= m; i++) { p.Add(Vector3.Lerp(a, b, i / (float)m)); o.Add(n); }
         }
+        return (p, o);
+    }
+
+    /// <summary>Zusammenhängende Stücke einer Kante, unter denen eine Stufe offen ist, mit dem Fuß der Böschung.</summary>
+    static IEnumerable<List<Foot>> Runs(Surfaces s, Edge e)
+    {
+        var (p, o) = Dense(e, fans: true);
         if (p.Count < 2) yield break;
         // gap: Stufe nach außen; slit: Breite eines Spalts, in dem gar kein Gelände liegt
         var gap = new float[p.Count]; var slit = new float[p.Count]; bool any = false;
@@ -281,7 +354,7 @@ public static class TerrainSkirts
         return res;
     }
 
-    static (int Items, float Metres, float Highest) Place(Map map, List<Foot> f, Token material)
+    static (int Items, float Metres, float Highest) Place(Map map, List<Foot> f, Token material, bool grass = true)
     {
         // rechts der Laufrichtung liegt außen (auch um Ecken herum: je Teilstück bestimmt)
         float turn = 0;
@@ -305,6 +378,7 @@ public static class TerrainSkirts
             t.Left.Terrain.Noise = TerrainNoise.Percent0; t.Right.Terrain.Noise = TerrainNoise.Percent0;
             t.StepSize = StepSize.Meters2; t.Recalculate();
             var g = t.Right.Terrain.QuadData; g.Offsets.Clear();
+            if (!grass) { t.Left.DetailVegetation = t.Right.DetailVegetation = false; }      // Halme stießen durch die Fläche darüber
             for (int j = 0; j <= 2; j++)
                 for (int i = 0; i <= cols; i++)
                     g.Offsets.Add(new VertexData { X = (ushort)i, Y = (ushort)j, Data = Vector3.Lerp(q[i].Top, q[i].Bottom, j / 2f) - pa });
