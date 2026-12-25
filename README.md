@@ -382,7 +382,8 @@ In addition, in every level (`extras` and `industry` in the profile):
      (`extras.visible_sight_m`, default 300 m sight distance, 0 = off): line of sight from 2.5 m above the road, blocked
      by terrain, OSM buildings and forest (more than 10 m below the treetops, 15 m above the ground). Hidden gaps up to 40 m are bridged; at nodes it goes straight on, otherwise
      into all branches, at most four times the sight distance. The same holds for foot and cycle ways. Where the terrain is too steep the end stays open. Needs
-     a terrain model.
+     a terrain model. What counts is the terrain of the map (smoothed, and next to roads fitted to their height, `terrain.map_surface`), not the raw
+     elevation model: a narrow bank beside the motorway, for instance, does not exist there and so hides nothing. On bridges the eye sits above the deck.
    - In addition, all roads, tracks, foot and cycle ways that can be seen from that distance, even if no part of them lies within
      `visible_near_m` (`extras.visible_stretch_m`, default 50 m, 0 = off): the residential street 70 m beside the motorway with
      its access roads, branches of shown ways, loops around halls. Checked every 10 m. Free-standing pieces of which less than
