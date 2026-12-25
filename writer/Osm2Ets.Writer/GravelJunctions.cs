@@ -87,7 +87,7 @@ public static partial class Junctions
 
     /// <summary>Schmale Teile neben Häusern: Übergänge (<see cref="MinimTrans"/>, Schotter → Asphalt) und Schotter-Gabelungen.</summary>
     public static bool IsNarrowPart(TruckLib.ScsMap.Prefab pf) =>
-        new[] { MinimTrans, CrossTransMinim, CrossTrans, FieldTrans, GravelT.Prefab, GravelX.Prefab }.Any(d => (TruckLib.Token)d.Unit == pf.Model);
+        new[] { MinimTrans, SmallRounds.TransSlim, CrossTransMinim, CrossTrans, FieldTrans, GravelT.Prefab, GravelX.Prefab }.Any(d => (TruckLib.Token)d.Unit == pf.Model);
 
     /// <summary>Abstand (m) der beiden Knoten eines Übergangs-Prefabs.</summary>
     static float TransitionLength(Interchanges.PpdSource src, Interchanges.PrefabDef t)

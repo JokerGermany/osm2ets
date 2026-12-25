@@ -818,7 +818,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - Where three one-way roads meet (entries and exits of large roundabouts, bypasses, ramps of a main road), the writer picks a fork prefab by lane count and
   angle; the ring stays round and neighbouring roads give way (off: `OSM2ETS_NO_ONEWAY_FORKS=1`). The pipeline marks the ring with `roundabout` per run.
 - A roundabout with a radius of 7–13 m and exactly three roads becomes the prefab `un_14099` (off: `OSM2ETS_NO_SMALL_ROUNDS=1`). Other ways run on under its edge. It turns by up to 8° towards a short
-  third arm, so that the transition to a narrow road fits there.
+  third arm, so that the transition to a narrow road fits there: `un_1403j` and `un_1403k` in a row (30 m, as wide as arm and road), for which a T junction right
+  behind it moves away by up to 7 m; without the room `ch_4203b` (20 m).
 - Two carriageways of a classified road at most 9.5 m apart with crossings between them become one four-lane road (`ger29`) with the split `ch_4201a`, the
   transition `2i03b` and T junctions `un_1409t` (off: `OSM2ETS_NO_TWINMERGE=1`).
 - Two junctions close together: the one with the more important road is placed first, the other turns and slides until the curve between them is wide enough

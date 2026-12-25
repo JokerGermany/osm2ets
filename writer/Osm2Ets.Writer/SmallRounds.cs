@@ -24,6 +24,13 @@ public static class SmallRounds
 
     /// <summary>Ist der dritte Arm kürzer als so viel (m, ab der Mitte), dreht sich das Prefab bis zu so viel Grad nach ihm.</summary>
     public const float SideShort = 80, SideTurn = 8;
+    /// <summary>Übergang des dritten Arms zur schmalen Straße in zwei Stücken zu 15 m (je Seite 4,8 → 3,7 → 2,4 m, wie der Arm und wie ger4); Knoten 0 =
+    /// breites Ende. Der deutsche Übergang <see cref="Junctions.MinimTrans"/> ist am breiten Ende je Seite 0,5 m breiter als der Arm.</summary>
+    public static readonly Interchanges.PrefabDef TransWide = new("un_1403j", "/prefab2/fork_temp/un/un_fork_1-1_trans_1-1_narrow_15m.ppd", "default", "asph_new_05"),
+        TransSlim = new("un_1403k", "/prefab2/fork_temp/un/un_fork_1-1_narrow_trans_1-1_minim_15m.ppd", "default", "asph_new_05");
+    /// <summary>Länge (m) beider Stücke; so viel Straße bleibt dahinter mindestens; so weit rückt die nächste Kreuzung dafür höchstens weg.</summary>
+    public const float TransLength = 30, TransRest = 1.4f, TransRoom = 32, TransMove = 7;
+    public static bool WideFirst(Interchanges.PrefabDef t) => t.Unit == TransWide.Unit || t.Unit == TransSlim.Unit;
     /// <summary>Knoten der gebauten Kreisverkehre.</summary>
     public static readonly HashSet<long> Nodes = [];
     /// <summary>Wege, die am Rand enden (Ende am früheren Ring).</summary>
