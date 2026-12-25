@@ -1798,7 +1798,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             if keep[i]:
                 for n in ends(i):
                     if n is not None:
-                        use[n] = use.get(n, 0) + 1
+                        use[real(n)] = use.get(real(n), 0) + 1      # Fußwege haben an Feldwegen eigene Knoten
                         which = use_foot if foot[i] else use_road
                         which[real(n)] = which.get(real(n), 0) + 1
         for n, k in use_foot.items():           # … außer er hört dort auf: Dann führt sie ihn bis zur nächsten Straße weiter
@@ -1810,7 +1810,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                 continue
             if ei in remain and (a in remain[ei][2] or b in remain[ei][2]):
                 continue            # setzt das angeschnittene Ende einer weitergeführten Straße fort: Ohne es fehlte mitten in der Straße ein Stück
-            free = [n is None or ((use if foot[i] else use_road).get(n, 0) <= 1 and n not in sel_nodes) for n in ends(i)]
+            free = [n is None or ((use.get(real(n), 0) if foot[i] else use_road.get(n, 0)) <= 1 and n not in sel_nodes) for n in ends(i)]
             if not foot[i] and b - a < FOOT_LEAD_MIN and not any(free):     # zu kurz, um einen Fußweg weiterzuführen
                 free = [n is None or n not in sel_nodes and use_road.get(real(n), 0) - (use_foot.get(real(n)) == 1) <= 1 for n in ends(i)]
             if any(free) and not all(free):

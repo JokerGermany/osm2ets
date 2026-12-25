@@ -48,6 +48,21 @@ public static class MinorPush
                 && Vector2.Distance(p, new Vector2((float)q[0], (float)q[2])) < dist) return true;
         return false;
     }
+    /// <summary>Setzt der Weg <paramref name="r"/> die Straße <paramref name="o"/> an deren Ende geradeaus fort, ohne dass beide einen Knoten teilen (Fußwege haben an
+    /// Feldwegen eigene)? Dann ist er in der Nähe dieses Endes angeschlossen – weggeschoben, lief er neben ihr aus.</summary>
+    static bool GoesOnFrom(RoadEntry r, RoadEntry o, Vector2 p)
+    {
+        // Ende und Richtung hinaus
+        static (Vector2 P, Vector2 Out) End(RoadEntry e, bool start) => start ? (P(e.Points[0]), Vector2.Normalize(P(e.Points[0]) - P(e.Points[1]))) : (P(e.Points[^1]), Vector2.Normalize(P(e.Points[^1]) - P(e.Points[^2])));
+        foreach (bool a in new[] { true, false })
+        {
+            if ((a ? r.Start : r.End)?.Kind != "cut") continue;
+            var me = End(r, a); if (Vector2.Distance(p, me.P) >= ConnectedFree) continue;
+            foreach (bool b in new[] { true, false })
+                if (End(o, b) is var end && Vector2.Distance(me.P, end.P) < 1 && Vector2.Dot(me.Out, end.Out) < -MinParallel) return true;
+        }
+        return false;
+    }
     static float DistTo(Vector2 p, Vector2 a, Vector2 b) { var d = b - a; float l = d.LengthSquared(); return Vector2.Distance(p, l < 1e-6f ? a : a + d * Math.Clamp(Vector2.Dot(p - a, d) / l, 0, 1)); }
     private static bool IsMinor(RoadEntry r) => r.Runs.All(Junctions.IsMinorWay);
 
@@ -172,6 +187,7 @@ public static class MinorPush
                     // Straße beginnt, auf ganzer Länge über deren Fahrbahn, z. B. neben einem Drive-in)
                     if (!links && o.R is not null && nodeOf(o.R).Overlaps(mine)
                         && (!tracks || NearSharedEnd(r, o.R, p, ConnectedFree))) continue;
+                    if (tracks && o.R is not null && GoesOnFrom(r, o.R, p)) continue;
                     if (o.R is not null && (onto.Contains(o.R) || armsOf.TryGetValue(o.R, out var arms) && arms.Contains(r))) continue;
                     float dz = MathF.Abs(o.Y - (float)r.Points[i][1]);
                     if (dz > MaxDz) continue;
@@ -226,6 +242,10 @@ public static class MinorPush
             var s = new float[n];
             for (int i = 1; i < n; i++) s[i] = s[i - 1] + Vector2.Distance(P(r.Points[i - 1]), P(r.Points[i]));
             var sm = new Vector2[n];
+            // … auch ein Ende, an dem er eine Straße fortsetzt
+            bool Fixed(Vector2 q) => tracks && grid.TryGetValue(((int)MathF.Floor(q.X / cell), (int)MathF.Floor(q.Y / cell)), out var at)
+                                     && at.Select(k => obs[k].R).Distinct().Any(o => o is not null && GoesOnFrom(r, o, q));
+            bool onA = Fixed(P(r.Points[0])), onB = Fixed(P(r.Points[^1]));
             for (int i = 0; i < n; i++)
             {
                 Vector2 v = Vector2.Zero;
@@ -240,7 +260,7 @@ public static class MinorPush
                 // auch an Prefabs: deren Knoten bleibt liegen, sonst knickt die Straße gleich dahinter (gemessen: 4 m Versatz auf 5 m)
                 float Out(EndInfo? e, float d) => e?.Kind == "node" || (links || tracks) && e?.Kind == "prefab" ? Math.Clamp(d / Taper, 0, 1)
                     : e?.Kind == "prefab" && PrefabEnds ? Math.Clamp(d / PrefabTaper, 0, 1) : 1;
-                float fixA = Out(r.Start, s[i]), fixB = Out(r.End, s[^1] - s[i]);
+                float fixA = onA ? Math.Clamp(s[i] / Taper, 0, 1) : Out(r.Start, s[i]), fixB = onB ? Math.Clamp((s[^1] - s[i]) / Taper, 0, 1) : Out(r.End, s[^1] - s[i]);
                 sm[i] = v * MathF.Min(fixA, fixB);
             }
             for (int i = 0; i < n; i++)

@@ -94,7 +94,7 @@ internal static class StreetItems
             {
                 var st = styles[r][i]; Vector2 a = P(r.Points[i]), b = P(r.Points[i + 1]), d = b - a; if (d.LengthSquared() < 1e-4f) continue;
                 var side = Vector2.Normalize(new Vector2(-d.Y, d.X)) * st.ModelCenter;
-                Add(new(a + side, b + side, (float)r.Points[i][1], (float)r.Points[i + 1][1], Half(st), st.RoadType == "un11_sw"));
+                Add(new(a + side, b + side, (float)r.Points[i][1], (float)r.Points[i + 1][1], Half(st), st.RoadType is "un11_sw" or "un11_min_d"));
             }
         foreach (var (r, edge, _) in lanes)
             for (int i = 0; i + 1 < r.Points.Count; i++) Add(new(P(r.Points[i]), P(r.Points[i + 1]), (float)r.Points[i][1], (float)r.Points[i + 1][1], edge, false));

@@ -173,8 +173,11 @@ public static class Overlaps
                 bool noPrefab = NoPrefabNodes.Contains(node);
                 // Fuß-/Radweg an einer Straße: bis an den Fahrbahnrand führen (knapp darunter) statt um die eigene
                 // halbe Breite davor zu enden – sonst bleibt ein Streifen Gelände zwischen Weg und Straße
-                if (!noPrefab && FootToEdge && IsFoot(run) && others.Where(o => !IsFoot(o.Runs[0])).ToList() is { Count: > 0 } streets)
+                // (zweigt er von einem anderen Weg ab, bis an dessen Rand)
+                if (!noPrefab && FootToEdge && IsFoot(run))
                 {
+                    var streets = others.Where(o => !IsFoot(o.Runs[0])).ToList();
+                    if (streets.Count == 0 && WaysToEdge && ArcLength(br.R) >= WayBranchMin) streets = others.Where(o => !MapWriter.IsRail(o)).ToList();
                     foreach (var o in streets)
                         need = MathF.Max(need, NeededTrim(br.R, br.AtStart, o, Tolerance - FootReach, halfWidth, step: 0.1f));
                     if (need > Tolerance && need <= MaxTrim && ArcLength(br.R) >= need + 3)
@@ -244,6 +247,11 @@ public static class Overlaps
         }
         return trimmed;
     }
+
+    /// <summary>Kürzere (m) sind meist nur der Übergang vom Weg zur Straße daneben und liegen ganz auf ihr.</summary>
+    public const float WayBranchMin = 8f;
+    /// <summary>Fuß- und Radwege enden auch an einem anderen Weg erst an dessen Rand statt eine halbe Wegbreite davor.</summary>
+    public static bool WaysToEdge = Environment.GetEnvironmentVariable("OSM2ETS_NO_WAYS_TO_EDGE") != "1";
 
     /// <summary>Flacher als so (Grad) läuft ein Abzweig ohne Prefab unter die andere Straße, so viel (m) tiefer als sie.</summary>
     public const float FlatMerge = 40f, MergeDrop = 0.05f;
@@ -877,6 +885,8 @@ public static class Overlaps
                 if (!Enumerable.Range(0, 6).Any(k => Covered(k, 0.94f))) continue;
                 float cut = 0;
                 for (float s = 0; s <= LooseMax && s < total; s += 0.5f) if (Covered(s, 0.5f)) cut = s + 0.5f; else if (s > cut + 5) break;
+                // Punkt an Punkt mit dem Ende der anderen, nichts darüber hinaus: Er setzt sie fort, gekürzt bliebe ein Streifen Gelände
+                if (cut <= 0.5f && near.Any(o => Vector2.Distance(e, P(o.Points[0])) < 0.1f || Vector2.Distance(e, P(o.Points[^1])) < 0.1f)) continue;
                 if (cut <= 0 || cut >= LooseMax || total - cut < LooseKeep) continue;
                 // Punkte und Stile gemeinsam kürzen
                 var pts = st ? r.Points : Enumerable.Reverse(r.Points).ToList(); var sty = st ? own : Enumerable.Reverse(own).ToArray();

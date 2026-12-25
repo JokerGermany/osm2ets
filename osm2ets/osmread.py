@@ -26,7 +26,7 @@ KEPT_TAGS = (
     "sidewalk", "surface", "sidewalk:both", "sidewalk:left", "sidewalk:right", "footway", "cycleway", "path",
     "maxspeed:forward", "maxspeed:backward", "source:maxspeed", "maxspeed:type",
     "source:maxspeed:forward", "source:maxspeed:backward", "maxheight", "maxheight:physical",
-    "lane_markings", "overtaking",
+    "lane_markings", "overtaking", "informal",
 )
 
 _ALLOWED_VEHICLE_VALUES = frozenset({"yes", "designated", "permissive", "destination"})

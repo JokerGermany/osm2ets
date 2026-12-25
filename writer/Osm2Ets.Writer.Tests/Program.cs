@@ -1413,12 +1413,14 @@ static void LookListerReadsArchive()
 static void MinorWaysHiddenFromNavigation()
 {
     var track = MakeRoad("track", new[] { new[] { 0.0, 0, 0 }, new[] { 0.0, 0, -100 } }, MakeRun(0, 1, "track"));
-    var foot = MakeRoad("foot", new[] { new[] { 100.0, 0, 0 }, new[] { 100.0, 0, -100 } }, MakeRun(0, 1, "footway"));
+    var foot = MakeRoad("foot", new[] { new[] { 100.0, 0, 0 }, new[] { 100.0, 0, -100 } }, MakeRun(0, 1, "path"));
     var aisleRun = MakeRun(0, 1, "service"); aisleRun.Service = "parking_aisle";
     var aisle = MakeRoad("aisle", new[] { new[] { 200.0, 0, 0 }, new[] { 200.0, 0, -100 } }, aisleRun);
     var street = MakeRoad("street", new[] { new[] { 300.0, 0, 0 }, new[] { 300.0, 0, -100 } }, MakeRun(0, 1, "residential"));
+    var wildRun = MakeRun(0, 1, "path"); wildRun.Informal = true;
+    var wild = MakeRoad("wild", new[] { new[] { 400.0, 0, 0 }, new[] { 400.0, 0, -100 } }, wildRun);
     var input = new IntermediateFile { Format = IntermediateFile.ExpectedFormat, Version = 1,
-        Projection = new ProjectionInfo { Scale = 1, VerticalScale = 1 }, Roads = [track, foot, aisle, street] };
+        Projection = new ProjectionInfo { Scale = 1, VerticalScale = 1 }, Roads = [track, foot, aisle, street, wild] };
     var (map, _) = MapWriter.Build(input, MappingConfig.Load(ShippedMapping()));
     Road At(double x) => map.MapItems.Values.OfType<Road>().Single(r => Math.Abs(r.Node.Position.X - x) < 0.5);
     var t = At(0); var f = At(100); var a = At(200); var s = At(300);
@@ -1428,6 +1430,9 @@ static void MinorWaysHiddenFromNavigation()
     Check(!a.ShowInUiMap && a.GpsAvoid, $"Parkplatzgasse: ui_map {a.ShowInUiMap}, gps_avoid {a.GpsAvoid}");
     Check(s.ShowInUiMap && !s.GpsAvoid && !s.Secret, $"Wohnstraße unverändert: ui_map {s.ShowInUiMap}, gps_avoid {s.GpsAvoid}, secret {s.Secret}");
     Check(t.RoadType == "blke27" && t.Right.Look == "2_blke" && f.RoadType == "un11_sw" && a.RoadType == "ger4", $"Typen {t.RoadType}/{f.RoadType}/{a.RoadType}");
+    // Trampelpfad (informal=yes): Erde statt Asphalt
+    var w = At(400);
+    Check(w.RoadType == "un11_min_d" && w.Right.Look == "mud_01" && w.Right.LeftEdge == "un_sh_15_d" && !w.ShowInUiMap && w.GpsAvoid && !w.AiVehicles, $"Trampelpfad {w.RoadType}/{w.Right.Look}/{w.Right.LeftEdge}");
 }
 
 static void RestrictedWaysHidden()
@@ -4411,6 +4416,12 @@ static void GravelLeadHugsLine()
     var road = MakeRoad("r", [[-50, 0, 0], [200, 0, 0]], MakeRun(0, 1, "motorway"));
     MinorPush.Apply([road, way], run => (run.Highway == "motorway" ? 6 : 2.25f, 0), [], [], tracks: true);
     Check(way.Points[0][2] == 8 && way.Points[15][2] > 10 && way.Points[1][2] - 8 < 1, $"Ende {way.Points[0][2]:0.0}, 5 m dahinter {way.Points[1][2]:0.0}, Mitte {way.Points[15][2]:0.0}");
+    // ein Pfad, der eine Straße an ihrem Ende fortsetzt (ohne gemeinsamen Knoten): bleibt an ihr, statt neben ihr zu enden
+    var on = new RoadEntry { Id = "p", Role = "visible", Start = new EndInfo { Kind = "cut" }, End = new EndInfo { Kind = "cut" }, Points = [.. Enumerable.Range(0, 11).Select(i => new[] { 200 + i * 5.0, 0, i * 0.4 })],
+                             Runs = [new RunEntry { From = 0, To = 10, Highway = "path", Role = "visible" }] };
+    var end = MakeRoad("e", [[100, 0, 0], [200, 0, 0]], MakeRun(0, 1, "residential"));
+    MinorPush.Apply([end, on], run => (2.25f, 0), [], [], tracks: true);
+    Check(on.Points.Select((p, i) => Math.Abs(p[2] - i * 0.4)).Max() < 0.1, $"Pfad am Straßenende verschoben: {on.Points[0][2]:0.0}");
 }
 
 // ---------------------------------------------------------------- Rastplätze
@@ -5388,6 +5399,12 @@ static void BranchReachesEdge()
         double gap = Math.Abs(deg - 90) <= 30 ? d - 4 : d - h - 4;
         Check(n == 1 && s.Start!.Kind == "trimmed" && gap is > -0.35 and < 0.35, $"{deg}° {hw}: Stirnseite {gap:0.00} m vor dem Rand");
         Check(Math.Abs(s.Points[0][1] - (1 + Math.Abs(s.Points[0][0]) / 60)) < 0.04 && a.Points.Count == 3 && b.Points[0][0] == 0, $"{deg}°: Höhe {s.Points[0][1]:0.00} oder durchgehende Straße verändert");
+    }
+    // ein Pfad, der von einem anderen abzweigt, reicht bis unter dessen Rand
+    {
+        RoadEntry a = Way("a", 180, "path"), b = Way("b", 0, "path"), s = Way("s", 90, "path"); a.Points.Reverse(); (a.Start, a.End) = (a.End, a.Start);
+        int n = Overlaps.TrimBranches([a, b, s], [(a, b)], Half, []); double rim = Half(a.Runs[0]);
+        Check(n == 1 && s.Points[0][2] < rim && s.Points[0][2] > rim - 1 && s.Points[0][1] < 1.05, $"Pfad endet {s.Points[0][2] - rim:0.00} m neben dem anderen, Höhe {s.Points[0][1]:0.00}");
     }
     // nur zwei Enden mit spitzem Knick: wie bisher ganz frei gekürzt
     {

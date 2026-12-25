@@ -471,6 +471,7 @@ L5 adds all ways. Ways without truck traffic get their own flags in the game
 | `track` (farm/forest track) | `blke27` "blke road 1 dirt minim tmpl", look 2_blke/no_lanes (as in the SCS map in Germany) | secret road, GPS avoids, no AI traffic |
 | `track`, paved (`surface` asphalt/concrete/paved) | `ger4` (just under 5 m), wider ones (`lanes` > 1, `width` > 5 m) `ger3` (10 m); one-way `ger5` | as above, one-way with AI traffic |
 | `path`, `footway`, `cycleway`, `bridleway`, `pedestrian` | `un11_sw` "un sidewalk road" (3 m) | not on map/GPS, GPS avoids, no AI traffic |
+| the same with `informal=yes` (trodden path; not with a paved `surface`, on bridges or in tunnels) | `un11_min_d` "un 1-1 minim dirt", look mud_01, edge `un_sh_15_d` | as footways |
 | `service` = `parking_aisle`, `driveway`, `drive-through`, `emergency_access` | `ger4` "ger road 1 minim" | as footways |
 | other `service` ways | `ger4`, wider ones (`lanes` > 1, `width` > 5 m, short rest area access) `ger1` | as roads |
 | anything with `access=private`/`no` (no motor vehicle exception), e.g. company premises | usual type | secret road (on the map once driven), not in GPS, no AI traffic (`restricted`) |
