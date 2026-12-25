@@ -6370,6 +6370,9 @@ static void SmallRoundabout()
     using var src = FakePrefabs((SmallRounds.Tee.Prefab, [(new(0, 0, -18.61f), Vector3.UnitZ), (new(18.61f, 0, 0), -Vector3.UnitX), (new(0, 0, 18.61f), -Vector3.UnitZ)]));
     Junctions.Reset(); var plan = SmallRounds.PlanAt(node, arms)!;
     Check(plan.Def == SmallRounds.Tee && plan.Arms[2].Road.Id == "south" && Junctions.Prepare(plan, src, out var why), "nicht gesetzt");
+    // die Zufahrt ohne eigenen Arm reicht danach bis unter den Rand
+    var hub = plan.NodePos.SelectMany(u => plan.NodePos, (u, v) => (u, v)).MaxBy(w => System.Numerics.Vector3.Distance(w.u, w.v)) is var far ? (far.u + far.v) / 2 : default; bool under = SmallRounds.ReachUnder(roads, [plan]) == 1; var yp = yard.Points[0];
+    Check(under && Math.Abs(Math.Sqrt(Math.Pow(yp[0] - hub.X, 2) + Math.Pow(yp[2] - hub.Z, 2)) - SmallRounds.Under) < 0.05 && yp[1] < hub.Y, $"Zufahrt endet bei {yp[0]:0.0}, {yp[2]:0.0}");
     var s = plan.NodePos[plan.NodeOf[2]]; Check(MathF.Abs(s.X - 100) < 0.5f && MathF.Abs(s.Z - 68.6f) < 0.5f, $"Südarm bei {s}");
     // zu groß, zu schräg: Ring bleibt
     foreach (var l in new[] { Build(20), Build(9.5, 225) }) Check(SmallRounds.Prepare(l) == 0 && l.Count == 8, "Ring ersetzt");
