@@ -6382,6 +6382,19 @@ static void SmallRoundabout()
         var dq = tee.NodePos[tee.NodeOf[2]] - (tee.NodePos[tee.NodeOf[0]] + tee.NodePos[tee.NodeOf[1]]) / 2; double off = Math.Atan2(-dq.X, dq.Z) * 180 / Math.PI;
         Check(turned ? Math.Abs(off - 6) < 1 : Math.Abs(off) < 1, $"dritter Arm {reach:0} m: Prefab {off:0.0}° gedreht");
     }
+    // Einmündung gleich dahinter: rückt so weit ab, dass der Übergang (zwei Stücke, 30 m) hinpasst; weiter weg bleibt sie liegen
+    using (var two = FakePrefabs((SmallRounds.Tee.Prefab, [(new(0, 0, -18.61f), Vector3.UnitZ), (new(18.61f, 0, 0), -Vector3.UnitX), (new(0, 0, 18.61f), -Vector3.UnitZ)]),
+                                 (Junctions.TMM.Prefab, [(new(-8.94f, 0, 0), Vector3.UnitX), (new(0, 0, -8), Vector3.UnitZ), (new(0, 0, 8), -Vector3.UnitZ)])))
+        foreach (var (dist, room) in new[] { (53.0, 32.0), (70, 43.4) })
+        {
+            var lot = Build(9.5); var third = lot.Single(r => r.Id == "south"); third.Points[^1] = [100, 0, 50 + dist];
+            Check(SmallRounds.Prepare(lot) == 1, "Ring nicht ersetzt"); long at = SmallRounds.Nodes.Single(); Junctions.Reset();
+            var tee = SmallRounds.PlanAt(at, lot.Where(r => r.Id != "yard").Select(r => (R: r, AtStart: r.Start!.OsmNode == at)).ToList())!; Check(Junctions.Prepare(tee, two, out _), "nicht gesetzt");
+            var on = TwoWay("on", "residential", 13, 15, null, (100, 50 + dist), (100, 130 + dist)); var lane = TwoWay("lane", "service", 13, 16, null, (100, 50 + dist), (150, 50 + dist));
+            var t = new Junctions.Plan { OsmNode = 13, Anchor = new(100, 0, (float)(50 + dist)), Def = Junctions.TMM, Arms = [new(third, new(0, -1)), new(on, new(0, 1)), new(lane, new(1, 0))] };
+            Check(Junctions.Prepare(t, two, out var no), $"Einmündung nicht gesetzt: {no}");
+            float gap = Vector3.Distance(t.NodePos[t.NodeOf[0]], tee.NodePos[tee.NodeOf[2]]); Check(Math.Abs(gap - room) < 0.6, $"{dist:0} m: {gap:0.0} m zwischen den Prefabs");
+        }
     var s = plan.NodePos[plan.NodeOf[2]]; Check(MathF.Abs(s.X - 100) < 0.5f && MathF.Abs(s.Z - 68.6f) < 0.5f, $"Südarm bei {s}");
     // zu groß, zu schräg: Ring bleibt
     foreach (var l in new[] { Build(20), Build(9.5, 225) }) Check(SmallRounds.Prepare(l) == 0 && l.Count == 8, "Ring ersetzt");

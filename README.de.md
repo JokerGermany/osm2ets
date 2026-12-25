@@ -838,7 +838,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Spurzahl und Winkel ein Gabel-Prefab; der Ring bleibt rund, Nachbarstraßen weichen ihm aus (aus: `OSM2ETS_NO_ONEWAY_FORKS=1`). Der Kreisverkehr kommt
   als `roundabout` je Lauf aus der Pipeline.
 - Ein Kreisverkehr mit 7–13 m Radius und genau drei Straßen wird das Prefab `un_14099` (aus: `OSM2ETS_NO_SMALL_ROUNDS=1`). Weitere Wege laufen bis unter seinen Rand. Nach einem kurzen dritten
-  Arm dreht es sich bis 8°, damit dort der Übergang zu einer schmalen Straße passt.
+  Arm dreht es sich bis 8°, damit dort der Übergang zu einer schmalen Straße passt: `un_1403j` und `un_1403k` hintereinander (30 m, gleich breit wie Arm und Straße), wofür eine Einmündung
+  gleich dahinter bis 7 m abrückt; ohne Platz `ch_4203b` (20 m).
 - Zwei Fahrbahnen einer klassifizierten Straße, höchstens 9,5 m auseinander und mit Kreuzungen dazwischen, werden eine vierspurige Straße (`ger29`) mit
   Teilung `ch_4201a`, Übergang `2i03b` und Einmündungen `un_1409t` (aus: `OSM2ETS_NO_TWINMERGE=1`).
 - Zwei Kreuzungen dicht hintereinander: Die mit der wichtigeren Straße steht zuerst, die andere dreht und schiebt sich, bis der Bogen dazwischen weit

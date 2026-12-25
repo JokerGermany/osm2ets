@@ -331,7 +331,7 @@ public static class MapWriter
         FieldTransPlaced = 0;
         TransBends.Clear();
         // Flip: die Straße beginnt am Übergang (ihre Richtung liegt am anderen Ende fest) – sein Ursprung kommt an die Kreuzung
-        var fieldCuts = new Dictionary<(Junctions.Plan, int), (Vector3 P, Vector3 U, Interchanges.PrefabDef T, bool Flip)>();
+        var fieldCuts = new Dictionary<(Junctions.Plan, int), (Vector3 P, Vector3 U, Interchanges.PrefabDef T, bool Flip, Interchanges.PrefabDef? T2)>();
         var transHeads = new List<(Vector2 P, Vector2 Out)>();   // straßenseitige Enden der Übergänge
         var transNodes = new List<Vector3>();                    // … mit ihrer Höhe: waagrecht am Kreuzungs-Prefab
         foreach (var jp in junctionPlans)
@@ -353,6 +353,13 @@ public static class MapWriter
                 if (Junctions.Unmarked(st ? ar.Runs[0] : ar.Runs[^1])) transDef = Junctions.Plain(transDef);
                 var pts = st ? ar.Points : Enumerable.Reverse(ar.Points).ToList();
                 var p0 = ToVector(pts[0]);
+                // kleiner Kreisverkehr: zwei Stücke, die in der Breite genau passen, wenn der Platz reicht
+                Interchanges.PrefabDef? second = null;
+                if (narrowing && jp.Def == SmallRounds.Tee && (st ? ar.End : ar.Start)?.Kind == "prefab" && Interchanges.ArcLengthOf(ar) >= SmallRounds.TransLength + SmallRounds.TransRest)
+                {
+                    bool plain = Junctions.Unmarked(st ? ar.Runs[0] : ar.Runs[^1]); L = SmallRounds.TransLength;
+                    (transDef, second) = plain ? (Junctions.Plain(SmallRounds.TransWide), Junctions.Plain(SmallRounds.TransSlim)) : (SmallRounds.TransWide, SmallRounds.TransSlim);
+                }
                 var u = ToVector(pts[1]) - p0; u.Y = 0;
                 if (u.LengthSquared() < 1e-4f) continue;
                 u = Vector3.Normalize(u);
@@ -365,7 +372,7 @@ public static class MapWriter
                     return Relax.Tightest(new Vector2(pk.X, pk.Z) + o * L, o, far, Vector2.Normalize(into)) < 1 / Junctions.PairNarrow;
                 }
                 bool atPrefab = (st ? ar.End : ar.Start)?.Kind == "prefab";
-                if (Interchanges.ArcLengthOf(ar) < L + (atPrefab && (dirtArm || jp.Def == SmallRounds.Tee && Reaches()) ? Junctions.TransRestPrefab : Junctions.TransRest)) continue;
+                if (second is null && Interchanges.ArcLengthOf(ar) < L + (atPrefab && (dirtArm || jp.Def == SmallRounds.Tee && Reaches()) ? Junctions.TransRestPrefab : Junctions.TransRest)) continue;
                 // Übergang auf der Achse des Prefab-Arms (nicht der Feldwegrichtung), danach ein Bogen zurück auf den
                 // Feldweg – so lang, wie Feldweg und Umgebung zulassen (TransBendMax…TransBendMin m vom Knoten, keine
                 // andere Straße näher als TransClear m)
@@ -387,7 +394,7 @@ public static class MapWriter
                     bool turn = st && Junctions.Fixed.Contains(ar) && jp.Origin != jp.NodeOf[i];
                     if (st && !turn) Connector.Reverse(ar);
                     Junctions.Fixed.Add(ar);
-                    fieldCuts[(jp, i)] = (pk, dOut, transDef, turn);
+                    fieldCuts[(jp, i)] = (pk, dOut, transDef, turn, second);
                     continue;
                 }
                 for (float bend = TransBendMax; bend >= (narrowing ? L + 10 : TransBendMin) && fewest > 0; bend -= 5)
@@ -419,14 +426,14 @@ public static class MapWriter
                 if (np is null)
                 {
                     // zu kurz für einen Bogen: wie bisher Punkte bis L+2 m entfernen, Kopf in L m
-                    int Behind() { double acc = 0; int q = 1; for (; q < pts.Count; q++) { acc += Vector3.Distance(ToVector(pts[q - 1]), ToVector(pts[q])); if (acc > L + 2) break; } return q; }
+                    int Behind() { double acc = 0; int q = 1; for (; q < pts.Count; q++) { acc += Vector3.Distance(ToVector(pts[q - 1]), ToVector(pts[q])); if (acc > L + (second is null ? 2 : 0.5f)) break; } return q; }
                     int k = Behind();
-                    if (k >= pts.Count - 1)
+                    if (k >= pts.Count - 1 && second is null)
                     {
                         // gerade Straße ohne Zwischenpunkte bis zur nächsten Kreuzung: unterteilen, sonst entfiele der Übergang
                         SubdivideLinear(ar, L); pts = st ? ar.Points : Enumerable.Reverse(ar.Points).ToList(); k = Behind();
                     }
-                    if (k >= pts.Count - 1) continue;
+                    if (k >= pts.Count - (second is null ? 1 : 0)) continue;      // die zwei Stücke lassen nur den letzten Punkt übrig
                     np = [new double[] { head.X, p0.Y, head.Z }];
                     np.AddRange(pts.Skip(k));
                     jFar = k;
@@ -444,7 +451,7 @@ public static class MapWriter
                 bool flip = st && Junctions.Fixed.Contains(ar) && jp.Origin != jp.NodeOf[i];
                 if (st && !flip) Connector.Reverse(ar);
                 Junctions.Fixed.Add(ar);
-                fieldCuts[(jp, i)] = (pk, u, transDef, flip);
+                fieldCuts[(jp, i)] = (pk, u, transDef, flip, second);
             }
         var (pairs, reversed) = Connector.Plan(valid, Junctions.Fixed);
         if (Connector.Conflicts.Count > 0 && Junctions.ReOrigin(junctionPlans, Connector.Conflicts) is int ro and > 0)
@@ -954,13 +961,14 @@ public static class MapWriter
             var at = pf.Nodes[ni].Position;
             var tppd = prefabs!.Get(t.PpdPath);
             var loc = Interchanges.CalibrateNodes(tppd, t.Unit, Quaternion.Identity);
-            var v01 = loc[1] - loc[0];
+            bool wideFirst = SmallRounds.WideFirst(t);                 // Knoten 0 an der Kreuzung statt an der Straße
+            var v01 = wideFirst ? loc[0] - loc[1] : loc[1] - loc[0];   // von der Straße zur Kreuzung
             // Achse des Kreuzungsarms statt der Feldwegrichtung: beide Prefabs teilen den Knoten, er hat nur eine Richtung.
             // v380/v381 lag der Übergang entlang des Feldwegs, 4,7° gegen den Arm verdreht (Knick mitten in der
             // Prefab-Verbindung). Der Feldweg biegt danach ab.
             var uOut = ArmAxisOut(pf, ni, dir);
             var rot = Interchanges.YawTo(tppd, t.Unit, v01, -uOut);
-            var pos0 = at + uOut * new Vector2(v01.X, v01.Z).Length();
+            var pos0 = wideFirst ? at : at + uOut * new Vector2(v01.X, v01.Z).Length();
             var part = Prefab.Add(map, pos0, t.Unit, tppd, rot);
             // Lage nachjustieren: Straßenknoten genau auf den Kreuzungsknoten
             var delta = at - part.Nodes.MinBy(nn => Vector3.Distance(nn.Position, at))!.Position;
@@ -968,7 +976,7 @@ public static class MapWriter
             part.Variant = t.Variant; part.Look = t.Look; part.ViewDistance = 1400;
             PrefabTerrainPoints.Register(part, tppd);
             PrefabFootprint.Register(part, tppd);            // Gelände darunter absenken wie unter Kreuzungen
-            if (flip) part.ChangeOrigin(1);
+            if (flip != wideFirst) part.ChangeOrigin(1);
             int t1 = Vector3.Distance(part.Nodes[0].Position, at) < Vector3.Distance(part.Nodes[1].Position, at) ? 0 : 1;
             pf.Attach(ni, part, (ushort)t1);
             FieldTransPlaced++;
@@ -1019,6 +1027,11 @@ public static class MapWriter
                         if (fieldCuts.TryGetValue((jp, i), out var fc))
                         {
                             var (ftp, outer) = PutTransition(pf, ni, fc.T, fc.U, fc.Flip);
+                            if (fc.T2 is { } slim)
+                            {
+                                var before = ftp;
+                                (ftp, outer) = PutTransition(before, outer, slim, fc.U, fc.Flip);
+                            }
                             var ffr = Junctions.StartsAt(a.Road, ftp.Nodes[outer].Position) ? firstItem[a.Road].Node : lastItem[a.Road].ForwardNode;
                             ftp.Attach(outer, ffr);
                             if (fc.Flip) ftp.Nodes[outer].Rotation = MathEx.GetNodeRotation(fc.U);

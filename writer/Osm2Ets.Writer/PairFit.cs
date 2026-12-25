@@ -68,6 +68,26 @@ public static partial class Junctions
         return (best.Rot, move);
     }
 
+    /// <summary>Fehlen zwischen dem dritten Arm eines kleinen Kreisverkehrs und dieser Kreuzung ein paar Meter für den Übergang zur schmalen Straße
+    /// (<see cref="SmallRounds.TransRoom"/>), rückt sie längs ihrer durchgehenden Straße so weit weg.</summary>
+    static Vector2 RoundRoom(Plan p, Vector3[] local, Func<int, Vector2> outOf, float rot, Vector2 move)
+    {
+        if (p.Def != TMM || p.SnapArm >= 0) return default;
+        var c = PlanCenter(p, local, Quaternion.Identity); var a0 = new Vector2(p.Anchor.X, p.Anchor.Z) + move; float x = MathF.Cos(rot), y = MathF.Sin(rot);
+        Vector2 Turn(Vector2 v) => new(v.X * x - v.Y * y, v.X * y + v.Y * x);
+        for (int i = 0; i < 2; i++)
+        {
+            var r = p.Arms[i].Road; if (!PlacedEnds.TryGetValue(r, out var q) || q.Plan == p || q.Plan.Def != SmallRounds.Tee || q.Arm != 2 || r.Runs.Any(u => u.Bridge || u.Tunnel)) continue;
+            int k = p.NodeOf[i]; var at = a0 + Turn(new(local[k].X - c.X, local[k].Z - c.Z)); var np = P(V(q.Plan.NodePos[q.Plan.NodeOf[2]]));
+            float need = SmallRounds.TransRoom - Vector2.Distance(at, np);
+            // die Straße auf der anderen Seite muss lang genug bleiben
+            if (need is <= 0 or > SmallRounds.TransMove || Interchanges.ArcLengthOf(p.Arms[1 - i].Road) < 25 + need) return default;
+            if (NodeDebug) Console.Error.WriteLine(FormattableString.Invariant($"ROOM {p.OsmNode} {need:0.0} m"));
+            return -Turn(outOf(k)) * need;
+        }
+        return default;
+    }
+
     static bool Fittable(Def d) => d == TR1 || d == TMINIM || d == TENTER || d == TMM || d == XMM || d == XMINIM || d == XR1 || d == FieldT;
 
     /// <summary>

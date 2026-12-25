@@ -2816,7 +2816,7 @@ public static partial class Junctions
 
     /// <summary>Prefab ohne Fahrbahnmarkierung. Von den Kreuzungen schmaler Wege haben laut .pmd nur ch_4203b und ger_14006 diese Variante;
     /// bei den übrigen (mod_ger_42 … 47, nur „clean“) sind die Markierungen Zusatzteile (<see cref="PrefabParts"/>).</summary>
-    public static Interchanges.PrefabDef Plain(Interchanges.PrefabDef d) => d == MinimTrans || d == XMM.Prefab ? d with { Variant = "no_lines" } : d;
+    public static Interchanges.PrefabDef Plain(Interchanges.PrefabDef d) => d == MinimTrans || d == XMM.Prefab || SmallRounds.WideFirst(d) ? d with { Variant = "no_lines" } : d;
     public static bool UseMinimTrans = Environment.GetEnvironmentVariable("OSM2ETS_NO_MINIM_TRANS") != "1";
     /// <summary>Ist der Arm am Prefab-Knoten <paramref name="node"/> so breit wie eine Landstraße?</summary>
     public static bool WideArm(Def d, ushort node) => RestAreas.IsTee(d) && node == d.Side[0] || d == SmallRounds.Tee || d == TR2 && node == d.Side[0] || d == TR1 || d == XR1 || d == XDIRT || d == TENTER
@@ -4235,6 +4235,8 @@ public static partial class Junctions
             (bestRot, nudge) = pf;
             for (int i = 0; i < p.Arms.Length; i++) p.Bend[i] = BendLength(ArmDev(p.Arms[i], Out(p.NodeOf[i]), bestRot, p.Anchor));
         }
+        // kurz hinter dem dritten Arm eines kleinen Kreisverkehrs: so weit abrücken, dass sein Übergang zur schmalen Straße hinpasst
+        if (trans1 is null && !loose) nudge += RoundRoom(p, localPos, Out, bestRot, nudge);
 
         // Drehung als Quaternion: lokalen Ausgang von Knoten 0 auf die Zielrichtung drehen
         var v0 = Out(p.NodeOf[0]);
