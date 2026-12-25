@@ -22,6 +22,9 @@ public static class SmallRounds
     /// <summary>Außenrand (m ab der Mitte) des Prefabs: bis dorthin reichen die übrigen Wege.</summary>
     public const float Rim = 11.5f;
 
+    /// <summary>Ist der dritte Arm kürzer als so viel (m, ab der Mitte), dreht sich das Prefab bis zu so viel Grad nach ihm.</summary>
+    public const float SideShort = 80, SideTurn = 8;
+    /// <summary>Knoten der gebauten Kreisverkehre.</summary>
     public static readonly HashSet<long> Nodes = [];
     /// <summary>Wege, die am Rand enden (Ende am früheren Ring).</summary>
     public static readonly List<(RoadEntry R, bool AtStart)> Rest = [];

@@ -356,7 +356,16 @@ public static class MapWriter
                 var u = ToVector(pts[1]) - p0; u.Y = 0;
                 if (u.LengthSquared() < 1e-4f) continue;
                 u = Vector3.Normalize(u);
-                if (Interchanges.ArcLengthOf(ar) < L + (dirtArm && (st ? ar.End : ar.Start)?.Kind == "prefab" ? Junctions.TransRestPrefab : Junctions.TransRest)) continue;
+                // kurzes Stück bis zur nächsten Kreuzung: auch ein schmaler Übergang, wenn die Straße dahinter ohne engen Bogen hinüberfindet
+                bool Reaches()
+                {
+                    var o = -Vector2.Normalize(new Vector2(jp.Inward[jp.NodeOf[i]].X, jp.Inward[jp.NodeOf[i]].Z)); var fe = ToVector(pts[^1]); var fb = ToVector(pts[^2]);
+                    var far = new Vector2(fe.X, fe.Z); var into = far - new Vector2(fb.X, fb.Z); if (into.LengthSquared() < 1e-4f) return false;
+                    foreach (var q in junctionPlans) for (int k = 0; k < q.NodePos.Length; k++) if (q != jp && Vector3.Distance(q.NodePos[k], fe) < 1) into = new(q.Inward[k].X, q.Inward[k].Z);
+                    return Relax.Tightest(new Vector2(pk.X, pk.Z) + o * L, o, far, Vector2.Normalize(into)) < 1 / Junctions.PairNarrow;
+                }
+                bool atPrefab = (st ? ar.End : ar.Start)?.Kind == "prefab";
+                if (Interchanges.ArcLengthOf(ar) < L + (atPrefab && (dirtArm || jp.Def == SmallRounds.Tee && Reaches()) ? Junctions.TransRestPrefab : Junctions.TransRest)) continue;
                 // Übergang auf der Achse des Prefab-Arms (nicht der Feldwegrichtung), danach ein Bogen zurück auf den
                 // Feldweg – so lang, wie Feldweg und Umgebung zulassen (TransBendMax…TransBendMin m vom Knoten, keine
                 // andere Straße näher als TransClear m)
