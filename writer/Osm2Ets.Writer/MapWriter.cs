@@ -1725,6 +1725,7 @@ public static class MapWriter
         style.Left?.ApplyTo(road.Left);
         style.Right?.ApplyTo(road.Right);
         road.Boundary = style.Boundary;
+        road.Material = style.Material is { } belag ? new Token(belag) : default;      // auch zurücksetzen: Append übernimmt den Belag des vorigen Stücks
         ApplyFlags(road, style);
         // Geländer an beiden Modellrändern (Brücken), Brückenkörper links (zur Gegenfahrbahn); alle
         // Plätze immer setzen – Append übernimmt die Einstellungen des vorigen Stücks

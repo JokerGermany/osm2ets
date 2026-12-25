@@ -1432,7 +1432,9 @@ static void MinorWaysHiddenFromNavigation()
     Check(t.RoadType == "blke27" && t.Right.Look == "2_blke" && f.RoadType == "un11_sw" && a.RoadType == "ger4", $"Typen {t.RoadType}/{f.RoadType}/{a.RoadType}");
     // Trampelpfad (informal=yes): Erde statt Asphalt
     var w = At(400);
-    Check(w.RoadType == "un11_min_d" && w.Right.Look == "mud_01" && w.Right.LeftEdge == "un_sh_15_d" && !w.ShowInUiMap && w.GpsAvoid && !w.AiVehicles, $"Trampelpfad {w.RoadType}/{w.Right.Look}/{w.Right.LeftEdge}");
+    Check(w.RoadType == "look29" && w.Material == "32" && !w.ShowInUiMap && w.GpsAvoid && !w.AiVehicles && f.Material != "32", $"Trampelpfad {w.RoadType}/{w.Material}, Fußweg {f.Material}");
+    var cfg = MappingConfig.Load(ShippedMapping()); var g = MakeRun(0, 1, "footway"); g.Surface = "ground"; var gb = MakeRun(0, 1, "footway"); gb.Surface = "ground"; gb.Bridge = true;
+    Check(cfg.Resolve(g).RoadType == "look29" && cfg.Resolve(gb).RoadType == "un11_sw", "Fußweg auf Erde / auf einer Brücke");
 }
 
 static void RestrictedWaysHidden()
@@ -5405,6 +5407,10 @@ static void BranchReachesEdge()
         RoadEntry a = Way("a", 180, "path"), b = Way("b", 0, "path"), s = Way("s", 90, "path"); a.Points.Reverse(); (a.Start, a.End) = (a.End, a.Start);
         int n = Overlaps.TrimBranches([a, b, s], [(a, b)], Half, []); double rim = Half(a.Runs[0]);
         Check(n == 1 && s.Points[0][2] < rim && s.Points[0][2] > rim - 1 && s.Points[0][1] < 1.05, $"Pfad endet {s.Points[0][2] - rim:0.00} m neben dem anderen, Höhe {s.Points[0][1]:0.00}");
+        // sehr schmale Wege: bis zur Mitte
+        a = Way("a", 180, "path"); b = Way("b", 0, "path"); s = Way("s", 90, "path"); a.Points.Reverse(); (a.Start, a.End) = (a.End, a.Start);
+        Overlaps.TrimBranches([a, b, s], [(a, b)], _ => 0.6f, []);
+        Check(s.Points[0][2] < 0.6 && s.Start!.Kind == "trimmed", $"schmaler Pfad endet {s.Points[0][2]:0.00} m neben der Mitte des anderen");
     }
     // nur zwei Enden mit spitzem Knick: wie bisher ganz frei gekürzt
     {
