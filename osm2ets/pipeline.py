@@ -324,16 +324,27 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
             if height is not None and sight_m > 0:
                 from .extras import FOOT_ONLY
                 from .network import is_tunnel
-                from .sight import read_sight
-                sight = read_sight(input_path, dem0.sample, pr0, sight_m)
-                lines = []
-                for e in [e for e in net2.edges if e.role not in (None, "blocked")] + list(end_parts):
-                    if e.highway in FOOT_ONLY or is_tunnel(e.way.tags):
+                from .sight import read_sight, shown_lines
+                from .terrain import map_surface
+                lines, others = [], []
+                for e in net2.edges + list(end_parts):
+                    main = e.role not in (None, "blocked") and e.highway not in FOOT_ONLY
+                    if e.role == "blocked" or is_tunnel(e.way.tags) or not (main or e.highway in vis_classes):
                         continue
                     pl = [vis_loc[n] for n in e.node_ids() if n in vis_loc]
                     if len(pl) >= 2:
-                        lines.append(pr0.forward(np.array([p[0] for p in pl]), np.array([p[1] for p in pl])))
-                sight.add_eyes(lines)
+                        on_bridge = e.way.tags.get("bridge", "no") != "no"
+                        (lines if main else others).append((pr0.forward(np.array([p[0] for p in pl]), np.array([p[1] for p in pl])), [on_bridge] * (len(pl) - 1)))
+                # Es zählt das Gelände, das die Karte bekommt, nicht das rohe Höhenmodell
+                # nahe jeder Straße gleicht sich das Gelände an sie an, auch an die gezeigten Wege: erst mit allen in der Nähe rechnen, dann
+                # nur mit denen, die man dabei sieht
+                from scipy.spatial import cKDTree
+                main_pts = cKDTree(np.concatenate([p for p, _ in lines])) if lines else None
+                others = [o for o in others if main_pts is not None and min(main_pts.query(o[0])[0]) <= 2 * sight_m]
+                surface, tops = map_surface(lines, dem0, profile, sight_m + 50.0, others)
+                sight = read_sight(input_path, surface, pr0, sight_m)
+                sight.add_eyes(tops)
+                sight.height, _ = map_surface(lines, dem0, profile, sight_m + 50.0, shown_lines(sight, others))
 
                 def seen(lon, lat, _s=sight, _pr=pr0):
                     return _s.seen(_pr.forward(np.array([lon]), np.array([lat]))[0])

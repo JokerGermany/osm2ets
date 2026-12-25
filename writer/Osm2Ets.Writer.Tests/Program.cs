@@ -201,6 +201,7 @@ var tests = new List<(string Name, Action Body)>
     ("Straßen, die an einer Ecke aneinanderstoßen: eine Straße, der Fußweg am Knoten endet daneben; Sichtstücke lösen Fußwege ebenso", StreetCorners),
     ("Abgeschnittener Straßenrest an einer Kreuzung: verlängert, wenn Platz ist; dreispuriger Rest zweispurig", ShortStubsAtJunction),
     ("Wendeschleife zwischen zwei Kreuzungen: Einmündung nach dem Anfang der Schleife", TurningLoop),
+    ("Zwei Zufahrten dicht nebeneinander: eine behält die Einmündung, 3-m-Stummel entfällt", TwinDrives),
     ("Nebenfahrbahn dicht neben der Straße: rückt hinaus und mündet an beiden Enden quer", LaybyWidened),
     ("Gelöster Weg vor einem Prefab: bis an den Rand, schräg ankommend quer eingebogen, auf dessen Höhe", DetachedWayReachesPrefab),
     ("Zufahrt, deren Straße in der Karte weiter außen liegt: endet dort, kein Stück jenseits davon", DrivewayStopsAtMovedRoad),
@@ -6452,6 +6453,23 @@ static void ShortStubsAtJunction()
     var south = Seen(TwoWay("s", "tertiary", 2, 3, 3, (0, 0), (0, 44))); south.End = new() { Kind = "cut", Open = true }; l = [.. Build().Where(r => r.Id != "s"), south];
     Check(MapWriter.TurnLaneRuns(l) == 1 && south.Runs[0].Lanes == 2, "Rest bleibt dreispurig");
     south.Role = "core"; south.Runs[0].Lanes = 3; Check(MapWriter.TurnLaneRuns(l) == 0, "befahrbarer Abschnitt verschmälert");
+}
+
+static void TwinDrives()
+{
+    static List<RoadEntry> Net(double gap)
+    {
+        List<RoadEntry> l = [TwoWay("n", "residential", 1, 2, null, (0, -80), (0, 0)), TwoWay("k", "residential", 2, 3, null, (0, 0), (0, gap)), TwoWay("s", "residential", 3, 4, null, (0, gap), (0, 90)),
+                             TwoWay("a", "service", 2, 5, null, (0, 0), (90, 0)), TwoWay("b", "service", 3, 6, null, (0, gap), (60, gap)), TwoWay("stub", "service", 7, 4, null, (3, 90), (0, 90)),
+                             TwoWay("s2", "residential", 4, 8, null, (0, 90), (0, 200))];
+        foreach (var r in l) r.Role = MappingConfig.VisibleRole;
+        return l;
+    }
+    var l = Net(6); Junctions.DetachMinorWays(l, _ => 2.5f, []);
+    Check(l.All(r => r.Id is not ("k" or "stub")) && l.Single(r => r.Id == "b").Start!.Kind == "trimmed" && l.Single(r => r.Id == "a").Start!.Kind == "node", string.Join(", ", l.Select(r => $"{r.Id} {LenOf(r):0} m {r.Start?.Kind}")));
+    l = Net(30); Junctions.DetachMinorWays(l, _ => 2.5f, []);
+    Check(l.Any(r => r.Id == "k") && l.Single(r => r.Id == "b").Start!.Kind == "node", "Zufahrten mit genug Abstand gelöst");
+    Junctions.Detached.Clear();
 }
 
 static void LaybyWidened()

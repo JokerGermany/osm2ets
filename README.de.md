@@ -386,7 +386,8 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      aus sieht (`extras.visible_sight_m`, Vorgabe 300 m Sichtweite, 0 = aus): Sichtlinie von 2,5 m über der Fahrbahn,
      verdeckt durch Gelände, OSM-Gebäude und Wald (mehr als 10 m unterhalb der Wipfel, 15 m über dem Boden). Verdeckte Lücken bis 40 m zählen mit, an Knoten geht es geradeaus,
      sonst in alle Abzweige, höchstens viermal die Sichtweite. Für Fuß- und Radwege gilt dasselbe. An zu steilen Stellen bleibt das Ende offen. Nur mit
-     Geländemodell.
+     Geländemodell. Es zählt das Gelände der Karte (geglättet und neben Straßen an deren Höhe angeglichen, `terrain.map_surface`), nicht das rohe
+     Höhenmodell: Einen schmalen Wall neben der Autobahn etwa gibt es dort nicht, also verdeckt er auch nichts. Auf Brücken sitzt das Auge über der Fahrbahn.
    - Dazu kommen alle Straßen, Feld-, Fuß- und Radwege, die man auf diese Entfernung sieht, auch wenn kein Stück davon in
      `visible_near_m` liegt (`extras.visible_stretch_m`, Vorgabe 50 m, 0 = aus): die Wohnstraße 70 m neben der Autobahn mit
      ihren Zufahrten, Abzweige gezeigter Wege, Umfahrungen von Hallen. Geprüft wird alle 10 m. Freistehende Stücke, von

@@ -47,16 +47,24 @@ class Sight:
         self._cells: dict = {}
 
     def add_eyes(self, lines) -> None:
-        """Augen alle EYE_STEP_M entlang der Straßenlinien (Nx2 in Echtmetern)."""
-        out = [self.eyes[:, :2]]
+        """Augen alle EYE_STEP_M entlang der Straßenlinien (in Echtmetern: Nx2 auf dem Gelände oder Nx3 mit der Fahrbahnhöhe)."""
+        out = []
         for p in lines:
             p = np.asarray(p, float)
+            if p.shape[1] == 2:
+                p = np.column_stack([p, np.full(len(p), np.nan)])
             for a, b in zip(p, p[1:]):
-                n = max(1, int(np.ceil(np.hypot(*(b - a)) / EYE_STEP_M)))
+                n = max(1, int(np.ceil(np.hypot(*(b - a)[:2]) / EYE_STEP_M)))
                 out.append(a + (np.arange(n) / n)[:, None] * (b - a))
             out.append(p[-1:])
-        xy = np.concatenate(out)
-        self.eyes = np.column_stack([xy, np.asarray(self.height(xy), float) + EYE_M])
+        if not out:
+            return
+        new = np.concatenate(out)
+        ground = np.isnan(new[:, 2])
+        if ground.any():
+            new[ground, 2] = np.asarray(self.height(new[ground, :2]), float)
+        new[:, 2] += EYE_M
+        self.eyes = np.concatenate([self.eyes, new])
         self.eyes = self.eyes[np.isfinite(self.eyes[:, 2])]
         # Raster mit der Sichtweite als Zellengröße: je Punkt nur die Augen der Nachbarzellen prüfen
         self._cells = {}
@@ -128,6 +136,22 @@ class Sight:
                 if top > eyes[i, 2] + u * (z - eyes[i, 2]):
                     blocked[i] = True
         return not blocked.all()
+
+
+SHOWN_STEP_M = 20.0     # Prüfpunkte für shown_lines
+SHOWN_MIN_M = 50.0      # so viel von einem Weg (oder die Hälfte) muss zu sehen sein
+
+
+def shown_lines(sight: Sight, lines: list) -> list:
+    """Die Linien (Nx2, Brücken), von denen man mindestens SHOWN_MIN_M oder die Hälfte sieht."""
+    out = []
+    for xy, bridge in lines:
+        s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+        t = np.linspace(0, s[-1], max(2, int(np.ceil(s[-1] / SHOWN_STEP_M)) + 1))
+        got = np.mean([sight.seen((np.interp(u, s, xy[:, 0]), np.interp(u, s, xy[:, 1]))) for u in t])
+        if got >= 0.5 or got * s[-1] >= SHOWN_MIN_M:
+            out.append((xy, bridge))
+    return out
 
 
 def read_sight(input_path: str, height, projector, range_m: float) -> Sight:

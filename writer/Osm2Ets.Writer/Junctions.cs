@@ -1034,6 +1034,9 @@ public static partial class Junctions
     /// <summary>Straßen, die an einer Ecke aneinanderstoßen, verbinden (aus: OSM2ETS_NO_CORNERJOIN=1).</summary>
     public static bool UseCornerJoin = Environment.GetEnvironmentVariable("OSM2ETS_NO_CORNERJOIN") != "1";
 
+    /// <summary>So nah (m) beieinander passen zwei Einmündungen auf derselben Straßenseite nicht mehr.</summary>
+    const float TwinDriveGap = 10f, StubGone = 8f;
+
     public static int DetachMinorWays(List<RoadEntry> roads, Func<RunEntry, float> halfWidth, List<string> warnings)
     {
         if (!UseMinorDetach) return 0;
@@ -1079,6 +1082,36 @@ public static partial class Junctions
             Detached.Add((m.R, m.AtStart));
             detached++;
             return true;
+        }
+        // 0. zwei Zufahrten dicht nebeneinander auf derselben Seite einer Straße: Für beide gibt es kein Prefab, die kürzere hört am Fahrbahnrand auf
+        {
+            // 3 bis 8 m Straße bis zum Fußweg: zu kurz für einen Kreuzungsarm
+            var all = Ends();
+            foreach (var r in roads.Where(r => r.Role == MappingConfig.VisibleRole && !r.Closed && r.Runs[0].Highway == "service" && Interchanges.ArcLengthOf(r) < StubGone).ToList())
+            {
+                int At(EndInfo? e) => e is { Kind: "node", OsmNode: long n } ? all[n].Count(x => x.R != r && !Minor(x)) : 0;
+                int a = At(r.Start), b = At(r.End);
+                if (Math.Min(a, b) == 0 && Math.Max(a, b) >= 2) { roads.Remove(r); removed++; }
+            }
+            foreach (var k in roads.Where(r => r.Role == MappingConfig.VisibleRole && !r.Closed && !IsMinorWay(r.Runs[0]) && Interchanges.ArcLengthOf(r) < TwinDriveGap).ToList())
+            {
+                if (!roads.Contains(k)) continue;
+                var ends = Ends();
+                if (k.Start is not { Kind: "node", OsmNode: long na } || k.End is not { Kind: "node", OsmNode: long nb } || na == nb) continue;
+                List<(RoadEntry R, bool AtStart)> Rest(long n) => ends[n].Where(e => e.R != k && roads.Contains(e.R) && !Minor(e)).ToList();
+                var la = Rest(na); var lb = Rest(nb);
+                if (la.Count != 2 || lb.Count != 2) continue;
+                bool Drive((RoadEntry R, bool AtStart) e) => e.R.Role == MappingConfig.VisibleRole && RunAt(e) is { Highway: "service", Bridge: false, Tunnel: false };
+                var pairs = la.Where(Drive).SelectMany(a => lb.Where(Drive).Select(b => (A: a, B: b)))
+                    .Where(q => q.A.R != q.B.R && Vector2.Dot(AwayWithin(q.A.R, q.A.AtStart, SmallAway), AwayWithin(q.B.R, q.B.AtStart, SmallAway)) > 0.87f).ToList();
+                if (pairs.Count != 1) continue;
+                var (a1, b1) = pairs[0]; bool first = Interchanges.ArcLengthOf(a1.R) < Interchanges.ArcLengthOf(b1.R);
+                var gone = first ? a1 : b1; long at = first ? na : nb;
+                Detach(gone, [.. (first ? la : lb).Where(e => e != gone).Select(e => e.R), k], at);
+                // die Straße läuft dort jetzt durch
+                var other = (first ? la : lb).First(e => e != gone);
+                if (roads.Contains(k) && other.R != k && !RunAt(other).Oneway && !k.Runs.Any(x => x.Oneway)) JoinPair(roads, other, (k, first));
+            }
         }
         // 1. kurzer Kreuzungsarm über einen Knoten mit nur Feld-/Fußwegen hinweg
         bool again = true;
@@ -2278,6 +2311,7 @@ public static partial class Junctions
         public int SnapArm = -1;                // Arm, der direkt an ein anderes Prefab anschließt
         public (Plan Plan, int Arm) SnapTo;                  // ppd-Knoten, der Ursprung des Prefabs wird              // Bogenlänge je Arm (m)
         public ushort[]? ForceNodes;           // feste Zuordnung Arm → Knoten (Einbahn-Rollen)
+        public bool Near;                      // Richtung der Arme nach den ersten Metern (letzter Versuch)
         public bool Looped;                    // Richtung der Schleifen nach ihrem Anfang (zweiter Versuch)
         public Quaternion Rotation;
         public Vector3 Position;               // Lage von Knoten 0 (für Prefab.Add)
@@ -3907,6 +3941,12 @@ public static partial class Junctions
         if (bestNodes is null && !p.Looped && p.Arms.Any(a => a.Loop is not null))
         {
             p.Looped = true; p.Arms = [.. p.Arms.Select(a => new Arm(a.Road, a.Loop ?? a.Away))];
+            return Prepare(p, src, out reason);
+        }
+        // zuletzt nach den ersten Metern: Eine Straße, die bald abknickt, zeigt über 40 m woanders hin, als sie abgeht
+        if (bestNodes is null && !p.Near && p.Arms.Select(a => new Arm(a.Road, AwayWithin(a.Road, StartsAt(a.Road, p.Anchor), SmallAway), a.Loop)).ToArray() is var close && close.All(a => a.Away.LengthSquared() > 0.5f))
+        {
+            p.Near = true; p.Arms = close;
             return Prepare(p, src, out reason);
         }
         if (bestNodes is null) { reason = $"Winkel der Arme passen nicht zum Prefab ({p.Def.Prefab.Unit}: {string.Join(", ", p.Arms.Select(a => $"{a.Road.Id} {(Ang(a.Away) * 180 / MathF.PI + 450) % 360:0}°"))})"; return false; }

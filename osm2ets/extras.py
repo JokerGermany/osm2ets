@@ -914,6 +914,9 @@ SIDEWALK_KEYS = ("footway", "cycleway", "path")
 TRACK_LINK_M, TRACK_LINK_ROOM_M = 10.0, 24.0
 
 
+FOOT_LEAD_MIN = 8.0     # kürzere Straßenstummel (m) setzen keinen Fußweg fort: Für einen Kreuzungsarm reicht es nicht
+
+
 def track_links(ways: list, input_path: str, to_xy) -> tuple:
     """Kurze Pfade (highway=path, höchstens TRACK_LINK_M m) von einem Feldweg zu einem anderen: Dort wechselt man zwischen zwei Feldwegen,
     die dicht nebeneinander laufen. Sie werden selbst Feldweg, damit eine Kreuzung entsteht. Rückgabe: neue Liste, ihre OSM-IDs."""
@@ -1512,26 +1515,29 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                     out[real(ids[-1])] = out.get(real(ids[-1]), 0) + 1
             return out
 
-        # ein Fußweg braucht dort irgendeinen Weg, eine Straße eine andere Straße (sonst bliebe ein Stummel bis zum Fußweg) – oder
-        # einen Fußweg, der dort aufhört: Dann ist sie seine Fortsetzung bis zur nächsten Straße
-        roads_at, foot_at = shown_nodes(False), shown_nodes(True)
-        at_any = set(roads_at) | set(foot_at)
-        at_road = set(roads_at) | {n for n, k in foot_at.items() if k == 1}
-        for e in net.edges:
-            if not (usable(e) or e.idx in remain and e.idx in cover) or is_tunnel(e.way.tags) or geo(e.idx) is None:
-                continue
-            ids, _, cum = geo(e.idx)
-            lo, hi = remain[e.idx][:2] if e.idx in remain else (0.0, cum[-1])
-            at = at_any if e.highway in FOOT_ONLY else at_road
-            at0, at1 = lo > 0.0 or ids[0] in at, hi < cum[-1] or ids[-1] in at
-            have = _merge(cover[e.idx], gap_m) if e.idx in cover else []
-            # Lücken der Kante: vor dem ersten, hinter dem letzten Stück, ohne Stück die ganze Kante – nur, wenn der Knoten
-            # dort (bei der ganzen Kante beide) schon an einer gezeigten Straße liegt
-            holes = [(lo, have[0][0], at0), (have[-1][1], hi, at1)] if have else [(lo, hi, at0 and at1)]
-            for a, b, ok in holes:
-                if ok and tol_m < b - a <= link_m and not any(ids[k] in cut_nodes and a - cut_m <= cum[k] <= b + cut_m for k in range(len(ids))):
-                    add(e.idx, a, b, False)
-                    stats["links"] += 1
+        def close_links() -> None:
+            # ein Fußweg braucht dort irgendeinen Weg, eine Straße eine andere Straße (sonst bliebe ein Stummel bis zum Fußweg) – oder
+            # einen Fußweg, der dort aufhört: Dann ist sie seine Fortsetzung bis zur nächsten Straße
+            roads_at, foot_at = shown_nodes(False), shown_nodes(True)
+            at_any = set(roads_at) | set(foot_at)
+            at_road = set(roads_at) | {n for n, k in foot_at.items() if k == 1}
+            for e in net.edges:
+                if not (usable(e) or e.idx in remain and e.idx in cover) or is_tunnel(e.way.tags) or geo(e.idx) is None:
+                    continue
+                ids, _, cum = geo(e.idx)
+                lo, hi = remain[e.idx][:2] if e.idx in remain else (0.0, cum[-1])
+                at = at_any if e.highway in FOOT_ONLY else at_road
+                at0, at1 = lo > 0.0 or ids[0] in at, hi < cum[-1] or ids[-1] in at
+                have = _merge(cover[e.idx], gap_m) if e.idx in cover else []
+                # Lücken der Kante: vor dem ersten, hinter dem letzten Stück, ohne Stück die ganze Kante – nur, wenn der Knoten
+                # dort (bei der ganzen Kante beide) schon an einer gezeigten Straße liegt
+                holes = [(lo, have[0][0], at0), (have[-1][1], hi, at1)] if have else [(lo, hi, at0 and at1)]
+                for a, b, ok in holes:
+                    if ok and tol_m < b - a <= link_m and not any(ids[k] in cut_nodes and a - cut_m <= cum[k] <= b + cut_m for k in range(len(ids))):
+                        add(e.idx, a, b, False)
+                        stats["links"] += 1
+
+        close_links()
 
     # --- verdeckte Lücken: Geht eine Straße am offenen Ende eines Stücks weiter und kommt nach höchstens join_m wieder ein gezeigtes
     # Stück oder ein Knoten, an dem eine gezeigte Straße liegt, gehört das Stück dazwischen dazu – sonst endete sie hinter dem
@@ -1702,6 +1708,8 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                 part = min(through_m, length)
                 add(ej, 0.0 if fwd else length - part, part if fwd else length, False)
                 stats["through"] += 1
+        if stats["through"] and link_m > 0:         # hinter dem neuen Stück liegt vielleicht nur noch eine kurze Lücke bis zum nächsten Knoten
+            close_links()
 
     # --- Stücke: zusammenfassen, an Fahrbahnknoten zurücknehmen, freistehende Reste weglassen
     pieces: list[list] = []
@@ -1803,6 +1811,8 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             if ei in remain and (a in remain[ei][2] or b in remain[ei][2]):
                 continue            # setzt das angeschnittene Ende einer weitergeführten Straße fort: Ohne es fehlte mitten in der Straße ein Stück
             free = [n is None or ((use if foot[i] else use_road).get(n, 0) <= 1 and n not in sel_nodes) for n in ends(i)]
+            if not foot[i] and b - a < FOOT_LEAD_MIN and not any(free):     # zu kurz, um einen Fußweg weiterzuführen
+                free = [n is None or n not in sel_nodes and use_road.get(real(n), 0) - (use_foot.get(real(n)) == 1) <= 1 for n in ends(i)]
             if any(free) and not all(free):
                 keep[i] = False
                 stats["stubs"] = stats.get("stubs", 0) + 1

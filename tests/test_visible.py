@@ -380,6 +380,33 @@ def test_line_of_sight_buildings_terrain_and_forest():
     assert bare.seen((0, 180)) and not wood.seen((0, 180))
 
 
+def test_sight_uses_the_terrain_of_the_map(profile):
+    """Ein schmaler 5-m-Wall neben der Straße steht im Höhenmodell, nicht aber im Gelände der Karte: Der Weg dahinter ist zu sehen. Hinter einem
+    breiten Hügel weiter weg bleibt er verdeckt; auf einer Brücke sitzt das Auge auf der Fahrbahn, nicht im Tal."""
+    from types import SimpleNamespace
+
+    from osm2ets.sight import EYE_M, Sight, shown_lines
+    from osm2ets.terrain import map_surface
+
+    def look(height, bridge=False, y=80.0):
+        dem = SimpleNamespace(sample=height, sample_with_kind=lambda xy: (height(xy), np.ones(len(xy))))
+        way = (np.array([[-60.0, y], [60.0, y]]), [False])
+        road = (np.array([[-200.0, 0.0], [-30.0, 0.0], [30.0, 0.0], [200.0, 0.0]]), [False, bridge, False])
+        surface, tops = map_surface([road], dem, profile, 350.0, [way])
+        s = Sight(surface, 300.0)
+        s.add_eyes(tops)
+        return s, len(shown_lines(s, [way]))
+
+    wall = lambda xy: np.interp(np.abs(xy[:, 1] - 17), [0, 8], [5.0, 0.0])                      # noqa: E731
+    raw = Sight(wall, 300.0)
+    raw.add_eyes([np.array([[-200.0, 0.0], [200.0, 0.0]])])
+    assert not raw.seen((0, 80)) and look(wall)[1] == 1
+    assert look(lambda xy: np.interp(np.abs(xy[:, 1] - 150), [20, 60], [25.0, 0.0]), y=260.0)[1] == 0
+    valley = lambda xy: np.where(np.abs(xy[:, 0]) < 28, -12.0, 0.0)                             # noqa: E731
+    eyes = look(valley, bridge=True)[0].eyes
+    assert eyes[np.abs(eyes[:, 0]) < 20, 2].min() > EYE_M - 2
+
+
 def test_visible_piece_goes_on_while_in_sight(profile):
     """Abzweig an einer Straße der Stufe: ohne Sichtprüfung 60 m, mit ihr bis hinter den letzten sichtbaren Punkt –
     über den nächsten Knoten hinweg; ein Fußweg ebenso."""
