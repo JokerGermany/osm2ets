@@ -809,6 +809,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - A slip road that runs into a junction of three other roads at a sharp angle ends at the road edge. A drivable one only if its start can be
   reached over the other roads within 300 m; the junction then takes over the turn and the slip road is only visible. On a 2+1 road the same
   holds without a further side road (there is no prefab for it); a slip road cut off at both ends is dropped.
+- Two drives less than 10 m apart on the same side of a sight-only road: one keeps the junction, the shorter one ends in front of it. A corner
+  of a road with three or more lanes close to a crossing path is rounded as one road.
 - A service road that leaves a road, runs less than 13 m beside it and joins it again is moved out to 15–18 m, so that both ends meet the road at a
   right angle and get a junction; closer only if houses or other roads are in the way.
 - The open end of a visible piece that lies lengthwise on another carriageway is cut back until they no longer overlap, at most 70 m.

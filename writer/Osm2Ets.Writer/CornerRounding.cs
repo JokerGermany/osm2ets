@@ -31,7 +31,7 @@ public static class CornerRounding
     /// <summary>Aus: OSM2ETS_NO_CORNERS=1.</summary>
     public static bool UseCorners = Environment.GetEnvironmentVariable("OSM2ETS_NO_CORNERS") != "1";
     /// <summary>Radius (m) an Ecken der übrigen Straßen: befahrbare und Sichtstücke.</summary>
-    public const float RadiusDriven = 14f, RadiusSight = 10f;
+    public const float RadiusDriven = 14f, RadiusSight = 10f, RadiusWide = 20f;
     /// <summary>So weit (m) neben der Verbindung seiner Nachbarn liegt ein Eckpunkt mindestens: Das Spiel legt die Kurve durch die Punkte in
     /// Richtung dieser Verbindung, und das lange Stück daneben schwänge um ein Siebtel davon nach außen.</summary>
     public const float CornerHeight = 10f;
@@ -57,7 +57,7 @@ public static class CornerRounding
                 Vector2 a = P(pts[i - 1]), b = P(pts[i]), c = P(pts[i + 1]), ac = c - a; float l = ac.Length();
                 return used[Key(pts[i])] == 1 && l > 0.1f && MathF.Abs((b.X - a.X) * ac.Y - (b.Y - a.Y) * ac.X) / l > CornerHeight;
             }
-            corners += Round(r, r.Role == MappingConfig.VisibleRole ? RadiusSight : RadiusDriven, 4, Sharp, 150);
+            corners += Round(r, r.Runs.Any(x => x.Lanes is >= 3) ? RadiusWide : r.Role == MappingConfig.VisibleRole ? RadiusSight : RadiusDriven, 4, Sharp, 150);
         }
         return corners;
     }

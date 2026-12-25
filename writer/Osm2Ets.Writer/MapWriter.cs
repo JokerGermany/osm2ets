@@ -127,6 +127,7 @@ public static class MapWriter
         int rounded = CornerRounding.Apply(valid);
         RProbe("round", valid);
         if (rounded > 0) warnings.Add($"Info: {rounded} Ecken in Autobahn-/Rampenlinien gerundet (Bogen statt Knick am OSM-Knoten)");
+        if (Junctions.JoinNearCorners(valid, run => mapping.Resolve(run).Width / 2) is > 0 and var nearCorners) warnings.Add($"Info: {nearCorners} Ecken dicht neben querenden Wegen als eine Straße gerundet");
         if (CornerRounding.Corners(valid) is > 0 and var corners) warnings.Add($"Info: {corners} scharfe Ecken zwischen langen Geraden als enger Bogen gebaut (die Straße schwänge sonst neben ihre Linie)");
         // Anschlussstellen mit Prefabs (nur wenn Prefab-Daten verfügbar sind)
         // Modelle mittig auf die OSM-Linie setzen, dann Gegenfahrbahnen höchstens berühren lassen

@@ -836,6 +836,8 @@ internal static class OsmBuildings
             if (ch is null) { noModel++; if (Debug) Console.Error.WriteLine($"BNOMODEL {b.Kind} {b.Length:0.0} {b.Width:0.0} {b.Osm}"); continue; }
             bool wc = ch.Model.Kind == "toilets";
             float ang = (float)(b.Angle * Math.PI / 180), len0 = (float)b.Length, wid0 = (float)b.Width;
+            // Ein Silo oder Güllebehälter ist rund: gerade zur Straße gedreht braucht sein Rechteck dort am wenigsten Platz
+            if (b.Kind == "silo" && wid0 > 0.9f * len0 && b.Street is { Length: 2 } round) ang = MathF.Atan2((float)round[1], (float)round[0]);
             var u = new Vector2(MathF.Cos(ang), MathF.Sin(ang));
             // Platz suchen: an seiner Stelle; bis NearShift m zur Seite; an der Seite zur Straße gekürzt; weiter weg oder bis auf 80 %
             // verkleinert – beim Verschieben möglichst nicht in ein Nachbarhaus

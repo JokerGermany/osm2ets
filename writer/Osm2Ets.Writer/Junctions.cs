@@ -1035,7 +1035,57 @@ public static partial class Junctions
     public static bool UseCornerJoin = Environment.GetEnvironmentVariable("OSM2ETS_NO_CORNERJOIN") != "1";
 
     /// <summary>So nah (m) beieinander passen zwei Einmündungen auf derselben Straßenseite nicht mehr.</summary>
-    const float TwinDriveGap = 10f, StubGone = 8f;
+    const float TwinDriveGap = 10f, StubGone = 10f, TwinDriveBack = 5f;
+
+    /// <summary>Knickt die Straße höchstens <see cref="CornerReach"/> m hinter diesem Ende um mehr als 60° ab?</summary>
+    static bool CornerNear(RoadEntry r, bool atStart)
+    {
+        var l = (atStart ? r.Points : Enumerable.Reverse(r.Points)).Select(q => P(q)).ToList(); float at = 0;
+        for (int i = 1; i + 1 < l.Count; i++)
+        {
+            if ((at += Vector2.Distance(l[i - 1], l[i])) > CornerReach) return false;
+            Vector2 a = l[i] - l[i - 1], b = l[i + 1] - l[i];
+            if (a.Length() > 0.1f && b.Length() > 0.1f && Vector2.Dot(a, b) / (a.Length() * b.Length()) < 0.5f) return true;
+        }
+        return false;
+    }
+    const float CornerReach = 15f;
+
+    /// <summary>Liegt die Ecke einer sichtbaren Straße kurz neben einem Knoten, an dem nur Feld- oder Fußwege queren, fehlt ihr dort der Platz für
+    /// einen Bogen, und eine breite Straße liefe in sich selbst. Beide Stücke werden vor dem Runden der Ecken (<see cref="CornerRounding.Corners"/>)
+    /// eine Straße, die Wege hören vor der Fahrbahn auf.</summary>
+    public static int JoinNearCorners(List<RoadEntry> roads, Func<RunEntry, float> halfWidth)
+    {
+        if (!UseCornerJoin) return 0;
+        int n = 0;
+        var nodes = roads.SelectMany(r => new[] { (R: r, AtStart: true), (R: r, AtStart: false) }).Where(e => (e.AtStart ? e.R.Start : e.R.End) is { Kind: "node", OsmNode: not null })
+            .GroupBy(e => (e.AtStart ? e.R.Start : e.R.End)!.OsmNode!.Value).Where(g => g.Count() is > 2 and < 6).Select(g => g.Key).ToList();
+        foreach (long node in nodes)
+        {
+            var list = roads.SelectMany(r => new[] { (R: r, AtStart: true), (R: r, AtStart: false) }).Where(e => (e.AtStart ? e.R.Start : e.R.End) is { Kind: "node" } i && i.OsmNode == node).ToList();
+            var major = list.Where(e => !IsMinorWay(RunAt(e.R, e.AtStart))).ToList(); var minor = list.Where(e => IsMinorWay(RunAt(e.R, e.AtStart))).ToList();
+            if (major.Count != 2 || minor.Count == 0 || major[0].R == major[1].R || major.Any(e => e.R.Closed || e.R.Role != MappingConfig.VisibleRole || e.R.Runs.Any(x => x.Oneway || x.Bridge || x.Tunnel) || RunAt(e.R, e.AtStart).Lanes is not >= 3)
+                || Vector2.Dot(AwayWithin(major[0].R, major[0].AtStart, 4), AwayWithin(major[1].R, major[1].AtStart, 4)) > -0.94f || !major.Any(e => CornerNear(e.R, e.AtStart))
+                || Ring(major[0].AtStart ? major[0].R.End : major[0].R.Start, major[1].AtStart ? major[1].R.End : major[1].R.Start)) continue;
+            float half = major.Max(e => halfWidth(RunAt(e.R, e.AtStart)));
+            if (minor.Any(m => Interchanges.ArcLengthOf(m.R) < half + 10)) continue;
+            foreach (var m in minor)
+            {
+                Overlaps.CutEnd(m.R, m.AtStart, half + 1);
+                var cut = new EndInfo { Kind = "trimmed", OsmNode = node };
+                if (m.AtStart) m.R.Start = cut; else m.R.End = cut;
+            }
+            var road = major[0].R; int k = JoinPair(roads, major[0], major[1]); n++;
+            // beide Abschnitte am Knoten sind derselbe Weg: einer daraus, der Punkt in der Geraden entfällt
+            int i = road.Runs.FindIndex(x => x.To == k);
+            if (i >= 0 && i + 1 < road.Runs.Count && road.Runs[i] is var p && road.Runs[i + 1] is var q && p.OsmWays.Intersect(q.OsmWays).Any() && p.Highway == q.Highway && p.Lanes == q.Lanes && p.LanesForward == q.LanesForward)
+            {
+                p.To = q.To; road.Runs.RemoveAt(i + 1); road.Points.RemoveAt(k);
+                foreach (var x in road.Runs) { if (x.From > k) x.From--; if (x.To > k) x.To--; }
+            }
+        }
+        return n;
+    }
 
     public static int DetachMinorWays(List<RoadEntry> roads, Func<RunEntry, float> halfWidth, List<string> warnings)
     {
@@ -1085,7 +1135,7 @@ public static partial class Junctions
         }
         // 0. zwei Zufahrten dicht nebeneinander auf derselben Seite einer Straße: Für beide gibt es kein Prefab, die kürzere hört am Fahrbahnrand auf
         {
-            // 3 bis 8 m Straße bis zum Fußweg: zu kurz für einen Kreuzungsarm
+            // bis zu 10 m Straße bis zum Fußweg: zu kurz für einen Kreuzungsarm
             var all = Ends();
             foreach (var r in roads.Where(r => r.Role == MappingConfig.VisibleRole && !r.Closed && r.Runs[0].Highway == "service" && Interchanges.ArcLengthOf(r) < StubGone).ToList())
             {
@@ -1108,6 +1158,8 @@ public static partial class Junctions
                 var (a1, b1) = pairs[0]; bool first = Interchanges.ArcLengthOf(a1.R) < Interchanges.ArcLengthOf(b1.R);
                 var gone = first ? a1 : b1; long at = first ? na : nb;
                 Detach(gone, [.. (first ? la : lb).Where(e => e != gone).Select(e => e.R), k], at);
+                // Die Einmündung daneben ist breiter als die Fahrbahn: vor ihrem Prefab aufhören
+                if (roads.Contains(gone.R) && Interchanges.ArcLengthOf(gone.R) > TwinDriveBack + 15) Overlaps.CutEnd(gone.R, gone.AtStart, TwinDriveBack);
                 // die Straße läuft dort jetzt durch
                 var other = (first ? la : lb).First(e => e != gone);
                 if (roads.Contains(k) && other.R != k && !RunAt(other).Oneway && !k.Runs.Any(x => x.Oneway)) JoinPair(roads, other, (k, first));
@@ -2371,6 +2423,10 @@ public static partial class Junctions
             if (runs.Any(x => x.Highway == MapWriter.RailClass)) continue;   // Gleise: Weichen noch ohne Prefab
             if (list.Any(e => e.R.Closed)) continue;
             int oneway = runs.Count(x => x.Oneway);
+            // Einbahnstraße nur in Sichtweite, die geradeaus durchläuft, mit einem Seitenweg: eine gewöhnliche Einmündung, keine Teilung der Fahrbahn
+            bool sightOneway = oneway == 2 && list.Count == 3 && list.All(e => e.R.Role == MappingConfig.VisibleRole)
+                && list.Where((_, i) => runs[i].Oneway).Select(e => AwayWithin(e.R, e.AtStart, SmallAway)).ToArray() is var ow && Vector2.Dot(ow[0], ow[1]) < -0.8f;
+            if (sightOneway) oneway = 0;
             if (list.Count == 3 && oneway == 2)
             {
                 int two = runs.FindIndex(x => !x.Oneway);
@@ -2433,7 +2489,7 @@ public static partial class Junctions
             for (int i = 0; i < arms.Length; i++)
                 for (int j = i + 1; j < arms.Length; j++)
                 {
-                    if (runs[i].Oneway || runs[j].Oneway) continue;
+                    if (!sightOneway && (runs[i].Oneway || runs[j].Oneway) || sightOneway && !(runs[i].Oneway && runs[j].Oneway)) continue;
                     float d = Vector2.Dot(arms[i].Away, arms[j].Away);
                     int rk = d <= lim ? Math.Min(RunRank(runs[i]), RunRank(runs[j])) : -1;
                     // kleine Kreuzung mit Schotterweg: durchgehend ist das befestigte Paar, auch wenn das andere gerader liegt

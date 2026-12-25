@@ -201,6 +201,8 @@ var tests = new List<(string Name, Action Body)>
     ("Straßen, die an einer Ecke aneinanderstoßen: eine Straße, der Fußweg am Knoten endet daneben; Sichtstücke lösen Fußwege ebenso", StreetCorners),
     ("Abgeschnittener Straßenrest an einer Kreuzung: verlängert, wenn Platz ist; dreispuriger Rest zweispurig", ShortStubsAtJunction),
     ("Wendeschleife zwischen zwei Kreuzungen: Einmündung nach dem Anfang der Schleife", TurningLoop),
+    ("Breite Straße: Ecke 9 m neben einem querenden Radweg wird ein Bogen", CornerBesidePath),
+    ("Einmündung an einer Einbahnstraße in Sichtweite", SightOnewayTee),
     ("Zwei Zufahrten dicht nebeneinander: eine behält die Einmündung, 3-m-Stummel entfällt", TwinDrives),
     ("Nebenfahrbahn dicht neben der Straße: rückt hinaus und mündet an beiden Enden quer", LaybyWidened),
     ("Gelöster Weg vor einem Prefab: bis an den Rand, schräg ankommend quer eingebogen, auf dessen Höhe", DetachedWayReachesPrefab),
@@ -6453,6 +6455,30 @@ static void ShortStubsAtJunction()
     var south = Seen(TwoWay("s", "tertiary", 2, 3, 3, (0, 0), (0, 44))); south.End = new() { Kind = "cut", Open = true }; l = [.. Build().Where(r => r.Id != "s"), south];
     Check(MapWriter.TurnLaneRuns(l) == 1 && south.Runs[0].Lanes == 2, "Rest bleibt dreispurig");
     south.Role = "core"; south.Runs[0].Lanes = 3; Check(MapWriter.TurnLaneRuns(l) == 0, "befahrbarer Abschnitt verschmälert");
+}
+
+static void CornerBesidePath()
+{
+    static List<RoadEntry> Net(int lanes)
+    {
+        List<RoadEntry> l = [TwoWay("a", "tertiary", 1, 2, null, (0, -100), (0, 0), (9, 0)), TwoWay("b", "tertiary", 3, 2, null, (120, 0), (9, 0)),
+                             TwoWay("p", "cycleway", 4, 2, null, (9, -60), (9, 0)), TwoWay("q", "cycleway", 2, 5, null, (9, 0), (9, 50))];
+        foreach (var r in l) { r.Role = MappingConfig.VisibleRole; r.Runs[0].OsmWays = [7]; if (r.Id is "a" or "b") r.Runs[0].Lanes = lanes; }
+        return l;
+    }
+    var l = Net(3);
+    Check(Junctions.JoinNearCorners(l, _ => 6f) == 1 && l.Count == 3 && l[0].Points.Count == 3 && l[0].Runs.Count == 1 && l.Skip(1).All(r => r.Start!.Kind == "trimmed" || r.End!.Kind == "trimmed"), string.Join(", ", l.Select(r => $"{r.Id} {r.Points.Count}")));
+    CornerRounding.Corners(l); Check(l[0].Points.Count > 6, "Ecke nicht gerundet");
+    Check(Junctions.JoinNearCorners(Net(2), _ => 6f) == 0, "schmale Straße verbunden");
+}
+
+static void SightOnewayTee()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    List<RoadEntry> l = [TwoWay("w", "living_street", 1, 2, null, (-60, 0), (0, 0)), TwoWay("e", "living_street", 2, 3, null, (0, 0), (60, 0)), TwoWay("s", "service", 4, 2, null, (0, -60), (0, 0))];
+    foreach (var r in l) { r.Role = r.Runs[0].Role = MappingConfig.VisibleRole; if (r.Id != "s") { r.Runs[0].Oneway = true; r.Runs[0].Lanes = 1; } }
+    Junctions.Reset(); var p = Junctions.Find(l, (r, st) => cfg.Resolve(st ? r.Runs[0] : r.Runs[^1]).RoadType, []).Single();
+    Check(p.Def != Junctions.SPLIT2 && p.Arms.Length == 3, $"Prefab {p.Def.Prefab.Unit}");
 }
 
 static void TwinDrives()
