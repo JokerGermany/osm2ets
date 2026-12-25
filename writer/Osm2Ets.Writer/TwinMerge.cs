@@ -25,7 +25,7 @@ public static class TwinMerge
     /// <summary>Markierungsteile, die SCS an diesen Modellen einschaltet.</summary>
     public static string[] Parts(Junctions.Def d) => d == Split ? ["_lines"] : d == Narrowing ? ["_single_ger", "_broken_ger"] : [];
     /// <summary>Kurze Einmündung (20 m) in die vierspurige Straße, wo die gewöhnliche (36 m, <see cref="Junctions.TR2"/>) keinen Platz hat.</summary>
-    public static readonly Junctions.Def Short = new(new("un_1409t", "/prefab2/cross_temp/un/un_cross_2-2_t_1-1_enter.ppd", "default", "asph_new_05"), [0, 2], [1]);
+    public static readonly Junctions.Def Short = new(new("un_1409t", "/prefab2/cross_temp/un/un_cross_2-2_t_1-1_enter.ppd", "default", "asp_rough_05"), [0, 2], [1]);
     public const float SplitLength = 15f, ShortHalf = 10.1f, WideHalf = 18f;
 
     /// <summary>Größter Abstand (m) der beiden Linien, kleinste Länge (m) des gemeinsamen Stücks.</summary>

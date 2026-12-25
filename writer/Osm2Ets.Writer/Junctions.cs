@@ -104,9 +104,9 @@ public static partial class Junctions
     // gebaut; Spurraster 4,5 m wie die ger-Prefabs). Nur zum Test (OSM2ETS_UN_SLIP=1): Rechtsabbieger an
     // 2+1-Straßen anschließen statt weglassen.
     // Ausfädeln aus der zweispurigen Richtung: Knoten 0 = zuführender Arm (2 hinein), 1 = weiterführend, 2 = Abzweig.
-    public static readonly Def UNDIV = new(new("un_1412a", "/prefab2/fork_temp/un/un_fork_1-2_divide_0-1_45m.ppd", "default", "asph_new_01"), [0, 1], [2]);
+    public static readonly Def UNDIV = new(new("un_1412a", "/prefab2/fork_temp/un/un_fork_1-2_divide_0-1_45m.ppd", "default", "asp_rough_05"), [0, 1], [2]);
     // Einfädeln in die einspurige Richtung: Knoten 2 = zuführender Arm (1 hinein), 0 = weiterführend, 1 = Einfädler.
-    public static readonly Def UNMRG = new(new("un_1412d", "/prefab2/fork_temp/un/un_fork_1-2_merge_0-1_45m.ppd", "default", "asph_new_01"), [2, 0], [1]);
+    public static readonly Def UNMRG = new(new("un_1412d", "/prefab2/fork_temp/un/un_fork_1-2_merge_0-1_45m.ppd", "default", "asp_rough_05"), [2, 0], [1]);
     // Flache Abzweigung/Einmündung einer einspurigen Einbahnstraße an einer Landstraße 1+1 (Grundspiel,
     // base.scs; Kategorie dlc_at, Looks ger_1…5, Variante lines_de mit deutscher Markierung; 15°, ~44 m):
     // at_r1_r1_joint_mirrored: Knoten 0 = zuführend, 1 = weiterführend, 2 = Abzweig (rechts).
@@ -124,14 +124,14 @@ public static partial class Junctions
     // Spuren laufen durch, Raster 4,5 m wie ger24/ger25): Knoten 0 = Arm, aus dem zwei Spuren ins Prefab laufen. Nebenstraße
     // links der Fahrt von dort (Seite mit einer Spur) bzw. gespiegelt rechts (Seite mit zwei Spuren).
     // Look und Variante im Editor gewählt, Markierungsteile in PrefabParts. Aus: OSM2ETS_NO_T21=1.
-    public static readonly Def T21L = new(new("un_14079", "/prefab2/cross_temp/un/un_cross_1-2_t_1-1.ppd", "default", "asph_new_05"), [0, 2], [1]);
-    public static readonly Def T21R = new(new("un_1407n", "/prefab2/cross_temp/un/un_cross_1-2_t_1-1_mirrored.ppd", "default", "asph_new_05"), [0, 1], [2]);
+    public static readonly Def T21L = new(new("un_14079", "/prefab2/cross_temp/un/un_cross_1-2_t_1-1.ppd", "default", "asp_rough_05"), [0, 2], [1]);
+    public static readonly Def T21R = new(new("un_1407n", "/prefab2/cross_temp/un/un_cross_1-2_t_1-1_mirrored.ppd", "default", "asp_rough_05"), [0, 1], [2]);
     // Übergang 1+1 → 2+1 in 50 m, symmetrisch zur Achse (un_14032 „1-1 trans 1-2 alt“: zweite Spur beginnt in Fahrtrichtung
     // zur 2+1-Straße; un_14033 „1-1 trans 2-1 alt“: zwei Spuren kommen von dort und werden eine). Knoten 0 = Landstraße,
     // Knoten 1 = 2+1. Liegt ganz auf der Landstraße, mit dem breiten Ende am OSM-Knoten – für kurze
     // 2+1-Abschnitte (Abbiegespur vor einer Kreuzung), von denen FORK21/DROP21 (60 m, mittig) die Hälfte wegnähmen. Aus: OSM2ETS_NO_SIDE50=1.
-    public static readonly Def WID50 = new(new("un_14032", "/prefab2/fork_temp/un/un_fork_1-1_trans_1-2_50m_alt.ppd", "default", "asph_new_05"), [1, 0], []);
-    public static readonly Def NAR50 = new(new("un_14033", "/prefab2/fork_temp/un/un_fork_1-1_trans_2-1_50m_alt.ppd", "default", "asph_new_05"), [1, 0], []);
+    public static readonly Def WID50 = new(new("un_14032", "/prefab2/fork_temp/un/un_fork_1-1_trans_1-2_50m_alt.ppd", "default", "asp_rough_05"), [1, 0], []);
+    public static readonly Def NAR50 = new(new("un_14033", "/prefab2/fork_temp/un/un_fork_1-1_trans_2-1_50m_alt.ppd", "default", "asp_rough_05"), [1, 0], []);
     public static bool UseSide50 = Environment.GetEnvironmentVariable("OSM2ETS_NO_SIDE50") != "1";
     /// <summary>Länge des Teils (m); so lang darf der 2+1-Abschnitt dafür höchstens sein.</summary>
     public const float Side50 = 50f, Side50Wide = 90f;
@@ -188,9 +188,9 @@ public static partial class Junctions
     /// <summary>Zweite Einmündung als kurzes Teil ohne ausgerundete Ecken (<see cref="B2BS"/>) statt <see cref="T21L"/>:
     /// kaum verschoben, aber eckig (OSM2ETS_BACK2BACK=short).</summary>
     public static bool B2BShort = Environment.GetEnvironmentVariable("OSM2ETS_BACK2BACK") == "short";
-    public static readonly Def B2BT = new(new("un_14024", "/prefab2/cross_temp/un/un_cross_1-1_1-2_t_1-1.ppd", "default", "asph_new_05"), [0, 1], [2]);
-    public static readonly Def B2BX = new(new("un_1402w", "/prefab2/fork_temp/un/un_fork_2-1_trans_1-2_50m.ppd", "default", "asph_new_05"), [0, 1], []);
-    public static readonly Def B2BS = new(new("un_14138", "/prefab2/cross_temp/un/un_cross_2-1_t_1-1_invis_enter.ppd", "default", "asph_new_05"), [1, 0], [2]);
+    public static readonly Def B2BT = new(new("un_14024", "/prefab2/cross_temp/un/un_cross_1-1_1-2_t_1-1.ppd", "default", "asp_rough_05"), [0, 1], [2]);
+    public static readonly Def B2BX = new(new("un_1402w", "/prefab2/fork_temp/un/un_fork_2-1_trans_1-2_50m.ppd", "default", "asp_rough_05"), [0, 1], []);
+    public static readonly Def B2BS = new(new("un_14138", "/prefab2/cross_temp/un/un_cross_2-1_t_1-1_invis_enter.ppd", "default", "asp_rough_05"), [1, 0], [2]);
     public const float B2BTol = 15f, B2BBend = 45f;
     /// <summary>2+1-Straßen, deren mittlere Spur vor <see cref="AlignShort21"/> die Richtung wechselte.</summary>
     private static readonly HashSet<RoadEntry> Flipped21 = [];
@@ -4660,7 +4660,7 @@ public static partial class Junctions
         if (p.Def == B2BS && pf.PrefabNodes is { Length: >= 2 } ps)
         {
             // kurze Einmündung: eigener Rand an der Seite der Einmündung, gegenüber "curb wide"
-            (ps[0].Model, ps[0].Look, ps[0].Variant) = ("un_ciesh", "asph_new_05", "default");
+            (ps[0].Model, ps[0].Look, ps[0].Variant) = ("un_ciesh", "asp_rough_05", "default");
             (ps[1].Model, ps[1].Look, ps[1].Variant) = ("ungcw3m", "01a", "default");
         }
         // Länge der Randstücke wie in der Prefab-Definition vorgesehen (1,5 m an den geschwungenen Rändern der Verbreiterung)

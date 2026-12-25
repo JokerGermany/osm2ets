@@ -14,7 +14,7 @@ public static class SmallRounds
 {
     public static bool Enabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_SMALL_ROUNDS") != "1";
     /// <summary>Drei Arme (0 und 2 gegenüber, 1 quer), je 18,6 m ab der Mitte.</summary>
-    public static readonly Junctions.Def Tee = new(new("un_14099", "/prefab2/round_temp/un/un_round_1-1_t_1-1_22m.ppd", "default", "asph_new_05"), [0, 2], [1]);
+    public static readonly Junctions.Def Tee = new(new("un_14099", "/prefab2/round_temp/un/un_round_1-1_t_1-1_22m.ppd", "default", "asp_rough_05"), [0, 2], [1]);
     /// <summary>Radius (m) der Mittellinie des Rings, größte Abweichung (m) von einem Kreis.</summary>
     public const float MinRadius = 7, MaxRadius = 13, Round = 1.5f;
     /// <summary>Größte Abweichung (Grad) eines Arms von seiner Richtung im Prefab.</summary>
@@ -26,8 +26,8 @@ public static class SmallRounds
     public const float SideShort = 80, SideTurn = 8;
     /// <summary>Übergang des dritten Arms zur schmalen Straße in zwei Stücken zu 15 m (je Seite 4,8 → 3,7 → 2,4 m, wie der Arm und wie ger4); Knoten 0 =
     /// breites Ende. Der deutsche Übergang <see cref="Junctions.MinimTrans"/> ist am breiten Ende je Seite 0,5 m breiter als der Arm.</summary>
-    public static readonly Interchanges.PrefabDef TransWide = new("un_1403j", "/prefab2/fork_temp/un/un_fork_1-1_trans_1-1_narrow_15m.ppd", "default", "asph_new_05"),
-        TransSlim = new("un_1403k", "/prefab2/fork_temp/un/un_fork_1-1_narrow_trans_1-1_minim_15m.ppd", "default", "asph_new_05");
+    public static readonly Interchanges.PrefabDef TransWide = new("un_1403j", "/prefab2/fork_temp/un/un_fork_1-1_trans_1-1_narrow_15m.ppd", "default", "asp_rough_05"),
+        TransSlim = new("un_1403k", "/prefab2/fork_temp/un/un_fork_1-1_narrow_trans_1-1_minim_15m.ppd", "default", "asp_rough_05");
     /// <summary>Länge (m) beider Stücke; so viel Straße bleibt dahinter mindestens; so weit rückt die nächste Kreuzung dafür höchstens weg.</summary>
     public const float TransLength = 30, TransRest = 1.4f, TransRoom = 32, TransMove = 7;
     public static bool WideFirst(Interchanges.PrefabDef t) => t.Unit == TransWide.Unit || t.Unit == TransSlim.Unit;
