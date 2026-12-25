@@ -5412,6 +5412,13 @@ static void BranchReachesEdge()
         Overlaps.TrimBranches([a, b, s], [(a, b)], _ => 0.6f, []);
         Check(s.Points[0][2] < 0.6 && s.Start!.Kind == "trimmed", $"schmaler Pfad endet {s.Points[0][2]:0.00} m neben der Mitte des anderen");
     }
+    // ein Pfad, der am Ende eines Feldwegs seitlich abgeht: beginnt etwas weiter innen und tiefer; geradeaus nur tiefer
+    foreach (var (deg, x) in new[] { (90.0, -0.9), (0, 0) })
+    {
+        var t = MakeRoad("t", [[-60, 1, 0], [0, 1, 0]], MakeRun(0, 1, "track")); double c = Math.Cos(deg * Math.PI / 180), z = Math.Sin(deg * Math.PI / 180);
+        var s = MakeRoad("s", [[0, 1, 0], [20 * c, 1, 20 * z]], MakeRun(0, 1, "path")); s.Start = new EndInfo { Kind = "cut" }; s.End = new EndInfo { Kind = "cut" };
+        Check(Overlaps.FootFromRoadEnds([t, s]) == 1 && Math.Abs(s.Points[0][0] - x) < 0.01 && Math.Abs(s.Points[0][1] - 0.9) < 0.01, $"{deg}°: Pfad beginnt bei {s.Points[0][0]:0.00}, Höhe {s.Points[0][1]:0.00}");
+    }
     // nur zwei Enden mit spitzem Knick: wie bisher ganz frei gekürzt
     {
         RoadEntry a = Way("a", 0), s = Way("s", 40);
