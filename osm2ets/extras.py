@@ -1053,6 +1053,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
 
     - Mit ``round_m``: Hört ein mindestens ``min_m`` langes Stück mitten auf einer Kante auf und fehlen bis zum nächsten Knoten höchstens
       so viele Meter, gehört auch der Rest dazu – ein Feldweg soll nicht mitten in der Wiese enden, nur weil eine Kuppe ihn verdeckt.
+      Ebenso Lücken bis zu dieser Länge zwischen zwei Stücken derselben Kante.
 
     An Knoten einer Autobahn-/Kraftfahrstraßenfahrbahn (z. B. Betriebszufahrten) enden die
     Stücke ``keep_off_m`` davor – ebenerdige Einmündungen in die Fahrbahn gibt es im Spiel nicht.
@@ -1643,7 +1644,8 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             m = _merge(cover[ei], gap_m)
             if sum(b - a for a, b in m) < min_m and not (m[0][0] <= tol_m and ids[0] in sel_nodes or m[-1][1] >= cum[-1] - tol_m and ids[-1] in sel_nodes):
                 continue
-            for a, b in ((lo, m[0][0]), (m[-1][1], hi)):
+            # dazu Lücken zwischen zwei Stücken derselben Kante: Der Weg soll nicht für ein paar verdeckte Meter unterbrochen sein
+            for a, b in ((lo, m[0][0]), *((p[1], q[0]) for p, q in zip(m, m[1:])), (m[-1][1], hi)):
                 if tol_m < b - a <= round_m and not any(x < b and y > a for x, y in steep.get(ei, [])) \
                         and not any(ids[k] in cut_nodes and a - cut_m <= cum[k] <= b + cut_m for k in range(len(ids))):
                     add(ei, a, b, False)

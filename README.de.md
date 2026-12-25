@@ -405,7 +405,7 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      Häusern und kommt danach wieder ein gezeigtes Stück oder eine gezeigte Straße, läuft sie durch, an Knoten geradeaus. So hat auch die Kreuzung
      am anderen Ende alle Arme. Eine abzweigende Einfahrt zählt nicht als Fortsetzung, und eine geschlossene Lücke kann das Ziel der nächsten sein.
    - Hört ein Stück mitten auf einem Weg auf, weil der Rest verdeckt ist, und fehlen bis zum nächsten Knoten höchstens 100 m, gehört der Rest dazu
-     (`extras.visible_round_m`, 0 = aus).
+     (`extras.visible_round_m`, 0 = aus). Ebenso eine verdeckte Lücke bis zu dieser Länge zwischen zwei Stücken desselben Wegs.
    - Gesperrte Straßen und Feldwege (`access=no|private`) und Fahrgassen abseits der Parkplätze, die man sieht, kommen ebenso dazu, ohne befahrbar
      zu werden (`extras.visible_closed`, `false` = aus). Auf Firmenflächen nur dicht an der Strecke. Nicht dabei sind Umfahrten unter 120 m um ein
      Haus und Wege an einer Tankstelle oder bis 40 m daneben: Der Writer ersetzt sie durch sein Prefab und braucht die Straße davor für die Zufahrt.
