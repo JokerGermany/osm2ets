@@ -90,6 +90,32 @@ public static class SmallRounds
         return n;
     }
 
+    /// <summary>So weit (m) von der Mitte enden die übrigen Wege unter der Fahrbahn (ihr Rand liegt bei 10,7 m, auch die Ecken eines 4,5 m breiten Wegs
+    /// sind damit bedeckt), so viel (m) tiefer als sie.</summary>
+    public const float Under = 9.3f, UnderDrop = 0.08f;
+
+    /// <summary>Die übrigen Wege am Kreisverkehr (das Prefab hat für sie keinen Arm) bis unter seinen Rand führen, wenn es steht.</summary>
+    public static int ReachUnder(List<RoadEntry> roads, List<Junctions.Plan> plans)
+    {
+        int n = 0;
+        foreach (var p in plans.Where(p => p.Def == Tee && p.NodePos is { Length: 3 }))
+        {
+            // die Mitte liegt zwischen den beiden Knoten, die am weitesten auseinander sind
+            var np = p.NodePos; var (a, b) = new[] { (np[0], np[1]), (np[1], np[2]), (np[0], np[2]) }.MaxBy(x => Vector3.Distance(x.Item1, x.Item2)); var mid = (a + b) / 2; Vector2 c = new(mid.X, mid.Z);
+            // nach dem Knoten am Ende (nicht nach Rest: ein Weg kann inzwischen an einer anderen Kreuzung geteilt sein)
+            foreach (var (r, atStart) in roads.Where(r => r.Points.Count >= 2).SelectMany(r => new[] { (r, true), (r, false) }).ToList())
+            {
+                if ((atStart ? r.Start : r.End) is not { Kind: "trimmed" } info || info.OsmNode != p.OsmNode) continue;
+                var end = P(atStart ? r.Points[0] : r.Points[^1]); if (Vector2.Distance(end, c) is < Under or > Rim + 8) continue;
+                // zur Mitte hin, damit beide Ecken unter ihr liegen
+                var q = c + Vector2.Normalize(end - c) * Under; double y = mid.Y - UnderDrop;
+                if (atStart) r.Points[0] = [q.X, y, q.Y]; else r.Points[^1] = [q.X, y, q.Y];
+                r.LengthM = Interchanges.ArcLengthOf(r); n++;
+            }
+        }
+        return n;
+    }
+
     /// <summary>Kreisverkehr-Prefab an einem solchen Knoten, sonst null.</summary>
     public static Junctions.Plan? PlanAt(long node, List<(RoadEntry R, bool AtStart)> list)
     {
