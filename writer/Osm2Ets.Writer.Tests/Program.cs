@@ -755,6 +755,12 @@ static void WaterIndexRules()
 
 static void WaterPondAndPool()
 {
+    TerrainSkirts.Lining = false;      // hier zählt nur der gemalte Grund
+    try { PondAndPool(); } finally { TerrainSkirts.Lining = true; }
+}
+
+static void PondAndPool()
+{
     // Geländeraster x −100…500, z −200…200 (10 m), Hang h = 0,01·x + 0,02·z; Landstraße bei z = 0 (x 0…200).
     // Teich x 60…100, z 30…60 südlich der Straße (Straßengelände bis 60 m breit → gekürzt); Schwimmbecken
     // x 300…320, z −100…−90; Baum mitten im Teich.
@@ -4702,6 +4708,15 @@ static void StepsClosed()
         var map = new Map(); Sheet(map, 0, 20, 0, 10, step); Sheet(map, -20, 60, -20, 30, 0);
         var res = TerrainSkirts.Apply(map, new Dictionary<Road, ResolvedStyle>(), TerrainFill.Material());
         Check(res.Items > 0 == closed, $"{step} m: {res.Items} Böschungen");
+    }
+    // zwei Stücke stoßen aneinander, eines 0,15 m höher: Der untere Boden läuft unter dem oberen weiter – liegt dort schon Boden, nicht
+    foreach (bool ground in new[] { false, true })
+    {
+        var map = new Map(); Sheet(map, 0, 20, 0, 10, 0); Sheet(map, 0, 20, 10, 20, 0.15f); if (ground) Sheet(map, 0, 20, 10, 20, -0.1f);
+        int before = map.MapItems.Count; TerrainSkirts.Apply(map, new Dictionary<Road, ResolvedStyle>(), TerrainFill.Material());
+        var add = map.MapItems.Values.OfType<Terrain>().Skip(before).ToList();
+        Check(ground == (add.Count == 0) && (ground || add.All(t => t.Right.Terrain.QuadData.Offsets.All(v => t.Node.Position.Y + v.Data.Y is > -0.1f and < 0.01f && t.Node.Position.Z + v.Data.Z is > 9.8f and < 11.2f))), $"Unterlage ({ground}): {add.Count}");
+        Check(MathF.Abs(new Ground(map).At(new(10, 10.5f)) ?? 9) is > 0.14f and < 0.16f, "Unterlage ragt heraus");
     }
     // 0,6 m breiter Spalt ohne Gelände zwischen zwei Stücken, eines 0,2 m höher
     var gap = new Map(); Sheet(gap, 0, 20, 0, 10, 0); Sheet(gap, 0, 20, 10.6f, 20, 0.2f);

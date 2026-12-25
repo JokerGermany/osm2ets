@@ -1354,6 +1354,8 @@ public static class MapWriter
             ? TerrainSkirts.Apply(map, speedInfo.ToDictionary(kv => kv.Key, kv => kv.Value.Style), TerrainFill.Material()) : null;
         if (CloseSteps() is { Items: > 0 } sk)
             warnings.Add($"Info: Stufen im Gelände geschlossen: {sk.Items} Böschungen auf {sk.Metres:0} m Kante, höchste {sk.Highest:0.0} m");
+        if (TerrainSkirts.Linings is { Items: > 0 } li)
+            warnings.Add($"Info: niedrige Stufen im Gelände: {li.Items} waagrechte Unterlagen auf {li.Metres:0} m Kante, damit kein Spalt durchscheint");
         Time("Stufen");
         if (vsPrune is not null)
         {
