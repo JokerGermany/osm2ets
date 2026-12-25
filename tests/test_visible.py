@@ -750,7 +750,7 @@ def test_short_path_from_a_track_to_a_path(tmp_path, profile):
     """Ein kurzer Trampelpfad aus zwei OSM-Wegen führt vom Ende eines Feldwegs zu einem anderen Pfad: Er bleibt, obwohl Fußwege am Feldweg
     einen eigenen Knoten haben. informal steht im Zwischenformat, außer bei befestigter Oberfläche."""
     nodes = {911: _pt(-300, -40), 912: _pt(0, -40), 921: _pt(4, -38), 931: _pt(18, -32), 932: _pt(-60, -25), 933: _pt(300, -32)}
-    ways = [(911, [911, 912], {"highway": "track"}), (921, [912, 921], {"highway": "path", "informal": "yes"}),
+    ways = [(911, [911, 912], {"highway": "track"}), (921, [912, 921], {"highway": "path", "informal": "yes", "surface": "dirt"}),
             (922, [921, 931], {"highway": "path", "informal": "yes"}), (931, [932, 931, 933], {"highway": "path", "informal": "yes", "surface": "asphalt"})]
     _motorway(nodes, ways)
     roads = _visible(build(str(write_osm(tmp_path / "p.osm", nodes, ways)), profile, "L1"))
@@ -758,4 +758,5 @@ def test_short_path_from_a_track_to_a_path(tmp_path, profile):
     assert {911, 921, 931} <= set(runs)
     link, run = runs[921]
     assert link["end"].get("osm_node") == 931 and math.dist(link["points"][0], runs[911][0]["points"][-1]) < 0.5
+    assert run["surface"] == "ground" and runs[931][1]["surface"] is None
     assert run["informal"] is True and not runs[931][1]["informal"] and not runs[911][1]["informal"]

@@ -399,7 +399,7 @@ public sealed class RunEntry
     public string? Maxspeed { get; set; }
     /// <summary>OSM service=* (parking_aisle, driveway, …), sonst null.</summary>
     public string? Service { get; set; }
-    /// <summary>OSM surface=* (nur bei highway=track ausgegeben), sonst null.</summary>
+    /// <summary>OSM surface=* (nur bei highway=track; Fuß- und Radwege auf Erde oder Gras: "ground"), sonst null.</summary>
     public string? Surface { get; set; }
     /// <summary>Trampelpfad (OSM informal=yes, ohne befestigte Oberfläche; nur bei Fuß- und Radwegen).</summary>
     public bool? Informal { get; set; }

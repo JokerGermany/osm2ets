@@ -501,6 +501,8 @@ public class StyleSpec
     public float? ModelCenter { get; set; }
     /// <summary>Unsichtbare Begrenzung am Straßenrand (ETS2 "boundary").</summary>
     public bool? Boundary { get; set; }
+    /// <summary>Straßenbelag (road_material_def, z. B. "32") – nur Straßentypen ohne Vorlagenmodell (road_look.sii) nutzen ihn.</summary>
+    public string? Material { get; set; }
     /// <summary>Auf der Karte/im Navi sichtbar (ETS2 "show in UI map"); false für Fuß-/Radwege usw.</summary>
     public bool? ShowInUiMap { get; set; }
     /// <summary>Navi meidet die Straße (ETS2 "GPS avoid").</summary>
@@ -523,6 +525,7 @@ public class StyleSpec
     internal void Validate(string name, List<string> errors)
     {
         CheckToken(RoadType, $"{name}.road_type", errors);
+        CheckToken(Material, $"{name}.material", errors);
         if (Railing is { Length: > 0 }) CheckToken(Railing, $"{name}.railing", errors);
         if (RailingOffset is < -5 or > 10) errors.Add($"{name}.railing_offset: −5–10 erwartet");
         if (TerrainLeft is < 0 or > 1000) errors.Add($"{name}.terrain_left: 0–1000 erwartet");
@@ -563,7 +566,8 @@ public class StyleSpec
             AiVehicles ?? baseStyle?.AiVehicles,
             Railing is not null ? (Railing.Length > 0 ? Railing : null) : baseStyle?.Railing,
             RailingOffset ?? baseStyle?.RailingOffset ?? 1f,
-            RailingLeft: RailingLeft ?? baseStyle?.RailingLeft ?? true);
+            RailingLeft: RailingLeft ?? baseStyle?.RailingLeft ?? true,
+            Material: Material ?? (RoadType is null ? baseStyle?.Material : null));
     }
 }
 
@@ -593,7 +597,7 @@ public sealed class MatchSpec
     public string? Ref { get; set; }
     /// <summary>OSM service=* (z. B. parking_aisle, driveway).</summary>
     public List<string>? Service { get; set; }
-    /// <summary>OSM surface=* (nur bei Feldwegen vorhanden)</summary>
+    /// <summary>OSM surface=* (nur bei Feldwegen; Fuß- und Radwege auf Erde oder Gras: "ground")</summary>
     public List<string>? Surface { get; set; }
     /// <summary>Trampelpfad (OSM informal=yes ohne befestigte Oberfläche)</summary>
     public bool? Informal { get; set; }
@@ -699,7 +703,8 @@ public sealed record ResolvedStyle(
     bool RailingLeft = true,
     bool BodyRight = false,
     bool BodyParapet = false,
-    BridgeBodyType? Deck = null)
+    BridgeBodyType? Deck = null,
+    string? Material = null)
 {
     /// <summary>Linker Modellrand ab OSM-Linie; ohne Angabe halbe Breite.</summary>
     public float EdgeLeft => EdgeLeftRaw >= 0 ? EdgeLeftRaw : Width / 2;

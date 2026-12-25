@@ -192,6 +192,15 @@ public static class Overlaps
                         trimmed++;
                         continue;
                     }
+                    // schmaler anderer Weg (Trampelpfad): bis zu seiner Mitte statt davor zu enden
+                    if (need <= Tolerance && streets.Count > 0 && streets.All(o => IsFoot(o.Runs[0])))
+                    {
+                        LiftEnd(br.R, br.AtStart, streets, perpendicular: false, lift: -FootDrop);
+                        var onWay = new EndInfo { Kind = "trimmed", OsmNode = node };
+                        if (br.AtStart) br.R.Start = onWay; else br.R.End = onWay;
+                        FootEnds++; trimmed++;
+                        continue;
+                    }
                     need = 0;
                 }
                 // Abzweig neben einem durchgehenden Paar bzw. dritten Weg (zwei Enden allein sind eine Straße mit Knick)

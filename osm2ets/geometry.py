@@ -198,7 +198,8 @@ def run_key(part, role: str) -> tuple:
         sb,
         # Oberfläche nur bei Feldwegen (asphaltierte Feldwege baut der Writer anders); sonst None, damit
         # andere Straßen nicht an Oberflächenwechseln geteilt werden
-        tags.get("surface") if part.edge.highway == "track" else None,
+        # Fuß- und Radwege nur grob: "ground" = Erde oder Gras
+        tags.get("surface") if part.edge.highway == "track" else "ground" if part.edge.highway in FOOT_ONLY and tags.get("surface") in EARTH else None,
         way_maxheight(tags),
         parse_markings(tags, part.edge.highway),
         "no" if tags.get("overtaking") == "no" else None,
@@ -212,6 +213,8 @@ RUN_FIELDS = ("highway", "role", "oneway", "lanes", "bridge", "tunnel", "layer",
               "access", "shoulder", "width", "lanes_forward", "lanes_backward", "sidewalk",
               "speed_forward", "speed_backward", "surface", "maxheight", "markings", "overtaking", "roundabout", "informal")
 
+#: Oberflächen, auf denen ein Weg nur ausgetreten ist
+EARTH = frozenset({"ground", "dirt", "earth", "mud", "grass"})
 #: befestigte Oberflächen (OSM surface=*)
 PAVED = frozenset({"asphalt", "concrete", "paved", "paving_stones", "sett", "concrete:plates", "concrete:lanes", "wood", "metal"})
 

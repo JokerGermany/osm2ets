@@ -479,7 +479,7 @@ In L5 kommen alle Wege dazu. Wege ohne Lkw-Verkehr bekommen im Spiel eigene Scha
 | `track` (Feld-/Waldweg) | `blke27` „blke road 1 dirt minim tmpl“, Look 2_blke/no_lanes (wie in der SCS-Karte in Deutschland) | Geheimstraße, Navi meidet, kein KI-Verkehr |
 | `track`, asphaltiert (`surface` asphalt/concrete/paved) | `ger4` (knapp 5 m), breitere (`lanes` > 1, `width` > 5 m) `ger3` (10 m); Einbahn `ger5` | wie oben, Einbahn mit KI-Verkehr |
 | `path`, `footway`, `cycleway`, `bridleway`, `pedestrian` | `un11_sw` „un sidewalk road“ (3 m) | nicht auf Karte/Navi, Navi meidet, kein KI-Verkehr |
-| dieselben mit `informal=yes` (Trampelpfad; außer mit befestigter `surface`, auf Brücken und in Tunneln) | `un11_min_d` „un 1-1 minim dirt“, Look mud_01, Rand `un_sh_15_d` | wie Fußwege |
+| dieselben als Trampelpfad (`informal=yes` ohne befestigte `surface`, oder `surface` = `ground`, `dirt`, `earth`, `mud`, `grass`; nicht auf Brücken und in Tunneln) | `look29` „narrow way walkers“ (1,2 m), Belag 32 (Erde) | wie Fußwege |
 | `service` = `parking_aisle`, `driveway`, `drive-through`, `emergency_access` | `ger4` „ger road 1 minim“ | wie Fußwege |
 | übrige `service`-Wege | `ger4`, breitere (`lanes` > 1, `width` > 5 m, kurze Rastplatz-Zufahrt) `ger1` | wie Straßen |
 | alles mit `access=private`/`no` (ohne Kfz-Freigabe), z. B. Firmengelände | Typ wie sonst | Geheimstraße (nach dem Befahren auf der Karte), nicht im Navi, kein KI-Verkehr (`restricted`) |
