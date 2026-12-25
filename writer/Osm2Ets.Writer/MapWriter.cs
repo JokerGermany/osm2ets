@@ -544,7 +544,7 @@ public static class MapWriter
             warnings.Add($"Info: Fuß-/Radwege an {sunk} Stellen unter ein Kreuzungs-Prefab gesenkt");
         if (Overlaps.CloseFootGaps(valid, pairs, junctionLanes, run => mapping.Resolve(run).Width / 2) is > 0 and var gapsClosed)
             warnings.Add($"Info: {gapsClosed} Fuß-/Radwege, die bis {Overlaps.FootGap:0} m vor einer Fahrbahn aufhörten, bis unter ihren Rand verlängert");
-        if (Overlaps.FootFromRoadEnds(valid) is > 0 and var fromEnds) warnings.Add($"Info: {fromEnds} Fuß-/Radwege beginnen unter dem Ende einer Straße oder eines Feldwegs");
+        if (Overlaps.FootFromRoadEnds(valid, run => mapping.Resolve(run).Width / 2) is > 0 and var fromEnds) warnings.Add($"Info: {fromEnds} Fuß-/Radwege beginnen am Rand des Endes einer Straße oder eines Feldwegs");
         if (Overlaps.FootTeesPlaced > 0) warnings.Add($"Info: {Overlaps.FootTeesPlaced} Straßen und Feldwege enden rechtwinklig am Rand eines durchlaufenden Fuß-/Radwegs");
         if (Overlaps.StepEnds(valid, run => mapping.Resolve(run).Width / 2) is > 0 and var steps)
             warnings.Add($"Info: {steps} freie Straßenenden neben einer höheren oder tieferen Straße gekürzt (Platz für die Böschung)");
