@@ -6373,6 +6373,15 @@ static void SmallRoundabout()
     // die Zufahrt ohne eigenen Arm reicht danach bis unter den Rand
     var hub = plan.NodePos.SelectMany(u => plan.NodePos, (u, v) => (u, v)).MaxBy(w => System.Numerics.Vector3.Distance(w.u, w.v)) is var far ? (far.u + far.v) / 2 : default; bool under = SmallRounds.ReachUnder(roads, [plan]) == 1; var yp = yard.Points[0];
     Check(under && Math.Abs(Math.Sqrt(Math.Pow(yp[0] - hub.X, 2) + Math.Pow(yp[2] - hub.Z, 2)) - SmallRounds.Under) < 0.05 && yp[1] < hub.Y, $"Zufahrt endet bei {yp[0]:0.0}, {yp[2]:0.0}");
+    // ein kurzer dritter Arm, 6° schräg: das Prefab dreht sich nach ihm, bei einem langen bleibt es bei den beiden anderen
+    foreach (var (reach, turned) in new[] { (60.0, true), (120, false) })
+    {
+        var lot = Build(9.5, 264); var third = lot.Single(r => r.Id == "south"); third.Points[^1] = [At(264, reach).Item1, 0, At(264, reach).Item2];
+        Check(SmallRounds.Prepare(lot) == 1, "Ring nicht ersetzt"); long at = SmallRounds.Nodes.Single(); Junctions.Reset();
+        var tee = SmallRounds.PlanAt(at, lot.Where(r => r.Id != "yard").Select(r => (R: r, AtStart: r.Start!.OsmNode == at)).ToList())!; Check(Junctions.Prepare(tee, src, out _), "nicht gesetzt");
+        var dq = tee.NodePos[tee.NodeOf[2]] - (tee.NodePos[tee.NodeOf[0]] + tee.NodePos[tee.NodeOf[1]]) / 2; double off = Math.Atan2(-dq.X, dq.Z) * 180 / Math.PI;
+        Check(turned ? Math.Abs(off - 6) < 1 : Math.Abs(off) < 1, $"dritter Arm {reach:0} m: Prefab {off:0.0}° gedreht");
+    }
     var s = plan.NodePos[plan.NodeOf[2]]; Check(MathF.Abs(s.X - 100) < 0.5f && MathF.Abs(s.Z - 68.6f) < 0.5f, $"Südarm bei {s}");
     // zu groß, zu schräg: Ring bleibt
     foreach (var l in new[] { Build(20), Build(9.5, 225) }) Check(SmallRounds.Prepare(l) == 0 && l.Count == 8, "Ring ersetzt");

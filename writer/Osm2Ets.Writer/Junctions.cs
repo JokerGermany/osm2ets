@@ -3970,6 +3970,10 @@ public static partial class Junctions
                     }
                     rot = MathF.Atan2(ty, tx);
                     rot = Wrap(rot + Lean(p, nodes, Out, rot));
+                    // kleiner Kreisverkehr: rund, darum darf er sich bis SmallRounds.SideTurn Grad nach dem kurzen dritten Arm richten – sonst schwenkte
+                    // der hinter dem Prefab in einem engen S zurück, und der Übergang zur schmalen Straße passte nicht mehr hin
+                    if (p.Def == SmallRounds.Tee && Interchanges.ArcLengthOf(p.Arms[2].Road) < SmallRounds.SideShort)
+                        rot = Wrap(rot + Math.Clamp(Wrap(Ang(p.Arms[2].Away) - Ang(Out(nodes[2])) - rot), -SmallRounds.SideTurn * MathF.PI / 180, SmallRounds.SideTurn * MathF.PI / 180));
                     if (TurnToFork(p) is var side and >= 0)
                     {
                         // Schotterweg zur nahen Gabelung: nach ihm drehen, solange die Straße höchstens ForkTurnDeg abweicht
