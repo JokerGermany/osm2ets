@@ -155,6 +155,15 @@ def test_short_rest_of_a_way_belongs_to_the_visible_piece(tmp_path, profile):
         assert sorted(e["kind"] for r in vis for e in (r["start"], r["end"])) == kinds, end
 
 
+def test_hidden_gap_within_a_way_is_closed(tmp_path, profile):
+    """Ein Feldweg neben der Autobahn macht einen Bogen, der zu weit weg ist: Bis visible_round_m läuft er durch, eine längere Lücke bleibt."""
+    for wide, pieces in ((15, 1), (90, 2)):
+        nodes = {21: _pt(-400, -40), 22: _pt(-wide - 35, -40), 23: _pt(-wide, -80), 24: _pt(wide, -80), 25: _pt(wide + 35, -40), 26: _pt(400, -40)}
+        ways = [(21, [21, 22, 23, 24, 25, 26], {"highway": "track"})]
+        _motorway(nodes, ways)
+        assert len(_visible(build(str(write_osm(tmp_path / f"g{wide}.osm", nodes, ways)), profile, "L1"))) == pieces, wide
+
+
 def test_closed_ways_and_aisles_off_car_parks_are_shown(tmp_path, profile):
     """Gesperrte Wege und Fahrgassen neben der Strecke sieht man auch, sie sind nur nicht befahrbar; Gassen auf einem Parkplatz, Wege
     weit weg, kleine Umfahrten und Wege an einer Tankstelle (dort baut der Writer) nicht. visible_closed: false lässt sie weg."""

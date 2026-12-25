@@ -400,7 +400,7 @@ In addition, in every level (`extras` and `industry` in the profile):
      and a shown piece or a shown road follows, it runs through, straight on at nodes. That way the junction at the other end has all its arms.
      An access road branching off does not count as the continuation, and a closed gap can be the target of the next one.
    - Where a piece ends in the middle of a way because the rest is hidden and at most 100 m are missing to the next node, the rest belongs to it
-     (`extras.visible_round_m`, 0 = off).
+     (`extras.visible_round_m`, 0 = off). The same goes for a hidden gap of that length between two pieces of one way.
    - Closed roads and tracks (`access=no|private`) and parking aisles away from car parks that can be seen are included as well, without becoming
      drivable (`extras.visible_closed`, `false` = off). On company areas only next to the route. Left out are loops under 120 m around a house and
      ways at a petrol station or within 40 m of it: the writer replaces them by its prefab and needs the road in front for the access.
