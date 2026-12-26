@@ -109,5 +109,6 @@ def test_greenhouse_modules_from_shared_library(tmp_path, monkeypatch, capsys):
     bc.main()
     out = capsys.readouterr().out
     rows = [ln for ln in out.splitlines() if '"token"' in ln]
-    assert len(rows) == 2 + len(bc.EXTRA) and all('"kind": "greenhouse"' in r and '"token": "5428"' in r for r in rows[:2])
-    assert '"kind": "toilets"' in rows[-1]      # von Hand ergänzt
+    house = [r for r in rows if '"kind": "greenhouse"' in r]
+    assert len(rows) == 2 + len(bc.EXTRA) and len(house) == 2 and all('"token": "5428"' in r for r in house)
+    assert '"kind": "toilets"' in rows[-1] and any('"kind": "dealer"' in r for r in rows)      # von Hand ergänzt

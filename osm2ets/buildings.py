@@ -83,10 +83,19 @@ SPLIT_SMALL_AREA, SPLIT_SMALL_FILL, SPLIT_SMALL_PARTS, SPLIT_SMALL_SIDE, SPLIT_S
 # weil das Modell selbst nur 86 % seines Rechtecks füllt (Hof vor den Toren)
 MARKET_SIZES, MARKET_SCALE = ((49.8, 55.9), (39.9, 55.9)), (0.8, 1.15)
 MARKET_COVER, MARKET_FILL, MARKET_EMPTY = 0.75, 0.7, 0.4
+# Autohäuser: Grundflächen (m) der Modelle car dealer 01 de, car dealer, cardealer1–3 mid (ihre Rechtecke sind fast voll)
+DEALER_SIZES = ((35.3, 15.1), (39.1, 16.2), (54.9, 33.9), (55.2, 29.6), (37.0, 29.6), (27.5, 35.8))
+DEALER_TEXT = ("name", "operator", "brand", "website", "email", "contact:website", "contact:email")
 # Grundstück eines Supermarkts (landuse=retail|commercial um ihn) bis so viele m um das Gebäude: befestigt
 MARKET_SITE_M = 20.0
 PART_AREA, PART_MAX, PART_SIDE = 2.0, 0.4, 3.5
 TOILETS_MIN_AREA = 40.0
+
+
+def is_dealer(tags) -> bool:
+    """Autohaus: shop=car, oder „Autohaus“ in Name, Webseite oder E-Mail (auch bei shop=car_repair, nicht bei anderen Läden)."""
+    shop = tags.get("shop")
+    return shop == "car" or shop in (None, "car_repair") and any("autohaus" in (tags.get(k) or "").lower() for k in DEALER_TEXT)
 
 
 def kind_of(tags: dict, landuse: str | None, area: float, length: float = 0.0, width: float = 0.0) -> str:
@@ -390,13 +399,13 @@ def market_site(land: np.ndarray, cx: float, cz: float, length: float, width: fl
     return [[round(float(v), 2) for v in np.array([cx, cz]) + u * a + n * b] for a, b in p]
 
 
-def market_body(g: np.ndarray, scale: float = 1.0) -> tuple[float, float, float, float, float, float] | None:
+def market_body(g: np.ndarray, scale: float = 1.0, sizes: tuple = MARKET_SIZES) -> tuple[float, float, float, float, float, float] | None:
     """Hauptkörper eines Supermarkts als Rechteck, auf das eines der Modelle passt: (Mitte x, z, Länge, Breite, Winkel, Fläche des Umrisses
     darin); None, wenn keins passt. Die Seiten liegen auf Kanten des Umrisses, kleine Anbauten dürfen fehlen."""
     def fits(a, b):
         lo, hi = MARKET_SCALE
         return any(lo * m <= p * scale <= hi * m and lo * n <= q * scale <= hi * n
-                   for m, n in MARKET_SIZES for p, q in ((a, b), (b, a)))
+                   for m, n in sizes for p, q in ((a, b), (b, a)))
 
     if np.allclose(g[0], g[-1]):
         g = g[:-1]
@@ -484,18 +493,19 @@ class _Reader(osmium.SimpleHandler):
             return
         if b is not None:
             self.buildings.append((oid, {k: t.get(k) for k in ("building", "height", "building:levels", "shop",
-                                                                "amenity", "office", "name")}, ll))
+                                                                "amenity", "office", *DEALER_TEXT)}, ll))
         else:
             self.landuse.append((lu, ll, oid))
 
 
 class _MarketNodes(osmium.SimpleHandler):
-    """Eingänge (entrance=*) und als Punkt erfasste Supermärkte."""
+    """Eingänge (entrance=*) und als Punkt erfasste Supermärkte und Autohäuser."""
 
     def __init__(self):
         super().__init__()
         self.entrances: list[tuple[bool, tuple[float, float]]] = []
         self.shops: list[tuple[float, float]] = []
+        self.dealers: list[tuple[float, float]] = []
 
     def node(self, n):
         e = n.tags.get("entrance")
@@ -503,6 +513,8 @@ class _MarketNodes(osmium.SimpleHandler):
             self.entrances.append((e == "main", (n.location.lon, n.location.lat)))
         if n.tags.get("shop") == "supermarket":
             self.shops.append((n.location.lon, n.location.lat))
+        if is_dealer(n.tags) and not n.tags.get("highway"):
+            self.dealers.append((n.location.lon, n.location.lat))
 
 
 class _AreaReader(_Reader):
@@ -610,6 +622,7 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
     mk = _MarketNodes()
     mk.apply_file(input_path)
     shops = to_game(mk.shops) if mk.shops else np.empty((0, 2))
+    dealers = to_game(mk.dealers) if mk.dealers else np.empty((0, 2))
     doors = to_game([p for _, p in mk.entrances]) if mk.entrances else np.empty((0, 2))
     main = np.array([m for m, _ in mk.entrances], dtype=bool)
 
@@ -654,9 +667,16 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
                 tags.get("shop") == "supermarket" or tags.get("building") == "supermarket"
                 or not tags.get("shop") and any(_inside(q[0], q[1], g) for q in shops)):
             body = market_body(g, scale)
+        dealer = None
+        if body is None and kind in ("retail", "commercial", "industrial") and (
+                is_dealer(tags) or not tags.get("shop") and any(_inside(q[0], q[1], g) for q in dealers)):
+            dealer = market_body(g, scale, DEALER_SIZES)
         if body is not None:
             shapes, kind = [(oid, *body)], "retail"
             stats["markets"] = stats.get("markets", 0) + 1
+        elif dealer is not None:
+            shapes, kind = [(oid, *dealer)], "retail"
+            stats["dealers"] = stats.get("dealers", 0) + 1
         elif kind in SPLIT_KINDS and area * scale * scale >= SPLIT_AREA and area < SPLIT_FILL * length * width:
             parts = split_shape(g, scale)
         elif kind in SPLIT_SMALL_KINDS and SPLIT_SMALL_AREA <= area * scale * scale < SPLIT_AREA \
@@ -675,6 +695,8 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
             if body is not None:
                 site = market_site(lu_ring, cx, cz, length, width, ang, scale) if lu in ("retail", "commercial") else None
                 out[-1].update(market=True, entrance=entrance(g), site=site)
+            if dealer is not None:
+                out[-1].update(dealer=True)
             by_kind[kind] = by_kind.get(kind, 0) + 1
     # Gewächshausflächen ohne erfasste Gebäude: Reihen von Gewächshäusern
     centers = [to_game(ll).mean(axis=0) for _oid, _tags, ll in rd.buildings]
