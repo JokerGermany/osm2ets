@@ -46,7 +46,7 @@ public static class TerrainSettle
                 items.Add((r, o, s, s + len));
                 if (e.Runs.FirstOrDefault(x => x.From <= seg && seg < x.To) is { Tunnel: false } && len > 0.1f)
                 {
-                    var (l, rt) = TerrainClearance.Edges(st[Math.Min(seg, st.Length - 1)]);
+                    var (l, rt) = TerrainClearance.Ground(st[Math.Min(seg, st.Length - 1)]);
                     var chord = r.ForwardNode.Position - r.Node.Position;
                     float ra = TerrainFill.Roll(r.Node.Rotation, chord), rb = TerrainFill.Roll(r.ForwardNode.Rotation, chord);
                     int n = Math.Max(1, (int)MathF.Ceiling(len / Step)), m = Math.Max(2, (int)MathF.Ceiling((l + rt - 2 * Inset) / Step));
