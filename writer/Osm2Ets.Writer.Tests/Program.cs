@@ -7132,6 +7132,19 @@ static void RowsAtEdges()
         Check(Row(14, 17, true) >= 10 && Row(14, 17, false) >= 10, $"Doppelreihe: {Row(14, 17, true)}, {Row(14, 17, false)}");
     }
     finally { Yards.Flats.Clear(); CarParks.Placed.Clear(); Junctions.DepotZones.Clear(); }
+
+    // Abgerundete Ecke aus kurzen Kanten (7 m, je 22,5°): Die Plätze folgen dem Bogen
+    var arc = Enumerable.Range(0, 5).Select(k => new[] { 18 - 18 * Math.Sin(k * Math.PI / 8), 32 + 18 * Math.Cos(k * Math.PI / 8) }).ToArray();
+    input.CarParks = [new CarParkEntry { OsmWay = 8, Surface = "asphalt", Points = [[0, 0], [40, 0], [40, 50], .. arc, [0, 0]],
+        Aisles = [[[8, 2], [8, 32], [11, 39], [18, 42], [38, 42]]] }];
+    try
+    {
+        Junctions.DepotPlans.Clear(); Yards.Flats.Clear(); CarParks.Placed.Clear();
+        var map = new Map(); CarParks.Plan(map, input, [], new Dictionary<RoadEntry, ResolvedStyle[]>(), []);
+        int bent = map.MapItems.Values.OfType<Hookup>().Count(h => Vector3.Transform(-Vector3.UnitZ, h.Node.Rotation) is var v && MathF.Abs(v.X) > 0.15f && MathF.Abs(v.Z) > 0.15f);
+        Check(bent >= 4, $"Plätze im Bogen: {bent}");
+    }
+    finally { Yards.Flats.Clear(); CarParks.Placed.Clear(); Junctions.DepotZones.Clear(); }
 }
 
 static void WalkBesidePrefab()

@@ -132,6 +132,10 @@ public static class CarParks
     /// <summary>Reihe an einer Kante, vor der eine OSM-Fahrgasse zu nah liegt: Die Gasse darf dort bis auf diese Breite (m) an die nächste Reihe
     /// heran, ihre Linie so nah (m) an die Plätze.</summary>
     public const float NarrowAisle = 4.2f, NarrowLine = 0.6f;
+    /// <summary>An den Rändern darf die OSM-Linie der Gasse sogar so weit (m) in die Plätze hineinragen, wenn davor die Breite frei ist.</summary>
+    public const float LineInRow = 0.9f;
+    /// <summary>So weit (m) bleiben Reihen am Rand von der Stelle weg, an der eine OSM-Fahrgasse den Parkplatz verlässt.</summary>
+    public const float ExitClear = 2.1f;
     /// <summary>So weit (m) bleibt vor den Plätzen frei, die eine Reihe bis in die Ecke verlängern.</summary>
     public const float CornerExit = 3.5f;
     /// <summary>So nah (m) hinter einer Kante liegt der Rand einer Fahrgasse, zu der sich die Plätze an der Kante öffnen.</summary>
@@ -939,7 +943,7 @@ public static class CarParks
                         if (!InRing(ring, b.C + b.U * a + b.V * c)) return false;
                 foreach (var c in b.Corners(edge)) if (!InRing(ring, c)) return false;
                 foreach (var o in nb) if (b.Overlaps(o, BuildingClear)) return false;
-                foreach (var q in nl) if (b.Contains(q, lane == NarrowLine ? RoadClear : depot is null ? MouthClear : edge < 0 ? AisleLaneClear : LaneClear)) return false;
+                foreach (var q in nl) if (b.Contains(q, lane <= NarrowLine ? RoadClear : depot is null ? MouthClear : edge < 0 ? AisleLaneClear : LaneClear)) return false;
                 foreach (var zn in nz)
                 {
                     foreach (var q in zn) if (b.Contains(q, ZoneClear)) return false;
@@ -1066,8 +1070,17 @@ public static class CarParks
                 var taken = best.Concat(trucks).ToList();
                 // eigene Fahrgassen der gesetzten Reihen; beim Auffüllen des Inneren kommt dort keine weitere hin
                 List<Yards.Box> own = [], kept = [], corner = [];     // corner: Ausfahrt der angestückelten Plätze
+                // Ein- und Ausfahrten: wo eine Fahrgasse über den Rand führt
+                var exits = new List<Vector2>();
+                foreach (var g in aisleSegs)
+                    if (InRing(ring, g.A) != InRing(ring, g.B))
+                    {
+                        var (o, i) = InRing(ring, g.A) ? (g.B, g.A) : (g.A, g.B);
+                        for (int k = 0; k < 12; k++) { var m = (o + i) / 2; if (InRing(ring, m)) i = m; else o = m; }
+                        exits.Add(i);
+                    }
                 var placedRows = new List<(Vector2 C, Vector2 U, Vector2 N, int Stalls)>();
-                bool PlaceRow(Vector2 c, Vector2 u, Vector2 n, bool roadAisle, string label, int stalls = RowStalls, bool commit = true, bool tight = false, float tightEdge = RoadRowEdge, bool narrow = false)
+                bool PlaceRow(Vector2 c, Vector2 u, Vector2 n, bool roadAisle, string label, int stalls = RowStalls, bool commit = true, bool tight = false, float tightEdge = RoadRowEdge, bool narrow = false, float line = NarrowLine)
                 {
                         float depth = RowDepth, rl = RowLen(stalls);
                         var box = new Yards.Box(c, u, rl / 2, depth / 2);
@@ -1077,8 +1090,8 @@ public static class CarParks
                         if (tight && !viaRoad) return false;
                         var need = viaRoad ? new Yards.Box(c + n * (depth / 2 + RoadAisle / 2), u, rl / 2, RoadAisle / 2) : aisle;
                         if (narrow) need = new Yards.Box(c + n * (depth / 2 + NarrowAisle / 2), u, rl / 2, NarrowAisle / 2);
-                        string? why = taken.Any(o => box.Overlaps(o, RowGap / 2) || !roadAisle && need.Overlaps(o, 0)) || kept.Any(o => box.Overlaps(o, 0)) || corner.Any(o => box.Overlaps(o, 0)) ? "belegt"
-                            : !Free(box, tight || narrow ? tightEdge : roadAisle ? RoadRowEdge : EdgeClear, narrow ? NarrowLine : AisleHalf) ? "nicht frei" : !Ground(box) ? "Gelände"
+                        string? why = taken.Any(o => box.Overlaps(o, RowGap / 2) || !roadAisle && need.Overlaps(o, 0)) || kept.Any(o => box.Overlaps(o, 0)) || corner.Any(o => box.Overlaps(o, 0)) || narrow && exits.Any(p => box.Contains(p, ExitClear)) ? "belegt"
+                            : !Free(box, tight || narrow ? tightEdge : roadAisle ? RoadRowEdge : EdgeClear, narrow ? line : AisleHalf) ? "nicht frei" : !Ground(box) ? "Gelände"
                             : roadAisle || tight ? null
                             : nb.Any(o => aisle.Overlaps(o, 0)) || nz.Any(zn => aisle.Corners().Any(q => InRing(zn, q)) || zn.Any(q => aisle.Contains(q))) ? "Gasse blockiert"
                             : aisle.Corners().Count(q => InRing(ring, q)) < 2 ? "Gasse außerhalb" : null;
@@ -1242,7 +1255,7 @@ public static class CarParks
                 // Reihen an geraden Kanten. outward: Vor der Kante liegt außen eine sichtbare Fahrgasse, die Plätze öffnen sich zu ihr, sofern dahinter
                 // noch eine Reihe Platz hat (Streifen von einer Reihe Tiefe füllen die übrigen Regeln); Rücken an Rücken dahinter gleich die Reihe
                 // zur Gasse auf dem Platz. Sonst: nach innen über eine schmale Gasse
-                void EdgeRows(bool outward)
+                void EdgeRows(bool outward, int least = FillStalls)
                 {
                     var besideLanes = !outward ? [] : roads.Where(rr => rr.Runs.All(x => x is { Highway: "service", Service: null, Role: MappingConfig.VisibleRole, Bridge: false, Tunnel: false }))
                         .SelectMany(rr => rr.Points.Zip(rr.Points.Skip(1), (p, q) => (A: new Vector2((float)p[0], (float)p[2]), B: new Vector2((float)q[0], (float)q[2]))))
@@ -1251,16 +1264,24 @@ public static class CarParks
                     for (int i = 0; i < ring.Length; i++)
                     {
                         var a = ring[i]; var b = ring[(i + 1) % ring.Length]; float len = Vector2.Distance(a, b);
-                        if (len < RowLen(FillStalls)) continue;
+                        // kurze Kanten nur in einer Kurve des Rands (beide Nachbarn knicken weniger als 45° ab): ein, zwei Plätze je Kante, möglichst mittig
+                        bool bend = false;
+                        if (len < RowLen(FillStalls))
+                        {
+                            bend = !outward && len >= RowLen(1);
+                            foreach (var (p, q) in new[] { (ring[(i + ring.Length - 1) % ring.Length], a), (b, ring[(i + 2) % ring.Length]) })
+                                bend &= Vector2.Distance(p, q) > 0.1f && Vector2.Dot(Vector2.Normalize(q - p), (b - a) / len) > 0.7f;
+                            if (!bend) continue;
+                        }
                         var u = (b - a) / len; var n = new Vector2(-u.Y, u.X);
                         if (!InRing(ring, (a + b) / 2 + n * 0.5f)) n = -n;
-                        bool LaneAhead(Vector2 c, float rl) => aisleSegs.Any(g => new Yards.Box(c + n * (RowDepth + NarrowAisle) / 2, u, rl / 2, NarrowAisle / 2).Hits(g.A, g.B, 0));
+                        bool LaneAhead(Vector2 c, float rl) => aisleSegs.Any(g => new Yards.Box(c + n * (RowDepth + NarrowAisle - LineInRow - 0.1f) / 2, u, rl / 2, (NarrowAisle + LineInRow + 0.1f) / 2).Hits(g.A, g.B, 0));
                         bool Put(float s0, int st, float off, bool commit)
                         {
                             float rl = RowLen(st); var e = a + u * (s0 + rl / 2);
                             if (s0 + rl > len + 0.01f) return false;
                             var c = e + n * (off + RowDepth / 2);
-                            if (!outward) return LaneAhead(c, rl) && PlaceRow(c, u, n, false, $"schmal {i} n{st} s={s0:0.0}", st, commit, tightEdge: PackEdge, narrow: true);
+                            if (!outward) return LaneAhead(c, rl) && PlaceRow(c, u, n, false, $"schmal {i} n{st} s={s0:0.0}", st, commit, tightEdge: PackEdge, narrow: true, line: -LineInRow);
                             // auf ganzer Länge liegt die Gasse daneben, auch an beiden Enden
                             foreach (float t in new[] { -rl / 2, 0, rl / 2 })
                                 if (!InRing(ring, e + u * t * 0.9f + n * (2 * RowDepth + 1)) || !besideLanes.Any(g =>
@@ -1270,6 +1291,16 @@ public static class CarParks
                             if (commit && LaneAhead(back, rl)) PlaceRow(back, u, n, false, $"dahinter {i} n{st} s={s0:0.0}", st, tightEdge: PackEdge, narrow: true);
                             return true;
                         }
+                        if (bend)
+                        {
+                            for (int st = 2, done = 0; st >= 1 && done == 0; st--)
+                            {
+                                float free = len - RowLen(st);
+                                for (float d = 0; d <= free / 2 && done == 0; d += 0.1f)
+                                    if (Put(free / 2 - d, st, 0.1f, true) || Put(free / 2 + d, st, 0.1f, true)) done = st;
+                            }
+                            continue;
+                        }
                         int Pack(float off, bool commit)
                         {
                             int sum = 0; float lastEnd = float.NegativeInfinity;
@@ -1277,7 +1308,7 @@ public static class CarParks
                             {
                                 int k = 0;
                                 for (int st = RowStalls; st >= 1; st--) if (Put(s0, st, off, false)) { k = st; break; }
-                                if (k >= FillStalls || k >= 1 && s0 - lastEnd < 1f) { if (commit) Put(s0, k, off, true); sum += k; lastEnd = s0 + RowLen(k); s0 = lastEnd + PackGap; }
+                                if (k >= least || k >= 1 && s0 - lastEnd < 1f) { if (commit) Put(s0, k, off, true); sum += k; lastEnd = s0 + RowLen(k); s0 = lastEnd + PackGap; }
                                 else s0 += 0.1f;
                             }
                             return sum;
@@ -1368,6 +1399,8 @@ public static class CarParks
                 // erst die Ecken, dann die Ränder, zuletzt die übrigen Enden: Sonst verstellt ein einzelner Platz mitten auf der Fläche den Rand
                 Extend(true);
                 EdgeRows(false);
+                Extend(false);
+                EdgeRows(false, MinStalls);
                 Extend(false);
                 // freies Inneres: Doppelreihen mit Fahrgassen dazwischen, längs oder quer zur Fläche, in der Lage mit den meisten Plätzen
                 if (lotArea >= FillArea)
