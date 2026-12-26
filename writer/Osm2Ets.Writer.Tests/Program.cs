@@ -135,6 +135,7 @@ var tests = new List<(string Name, Action Body)>
     ("Angebauter Gehweg: Gelände beginnt an seinem Außenrand, 10 cm höher", GroundBesideWalk),
     ("Versatz um zwei Ecken: enger Bogen statt einer schwingenden Geraden", OffsetCorners),
     ("Gehweg und Straße an einem Knoten: zwei Knoten, gleicher Typ bleibt verbunden", LookSplitsAtTypes),
+    ("Supermarkt: Modell, Drehung nach Eingang und Laderampe, sonst keins", MarketModel),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
     ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe und Straße ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
     ("Wasserläufe: Bach unter einer Straße – zwei Abschnitte bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
@@ -7039,4 +7040,20 @@ static void LookSplitsAtTypes()
     Check(LookSplits.Apply(map) == 1 && LookSplits.Apply(map) == 0, "nicht genau eine Stelle");
     Check(ReferenceEquals(a.ForwardNode, b.Node) && !ReferenceEquals(b.ForwardNode, c.Node), "falsche Stelle getrennt");
     Check(c.Node.Position == at && c.Node.Rotation == turn && b.ForwardNode.ForwardItem is null && ReferenceEquals(c.Node.ForwardItem, c), "Knoten falsch gesetzt");
+}
+
+static void MarketModel()
+{
+    var cat = BuildingCatalog.Load(Path.Combine(Path.GetDirectoryName(ShippedMapping())!, "buildings.jsonc"));
+    BuildingEntry B(double l, double w, double angle = 0) => new() { Osm = "w1", Kind = "retail", Center = [0, 0], Length = l, Width = w, Angle = angle, Market = true };
+    // Eingang an der Südwand rechts, Laderampe im Nordwesten: Toranbau (+x des Modells) nach Norden
+    var f = OsmBuildings.ChooseMarket(cat, B(63.6, 47.8), new(12, 24), new(-13, -20))!;
+    Check(f is not null && f.Model.Token is "de_1s001" or "de_1s002" && f!.Model.Variant == "gate", $"Modell {f?.Model.Token} {f?.Model.Variant}");
+    var rot = OsmBuildings.Facing(f!.NegZ); var x = Vector3.Transform(Vector3.UnitX, rot); var z = Vector3.Transform(Vector3.UnitZ, rot);
+    Check(x.Z < -0.99f && z.X > 0.99f, $"Tore nach {x}, Vordach nach {z}");
+    Check(MathF.Abs(f.ScaleX * f.Model.SizeX - 47.8f) < 0.1f && MathF.Abs(f.ScaleZ * f.Model.SizeZ - 63.6f) < 0.1f, "Maße passen nicht zum Rechteck");
+    // gegenüber
+    var g = OsmBuildings.ChooseMarket(cat, B(63.6, 47.8), new(-12, -24), null)!;
+    Check(Vector3.Transform(Vector3.UnitX, OsmBuildings.Facing(g.NegZ)).Z > 0.99f, "Eingang nicht nach Norden");
+    Check(OsmBuildings.ChooseMarket(cat, B(60, 20), null, null) is null, "zu schmales Rechteck");
 }

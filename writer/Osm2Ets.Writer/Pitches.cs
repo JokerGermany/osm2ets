@@ -157,6 +157,8 @@ internal static class Pitches
         return new(placed, 0, blocked);
     }
 
+    /// <summary>Laderampe bis so weit (m) neben der Wand des Modells; der Auflieger steht dann so weit (m) von ihrer Ecke entfernt.</summary>
+    const float DockSlip = 1.5f, DockEdge = 0.9f;
     /// <summary>Auflieger an Laderampen (nach den Gebäuden, vor dem Gelände). Das Modell eines Gebäudes ist oft etwas kleiner oder größer als sein
     /// Umriss in OSM: Die Rampe rückt an seine Wand.</summary>
     public static Result Docks(Map map, IntermediateFile input, List<RoadEntry> roads, IReadOnlyDictionary<RoadEntry, ResolvedStyle[]> styles, Func<float, float, float> terrain)
@@ -176,7 +178,10 @@ internal static class Pitches
                     if (Vector2.Dot(n, o) < 0.9f) continue;
                     var side = new Vector2(-n.Y, n.X); var rel = p - b.Area.C;
                     float along = Vector2.Dot(rel, side), off = Vector2.Dot(rel, n) - reach;
-                    if (MathF.Abs(along) > half - TrailerW / 2 || MathF.Abs(off) > DockReach) continue;
+                    // die Wand des Modells ist oft etwas kürzer: bis DockSlip m daneben rückt der Auflieger vor das äußere Tor
+                    float most = half - TrailerW / 2;
+                    if (MathF.Abs(along) > most + DockSlip || MathF.Abs(off) > DockReach) continue;
+                    if (MathF.Abs(along) > most) along = MathF.Sign(along) * MathF.Max(0, most - DockEdge);
                     if (best is null || MathF.Abs(off) < best.Value.D) best = (b.Area.C + n * reach + side * along, n, MathF.Abs(off));
                 }
             if (best is not { } w) { blocked.Add($"{at}: kein Gebäude"); continue; }

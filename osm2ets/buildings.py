@@ -78,6 +78,11 @@ SPLIT_AREA, SPLIT_FILL, SPLIT_DONE, SPLIT_PARTS, SPLIT_SIDE, SPLIT_GAIN = 800.0,
 SPLIT_SMALL_KINDS = SPLIT_KINDS | {"house", "shed", "farm"}
 SPLIT_SMALL_AREA, SPLIT_SMALL_FILL, SPLIT_SMALL_PARTS, SPLIT_SMALL_SIDE, SPLIT_SMALL_GAIN = 90.0, 0.78, 3, 6.0, 0.12
 # Überdeckung zweier Gebäude: ab so viel m² kürzen, höchstens um diesen Anteil einer Seite, übrig bleiben so viele Meter
+# Supermärkte: Grundflächen (m) der SCS-Modelle shop_supermarket_01/02_de mit Toranbau und ohne, erlaubte Skalierung je Achse. Der Umriss
+# wird als ein Rechteck gebaut, wenn es so viel vom Umriss deckt und so weit davon gefüllt ist; leere Fläche zählt nur zu MARKET_EMPTY,
+# weil das Modell selbst nur 86 % seines Rechtecks füllt (Hof vor den Toren)
+MARKET_SIZES, MARKET_SCALE = ((49.8, 55.9), (39.9, 55.9)), (0.8, 1.15)
+MARKET_COVER, MARKET_FILL, MARKET_EMPTY = 0.75, 0.7, 0.4
 PART_AREA, PART_MAX, PART_SIDE = 2.0, 0.4, 3.5
 TOILETS_MIN_AREA = 40.0
 
@@ -355,6 +360,64 @@ def _polygon_area(xy: np.ndarray) -> float:
     return float(abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2)
 
 
+def market_body(g: np.ndarray, scale: float = 1.0) -> tuple[float, float, float, float, float, float] | None:
+    """Hauptkörper eines Supermarkts als Rechteck, auf das eines der Modelle passt: (Mitte x, z, Länge, Breite, Winkel, Fläche des Umrisses
+    darin); None, wenn keins passt. Die Seiten liegen auf Kanten des Umrisses, kleine Anbauten dürfen fehlen."""
+    def fits(a, b):
+        lo, hi = MARKET_SCALE
+        return any(lo * m <= p * scale <= hi * m and lo * n <= q * scale <= hi * n
+                   for m, n in MARKET_SIZES for p, q in ((a, b), (b, a)))
+
+    def clip(p, axis, c, sign):
+        out = []
+        for a, b in zip(p, np.roll(p, -1, axis=0)):
+            da, db = (a[axis] - c) * sign, (b[axis] - c) * sign
+            if da >= 0:
+                out.append(a)
+            if da * db < 0:
+                out.append(a + (b - a) * da / (da - db))
+        return np.array(out).reshape(-1, 2)
+
+    if np.allclose(g[0], g[-1]):
+        g = g[:-1]
+    # Richtung der meisten Wände (modulo 90°): Das kleinste umschließende Rechteck steht bei Vorbauten an gegenüberliegenden Ecken schräg
+    e = np.roll(g, -1, axis=0) - g
+    wall, way = np.hypot(e[:, 0], e[:, 1]), np.arctan2(e[:, 1], e[:, 0])
+    off = [(way - w + math.pi / 4) % (math.pi / 2) - math.pi / 4 for w in way]
+    near = [np.where(np.abs(o) < math.radians(3), wall, 0.0) for o in off]
+    k = max(range(len(way)), key=lambda i: near[i].sum())
+    ang = float(way[k] + (near[k] * off[k]).sum() / near[k].sum())
+    u, n = np.array([math.cos(ang), math.sin(ang)]), np.array([-math.sin(ang), math.cos(ang)])
+    p = np.column_stack([g @ u, g @ n])
+    total, best = _polygon_area(p), None
+    xs, ys = (sorted({round(float(v), 1) for v in p[:, k]}) for k in (0, 1))
+    for i, x0 in enumerate(xs):
+        for x1 in xs[i + 1:]:
+            strip = None
+            for j, y0 in enumerate(ys):
+                for y1 in ys[j + 1:]:
+                    if not fits(x1 - x0, y1 - y0):
+                        continue
+                    if strip is None:
+                        strip = clip(clip(p, 0, x0, 1), 0, x1, -1)
+                    q = clip(clip(strip, 1, y0, 1), 1, y1, -1) if len(strip) > 2 else strip
+                    inside = _polygon_area(q) if len(q) > 2 else 0.0
+                    rect = (x1 - x0) * (y1 - y0)
+                    if inside < MARKET_COVER * total or inside < MARKET_FILL * rect:
+                        continue
+                    score = inside - MARKET_EMPTY * (rect - inside)
+                    if best is None or score > best[0]:
+                        best = (score, x0, x1, y0, y1, inside)
+    if best is None:
+        return None
+    _, x0, x1, y0, y1, inside = best
+    c = u * (x0 + x1) / 2 + n * (y0 + y1) / 2
+    length, width = x1 - x0, y1 - y0
+    if length < width:
+        length, width, ang = width, length, ang + math.pi / 2
+    return float(c[0]), float(c[1]), length, width, ang, inside
+
+
 def _inside(px: float, py: float, poly: np.ndarray) -> bool:
     x, y = poly[:, 0], poly[:, 1]
     x2, y2 = np.roll(x, -1), np.roll(y, -1)
@@ -404,6 +467,22 @@ class _Reader(osmium.SimpleHandler):
                                                                 "amenity", "office", "name")}, ll))
         else:
             self.landuse.append((lu, ll, oid))
+
+
+class _MarketNodes(osmium.SimpleHandler):
+    """Eingänge (entrance=*) und als Punkt erfasste Supermärkte."""
+
+    def __init__(self):
+        super().__init__()
+        self.entrances: list[tuple[bool, tuple[float, float]]] = []
+        self.shops: list[tuple[float, float]] = []
+
+    def node(self, n):
+        e = n.tags.get("entrance")
+        if e and e not in ("no", "exit", "emergency", "service"):
+            self.entrances.append((e == "main", (n.location.lon, n.location.lat)))
+        if n.tags.get("shop") == "supermarket":
+            self.shops.append((n.location.lon, n.location.lat))
 
 
 class _AreaReader(_Reader):
@@ -508,6 +587,24 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
     for lu, ll, _oid in rd.landuse:
         g = to_game(ll)
         landuse.append((lu, g, g.min(axis=0), g.max(axis=0), _polygon_area(g)))
+    mk = _MarketNodes()
+    mk.apply_file(input_path)
+    shops = to_game(mk.shops) if mk.shops else np.empty((0, 2))
+    doors = to_game([p for _, p in mk.entrances]) if mk.entrances else np.empty((0, 2))
+    main = np.array([m for m, _ in mk.entrances], dtype=bool)
+
+    def entrance(g):
+        """Mitte der Haupteingänge (sonst aller Eingänge) an der Wand eines Gebäudes."""
+        on = np.zeros(len(doors), dtype=bool)
+        for k in np.flatnonzero(((doors >= g.min(axis=0) - 1) & (doors <= g.max(axis=0) + 1)).all(axis=1)):
+            for a, b in zip(g, np.roll(g, -1, axis=0)):
+                ab = b - a
+                t = max(0.0, min(1.0, float((doors[k] - a) @ ab) / max(float(ab @ ab), 1e-9)))
+                if np.hypot(*(doors[k] - a - t * ab)) * scale < 0.5:
+                    on[k] = True
+        pick = on & main if (on & main).any() else on
+        return [round(float(v), 2) for v in doors[pick].mean(axis=0)] if pick.any() else None
+
     out = []
     by_kind: dict[str, int] = {}
     for oid, tags, ll in rd.buildings:
@@ -531,7 +628,15 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
         h, levels = parse_height(tags)
         shapes = [(oid, cx, cz, length, width, ang, area)]
         parts = []
-        if kind in SPLIT_KINDS and area * scale * scale >= SPLIT_AREA and area < SPLIT_FILL * length * width:
+        body = None
+        if kind in ("retail", "commercial", "industrial") and (
+                tags.get("shop") == "supermarket" or tags.get("building") == "supermarket"
+                or not tags.get("shop") and any(_inside(q[0], q[1], g) for q in shops)):
+            body = market_body(g, scale)
+        if body is not None:
+            shapes, kind = [(oid, *body)], "retail"
+            stats["markets"] = stats.get("markets", 0) + 1
+        elif kind in SPLIT_KINDS and area * scale * scale >= SPLIT_AREA and area < SPLIT_FILL * length * width:
             parts = split_shape(g, scale)
         elif kind in SPLIT_SMALL_KINDS and SPLIT_SMALL_AREA <= area * scale * scale < SPLIT_AREA \
                 and area < SPLIT_SMALL_FILL * length * width:
@@ -546,6 +651,8 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
                         "area": round(area, 1), "fill": round(area / max(length * width, 1e-6), 3),
                         "height": h / profile.scale_v if h else None, "levels": levels,
                         "street": street_dir(cx, cz)})
+            if body is not None:
+                out[-1].update(market=True, entrance=entrance(g))
             by_kind[kind] = by_kind.get(kind, 0) + 1
     # Gewächshausflächen ohne erfasste Gebäude: Reihen von Gewächshäusern
     centers = [to_game(ll).mean(axis=0) for _oid, _tags, ll in rd.buildings]

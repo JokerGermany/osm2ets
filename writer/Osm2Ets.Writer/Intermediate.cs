@@ -179,6 +179,9 @@ public sealed class BuildingEntry
     /// <summary>Einheitsvektor [x, z] von der Mitte zur nächsten OSM-Straße (auch außerhalb der Karte),
     /// null, wenn keine nahe ist – dann zählt die nächste Fahrbahn der Karte.</summary>
     public double[]? Street { get; set; }
+    /// <summary>Supermarkt: Das Rechteck ist sein Hauptkörper, passend zu den SCS-Supermärkten; mit der Lage [x, z] des Haupteingangs aus OSM.</summary>
+    public bool Market { get; set; }
+    public double[]? Entrance { get; set; }
 }
 
 /// <summary>Firmenfläche (landuse=commercial|industrial|retail mit Firmengebäude) in Spielkoordinaten [x, z]:

@@ -383,7 +383,7 @@ internal static class OsmBuildings
     static readonly HashSet<string> Tileable = ["industrial", "farm", "retail", "garage", "house", "apartments", "commercial", "greenhouse"];
 
     public sealed record Result(int Placed, int Items, int Tiled, int NoModel, int OnRoad, int OnPrefab, int Steep,
-                                Dictionary<string, int> ByKind, Dictionary<string, int> ByCountry, List<Pad> Pads);
+                                Dictionary<string, int> ByKind, Dictionary<string, int> ByCountry, List<Pad> Pads, int Markets = 0);
 
     /// <summary>Eingeebnete Fläche unter einem Gebäude am Hang: Rechteck (Mitte, Längsrichtung U, halbe
     /// Länge/Breite) auf Höhe H.</summary>
@@ -490,6 +490,54 @@ internal static class OsmBuildings
                       .GroupBy(c => c.Model.Token).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
         var pick = good[(int)(StableHash(seed) % (uint)good.Count)].OrderBy(c => c.Model.Variant, StringComparer.Ordinal).ToList();
         return pick[(int)(StableHash(seed + "/variant") % (uint)pick.Count)];
+    }
+
+    /// <summary>Supermarktmodelle: Eingang unter dem Vordach (Ecke −x/+z) und Mitte vor den Toren (Anbau an +x, von +z angefahren), lokal; der Anbau
+    /// beginnt bei x = <see cref="MarketHall"/> und reicht bis z = <see cref="MarketGate"/>. Gemessen an der .pmg. Die Variante mit vertiefter
+    /// Rampe (default) fehlt hier: Ihr Boden läge 1,2 m unter dem Gelände.</summary>
+    static readonly string[] Markets = ["de_1s001", "de_1s002"], MarketVariants = ["gate", "clear"];
+    static readonly Vector2 MarketDoor = new(-16, 27), MarketDock = new(21.5f, 0);
+    const float MarketHall = 16.8f, MarketGate = -7f, MarketMin = 0.8f;
+    public sealed record MarketFit(BuildingModel Model, Vector2 NegZ, float ScaleX, float ScaleZ, float ScaleY);
+    /// <summary>Supermarkt für das Rechteck: Modell, Variante und eine der vier Drehungen so, dass der Eingang möglichst nah an dem aus OSM
+    /// (<paramref name="door"/>) und die Tore an der Laderampe (<paramref name="dock"/>) liegen; null, wenn keins passt.</summary>
+    public static MarketFit? ChooseMarket(BuildingCatalog cat, BuildingEntry b, Vector2? door, Vector2? dock)
+    {
+        float a = (float)(b.Angle * Math.PI / 180); var u = new Vector2(MathF.Cos(a), MathF.Sin(a)); var n = new Vector2(-u.Y, u.X);
+        var c = new Vector2((float)b.Center[0], (float)b.Center[1]);
+        var all = new List<(MarketFit Fit, float Cost)>();
+        foreach (var m in cat.Models.Where(m => Markets.Contains(m.Token) && MarketVariants.Contains(m.Variant)))
+            foreach (var (z, lz, lx) in new[] { (u, b.Length, b.Width), (-u, b.Length, b.Width), (n, b.Width, b.Length), (-n, b.Width, b.Length) })
+            {
+                float sx = (float)lx / m.SizeX, sz = (float)lz / m.SizeZ;
+                if (!In(sx, MarketMin, MaxScale) || !In(sz, MarketMin, MaxScale)) continue;
+                var x = new Vector2(-z.Y, z.X);         // lokales +x, wenn −z nach z zeigt
+                Vector2 At(Vector2 q) => c + x * ((q.X - (m.Min[0] + m.Max[0]) / 2) * sx) - z * ((q.Y - (m.Min[2] + m.Max[2]) / 2) * sz);
+                float cost = MathF.Abs(MathF.Log(sx)) + MathF.Abs(MathF.Log(sz)) + (m.Variant == "gate" ? 0 : dock is null ? 0.3f : 0.75f);
+                if (door is { } d) cost += Vector2.Distance(At(MarketDoor), d) / 20;
+                if (dock is { } k && m.Variant == "gate") cost += Vector2.Distance(At(MarketDock), k) / 40;
+                float sy = b.Height is double h ? Math.Clamp((float)(h / m.SizeY), 1 / MaxScale, MaxScale) : Math.Clamp(MathF.Sqrt(sx * sz), 1 / MaxScale, MaxScale);
+                all.Add((new(m, z, sx, sz, sy), cost));
+            }
+        if (all.Count == 0) return null;
+        float top = all.Min(t => t.Cost);
+        var good = all.Where(t => t.Cost <= top + VarietyCost).GroupBy(t => t.Fit.Model.Token).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
+        return good[(int)(StableHash(b.Osm) % (uint)good.Count)].MinBy(t => t.Cost).Fit;
+    }
+    /// <summary>Ohne Eingang in OSM: zum nächsten Parkplatz hin (bis 60 m), sonst zur Straße.</summary>
+    static Vector2? MarketDoorOf(BuildingEntry b, List<CarParkEntry> parks)
+    {
+        if (b.Entrance is { Length: 2 } e) return new((float)e[0], (float)e[1]);
+        var c = new Vector2((float)b.Center[0], (float)b.Center[1]); (Vector2 P, float D) best = (c, 60 + (float)b.Length / 2);
+        foreach (var p in parks)
+            for (int i = 0; i < p.Points.Count; i++)
+            {
+                var a = new Vector2((float)p.Points[i][0], (float)p.Points[i][1]); var q = p.Points[(i + 1) % p.Points.Count]; var ab = new Vector2((float)q[0], (float)q[1]) - a;
+                var at = a + ab * Math.Clamp(Vector2.Dot(c - a, ab) / MathF.Max(ab.LengthSquared(), 1e-6f), 0, 1);
+                if (Vector2.Distance(at, c) < best.D) best = (at, Vector2.Distance(at, c));
+            }
+        if (best.P != c) return best.P;
+        return b.Street is { Length: 2 } s ? c + new Vector2((float)s[0], (float)s[1]) * (float)b.Width / 2 : null;
     }
 
     /// <summary>Look für ein Gebäude: nach OSM-ID gestreut, für alle Stücke eines Gebäudes gleich.</summary>
@@ -633,7 +681,7 @@ internal static class OsmBuildings
     {
         var byKind = new Dictionary<string, int>();
         var byCountry = new Dictionary<string, int>();
-        int placed = 0, items = 0, tiled = 0, noModel = 0, onRoad = 0, onPrefab = 0, steep = 0;
+        int markets = 0, placed = 0, items = 0, tiled = 0, noModel = 0, onRoad = 0, onPrefab = 0, steep = 0;
         Toilets.Clear(); Boxes.Clear(); Squeezed.Clear();
         Shifted = Shrunk = Cut = 0;
         var pads = new List<Pad>();
@@ -832,7 +880,11 @@ internal static class OsmBuildings
         {
             var center0 = new Vector2((float)b.Center[0], (float)b.Center[1]);
             double? h = b.Height ?? (b.Levels is double lv ? lv * 3.0 + 2.0 : null);
-            var ch = Choose(cat, b.Kind, b.Length, b.Width, h, b.Osm);
+            var door = b.Market ? MarketDoorOf(b, input.CarParks) : null;
+            var dock = b.Market ? input.LoadingDocks.Where(d => d.Building == b.Osm).Select(d => (Vector2?)new Vector2((float)d.Position[0], (float)d.Position[1])).FirstOrDefault() : null;
+            var market = b.Market ? ChooseMarket(cat, b, door, dock) : null;
+            static Choice Of(MarketFit f) => new(f.Model, 1, f.ScaleZ, f.ScaleX, f.ScaleY, 0);
+            var ch = market is { } mf ? Of(mf) : Choose(cat, b.Kind, b.Length, b.Width, h, b.Osm);
             if (ch is null) { noModel++; if (Debug) Console.Error.WriteLine($"BNOMODEL {b.Kind} {b.Length:0.0} {b.Width:0.0} {b.Osm}"); continue; }
             bool wc = ch.Model.Kind == "toilets";
             float ang = (float)(b.Angle * Math.PI / 180), len0 = (float)b.Length, wid0 = (float)b.Width;
@@ -866,9 +918,12 @@ internal static class OsmBuildings
                         if (l < w) { (l, w) = (w, l); a = nrm0; }
                         var an = new Vector2(-a.Y, a.X);
                         if (OnPrefab(c, a, an, l / 2, w / 2, float.MaxValue) || RoadHit(c, a, an, l / 2, w / 2) || AxisCrosses(c, a, an, l / 2, w / 2)) continue;
-                        if (Choose(cat, b.Kind, l, w, h, b.Osm) is { } other && Blocked(b, other, c, a, l, w, true, tiles, out hmin, out hmax) is null)
+                        // ein gekürzter Supermarkt bleibt einer, wenn er noch passt
+                        var less = market is null ? null : ChooseMarket(cat, new BuildingEntry { Osm = b.Osm, Center = [c.X, c.Y], Length = l, Width = w, Angle = MathF.Atan2(a.Y, a.X) * 180 / Math.PI, Height = b.Height }, door, dock);
+                        if (market is not null && less is null) continue;
+                        if ((less is null ? Choose(cat, b.Kind, l, w, h, b.Osm) : Of(less)) is { } other && Blocked(b, other, c, a, l, w, true, tiles, out hmin, out hmax) is null)
                         {
-                            (ch, center, along, bl, bw) = (other, c, a, l, w); Cut++;
+                            (ch, center, along, bl, bw) = (other, c, a, l, w); Cut++; market = less;
                             return true;
                         }
                         if (++tries >= 12) break;
@@ -913,6 +968,7 @@ internal static class OsmBuildings
             var negZ = cat.Front == "-z" ? front : -front;
             var rot = Facing(negZ);
             float sx = (m.LongIsX ? ch.ScaleLong : ch.ScaleShort) * fac, sz = (m.LongIsX ? ch.ScaleShort : ch.ScaleLong) * fac;
+            if (market is not null) { rot = Facing(market.NegZ); (sx, sz) = (market.ScaleX * fac, market.ScaleZ * fac); markets++; }
             var scale = new Vector3(sx, ch.ScaleY, sz);
             if (Debug) Console.Error.WriteLine($"BTILT {hmax - hmin:0.00} {b.Kind} {m.Min[1]:0.00} {b.Osm}");
             // Hanglage: das Modell so weit anheben, wie sein Sockel unter y = 0 reicht (höchstens um den
@@ -942,7 +998,18 @@ internal static class OsmBuildings
                 item.ViewDistance = (ushort)(m.Kind == "church" ? ChurchView : b.Length > 25 || m.SizeY * ch.ScaleY > 15 ? 900 : 600);
                 items++;
             }
-            placed++; Boxes[b.Osm] = (new(center, u, bl / 2, bw / 2), baseY);
+            placed++;
+            if (market is { Model.Variant: "gate" })
+            {
+                // Halle und Toranbau einzeln: Der Hof davor bleibt frei für den Auflieger
+                Yards.Box Part(float x0, float x1, float z0, float z1)
+                {
+                    var o = Vector3.Transform(new Vector3((x0 + x1) / 2 * sx - cLocal.X, 0, (z0 + z1) / 2 * sz - cLocal.Z), rot);
+                    return new(center + new Vector2(o.X, o.Z), market.NegZ, (z1 - z0) / 2 * sz, (x1 - x0) / 2 * sx);
+                }
+                Boxes[b.Osm + "/0"] = (Part(m.Min[0], MarketHall, m.Min[2], m.Max[2]), baseY); Boxes[b.Osm + "/1"] = (Part(MarketHall, m.Max[0], m.Min[2], MarketGate), baseY);
+            }
+            else Boxes[b.Osm] = (new(center, u, bl / 2, bw / 2), baseY);
             if (wc) Toilets.Add((center, front, (m.LongIsX ? bw : bl) / 2, (m.LongIsX ? bl : bw) / 2));
             // Stellplatz-Reihen weichen dem Gebäude (sie sind vorher gesetzt, das Gebäude hat Vorrang)
             Junctions.RemoveParkRows(map, center, u, nrm, bl / 2, bw / 2);
@@ -950,6 +1017,6 @@ internal static class OsmBuildings
             byKind[m.Kind] = byKind.GetValueOrDefault(m.Kind) + 1;
             byCountry[m.Country] = byCountry.GetValueOrDefault(m.Country) + 1;
         }
-        return new(placed, items, tiled, noModel, onRoad, onPrefab, steep, byKind, byCountry, pads);
+        return new(placed, items, tiled, noModel, onRoad, onPrefab, steep, byKind, byCountry, pads, markets);
     }
 }
