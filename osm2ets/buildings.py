@@ -83,6 +83,8 @@ SPLIT_SMALL_AREA, SPLIT_SMALL_FILL, SPLIT_SMALL_PARTS, SPLIT_SMALL_SIDE, SPLIT_S
 # weil das Modell selbst nur 86 % seines Rechtecks füllt (Hof vor den Toren)
 MARKET_SIZES, MARKET_SCALE = ((49.8, 55.9), (39.9, 55.9)), (0.8, 1.15)
 MARKET_COVER, MARKET_FILL, MARKET_EMPTY = 0.75, 0.7, 0.4
+# Grundstück eines Supermarkts (landuse=retail|commercial um ihn) bis so viele m um das Gebäude: befestigt
+MARKET_SITE_M = 20.0
 PART_AREA, PART_MAX, PART_SIDE = 2.0, 0.4, 3.5
 TOILETS_MIN_AREA = 40.0
 
@@ -360,6 +362,34 @@ def _polygon_area(xy: np.ndarray) -> float:
     return float(abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2)
 
 
+def _clip(p: np.ndarray, axis: int, c: float, sign: int) -> np.ndarray:
+    """Teil eines Rings auf einer Seite einer achsparallelen Geraden."""
+    out = []
+    for a, b in zip(p, np.roll(p, -1, axis=0)):
+        da, db = (a[axis] - c) * sign, (b[axis] - c) * sign
+        if da >= 0:
+            out.append(a)
+        if da * db < 0:
+            out.append(a + (b - a) * da / (da - db))
+    return np.array(out).reshape(-1, 2)
+
+
+def market_site(land: np.ndarray, cx: float, cz: float, length: float, width: float, ang: float, scale: float = 1.0) -> list | None:
+    """Grundstück um einen Supermarkt: die umgebende Fläche, soweit sie höchstens MARKET_SITE_M neben seinem Rechteck liegt."""
+    u, n = np.array([math.cos(ang), math.sin(ang)]), np.array([-math.sin(ang), math.cos(ang)])
+    if np.allclose(land[0], land[-1]):
+        land = land[:-1]
+    d = land - np.array([cx, cz])
+    p = np.column_stack([d @ u, d @ n])
+    for axis, half in ((0, length / 2), (1, width / 2)):
+        for sign in (1, -1):
+            if len(p) > 2:
+                p = _clip(p, axis, -sign * (half + MARKET_SITE_M / scale), sign)
+    if len(p) < 3:
+        return None
+    return [[round(float(v), 2) for v in np.array([cx, cz]) + u * a + n * b] for a, b in p]
+
+
 def market_body(g: np.ndarray, scale: float = 1.0) -> tuple[float, float, float, float, float, float] | None:
     """Hauptkörper eines Supermarkts als Rechteck, auf das eines der Modelle passt: (Mitte x, z, Länge, Breite, Winkel, Fläche des Umrisses
     darin); None, wenn keins passt. Die Seiten liegen auf Kanten des Umrisses, kleine Anbauten dürfen fehlen."""
@@ -367,16 +397,6 @@ def market_body(g: np.ndarray, scale: float = 1.0) -> tuple[float, float, float,
         lo, hi = MARKET_SCALE
         return any(lo * m <= p * scale <= hi * m and lo * n <= q * scale <= hi * n
                    for m, n in MARKET_SIZES for p, q in ((a, b), (b, a)))
-
-    def clip(p, axis, c, sign):
-        out = []
-        for a, b in zip(p, np.roll(p, -1, axis=0)):
-            da, db = (a[axis] - c) * sign, (b[axis] - c) * sign
-            if da >= 0:
-                out.append(a)
-            if da * db < 0:
-                out.append(a + (b - a) * da / (da - db))
-        return np.array(out).reshape(-1, 2)
 
     if np.allclose(g[0], g[-1]):
         g = g[:-1]
@@ -399,8 +419,8 @@ def market_body(g: np.ndarray, scale: float = 1.0) -> tuple[float, float, float,
                     if not fits(x1 - x0, y1 - y0):
                         continue
                     if strip is None:
-                        strip = clip(clip(p, 0, x0, 1), 0, x1, -1)
-                    q = clip(clip(strip, 1, y0, 1), 1, y1, -1) if len(strip) > 2 else strip
+                        strip = _clip(_clip(p, 0, x0, 1), 0, x1, -1)
+                    q = _clip(_clip(strip, 1, y0, 1), 1, y1, -1) if len(strip) > 2 else strip
                     inside = _polygon_area(q) if len(q) > 2 else 0.0
                     rect = (x1 - x0) * (y1 - y0)
                     if inside < MARKET_COVER * total or inside < MARKET_FILL * rect:
@@ -620,10 +640,11 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
         area = _polygon_area(g)
         # kleinste umgebende landuse-Fläche
         lu = None
+        lu_ring = None
         lu_area = math.inf
         for name, poly, lo, hi, pa in landuse:
             if lo[0] <= cx <= hi[0] and lo[1] <= cz <= hi[1] and pa < lu_area and _inside(cx, cz, poly):
-                lu, lu_area = name, pa
+                lu, lu_area, lu_ring = name, pa, poly
         kind = kind_of(tags, lu, area * scale * scale, length * scale, width * scale)
         h, levels = parse_height(tags)
         shapes = [(oid, cx, cz, length, width, ang, area)]
@@ -652,7 +673,8 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
                         "height": h / profile.scale_v if h else None, "levels": levels,
                         "street": street_dir(cx, cz)})
             if body is not None:
-                out[-1].update(market=True, entrance=entrance(g))
+                site = market_site(lu_ring, cx, cz, length, width, ang, scale) if lu in ("retail", "commercial") else None
+                out[-1].update(market=True, entrance=entrance(g), site=site)
             by_kind[kind] = by_kind.get(kind, 0) + 1
     # Gewächshausflächen ohne erfasste Gebäude: Reihen von Gewächshäusern
     centers = [to_game(ll).mean(axis=0) for _oid, _tags, ll in rd.buildings]

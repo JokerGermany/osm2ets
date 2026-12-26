@@ -501,16 +501,28 @@ internal static class OsmBuildings
     /// Parkplatz daneben, so weit unter dessen Rand und so weit unter die Wände.</summary>
     public static readonly List<(string Osm, Yards.Box Area)> Courts = [];
     const float CourtReach = 8f, CourtLap = 0.5f, CourtUnder = 1f;
-    /// <summary>Untergrund der <see cref="Courts"/>.</summary>
+    /// <summary>Untergrund der Grundstücke um Supermärkte und der <see cref="Courts"/>, die darüber hinausreichen.</summary>
+    static readonly HashSet<string> MarketsPlaced = [];
     public static int PaveCourts(IntermediateFile input)
     {
+        int n = 0;
+        void Pave(string osm, Vector2[] ring)
+        {
+            input.Landcover.Add(new LandcoverEntry { Osm = osm, Kind = "carpark_asphalt", Outer = [.. ring.Append(ring[0]).Select(p => new double[] { p.X, p.Y })] });
+            TerrainFill.FineAreas.Add(ring); ParkEdges.Shapes.Add(ring); n++;
+        }
+        var sites = new List<Vector2[]>();
+        foreach (var b in input.Buildings.Where(b => b.Site is { Count: > 2 } && MarketsPlaced.Contains(b.Osm)))
+        {
+            Vector2[] ring = [.. b.Site!.Select(p => new Vector2((float)p[0], (float)p[1]))];
+            sites.Add(ring); Pave($"site{b.Osm}", ring);
+        }
         foreach (var (osm, a) in Courts)
         {
             Vector2[] ring = [a.C - a.U * a.HL - a.V * a.HW, a.C + a.U * a.HL - a.V * a.HW, a.C + a.U * a.HL + a.V * a.HW, a.C - a.U * a.HL + a.V * a.HW];
-            input.Landcover.Add(new LandcoverEntry { Osm = $"court{osm}", Kind = "carpark_asphalt", Outer = [.. ring.Append(ring[0]).Select(p => new double[] { p.X, p.Y })] });
-            TerrainFill.FineAreas.Add(ring); ParkEdges.Shapes.Add(ring);
+            if (!sites.Any(g => ring.All(q => CarParks.InRing(g, q)))) Pave($"court{osm}", ring);
         }
-        return Courts.Count;
+        return n;
     }
     const float MarketHall = 16.8f, MarketGate = -7f, MarketMin = 0.8f;
     public sealed record MarketFit(BuildingModel Model, Vector2 NegZ, float ScaleX, float ScaleZ, float ScaleY);
@@ -697,7 +709,7 @@ internal static class OsmBuildings
         var byKind = new Dictionary<string, int>();
         var byCountry = new Dictionary<string, int>();
         int markets = 0, placed = 0, items = 0, tiled = 0, noModel = 0, onRoad = 0, onPrefab = 0, steep = 0;
-        Toilets.Clear(); Boxes.Clear(); Squeezed.Clear(); Courts.Clear();
+        Toilets.Clear(); Boxes.Clear(); Squeezed.Clear(); Courts.Clear(); MarketsPlaced.Clear();
         Shifted = Shrunk = Cut = 0;
         var pads = new List<Pad>();
         if (input.Buildings.Count == 0) return new(0, 0, 0, 0, 0, 0, 0, byKind, byCountry, pads);
@@ -984,7 +996,7 @@ internal static class OsmBuildings
             var negZ = cat.Front == "-z" ? front : -front;
             var rot = Facing(negZ);
             float sx = (m.LongIsX ? ch.ScaleLong : ch.ScaleShort) * fac, sz = (m.LongIsX ? ch.ScaleShort : ch.ScaleLong) * fac;
-            if (market is not null) { rot = Facing(market.NegZ); (sx, sz) = (market.ScaleX * fac, market.ScaleZ * fac); markets++; }
+            if (market is not null) { rot = Facing(market.NegZ); (sx, sz) = (market.ScaleX * fac, market.ScaleZ * fac); markets++; MarketsPlaced.Add(b.Osm); }
             var scale = new Vector3(sx, ch.ScaleY, sz);
             if (Debug) Console.Error.WriteLine($"BTILT {hmax - hmin:0.00} {b.Kind} {m.Min[1]:0.00} {b.Osm}");
             // Hanglage: das Modell so weit anheben, wie sein Sockel unter y = 0 reicht (höchstens um den
