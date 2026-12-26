@@ -85,17 +85,10 @@ MARKET_SIZES, MARKET_SCALE = ((49.8, 55.9), (39.9, 55.9)), (0.8, 1.15)
 MARKET_COVER, MARKET_FILL, MARKET_EMPTY = 0.75, 0.7, 0.4
 # Autohäuser: Grundflächen (m) der Modelle car dealer 01 de, car dealer, cardealer1–3 mid (ihre Rechtecke sind fast voll)
 DEALER_SIZES = ((35.3, 15.1), (39.1, 16.2), (54.9, 33.9), (55.2, 29.6), (37.0, 29.6), (27.5, 35.8))
-DEALER_TEXT = ("name", "operator", "brand", "website", "email", "contact:website", "contact:email")
 # Grundstück eines Supermarkts (landuse=retail|commercial um ihn) bis so viele m um das Gebäude: befestigt
 MARKET_SITE_M = 20.0
 PART_AREA, PART_MAX, PART_SIDE = 2.0, 0.4, 3.5
 TOILETS_MIN_AREA = 40.0
-
-
-def is_dealer(tags) -> bool:
-    """Autohaus: shop=car, oder „Autohaus“ in Name, Webseite oder E-Mail (auch bei shop=car_repair, nicht bei anderen Läden)."""
-    shop = tags.get("shop")
-    return shop == "car" or shop in (None, "car_repair") and any("autohaus" in (tags.get(k) or "").lower() for k in DEALER_TEXT)
 
 
 def kind_of(tags: dict, landuse: str | None, area: float, length: float = 0.0, width: float = 0.0) -> str:
@@ -493,7 +486,7 @@ class _Reader(osmium.SimpleHandler):
             return
         if b is not None:
             self.buildings.append((oid, {k: t.get(k) for k in ("building", "height", "building:levels", "shop",
-                                                                "amenity", "office", *DEALER_TEXT)}, ll))
+                                                                "amenity", "office", "name")}, ll))
         else:
             self.landuse.append((lu, ll, oid))
 
@@ -513,7 +506,7 @@ class _MarketNodes(osmium.SimpleHandler):
             self.entrances.append((e == "main", (n.location.lon, n.location.lat)))
         if n.tags.get("shop") == "supermarket":
             self.shops.append((n.location.lon, n.location.lat))
-        if is_dealer(n.tags) and not n.tags.get("highway"):
+        if n.tags.get("shop") == "car":
             self.dealers.append((n.location.lon, n.location.lat))
 
 
@@ -669,7 +662,7 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
             body = market_body(g, scale)
         dealer = None
         if body is None and kind in ("retail", "commercial", "industrial") and (
-                is_dealer(tags) or not tags.get("shop") and any(_inside(q[0], q[1], g) for q in dealers)):
+                tags.get("shop") == "car" or not tags.get("shop") and any(_inside(q[0], q[1], g) for q in dealers)):
             dealer = market_body(g, scale, DEALER_SIZES)
         if body is not None:
             shapes, kind = [(oid, *body)], "retail"

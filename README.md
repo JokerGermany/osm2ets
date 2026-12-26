@@ -1191,8 +1191,8 @@ the entrance turns to the main entrance in OSM (`entrance=main`, else the neares
 The ground around it is asphalt (`OsmBuildings.PaveCourts`): its `landuse=retail|commercial` area up to 20 m from the building, and the court
 in front of the gates up to a road or car park within 8 m.
 
-Car dealers (`shop=car`, or "Autohaus" in name, website or e-mail, on the building or a node inside it) get one of the SCS car dealer models the
-same way (`is_dealer`, `ChooseDealer`: car dealer 01 de, car dealer, cardealer1–3 mid), with the glass front towards the street. If none fits at
+Car dealers (`shop=car` on the building or a node inside it) get one of the SCS car dealer models the
+same way (`ChooseDealer`: car dealer 01 de, car dealer, cardealer1–3 mid), with the glass front towards the street. If none fits at
 80–115 % per axis, the building is treated like any other.
 
 For each building the writer picks from the catalogue `writer/Osm2Ets.Writer/buildings.jsonc` the
