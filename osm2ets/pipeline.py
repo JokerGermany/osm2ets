@@ -643,7 +643,10 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
                            {i for p in kept for run in p.result.runs if run.get("service") == "parking_entry"
                             for i in run["osm_ways"]},
                            grounds=[_game_line(ca.ring, projector, profile.scale_h) for ca in split.values()],
-                           drawn={w for r in roads for run in r["runs"] for w in run["osm_ways"]})
+                           drawn={w for r in roads for run in r["runs"] for w in run["osm_ways"]},
+                           lanes=[[[p[0], p[2]] for p in r["points"][run["from"]:run["to"] + 1]] for r in roads for run in r["runs"]
+                                  if run["highway"] == "service" and run["role"] == "visible"])
+    _dealer_yards(buildings, car_parks, roads)
     sidewalks = []
     for w, ll in sidewalk_raw:
         sxy = projector.forward(np.array([p[0] for p in ll]), np.array([p[1] for p in ll])) / profile.scale_h
@@ -816,16 +819,49 @@ def _companies(company_areas: list, projector, scale_h: float) -> list[dict]:
 CAR_PARK_ON_COMPANY = 0.5   # Anteil der Parkplatzfläche auf der Firmenfläche
 
 
+DEALER_LOT_M = 20.0     # so nah am Autohaus gehört ein Parkplatz zu ihm
+
+
+def _dealer_yards(buildings: list[dict], car_parks: list[dict], roads: list[dict]) -> None:
+    """Hof eines Autohauses (site, befestigt): die Fläche zwischen dem Gebäude und seinen Parkplätzen – ohne solche, vor denen eine befahrbare
+    Straße der Karte liegt."""
+    from shapely.geometry import LineString, Polygon, box
+    from shapely import affinity
+    dealers = [b for b in buildings if b.get("dealer")]
+    if not dealers or not car_parks:
+        return
+    lots = [Polygon(p["points"]).buffer(0) for p in car_parks if len(p["points"]) >= 4]
+    driven = [LineString(pts) for r in roads for run in r["runs"] if run["role"] != "visible"
+              and len(pts := [(p[0], p[2]) for p in r["points"][run["from"]:run["to"] + 1]]) > 1]
+    for b in dealers:
+        half = (b["length"] / 2, b["width"] / 2)
+        house = affinity.rotate(box(-half[0], -half[1], half[0], half[1]), b["angle"], origin=(0, 0))
+        house = affinity.translate(house, *b["center"])
+        yard = house
+        for g in lots:
+            if g.is_empty or g.distance(house) > DEALER_LOT_M:
+                continue
+            both = yard.union(g).convex_hull
+            if not any(ls.intersects(both) for ls in driven):
+                yard = both
+        if yard is not house:
+            b["site"] = [[round(x, 2), round(z, 2)] for x, z in list(yard.exterior.coords)[:-1]]
+
+
+CAR_PARK_LANE_M, CAR_PARK_LANE_LEAST = 5.0, 10.0     # so nah am Parkplatz und dort so lang ist eine Fahrgasse „daneben“
+
+
 def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict],
-               entries: frozenset | set = frozenset(), grounds: list = (), drawn: set | None = None) -> list[dict]:
+               entries: frozenset | set = frozenset(), grounds: list = (), drawn: set | None = None, lanes: list = ()) -> list[dict]:
     """Ebenerdige Parkplätze, die zu mindestens CAR_PARK_ON_COMPANY auf einer angebundenen Firmenfläche liegen, als
     Umriss [x, z] (z = Süden) mit surface/access und der Firmenfläche (company: deren OSM-Weg) – der Writer legt dort
     den Untergrund nach surface an und setzt Stellplatz-Markierungen. Dazu Parkplätze ohne Firmenfläche (ohne
     company), in die eine Parkplatzeinfahrt der Karte führt (entries: OSM-Wege der Fahrgassen) oder die in einem in
     Grundstücke geteilten Gewerbegebiet liegen (grounds: dessen Umriss [x, z]). Ohne surface am Parkplatz gilt die
     seiner Fahrgassen. Fahrgassen (aisles) sind auch gewöhnliche Service-Wege auf dem Platz, die keine Straße der Karte sind
-    (drawn: deren OSM-Wege; None = nur service=parking_aisle)."""
-    if not companies and not entries:
+    (drawn: deren OSM-Wege; None = nur service=parking_aisle). Ebenso Parkplätze, neben denen eine sichtbare Fahrgasse der Karte
+    herführt (lanes: Linien [x, z]), ohne auf ihnen zu liegen: Stellplätze längs der Gasse sind oft als eigene Streifen erfasst."""
+    if not companies and not entries and not lanes:
         return []
     from shapely.geometry import Polygon
     from shapely.validation import make_valid
@@ -837,7 +873,7 @@ def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict]
     sites = [(c["osm_way"], poly(c["points"])) for c in companies if len(c["points"]) >= 4]
     grounds = [poly(p) for p in grounds]
     raw = read_car_parks(input_path)
-    if not raw or not sites and not entries:
+    if not raw or not sites and not entries and not lanes:
         return []
     # Fahrgassen (service=parking_aisle) – der Writer setzt beiderseits Stellplatz-Reihen
     aisle_ways = [w for w in read_ways(input_path, frozenset({"service"}), frozenset(), frozenset())
@@ -851,6 +887,7 @@ def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict]
         xy = projector.forward(np.array([p[0] for p in ll]), np.array([p[1] for p in ll])) / scale_h
         aisle_lines.append((w, [[round(float(x), 2), round(float(-y), 2)] for x, y in xy]))
     from shapely.geometry import LineString
+    lanes = [LineString(a) for a in lanes if len(a) > 1]
     out = []
     for wid, refs, tags in raw:
         ll = [loc[n] for n in refs if n in loc]
@@ -877,7 +914,9 @@ def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict]
             best = None
             if not any(w.id in entries for w, _ in own) \
                     and not any(sp.intersection(g).area >= CAR_PARK_ON_COMPANY * g.area for sp in grounds):
-                continue
+                near = g.buffer(CAR_PARK_LANE_M)
+                if not any(ls.intersects(near) and ls.intersection(near).length >= CAR_PARK_LANE_LEAST for ls in lanes):
+                    continue
         entry = {"osm_way": wid} | ({"company": best} if best is not None else {}) | {"points": pts} \
             | {k: v for k, v in tags.items() if k in ("surface", "access")}
         surfaces = {w.tags["surface"] for w, _ in own if w.tags.get("surface") and w.tags.get("service") == "parking_aisle"}
@@ -993,6 +1032,7 @@ PARKING_ENTRY_ANGLE = 45.0
 def _parking_entries(input_path: str, ways: list, excl_access: frozenset) -> list:
     """Anfangsstücke von Parkplatzgassen an Straßen der Auswahl (siehe build)."""
     from array import array as _arr
+    from shapely import affinity
     from shapely.geometry import Point, Polygon
     aisles = [w for w in read_ways(input_path, frozenset({"service"}), excl_access, frozenset())
               if w.tags.get("service") == "parking_aisle"]
@@ -1001,6 +1041,22 @@ def _parking_entries(input_path: str, ways: list, excl_access: frozenset) -> lis
     road_nodes = {n for w in ways for n in w.nodes}
     street_nodes = {n for w in ways if w.tags.get("highway") != "track" for n in w.nodes}
     cand = [w for w in aisles if w.nodes[0] in road_nodes or w.nodes[-1] in road_nodes]
+    # Zufahrt aus einer Einfahrt (service=driveway) und der Gasse an ihrem Ende: zusammen eine Einfahrt
+    # (nicht, wenn sie dort als Zufahrt eines Betriebs weitergeht)
+    joined = []
+    service = [w for w in read_ways(input_path, frozenset({"service"}), excl_access, frozenset()) if w.tags.get("service") != "parking_aisle"]
+    met: dict = {}
+    for d in service:
+        for n in set(d.nodes):
+            met[n] = met.get(n, 0) + 1
+    for d in service:
+        if d.tags.get("service") != "driveway":
+            continue
+        for nodes in (list(d.nodes), list(d.nodes)[::-1]):
+            if nodes[0] in street_nodes and nodes[-1] not in road_nodes and met[nodes[-1]] == 1:
+                joined += [Way(id=a.id, nodes=_arr("q", nodes + more[1:]), tags=a.tags) for a in aisles
+                           for more in (list(a.nodes), list(a.nodes)[::-1]) if more[0] == nodes[-1] and more[-1] not in road_nodes]
+    cand += joined
     if not cand:
         return []
     parks = read_car_parks(input_path)
@@ -1025,7 +1081,7 @@ def _parking_entries(input_path: str, ways: list, excl_access: frozenset) -> lis
     mx, mz = 111320.0 * np.cos(np.radians(lat0)), 110540.0
     def dist(a, b):
         return float(np.hypot((a[0] - b[0]) * mx, (a[1] - b[1]) * mz))
-    def entry(nodes):
+    def entry(nodes, polys=polys):
         """Knoten des Einfahrtsstücks ab nodes[0] oder None, wenn es keine Einfahrt ist."""
         keep, length, inside = [nodes[0]], 0.0, False
         for a, b in zip(nodes, nodes[1:]):
@@ -1052,8 +1108,19 @@ def _parking_entries(input_path: str, ways: list, excl_access: frozenset) -> lis
         return any(float(own @ way(nodes[0], n)) > limit for n in beside.get(nodes[0], ()) if n != nodes[1])
 
     out = []
+    # bei diesen reicht es, wenn der Parkplatz neben der Gasse liegt; je Einfahrt die kürzeste
+    wide = [affinity.scale(affinity.scale(g, mx, mz, origin=(0, 0)).buffer(CAR_PARK_LANE_M), 1 / mx, 1 / mz, origin=(0, 0)) for g in polys] if joined else []
+    short: dict = {}
+    for w in joined:
+        if all(n in loc for n in w.nodes) and (k := entry(list(w.nodes), wide)) is not None:
+            length = sum(dist(loc[a], loc[b]) for a, b in zip(k, k[1:]))
+            if k[0] not in short or length < short[k[0]][0]:
+                short[k[0]] = (length, k, w)
+    for _, k, w in short.values():
+        out.append(Way(id=w.id, nodes=_arr("q", k), tags={a: v for a, v in w.tags.items() if a != "service"} | {"parking_entry": "yes", "service": "parking_entry"}))
+        log.info("Einfahrt über service=driveway: Gasse %d ab Knoten %d", w.id, k[0])
     for w in cand:
-        if any(n not in loc for n in w.nodes):
+        if w in joined or any(n not in loc for n in w.nodes):
             continue
         # beide Enden können an einer Straße liegen: Jedes, das von außen in den Parkplatz führt, ist eine Einfahrt. Von zweien zählt
         # die an einem Feldweg nicht (der Weg hinter dem Parkplatz)

@@ -167,14 +167,14 @@ internal static class OsmBuildings
     public static int Shifted, Shrunk, Cut;
     /// <summary>Anteile, um die ein Rechteck an seinen vier Seiten (Länge vorn/hinten, Breite links/rechts) gekürzt wird – höchstens an
     /// zweien, die größte bleibende Fläche zuerst.</summary>
-    static readonly List<(float L0, float L1, float W0, float W1, float Keep)> CutSet = CutsBySize(2), DealerCuts = CutsBySize(4);
-    static List<(float, float, float, float, float)> CutsBySize(int sides)
+    static readonly List<(float L0, float L1, float W0, float W1, float Keep)> CutSet = CutsBySize(2, CutKeep), DealerCuts = CutsBySize(4, 0.4f);
+    static List<(float, float, float, float, float)> CutsBySize(int sides, float least)
     {
         var v = Enumerable.Range(0, 10).Select(k => k * 0.05f).ToArray();
         return [.. from a in v from b in v from c in v from d in v
                    where new[] { a, b, c, d }.Count(x => x > 0) is var k && k >= 1 && k <= sides
                    let keep = (1 - a - b) * (1 - c - d)
-                   where keep >= CutKeep
+                   where keep >= least
                    orderby keep descending
                    select (a, b, c, d, keep)];
     }
@@ -501,7 +501,7 @@ internal static class OsmBuildings
     /// Parkplatz daneben, so weit unter dessen Rand und so weit unter die Wände.</summary>
     public static readonly List<(string Osm, Yards.Box Area)> Courts = [];
     const float CourtReach = 8f, CourtLap = 0.5f, CourtUnder = 1f;
-    /// <summary>Untergrund der Grundstücke um Supermärkte und der <see cref="Courts"/>, die darüber hinausreichen.</summary>
+    /// <summary>Untergrund der Grundstücke um Supermärkte und Autohäuser und der <see cref="Courts"/>, die darüber hinausreichen.</summary>
     static readonly HashSet<string> MarketsPlaced = [];
     public static int DealersPlaced;
     public static int PaveCourts(IntermediateFile input)
@@ -1019,7 +1019,7 @@ internal static class OsmBuildings
             var negZ = cat.Front == "-z" ? front : -front;
             var rot = Facing(negZ);
             float sx = (m.LongIsX ? ch.ScaleLong : ch.ScaleShort) * fac, sz = (m.LongIsX ? ch.ScaleShort : ch.ScaleLong) * fac;
-            if (market is not null) { rot = Facing(market.NegZ); (sx, sz) = (market.ScaleX * fac, market.ScaleZ * fac); if (b.Market) { markets++; MarketsPlaced.Add(b.Osm); } else DealersPlaced++; }
+            if (market is not null) { rot = Facing(market.NegZ); (sx, sz) = (market.ScaleX * fac, market.ScaleZ * fac); MarketsPlaced.Add(b.Osm); if (b.Market) markets++; else DealersPlaced++; }
             var scale = new Vector3(sx, ch.ScaleY, sz);
             if (Debug) Console.Error.WriteLine($"BTILT {hmax - hmin:0.00} {b.Kind} {m.Min[1]:0.00} {b.Osm}");
             // Hanglage: das Modell so weit anheben, wie sein Sockel unter y = 0 reicht (höchstens um den
