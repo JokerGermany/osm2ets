@@ -987,6 +987,7 @@ def _driveways(input_path: str, projector, scale_h: float, roads: list[dict], ne
 PARKING_ENTRY_MAX_M = 60.0
 PARKING_ENTRY_ARM_M = 28.0
 PARKING_ENTRY_MIN_M = 5.0
+PARKING_ENTRY_ANGLE = 45.0
 
 
 def _parking_entries(input_path: str, ways: list, excl_access: frozenset) -> list:
@@ -998,11 +999,21 @@ def _parking_entries(input_path: str, ways: list, excl_access: frozenset) -> lis
     if not aisles:
         return []
     road_nodes = {n for w in ways for n in w.nodes}
+    street_nodes = {n for w in ways if w.tags.get("highway") != "track" for n in w.nodes}
     cand = [w for w in aisles if w.nodes[0] in road_nodes or w.nodes[-1] in road_nodes]
     if not cand:
         return []
     parks = read_car_parks(input_path)
-    loc = read_node_locations(input_path, {n for w in cand for n in w.nodes} | {n for _, refs, _ in parks for n in refs})
+    ends = {n for w in cand for n in (w.nodes[0], w.nodes[-1])}
+    beside: dict = {}               # Nachbarknoten auf den Straßen an den Enden der Gassen
+    for w in ways:
+        for a, b in zip(w.nodes, w.nodes[1:]):
+            if a in ends:
+                beside.setdefault(a, set()).add(b)
+            if b in ends:
+                beside.setdefault(b, set()).add(a)
+    loc = read_node_locations(input_path, {n for w in cand for n in w.nodes} | {n for _, refs, _ in parks for n in refs}
+                              | {n for v in beside.values() for n in v})
     polys = []
     for _, refs, _ in parks:
         ll = [loc[n] for n in refs if n in loc]
@@ -1032,18 +1043,30 @@ def _parking_entries(input_path: str, ways: list, excl_access: frozenset) -> lis
             return None
         return keep
 
+    def sharp(nodes):
+        """Zweigt das Einfahrtsstück unter weniger als PARKING_ENTRY_ANGLE von der Straße ab?"""
+        def way(a, b):
+            v = np.array([(loc[b][0] - loc[a][0]) * mx, (loc[b][1] - loc[a][1]) * mz])
+            return v / (np.hypot(*v) or 1)
+        own, limit = way(nodes[0], nodes[1]), np.cos(np.radians(PARKING_ENTRY_ANGLE))
+        return any(float(own @ way(nodes[0], n)) > limit for n in beside.get(nodes[0], ()) if n != nodes[1])
+
     out = []
     for w in cand:
         if any(n not in loc for n in w.nodes):
             continue
-        # beide Enden können an einer Straße liegen (z. B. am Feldweg hinter dem Parkplatz): das Ende zählt, das
-        # von außen in den Parkplatz führt
-        keep = next((k for nodes in (list(w.nodes), list(w.nodes)[::-1]) if nodes[0] in road_nodes
-                     if (k := entry(nodes)) is not None), None)
-        if keep is None:
-            continue
+        # beide Enden können an einer Straße liegen: Jedes, das von außen in den Parkplatz führt, ist eine Einfahrt. Von zweien zählt
+        # die an einem Feldweg nicht (der Weg hinter dem Parkplatz)
+        both = [k for nodes in (list(w.nodes), list(w.nodes)[::-1]) if nodes[0] in road_nodes if (k := entry(nodes)) is not None]
+        if len(both) == 2:
+            both = [k for k in both if k[0] in street_nodes] or both[:1]
+        # und eine spitz abzweigende auch nicht: Im Kreuzungs-Prefab würde sonst die Straße selbst zum Seitenarm
+        if len(both) == 2:
+            both = [k for k in both if not sharp(k)] or both[:1]
+        if len(both) == 2 and set(both[0]) & set(both[1]):
+            both = [list(w.nodes)] if len(both[0]) + len(both[1]) > len(w.nodes) else both       # sie treffen sich: die ganze Gasse
         tags = {k: v for k, v in w.tags.items() if k not in ("service",)} | {"parking_entry": "yes", "service": "parking_entry"}
-        out.append(Way(id=w.id, nodes=_arr("q", keep), tags=tags))
+        out += [Way(id=w.id, nodes=_arr("q", keep), tags=tags) for keep in both]
     log.info("%d Parkplatzeinfahrten (Anfang von Parkplatzgassen an Straßen)", len(out))
     return out
 
