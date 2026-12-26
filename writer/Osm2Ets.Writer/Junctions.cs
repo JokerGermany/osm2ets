@@ -2198,6 +2198,8 @@ public static partial class Junctions
         var side = (away ? r.Runs[0] : r.Runs[^1]).Sidewalk;
         return side == "both" || side == (right == away ? "right" : "left");
     }
+    /// <summary>Universal-Einmündungen, die an Armen mit Gehweg selbst einen Gehwegrand bekommen (ungsdw…).</summary>
+    internal static bool OwnWalks(Def d) => d == UNTL || d == UNTR || d == T21L || d == T21R || d == B2BT || d == B2BS || d == B2BX;
     public const float SidewalkArmHalf = 5f, SidewalkThroughHalf = 6f;
     /// <summary>Anhebung (m) eines Gehwegs, der über eine Feldweg-Einmündung läuft (OSM2ETS_SIDEWALK_LIFT).</summary>
     public static float SidewalkLift = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_SIDEWALK_LIFT"), System.Globalization.CultureInfo.InvariantCulture, out var swl) ? swl : 0.2f;

@@ -84,7 +84,7 @@ public static class TerrainClearance
     public const float PavedHalf = 5f;
     /// <summary>Wie <see cref="Edges"/>, bis zum Rand des Asphalts oder des Gehwegs daneben – für Gelände, das nicht auf ihn ragen darf.</summary>
     public static (float L, float R) Paved(ResolvedStyle st) => Outside(st, Asphalt(st));
-    static (float L, float R) Asphalt(ResolvedStyle st)
+    internal static (float L, float R) Asphalt(ResolvedStyle st)
     {
         var (l, r) = Edges(st);
         return st.RoadType is "ger1" or "ger3" ? (MathF.Max(l, PavedHalf), MathF.Max(r, PavedHalf)) : (l, r);

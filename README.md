@@ -766,6 +766,9 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   the variant `default` with the parts for priority, parking and stop lines.
 - Where a road with a sidewalk at its edge (`sidewalk=both|left|right`) meets a junction prefab, the corner on that side becomes the 3 m sidewalk `sw_a`
   if the prefab has it, on a T junction also the straight side opposite (off: `OSM2ETS_NO_SW_CORNERS=1`).
+- Prefabs without sidewalk corners (roundabouts, transitions, small junctions) get a separate sidewalk beside them (`WalksBeside.cs`, `un11_sw`; off:
+  `OSM2ETS_NO_WALKS_BESIDE=1`): it follows the outer lane from one arm to the next and joins the sidewalks of the roads behind the prefab. It runs
+  across the mouth of a track and is left out where a foot way, a road or a building already lies.
 - Beside such a sidewalk the road terrain starts at its outer edge, 10 cm higher, as in the SCS map (`TerrainClearance.Ground`; off:
   `OSM2ETS_NO_WALK_EDGE=1`). The game puts the first terrain row there; with the next row closer to the road the terrain folded back (black
   strips at the kerb, grass on the sidewalk).
