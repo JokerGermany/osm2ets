@@ -721,6 +721,7 @@ public static class MapWriter
                 // links liegt das Prefab mit seinem eigenen Gelände
                 styles[e] = Enumerable.Range(0, e.Points.Count - 1).Select(_ => mapping.Resolve(e.Runs[0]) with { TerrainLeft = 0 }).Select(s => e.Id.StartsWith(WalksBeside.Across) ? s with { TerrainRight = 0 } : s).ToArray();
             }
+            if (WalksBeside.Rerouted > 0) warnings.Add($"Info: {WalksBeside.Rerouted} Fußwege an einer Ecke auf den Gehweg am Fahrbahnrand gelegt");
             if (walks.Count > 0) warnings.Add($"Info: Gehwege neben Prefabs ohne Gehweg-Ecken (sidewalk=*): {walks.Count} Stücke, {WalksBeside.Metres:0} m");
         }
         Time("Grundstückszufahrten");
