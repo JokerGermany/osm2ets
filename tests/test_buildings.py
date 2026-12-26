@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from osm2ets.buildings import greenhouse_rows, kind_of, market_body, min_rect, parse_height
+from osm2ets.buildings import greenhouse_rows, kind_of, market_body, market_site, min_rect, parse_height
 from osm2ets.pipeline import build
 
 from .conftest import write_osm
@@ -264,6 +264,9 @@ def test_market_body_of_a_supermarket(tmp_path, profile):
     assert market_body(ring @ turn)[2] == pytest.approx(64, abs=0.3)
     assert market_body(np.array([(0, 0), (60, 0), (60, 20), (0, 20)], dtype=float)) is None          # zu schmal
     assert market_body(np.array([(0, 0), (150, 0), (150, 90), (0, 90)], dtype=float)) is None        # viel zu groß
+    land = np.array([(-30, -100), (100, -100), (100, 100), (-30, 100)], dtype=float)
+    site = np.array(market_site(land, 0, 0, 60, 40, 0.0))          # 20 m rundum, links nur bis zur Grenze des Grundstücks
+    assert site.min(axis=0) == pytest.approx([-30, -40]) and site.max(axis=0) == pytest.approx([50, 40])
     nodes, ways = {}, []
     _motorway(nodes, ways)
     _box(nodes, ways, 701, 0, 100, 56, 45, tags={"building": "retail", "shop": "supermarket"})
