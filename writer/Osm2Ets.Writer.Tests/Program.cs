@@ -137,6 +137,7 @@ var tests = new List<(string Name, Action Body)>
     ("Gehweg und Straße an einem Knoten: zwei Knoten, gleicher Typ bleibt verbunden", LookSplitsAtTypes),
     ("Supermarkt: Modell, Drehung nach Eingang und Laderampe, sonst keins", MarketModel),
     ("Parkplatz: Doppelreihen zwischen zwei Gassen auch bei 16,5 m Abstand, Reihen an der Einfahrt", DoubleRowsBetweenAisles),
+    ("Gehweg neben einem Prefab: äußere Spur vom einen Arm zum nächsten", WalkBesidePrefab),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
     ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe und Straße ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
     ("Wasserläufe: Bach unter einer Straße – zwei Abschnitte bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
@@ -7084,4 +7085,15 @@ static void DoubleRowsBetweenAisles()
     foreach (var d in new[] { 16.5f, 17.6f }) Check(Cars(d, p => p.X > 9 + d / 2 - 1.5f && p.X < 9 + d / 2 + 1.5f) >= 16, $"keine Doppelreihe bei {d} m");
     Check(Cars(15f, p => p.X > 12 && p.X < 21) <= 10, "zwei Reihen auf 15 m");
     Check(Cars(17.6f, p => p.X > 9 + 17.6f + 7 && p.X < 9 + 17.6f + 17.3f - 6) >= 14, "keine Reihe an der Einfahrt");
+}
+
+static void WalkBesidePrefab()
+{
+    // Kreuzung mit Armen im Süden (0, 10) und Osten (10, 0); Rechtsabbieger in zwei Teilen, dazu eine Spur geradeaus und eine Gegenspur
+    List<List<Vector3>> lines = [
+        [new(2, 0, 10), new(2.3f, 0, 6), new(4, 0, 4)], [new(4, 0, 4), new(6, 0, 2.3f), new(10, 0, 2)],
+        [new(2, 0, 10), new(2, 0, -10)], [new(10, 0, -2), new(-2, 0, 10)]];
+    var path = WalksBeside.LanePath(lines, new(0, 10), new(0, -1), new(10, 0), new(-1, 0));
+    Check(path.Count == 5 && path[0] == new Vector2(2, 10) && path[^1] == new Vector2(10, 2), $"Rechtsabbieger nicht gefunden ({path.Count} Punkte)");
+    Check(WalksBeside.LanePath(lines, new(0, -10), new(0, 1), new(10, 0), new(-1, 0)).Count == 0, "Weg gegen die Fahrtrichtung");
 }

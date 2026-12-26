@@ -711,6 +711,18 @@ public static class MapWriter
             }
             warnings.Add($"Info: Grundstückszufahrten ohne Kreuzung: {Driveways.Built} Stücke gebaut ({Driveways.Open} Wege ohne Straße der Karte, offenes Ende), {Driveways.Unseen} Wege von der Strecke aus nicht zu sehen, {Driveways.NoRoom} ohne Platz");
         }
+        // Gehwege an Prefabs, die keine haben (Kreisverkehre, Übergänge, kleine Einmündungen)
+        if (prefabs is not null)
+        {
+            var walks = WalksBeside.Plan(valid, styles, junctionPlans, prefabs, fieldCuts.ToDictionary(kv => kv.Key, kv => new WalksBeside.Trans(kv.Value.P, kv.Value.U)), input.Buildings);
+            foreach (var e in walks)
+            {
+                valid.Add(e);
+                // links liegt das Prefab mit seinem eigenen Gelände
+                styles[e] = Enumerable.Range(0, e.Points.Count - 1).Select(_ => mapping.Resolve(e.Runs[0]) with { TerrainLeft = 0 }).Select(s => e.Id.StartsWith(WalksBeside.Across) ? s with { TerrainRight = 0 } : s).ToArray();
+            }
+            if (walks.Count > 0) warnings.Add($"Info: Gehwege neben Prefabs ohne Gehweg-Ecken (sidewalk=*): {walks.Count} Stücke, {WalksBeside.Metres:0} m");
+        }
         Time("Grundstückszufahrten");
         TerrainClearance.Share = false; TerrainClearance.SearchRadius = 80f;
         if (input.TerrainGrid is { Nx: > 1, Nz: > 1 } && TerrainFill.WideRoadTerrain) TerrainClearance.Widen(styles);
