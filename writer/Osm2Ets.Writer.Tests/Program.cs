@@ -136,6 +136,7 @@ var tests = new List<(string Name, Action Body)>
     ("Versatz um zwei Ecken: enger Bogen statt einer schwingenden Geraden", OffsetCorners),
     ("Gehweg und Straße an einem Knoten: zwei Knoten, gleicher Typ bleibt verbunden", LookSplitsAtTypes),
     ("Supermarkt: Modell, Drehung nach Eingang und Laderampe, sonst keins", MarketModel),
+    ("Parkplatz: Doppelreihen zwischen zwei Gassen auch bei 16,5 m Abstand, Reihen an der Einfahrt", DoubleRowsBetweenAisles),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
     ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe und Straße ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
     ("Wasserläufe: Bach unter einer Straße – zwei Abschnitte bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
@@ -7056,4 +7057,31 @@ static void MarketModel()
     var g = OsmBuildings.ChooseMarket(cat, B(63.6, 47.8), new(-12, -24), null)!;
     Check(Vector3.Transform(Vector3.UnitX, OsmBuildings.Facing(g.NegZ)).Z > 0.99f, "Eingang nicht nach Norden");
     Check(OsmBuildings.ChooseMarket(cat, B(60, 20), null, null) is null, "zu schmales Rechteck");
+}
+
+static void DoubleRowsBetweenAisles()
+{
+    // 60 × 40 m, zwei Gassen im Abstand d, rechts die Einfahrt als Straße
+    int Cars(float d, Func<Vector2, bool> where)
+    {
+        float x0 = 9, x1 = 9 + d, x2 = x1 + 17.3f; var ring = new Vector2[] { new(0, 0), new(x2 + 10, 0), new(x2 + 10, 40), new(0, 40) };
+        var entry = MakeRoad("e", [[x2, 100, 48], [x2, 100, 20], [x2, 100, 2]], new RunEntry { From = 0, To = 2, Highway = "service", Service = "parking_entry", Role = "connector" });
+        var input = new IntermediateFile
+        {
+            TerrainGrid = new TerrainGridEntry { Origin = [-100, -100], Cell = 5, Nx = 61, Nz = 61, Heights = Enumerable.Repeat(100f, 61 * 61).ToArray() },
+            CarParks = [new CarParkEntry { OsmWay = 7, Surface = "asphalt", Points = [.. ring.Append(ring[0]).Select(p => new double[] { p.X, p.Y })],
+                                           Aisles = [[[x0, 5], [x0, 35]], [[x1, 5], [x1, 35]], [[x2, 2], [x2, 40]]] }],
+        };
+        try
+        {
+            Junctions.DepotPlans.Clear(); Junctions.DepotZones.Clear(); Yards.Flats.Clear(); CarParks.Placed.Clear();
+            var map = new Map();
+            CarParks.Plan(map, input, [entry], new Dictionary<RoadEntry, ResolvedStyle[]> { [entry] = Enumerable.Repeat(MappingConfig.Load(ShippedMapping()).Resolve(entry.Runs[0]), 2).ToArray() }, []);
+            return map.MapItems.Values.OfType<Hookup>().Count(h => where(new(h.Node.Position.X, h.Node.Position.Z)));
+        }
+        finally { Yards.Flats.Clear(); CarParks.Placed.Clear(); Junctions.DepotZones.Clear(); }
+    }
+    foreach (var d in new[] { 16.5f, 17.6f }) Check(Cars(d, p => p.X > 9 + d / 2 - 1.5f && p.X < 9 + d / 2 + 1.5f) >= 16, $"keine Doppelreihe bei {d} m");
+    Check(Cars(15f, p => p.X > 12 && p.X < 21) <= 10, "zwei Reihen auf 15 m");
+    Check(Cars(17.6f, p => p.X > 9 + 17.6f + 7 && p.X < 9 + 17.6f + 17.3f - 6) >= 14, "keine Reihe an der Einfahrt");
 }
