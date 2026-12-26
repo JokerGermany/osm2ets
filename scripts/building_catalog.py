@@ -67,6 +67,22 @@ US_FILE = re.compile(r"^(al|ak|az|ar|ca|co|ct|fl|ga|hi|id|il|in|ia|ks|ky|la|me|m
 EXTRA = [
     {"token": "dlc_fr_139", "variant": "var_2", "looks": ["default"], "kind": "toilets", "country": "de",
      "min": [-5.23, -1.32, -7.35], "max": [4.62, 4.66, 3.16], "model": "/prefab2/gas_station/gas_wc_01_fr.pmd"},
+    # Autohäuser (eigene Art, nur für erkannte Autohäuser): Varianten und Looks, wie SCS sie in der Originalkarte verwendet; Maße aus der .pmg,
+    # bei car_dealer_01_de aus den Hüllen der Karte.
+    {"token": "0u00n", "variant": "var1", "looks": ["default"], "kind": "dealer", "country": "de",
+     "min": [-17.6, -1.0, -11.4], "max": [17.7, 9.42, 3.8], "model": "/model2/shop/car_dealer_01_de.pmd"},
+    {"token": "0u00n", "variant": "var2", "looks": ["default"], "kind": "dealer", "country": "de",
+     "min": [-17.6, -1.0, -11.4], "max": [17.7, 9.42, 3.8], "model": "/model2/shop/car_dealer_01_de.pmd"},
+    {"token": "0u00n", "variant": "var3", "looks": ["default"], "kind": "dealer", "country": "de",
+     "min": [-17.6, -1.0, -11.4], "max": [17.7, 9.42, 3.8], "model": "/model2/shop/car_dealer_01_de.pmd"},
+    {"token": "4s00d", "variant": "full", "looks": ["blue"], "kind": "dealer", "country": "-",
+     "min": [-25.0, -0.9, -22.5], "max": [29.9, 6.73, 11.4], "model": "/model2/building/shop/tx_cardealer1.pmd"},
+    {"token": "4s00e", "variant": "left", "looks": ["blue"], "kind": "dealer", "country": "-",
+     "min": [-36.7, -0.9, -14.8], "max": [18.5, 8.65, 14.8], "model": "/model2/building/shop/tx_cardealer2.pmd"},
+    {"token": "4s00e", "variant": "simple", "looks": ["blue"], "kind": "dealer", "country": "-",
+     "min": [-18.5, -0.9, -14.8], "max": [18.5, 8.65, 14.8], "model": "/model2/building/shop/tx_cardealer2.pmd"},
+    {"token": "4s00f", "variant": "default", "looks": ["blue", "white"], "kind": "dealer", "country": "-",
+     "min": [-14.06, -0.9, -18.52], "max": [13.48, 7.27, 17.29], "model": "/model2/building/shop/tx_cardealer3.pmd"},
 ]
 
 

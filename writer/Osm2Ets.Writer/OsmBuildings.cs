@@ -167,12 +167,12 @@ internal static class OsmBuildings
     public static int Shifted, Shrunk, Cut;
     /// <summary>Anteile, um die ein Rechteck an seinen vier Seiten (Länge vorn/hinten, Breite links/rechts) gekürzt wird – höchstens an
     /// zweien, die größte bleibende Fläche zuerst.</summary>
-    static readonly List<(float L0, float L1, float W0, float W1, float Keep)> CutSet = CutsBySize();
-    static List<(float, float, float, float, float)> CutsBySize()
+    static readonly List<(float L0, float L1, float W0, float W1, float Keep)> CutSet = CutsBySize(2), DealerCuts = CutsBySize(4);
+    static List<(float, float, float, float, float)> CutsBySize(int sides)
     {
         var v = Enumerable.Range(0, 10).Select(k => k * 0.05f).ToArray();
         return [.. from a in v from b in v from c in v from d in v
-                   where new[] { a, b, c, d }.Count(x => x > 0) is 1 or 2
+                   where new[] { a, b, c, d }.Count(x => x > 0) is var k && k >= 1 && k <= sides
                    let keep = (1 - a - b) * (1 - c - d)
                    where keep >= CutKeep
                    orderby keep descending
@@ -503,6 +503,7 @@ internal static class OsmBuildings
     const float CourtReach = 8f, CourtLap = 0.5f, CourtUnder = 1f;
     /// <summary>Untergrund der Grundstücke um Supermärkte und der <see cref="Courts"/>, die darüber hinausreichen.</summary>
     static readonly HashSet<string> MarketsPlaced = [];
+    public static int DealersPlaced;
     public static int PaveCourts(IntermediateFile input)
     {
         int n = 0;
@@ -523,6 +524,26 @@ internal static class OsmBuildings
             if (!sites.Any(g => ring.All(q => CarParks.InRing(g, q)))) Pave($"court{osm}", ring);
         }
         return n;
+    }
+    /// <summary>Autohaus-Modelle: car dealer 01 de, car dealer, cardealer1–3 mid. Die Glasfront liegt bei allen auf der +z-Seite.</summary>
+    static readonly string[] Dealers = ["0u00n", "266", "4s00d", "4s00e", "4s00f"];
+    /// <summary>Autohaus für das Rechteck: wie <see cref="ChooseMarket"/>, aber mit der Glasfront zur Straße (<paramref name="street"/>).
+    /// Vor einer Straße gekürzt ist eine Achse bis <see cref="DealerCut"/> erlaubt – sonst schrumpfte das ganze Gebäude.</summary>
+    public const float DealerCut = 0.7f;
+    public static MarketFit? ChooseDealer(BuildingCatalog cat, BuildingEntry b, Vector2? street, float min = MarketMin)
+    {
+        float a = (float)(b.Angle * Math.PI / 180); var u = new Vector2(MathF.Cos(a), MathF.Sin(a)); var n = new Vector2(-u.Y, u.X);
+        var all = new List<(MarketFit Fit, float Cost)>();
+        foreach (var m in cat.Models.Where(m => Dealers.Contains(m.Token)))
+            foreach (var (z, lz, lx) in new[] { (u, b.Length, b.Width), (-u, b.Length, b.Width), (n, b.Width, b.Length), (-n, b.Width, b.Length) })
+            {
+                float sx = (float)lx / m.SizeX, sz = (float)lz / m.SizeZ;
+                if (!In(sx, min, MaxScale) || !In(sz, min, MaxScale)) continue;
+                float cost = MathF.Abs(MathF.Log(sx)) + MathF.Abs(MathF.Log(sz)) + (street is { } s ? 0.5f * (1 + Vector2.Dot(z, s)) : 0);
+                float sy = b.Height is double h ? Math.Clamp((float)(h / m.SizeY), 1 / MaxScale, MaxScale) : Math.Clamp(MathF.Sqrt(sx * sz), 1 / MaxScale, MaxScale);
+                all.Add((new(m, z, sx, sz, sy), cost));
+            }
+        return all.Count == 0 ? null : all.OrderBy(t => t.Cost).ThenBy(t => t.Fit.Model.Token, StringComparer.Ordinal).ThenBy(t => t.Fit.Model.Variant, StringComparer.Ordinal).First().Fit;
     }
     const float MarketHall = 16.8f, MarketGate = -7f, MarketMin = 0.8f;
     public sealed record MarketFit(BuildingModel Model, Vector2 NegZ, float ScaleX, float ScaleZ, float ScaleY);
@@ -709,7 +730,7 @@ internal static class OsmBuildings
         var byKind = new Dictionary<string, int>();
         var byCountry = new Dictionary<string, int>();
         int markets = 0, placed = 0, items = 0, tiled = 0, noModel = 0, onRoad = 0, onPrefab = 0, steep = 0;
-        Toilets.Clear(); Boxes.Clear(); Squeezed.Clear(); Courts.Clear(); MarketsPlaced.Clear();
+        Toilets.Clear(); Boxes.Clear(); Squeezed.Clear(); Courts.Clear(); MarketsPlaced.Clear(); DealersPlaced = 0;
         Shifted = Shrunk = Cut = 0;
         var pads = new List<Pad>();
         if (input.Buildings.Count == 0) return new(0, 0, 0, 0, 0, 0, 0, byKind, byCountry, pads);
@@ -910,7 +931,9 @@ internal static class OsmBuildings
             double? h = b.Height ?? (b.Levels is double lv ? lv * 3.0 + 2.0 : null);
             var door = b.Market ? MarketDoorOf(b, input.CarParks) : null;
             var dock = b.Market ? input.LoadingDocks.Where(d => d.Building == b.Osm).Select(d => (Vector2?)new Vector2((float)d.Position[0], (float)d.Position[1])).FirstOrDefault() : null;
-            var market = b.Market ? ChooseMarket(cat, b, door, dock) : null;
+            Vector2? street = b.Street is { Length: 2 } sd ? new Vector2((float)sd[0], (float)sd[1]) : null;
+            MarketFit? Special(BuildingEntry e, bool cut = false) => b.Market ? ChooseMarket(cat, e, door, dock) : b.Dealer ? ChooseDealer(cat, e, street, cut ? DealerCut : MarketMin) : null;
+            var market = Special(b);
             static Choice Of(MarketFit f) => new(f.Model, 1, f.ScaleZ, f.ScaleX, f.ScaleY, 0);
             var ch = market is { } mf ? Of(mf) : Choose(cat, b.Kind, b.Length, b.Width, h, b.Osm);
             if (ch is null) { noModel++; if (Debug) Console.Error.WriteLine($"BNOMODEL {b.Kind} {b.Length:0.0} {b.Width:0.0} {b.Osm}"); continue; }
@@ -939,7 +962,7 @@ internal static class OsmBuildings
                 bool Trim()
                 {
                     var nrm0 = new Vector2(-u.Y, u.X); int tries = 0;
-                    foreach (var (l0, l1, w0, w1, _) in CutSet)
+                    foreach (var (l0, l1, w0, w1, _) in b.Dealer ? DealerCuts : CutSet)     // ein Autohaus steht oft ringsum an Fahrwegen
                     {
                         float l = len0 * (1 - l0 - l1), w = wid0 * (1 - w0 - w1);
                         var c = center0 + u * (len0 * (l0 - l1) / 2) + nrm0 * (wid0 * (w0 - w1) / 2); var a = u;
@@ -947,7 +970,7 @@ internal static class OsmBuildings
                         var an = new Vector2(-a.Y, a.X);
                         if (OnPrefab(c, a, an, l / 2, w / 2, float.MaxValue) || RoadHit(c, a, an, l / 2, w / 2) || AxisCrosses(c, a, an, l / 2, w / 2)) continue;
                         // ein gekürzter Supermarkt bleibt einer, wenn er noch passt
-                        var less = market is null ? null : ChooseMarket(cat, new BuildingEntry { Osm = b.Osm, Center = [c.X, c.Y], Length = l, Width = w, Angle = MathF.Atan2(a.Y, a.X) * 180 / Math.PI, Height = b.Height }, door, dock);
+                        var less = market is null ? null : Special(new BuildingEntry { Osm = b.Osm, Center = [c.X, c.Y], Length = l, Width = w, Angle = MathF.Atan2(a.Y, a.X) * 180 / Math.PI, Height = b.Height }, true);
                         if (market is not null && less is null) continue;
                         if ((less is null ? Choose(cat, b.Kind, l, w, h, b.Osm) : Of(less)) is { } other && Blocked(b, other, c, a, l, w, true, tiles, out hmin, out hmax) is null)
                         {
@@ -996,7 +1019,7 @@ internal static class OsmBuildings
             var negZ = cat.Front == "-z" ? front : -front;
             var rot = Facing(negZ);
             float sx = (m.LongIsX ? ch.ScaleLong : ch.ScaleShort) * fac, sz = (m.LongIsX ? ch.ScaleShort : ch.ScaleLong) * fac;
-            if (market is not null) { rot = Facing(market.NegZ); (sx, sz) = (market.ScaleX * fac, market.ScaleZ * fac); markets++; MarketsPlaced.Add(b.Osm); }
+            if (market is not null) { rot = Facing(market.NegZ); (sx, sz) = (market.ScaleX * fac, market.ScaleZ * fac); if (b.Market) { markets++; MarketsPlaced.Add(b.Osm); } else DealersPlaced++; }
             var scale = new Vector3(sx, ch.ScaleY, sz);
             if (Debug) Console.Error.WriteLine($"BTILT {hmax - hmin:0.00} {b.Kind} {m.Min[1]:0.00} {b.Osm}");
             // Hanglage: das Modell so weit anheben, wie sein Sockel unter y = 0 reicht (höchstens um den

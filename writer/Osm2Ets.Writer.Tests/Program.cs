@@ -394,7 +394,7 @@ static void RailWrittenAsTrack()
 static void BuildingCatalogShipped()
 {
     var cat = BuildingCatalog.Load(ShippedBuildings());
-    var kinds = new HashSet<string> { "house", "apartments", "garage", "shed", "industrial", "commercial", "retail", "farm", "church", "silo", "greenhouse", "toilets" };
+    var kinds = new HashSet<string> { "house", "apartments", "garage", "shed", "industrial", "commercial", "retail", "farm", "church", "silo", "greenhouse", "toilets", "dealer" };
     Check(cat.Models.Count > 100, $"nur {cat.Models.Count} Modelle");
     Check(cat.Models.All(m => kinds.Contains(m.Kind)), "unbekannte Art");
     Check(cat.Models.Select(m => (m.Token, m.Variant)).Distinct().Count() == cat.Models.Count, "doppelte Modell/Variante");
@@ -7058,6 +7058,11 @@ static void MarketModel()
     var g = OsmBuildings.ChooseMarket(cat, B(63.6, 47.8), new(-12, -24), null)!;
     Check(Vector3.Transform(Vector3.UnitX, OsmBuildings.Facing(g.NegZ)).Z > 0.99f, "Eingang nicht nach Norden");
     Check(OsmBuildings.ChooseMarket(cat, B(60, 20), null, null) is null, "zu schmales Rechteck");
+    // Autohaus: Glasfront (+z) zur Straße im Norden
+    var d = OsmBuildings.ChooseDealer(cat, B(57.8, 25.6), new(0, -1));
+    Check(d is { Model.Token: "4s00e", Model.Variant: "left" } && Vector3.Transform(Vector3.UnitZ, OsmBuildings.Facing(d.NegZ)).Z < -0.99f, $"Autohaus {d?.Model.Token} {d?.Model.Variant} {d?.NegZ}");
+    Check(OsmBuildings.ChooseDealer(cat, B(90, 60), null) is null, "zu großes Autohaus");
+    Check(OsmBuildings.Choose(cat, "commercial", 55, 29, null, "w1")?.Model.Kind != "dealer", "Autohaus-Modell für ein Büro");
 }
 
 static void DoubleRowsBetweenAisles()

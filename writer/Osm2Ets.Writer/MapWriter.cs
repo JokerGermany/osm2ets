@@ -1538,7 +1538,7 @@ public static class MapWriter
             if (Junctions.ParkRowsRemoved > 0) warnings.Add($"Info: {Junctions.ParkRowsRemoved} Stellplatz-Reihen einem Gebäude gewichen");
             if (OsmBuildings.Shifted + OsmBuildings.Cut > 0)
                 warnings.Add($"Info: Platz für Fahrbahnen: {OsmBuildings.Shifted} Gebäude bis {OsmBuildings.FarShift:0} m weggerückt, {OsmBuildings.Shrunk} bis auf 80 % verkleinert, {OsmBuildings.Cut} an der Seite zur Straße gekürzt");
-            warnings.Add($"Info: Gebäude: {br.Placed} von {input.Buildings.Count} gesetzt ({br.Items} Modelle, {br.Tiled} aus mehreren zusammengesetzt, {br.Markets} Supermärkte, {br.Pads.Count} am Hang eingeebnet); " +
+            warnings.Add($"Info: Gebäude: {br.Placed} von {input.Buildings.Count} gesetzt ({br.Items} Modelle, {br.Tiled} aus mehreren zusammengesetzt, {br.Markets} Supermärkte, {OsmBuildings.DealersPlaced} Autohäuser, {br.Pads.Count} am Hang eingeebnet); " +
                          $"weggelassen: {br.NoModel} ohne passendes Modell, {br.OnRoad} zu nah an Fahrbahn oder Böschung, {br.OnPrefab} an Prefabs, {br.Steep} zu steiles Gelände; " +
                          "Arten: " + string.Join(", ", br.ByKind.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key} {kv.Value}")) +
                          "; Länder: " + string.Join(", ", br.ByCountry.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key} {kv.Value}")));

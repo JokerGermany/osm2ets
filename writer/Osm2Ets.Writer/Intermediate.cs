@@ -182,6 +182,8 @@ public sealed class BuildingEntry
     /// <summary>Supermarkt: Das Rechteck ist sein Hauptkörper, passend zu den SCS-Supermärkten; mit der Lage [x, z] des Haupteingangs aus OSM.</summary>
     public bool Market { get; set; }
     public double[]? Entrance { get; set; }
+    /// <summary>Autohaus: Das Rechteck ist sein Hauptkörper, passend zu den Autohaus-Modellen.</summary>
+    public bool Dealer { get; set; }
     /// <summary>Supermarkt: sein Grundstück (landuse) bis 20 m um das Gebäude, Ring [x, z].</summary>
     public List<double[]>? Site { get; set; }
 }

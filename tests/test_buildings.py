@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from osm2ets.buildings import greenhouse_rows, kind_of, market_body, market_site, min_rect, parse_height
+from osm2ets.buildings import DEALER_SIZES, greenhouse_rows, is_dealer, kind_of, market_body, market_site, min_rect, parse_height
 from osm2ets.pipeline import build
 
 from .conftest import write_osm
@@ -279,3 +279,18 @@ def test_market_body_of_a_supermarket(tmp_path, profile):
     assert b["w701"]["market"] and b["w702"]["market"] and "market" not in b["w703"]
     door = np.array(b["w701"]["entrance"]) - np.array(b["w701"]["center"])
     assert np.hypot(*door) == pytest.approx(math.hypot(10, 22.5), abs=0.5) and b["w702"]["entrance"] is None
+
+
+def test_car_dealer(tmp_path, profile):
+    """Autohaus am Gebäude oder als Punkt darin (shop=car, „autohaus“ in der E-Mail): sein Hauptkörper als ein Rechteck statt zerlegt."""
+    assert is_dealer({"shop": "car"}) and is_dealer({"email": "info@autohaus-x.de"}) and is_dealer({"shop": "car_repair", "name": "Autohaus X"})
+    assert not is_dealer({"shop": "car_repair", "name": "Kfz X"}) and not is_dealer({"shop": "bakery", "name": "Bäcker am Autohaus"})
+    ring = np.array([(5, 13), (5, 0), (58, 0), (58, 26), (39, 26), (39, 23), (0, 23), (0, 13)], dtype=float)
+    assert market_body(ring) is None and market_body(ring, 1.0, DEALER_SIZES)[2:4] == pytest.approx((58, 26), abs=0.2)
+    nodes, ways = {}, []
+    _motorway(nodes, ways)
+    _box(nodes, ways, 701, 0, 100, 56, 26, tags={"building": "commercial"})
+    _box(nodes, ways, 702, 150, 100, 56, 26, tags={"building": "commercial"})
+    nodes[7029] = (*_pt(5, 100), {"shop": "car", "email": "info@autohaus-x.de"})
+    b = {e["osm"]: e for e in build(str(write_osm(tmp_path / "d.osm", nodes, ways)), profile, "L1")["buildings"]}
+    assert b["w701"]["dealer"] and "dealer" not in b["w702"]
