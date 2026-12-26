@@ -359,7 +359,7 @@ public static class CarParks
     /// <summary>Untergrund mit aufgemalten Stellplatzlinien?</summary>
     static bool Marked(string kind) => kind is not ("carpark_gravel" or "carpark_dirt" or "carpark_grass" or "carpark_grasspaver");
 
-    static bool InRing(IReadOnlyList<Vector2> r, Vector2 p)
+    internal static bool InRing(IReadOnlyList<Vector2> r, Vector2 p)
     {
         bool inside = false;
         for (int i = 0, j = r.Count - 1; i < r.Count; j = i++)

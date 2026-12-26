@@ -497,6 +497,21 @@ internal static class OsmBuildings
     /// Rampe (default) fehlt hier: Ihr Boden läge 1,2 m unter dem Gelände.</summary>
     static readonly string[] Markets = ["de_1s001", "de_1s002"], MarketVariants = ["gate", "clear"];
     static readonly Vector2 MarketDoor = new(-16, 27), MarketDock = new(21.5f, 0);
+    /// <summary>Höfe vor den Toren der Supermärkte auf Asphalt. So weit (m) reichen sie höchstens bis zu einer Fahrbahn oder einem
+    /// Parkplatz daneben, so weit unter dessen Rand und so weit unter die Wände.</summary>
+    public static readonly List<(string Osm, Yards.Box Area)> Courts = [];
+    const float CourtReach = 8f, CourtLap = 0.5f, CourtUnder = 1f;
+    /// <summary>Untergrund der <see cref="Courts"/>.</summary>
+    public static int PaveCourts(IntermediateFile input)
+    {
+        foreach (var (osm, a) in Courts)
+        {
+            Vector2[] ring = [a.C - a.U * a.HL - a.V * a.HW, a.C + a.U * a.HL - a.V * a.HW, a.C + a.U * a.HL + a.V * a.HW, a.C - a.U * a.HL + a.V * a.HW];
+            input.Landcover.Add(new LandcoverEntry { Osm = $"court{osm}", Kind = "carpark_asphalt", Outer = [.. ring.Append(ring[0]).Select(p => new double[] { p.X, p.Y })] });
+            TerrainFill.FineAreas.Add(ring); ParkEdges.Shapes.Add(ring);
+        }
+        return Courts.Count;
+    }
     const float MarketHall = 16.8f, MarketGate = -7f, MarketMin = 0.8f;
     public sealed record MarketFit(BuildingModel Model, Vector2 NegZ, float ScaleX, float ScaleZ, float ScaleY);
     /// <summary>Supermarkt für das Rechteck: Modell, Variante und eine der vier Drehungen so, dass der Eingang möglichst nah an dem aus OSM
@@ -682,7 +697,7 @@ internal static class OsmBuildings
         var byKind = new Dictionary<string, int>();
         var byCountry = new Dictionary<string, int>();
         int markets = 0, placed = 0, items = 0, tiled = 0, noModel = 0, onRoad = 0, onPrefab = 0, steep = 0;
-        Toilets.Clear(); Boxes.Clear(); Squeezed.Clear();
+        Toilets.Clear(); Boxes.Clear(); Squeezed.Clear(); Courts.Clear();
         Shifted = Shrunk = Cut = 0;
         var pads = new List<Pad>();
         if (input.Buildings.Count == 0) return new(0, 0, 0, 0, 0, 0, 0, byKind, byCountry, pads);
@@ -876,6 +891,7 @@ internal static class OsmBuildings
             return AxisCrosses(c, u, nrm, bl / 2 - (moved ? 0f : 0.5f), bw / 2 - (moved ? 0f : 0.5f)) ? "path" : null;
         }
 
+        var parkRings = input.CarParks.Where(p => p.Points.Count > 2).Select(p => p.Points.Select(q => new Vector2((float)q[0], (float)q[1])).ToList()).ToList();
         foreach (var b in input.Buildings)
         {
             var center0 = new Vector2((float)b.Center[0], (float)b.Center[1]);
@@ -1008,6 +1024,25 @@ internal static class OsmBuildings
                     return new(center + new Vector2(o.X, o.Z), market.NegZ, (z1 - z0) / 2 * sz, (x1 - x0) / 2 * sx);
                 }
                 Boxes[b.Osm + "/0"] = (Part(m.Min[0], MarketHall, m.Min[2], m.Max[2]), baseY); Boxes[b.Osm + "/1"] = (Part(MarketHall, m.Max[0], m.Min[2], MarketGate), baseY);
+                // Hof vor den Toren bis ans Ende der Halle, von dort seitlich und nach vorn bis an eine Fahrbahn daneben
+                var court = Part(MarketHall - CourtUnder / sx, m.Max[0], MarketGate - CourtUnder / sz, m.Max[2]);
+                float Reach(Vector2 dir, Vector2 along, float outer, float half)
+                {
+                    float best = float.PositiveInfinity;
+                    for (float t = -half; t <= half; t += 1)
+                    {
+                        var q = court.C + dir * outer + along * t; var r = Nearest(q, paths: false); var to = r.P - q;
+                        if (r.Edge < CourtReach && (r.Edge <= 0 || Vector2.Dot(to, dir) > 0.8f * to.Length())) best = MathF.Min(best, r.Edge);
+                        // oder bis an die Fläche eines Parkplatzes
+                        for (float d = 0; d < MathF.Min(best, CourtReach); d += 0.5f)
+                            if (parkRings.Any(g => CarParks.InRing(g, q + dir * d))) { best = d; break; }
+                    }
+                    return float.IsFinite(best) ? MathF.Max(0, best) + CourtLap : 0;
+                }
+                var front2 = -market.NegZ; var side2 = new Vector2(-market.NegZ.Y, market.NegZ.X);
+                float ahead = Reach(front2, side2, court.HL, court.HW), aside = Reach(side2, front2, court.HW, court.HL);
+                court = new(court.C + front2 * (ahead / 2) + side2 * (aside / 2), front2, court.HL + ahead / 2, court.HW + aside / 2);
+                Courts.Add((b.Osm, court));
             }
             else Boxes[b.Osm] = (new(center, u, bl / 2, bw / 2), baseY);
             if (wc) Toilets.Add((center, front, (m.LongIsX ? bw : bl) / 2, (m.LongIsX ? bl : bw) / 2));
