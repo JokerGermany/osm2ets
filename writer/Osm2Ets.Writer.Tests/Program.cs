@@ -7103,4 +7103,11 @@ static void WalkBesidePrefab()
     Check(WalksBeside.Doubled(foot, loose, at, south, west), "Fußweg führt schon an den Gehweg, zweiter Weg bleibt");
     Check(!WalksBeside.Doubled(foot[..2], loose, at, south, west), "Fußweg erreicht den Gehweg nicht, gilt aber als Ersatz");
     Check(!WalksBeside.Doubled([(new(-22, -10), new(-50, -10))], loose, at, south, west), "Fußweg in der Verlängerung gilt als Ersatz");
+
+    // Der Fußweg läuft ab dem offenen Ende auf dem Gehweg weiter, in beiden Richtungen
+    List<double[]> way = [[-60, 0, -5], [-40, 0, -5], [-15, 0, -5], [-10, 0, 8], [-1, 0, 9]], walk = [[-20, 0, -10], [-8, 0, -8], [0, 0, 0]];
+    var re = WalksBeside.Reroute(way, walk, south, west);
+    Check(re is { Start: false, Kept: 2 } && re.Value.Points.Count == 5 && re.Value.Points[^1][0] == 0 && re.Value.Points[2][0] == -20, "Fußweg nicht auf den Gehweg gelegt");
+    var back = WalksBeside.Reroute([.. Enumerable.Reverse(way)], walk, south, west);
+    Check(back is { Start: true, Kept: 2 } && back.Value.Points[0][0] == 0 && back.Value.Points[^1][0] == -60, "Fußweg in Gegenrichtung falsch gelegt");
 }

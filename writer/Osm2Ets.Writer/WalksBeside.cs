@@ -110,6 +110,36 @@ internal static class WalksBeside
         return false;
     }
 
+    /// <summary>Fußweg, der eine Ecke durchs Gras abkürzt (<see cref="Doubled"/>): ab dem offenen Ende des Gehwegs läuft er stattdessen auf diesem weiter.
+    /// <paramref name="walk"/>: vom offenen Ende bis an die Straße. Liefert die neue Linie in der Richtung des Fußwegs, die Zahl der behaltenen
+    /// Punkte und ob sein Anfang ersetzt ist; null, wenn keines seiner Enden an dieser Straße liegt oder der Weg zu weit weg verläuft.</summary>
+    internal static (List<double[]> Points, int Kept, bool Start)? Reroute(List<double[]> way, List<double[]> walk, Vector2 u, Vector2 side)
+    {
+        const float Near = 6f, Aside = 14f, Ease = 5f, Along = 25f;
+        var at = V(walk[^1]); var loose = V(walk[0]);
+        bool There(double[] q) => Vector2.Dot(V(q) - at, u) is > -2 and < Along && MathF.Abs(Vector2.Dot(V(q) - at, side)) < 2 * Half + 1;
+        foreach (bool start in new[] { false, true })
+        {
+            var l = start ? Enumerable.Reverse(way).ToList() : way.ToList();
+            if (l.Count < 2 || !There(l[^1])) continue;
+            // nächste Stelle am offenen Ende
+            int seg = -1; float best = Near; Vector2 c = default;
+            for (int i = 0; i + 1 < l.Count; i++)
+            {
+                var a = V(l[i]); var d = V(l[i + 1]) - a; float n = d.LengthSquared(); var q = a + d * (n < 1e-6f ? 0 : Math.Clamp(Vector2.Dot(loose - a, d) / n, 0, 1));
+                if (Vector2.Distance(q, loose) < best) { best = Vector2.Distance(q, loose); seg = i; c = q; }
+            }
+            if (seg < 0 || l.Skip(seg + 1).Any(q => walk.Min(w => Vector2.Distance(V(w), V(q))) > Aside)) continue;
+            var keep = l.Take(seg + 1).ToList();
+            while (keep.Count > 0 && Vector2.Distance(V(keep[^1]), c) < Ease) keep.RemoveAt(keep.Count - 1);
+            if (keep.Count == 0) continue;
+            int kept = keep.Count; keep.AddRange(walk);
+            if (start) keep.Reverse();
+            return (keep, kept, start);
+        }
+        return null;
+    }
+
     static List<Vector2> Even(List<Vector2> l, float step)
     {
         float len = 0; for (int i = 1; i < l.Count; i++) len += Vector2.Distance(l[i - 1], l[i]);
@@ -123,12 +153,12 @@ internal static class WalksBeside
         res.Add(l[^1]); return res;
     }
 
-    public static int Built; public static float Metres;
+    public static int Built, Rerouted; public static float Metres;
 
-    public static List<RoadEntry> Plan(List<RoadEntry> valid, IReadOnlyDictionary<RoadEntry, ResolvedStyle[]> styles, List<Junctions.Plan> plans, Interchanges.PpdSource src,
+    public static List<RoadEntry> Plan(List<RoadEntry> valid, Dictionary<RoadEntry, ResolvedStyle[]> styles, List<Junctions.Plan> plans, Interchanges.PpdSource src,
                                        IReadOnlyDictionary<(Junctions.Plan, int), Trans> trans, List<BuildingEntry> buildings)
     {
-        Built = 0; Metres = 0; var res = new List<RoadEntry>();
+        Built = 0; Rerouted = 0; Metres = 0; var res = new List<RoadEntry>();
         if (!Enabled) return res;
         var foot = new List<(Vector2 A, Vector2 B)>(); var roads = new List<(Vector2 A, Vector2 B, float Half, RoadEntry R)>();
         foreach (var r in valid)
@@ -213,6 +243,26 @@ internal static class WalksBeside
                     bool first = atM && piece.Count > 1 && piece[0] == pts[0], last = atK && piece.Count > 1 && piece[^1] == pts[^1];
                     // ein Ende am Gehweg der Straße, das andere offen: führt der Fußweg dort schon hin?
                     bool doubled = first != last && !over && (last ? Doubled(mapped, piece[0], pts[^1], -In(k), Right(-In(k))) : Doubled(mapped, piece[^1], pts[0], -In(m), -Right(-In(m))));
+                    if (len >= least && doubled)
+                    {
+                        // der Fußweg selbst nimmt den Weg am Fahrbahnrand
+                        var walk = piece.Select(q => new double[] { q.X, MapWriter.PlaneHeight(p.NodePos, new(q.X, 0, q.Y)) + Lift, q.Y }).ToList(); if (first) walk.Reverse();
+                        var u = -In(last ? k : m); var side = last ? Right(u) : -Right(u);
+                        foreach (var w in valid)
+                        {
+                            if (w.Runs.Count != 1 || w.Closed || !Overlaps.IsFoot(w.Runs[0]) || w.Runs[0].Bridge || w.Runs[0].Tunnel || !styles.TryGetValue(w, out var ws) || ws.Length == 0
+                                || Reroute(w.Points, walk, u, side) is not var (np, kept, start)) continue;
+                            // zur Kreuzung hin kein eigenes Gelände: dort liegt das Prefab
+                            bool left = last != start; int seg = np.Count - 1; var end = start ? ws[0] : ws[^1];
+                            var beside = left ? end with { TerrainLeft = 0 } : end with { TerrainRight = 0 };
+                            var keep = start ? ws[^Math.Min(kept - 1, ws.Length)..] : ws[..Math.Min(kept - 1, ws.Length)];
+                            var add = Enumerable.Repeat(beside, seg - keep.Length);
+                            foot.RemoveAll(f => w.Points.Zip(w.Points.Skip(1)).Any(x => f.A == V(x.First) && f.B == V(x.Second)));
+                            w.Points = np; w.Runs[0].From = 0; w.Runs[0].To = seg; styles[w] = start ? [.. add, .. keep] : [.. keep, .. add];
+                            for (int i = 1; i < np.Count; i++) foot.Add((V(np[i - 1]), V(np[i])));
+                            Rerouted++; break;
+                        }
+                    }
                     if (len >= least && !doubled)
                     {
                         var e = new RoadEntry
