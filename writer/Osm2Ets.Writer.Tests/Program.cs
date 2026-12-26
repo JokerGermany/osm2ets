@@ -7096,4 +7096,11 @@ static void WalkBesidePrefab()
     var path = WalksBeside.LanePath(lines, new(0, 10), new(0, -1), new(10, 0), new(-1, 0));
     Check(path.Count == 5 && path[0] == new Vector2(2, 10) && path[^1] == new Vector2(10, 2), $"Rechtsabbieger nicht gefunden ({path.Count} Punkte)");
     Check(WalksBeside.LanePath(lines, new(0, -10), new(0, 1), new(10, 0), new(-1, 0)).Count == 0, "Weg gegen die Fahrtrichtung");
+
+    // Straße nach Süden (Anschluss am Ursprung), Gehweg im Westen; das Stück endet offen bei (-20, -10) neben einem Fußweg
+    Vector2 at = new(0, 0), south = new(0, 1), west = new(-1, 0), loose = new(-20, -10);
+    List<(Vector2, Vector2)> foot = [(new(-40, -5), new(-15, -5)), (new(-15, -5), new(-10, 8)), (new(-10, 8), new(-1, 9))];
+    Check(WalksBeside.Doubled(foot, loose, at, south, west), "Fußweg führt schon an den Gehweg, zweiter Weg bleibt");
+    Check(!WalksBeside.Doubled(foot[..2], loose, at, south, west), "Fußweg erreicht den Gehweg nicht, gilt aber als Ersatz");
+    Check(!WalksBeside.Doubled([(new(-22, -10), new(-50, -10))], loose, at, south, west), "Fußweg in der Verlängerung gilt als Ersatz");
 }
