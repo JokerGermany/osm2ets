@@ -87,6 +87,29 @@ internal static class WalksBeside
         return res;
     }
 
+    /// <summary>Endet das Stück an einem Fußweg, der selbst schon an denselben Gehweg führt? Dann wäre es ein zweiter Weg daneben mit totem Ende.
+    /// <paramref name="loose"/>: das offene Ende; <paramref name="at"/>: Anschluss an der Straße, <paramref name="u"/> von der Kreuzung weg,
+    /// <paramref name="side"/> zur Gehwegseite.</summary>
+    internal static bool Doubled(List<(Vector2 A, Vector2 B)> foot, Vector2 loose, Vector2 at, Vector2 u, Vector2 side)
+    {
+        const float Touch = 1.5f, Near = 6f, Reach = 60f, Along = 25f;
+        static Vector2 On(Vector2 q, Vector2 a, Vector2 b) { var d = b - a; float l = d.LengthSquared(); return a + d * (l < 1e-6f ? 0 : Math.Clamp(Vector2.Dot(q - a, d) / l, 0, 1)); }
+        var near = foot.Where(s => Vector2.Distance(On(at, s.A, s.B), at) < Reach).ToList();
+        // quer über die Straße gilt nicht: nur Wege auf der Gehwegseite des Anschlusses
+        near.RemoveAll(s => s is var (a, b) && new[] { a, b }.Any(q => Vector2.Dot(q - at, u) > 0 && Vector2.Dot(q - at, side) < -3 * Half));
+        var seen = new HashSet<int>(); var queue = new Queue<int>();
+        for (int i = 0; i < near.Count; i++) if (Vector2.Distance(On(loose, near[i].A, near[i].B), loose) < Near && seen.Add(i)) queue.Enqueue(i);
+        while (queue.TryDequeue(out int k))
+        {
+            foreach (var q in new[] { near[k].A, near[k].B })
+                if (Vector2.Dot(q - at, u) is > -2 and < Along && MathF.Abs(Vector2.Dot(q - at, side)) < 2 * Half + 1) return true;
+            for (int j = 0; j < near.Count; j++)
+                if (!seen.Contains(j) && (Vector2.Distance(On(near[k].A, near[j].A, near[j].B), near[k].A) < Touch || Vector2.Distance(On(near[k].B, near[j].A, near[j].B), near[k].B) < Touch
+                    || Vector2.Distance(On(near[j].A, near[k].A, near[k].B), near[j].A) < Touch || Vector2.Distance(On(near[j].B, near[k].A, near[k].B), near[j].B) < Touch)) { seen.Add(j); queue.Enqueue(j); }
+        }
+        return false;
+    }
+
     static List<Vector2> Even(List<Vector2> l, float step)
     {
         float len = 0; for (int i = 1; i < l.Count; i++) len += Vector2.Distance(l[i - 1], l[i]);
@@ -116,6 +139,7 @@ internal static class WalksBeside
                 if (Overlaps.IsFoot(run)) foot.Add((a, b));
                 else if (styles.TryGetValue(r, out var st)) roads.Add((a, b, st[Math.Min(i, st.Length - 1)].Width / 2, r));
             }
+        var mapped = foot.ToList();
         static float Dist(Vector2 q, Vector2 a, Vector2 b) { var d = b - a; float l = d.LengthSquared(); return Vector2.Distance(q, a + d * (l < 1e-6f ? 0 : Math.Clamp(Vector2.Dot(q - a, d) / l, 0, 1))); }
 
         // neben einem Fußweg; an seinem Ende darf der Gehweg anschließen
@@ -186,7 +210,10 @@ internal static class WalksBeside
                 void Flush()
                 {
                     float len = 0; for (int i = 1; i < piece.Count; i++) len += Vector2.Distance(piece[i - 1], piece[i]);
-                    if (len >= least)
+                    bool first = atM && piece.Count > 1 && piece[0] == pts[0], last = atK && piece.Count > 1 && piece[^1] == pts[^1];
+                    // ein Ende am Gehweg der Straße, das andere offen: führt der Fußweg dort schon hin?
+                    bool doubled = first != last && !over && (last ? Doubled(mapped, piece[0], pts[^1], -In(k), Right(-In(k))) : Doubled(mapped, piece[^1], pts[0], -In(m), -Right(-In(m))));
+                    if (len >= least && !doubled)
                     {
                         var e = new RoadEntry
                         {
