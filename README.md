@@ -1137,6 +1137,9 @@ blocks on the marking's 2.5 m grid, 5 per edge row (front 0.3 m before the base 
 `commerce_s` ("[context][zone] Commercial zone - small"): per the SCS wiki more cars park there by day than at night.
 Unchecked in game: how the marking and the grounds look, which way the cars face, whether the pool delivers cars without a country definition at the spot.
 
+Rows also stand along an entrance that is built as a road. If two parallel aisles are up to 1 m too close for two rows back to back, both
+get narrower, down to 6 m between the cars.
+
 Car parks without a depot beside them follow the slope of the ground. The whole area is used: rows on both sides of the aisles from OSM (including plain service
 roads on the car park) and along a one-way loop, the inside of large car parks filled up, cars parked parallel to the kerb in strips about 4 m wide. Every seventh
 place gets a van (`traffic.parked.van`). Car parks of 6000 m² or more get slanted bays for trucks between parallel aisles, every fourth with only a trailer – not

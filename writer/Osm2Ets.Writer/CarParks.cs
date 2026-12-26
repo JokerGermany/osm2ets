@@ -127,6 +127,8 @@ public static class CarParks
     public const float PackGap = 0.3f;
     /// <summary>Halbe Breite (m) einer OSM-Fahrgasse auf dem Parkplatz (nur Asphalt, keine Straße).</summary>
     public const float AisleHalf = 3f;
+    /// <summary>So schmal (halbe Breite) wird eine Gasse, damit zwei Reihen zwischen zwei Gassen passen; mit dem Abstand der Reihen bleiben 6 m.</summary>
+    public const float AisleHalfLeast = 2.46f;
     public static bool AislesEnabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_AISLE_ROWS") != "1";
     /// <summary>Halbe Breite (m), mit der ein Fußweg für Reihen zählt (plus 0,5 Zuschlag = 1 m zur Achse).</summary>
     public const float FootwayRowHalf = 0f;
@@ -1121,6 +1123,21 @@ public static class CarParks
                             }
                         return true;
                 }
+                // Halbe Breite der Gasse: Fehlt zwischen ihr und der nächsten etwas Platz für zwei Reihen Rücken an Rücken, werden beide schmaler
+                float LaneFor(Vector2 at, Vector2 to, float half)
+                {
+                    if (half != AisleHalf) return half;
+                    float most = 2 * (AisleHalf + 0.55f + RowDepth) + RowGap / 2 + 0.05f, best = most;
+                    foreach (var (a, b) in aisleSegs)
+                    {
+                        var e = b - a; float l = e.Length();
+                        if (l < 1e-3f || MathF.Abs(Vector2.Dot(e, to)) > 0.1f * l) continue;
+                        float k = Vector2.Dot(at - a, e) / (l * l), d = Vector2.Dot(a + e * k - at, to);
+                        if (k is >= 0 and <= 1 && d > 2 * RowDepth) best = MathF.Min(best, d);
+                    }
+                    float lane = AisleHalf - (most - best) / 2;
+                    return lane >= AisleHalfLeast ? lane : half;
+                }
                 // zuerst Reihen beiderseits einer Zufahrt (service car_park_road) oder einer OSM-Fahrgasse
                 // (service=parking_aisle, nur Asphalt): die Linie ist die Fahrgasse; entlang nach Bogenlänge, Reihe nur
                 // wo die Linie auf Reihenlänge fast gerade ist
@@ -1147,10 +1164,11 @@ public static class CarParks
                         var uu = (p1 - p0) / chord;
                         var mid0 = (p0 + p1) / 2; var m = new Vector2(-uu.Y, uu.X);
                         float bulge = Vector2.Dot(pm - mid0, m) * side;
-                        var cc = mid0 + m * side * (Math.Max(0, bulge) + half + 0.55f + RowDepth / 2);
+                        float lane = LaneFor(mid0, m * side, half);
+                        var cc = mid0 + m * side * (Math.Max(0, bulge) + lane + 0.55f + RowDepth / 2);
                         if (!InRing(ring, cc)) return false;
                         var probe = new Yards.Box(cc, uu, rl / 2, RowDepth / 2);
-                        if (aisleSegs.Any(sg => probe.Hits(sg.A, sg.B, AisleHalf + 0.3f))) return false;
+                        if (aisleSegs.Any(sg => probe.Hits(sg.A, sg.B, MathF.Min(AisleHalf + 0.3f, lane < half ? lane + 0.5f : 99)))) return false;
                         return PlaceRow(cc, uu, -m * side, true, $"{id} s{side} n{st} t={t:0}", st, commit);
                     }
                     // dicht gepackt: am ersten freien Platz so viele Plätze wie gehen (bis 5) als Reihe, die nächste
@@ -1178,17 +1196,22 @@ public static class CarParks
                 {
                 // Zufahrten auf dem Platz: schmal gebaute (car_park_road) und einspurige Einbahnwege (Umfahrung des Platzes)
                 static bool Loop(RunEntry? x) => x is { Highway: "service", Service: null, Oneway: true, Bridge: false, Tunnel: false };
-                foreach (var rd in roads.Where(rr => rr.Runs.Any(x => x.Service == "car_park_road" || Loop(x))))
+                foreach (var rd in roads.Where(rr => rr.Runs.Any(x => x.Service is "car_park_road" or "parking_entry" || Loop(x))))
                 {
                     var pts = rd.Points.Select(q => new Vector2((float)q[0], (float)q[2])).ToList();
                     if (!Enumerable.Range(1, pts.Count - 1).Any(k => nearBox.Hits(pts[k - 1], pts[k], 0))) continue;      // Zufahrt eines anderen Platzes
                     var acc0 = new List<float> { 0 };
                     for (int k = 1; k < pts.Count; k++) acc0.Add(acc0[^1] + Vector2.Distance(pts[k - 1], pts[k]));
+                    Vector2 At0(float d)
+                    {
+                        int k = 1; while (k < pts.Count - 1 && acc0[k] < d) k++;
+                        return Vector2.Lerp(pts[k - 1], pts[k], Math.Clamp((d - acc0[k - 1]) / MathF.Max(1e-3f, acc0[k] - acc0[k - 1]), 0, 1));
+                    }
                     RowsAlong(pts, d =>
                     {
                         int k = 1; while (k < pts.Count - 1 && acc0[k] < d) k++;
                         var run = rd.Runs.FirstOrDefault(x => x.From <= k - 1 && k - 1 < x.To);
-                        return run?.Service == "car_park_road" || Loop(run);
+                        return run?.Service == "car_park_road" || run?.Service == "parking_entry" && InRing(ring, At0(d)) || Loop(run);
                     }, rd.Runs.Any(Loop) ? OneWayHalf : ParkRoadHalf, $"Zufahrt {rd.Id}", minK);
                 }
                 if (AislesEnabled)
