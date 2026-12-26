@@ -677,6 +677,8 @@ public static class CarParks
             if (r.Closed || r.Runs.Count < 2 || !r.Runs.Any(x => x.Service == "parking_entry")) continue;
             int i = r.Runs.FindIndex(x => x.Service == "parking_entry");
             int cutRun = i > 0 ? i : r.Runs.FindIndex(x => x.Service != "parking_entry");
+            // geht am Ende der Gasse ein befahrbarer Weg weiter, bleibt es eine Straße: die Ecke dazwischen wird ausgerundet (CornerRounding)
+            if (r.Runs[i > 0 ? i - 1 : cutRun].Highway is not ("track" or "path" or "footway" or "cycleway")) continue;
             int c = r.Runs[cutRun].From;
             if (c <= 0 || c >= r.Points.Count - 1) continue;
             var far = new RoadEntry

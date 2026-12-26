@@ -1219,7 +1219,7 @@ public static class MapWriter
                             if (seg == 0 || Environment.GetEnvironmentVariable("OSM2ETS_RTPROBE_ALL") is not null)
                                 Console.Error.WriteLine("   pts " + string.Join(" ", entry.Points.Select(p => $"({p[0]:0.0},{p[2]:0.0})")) + " runs " + string.Join(" ", entry.Runs.Select(x => $"{x.From}-{x.To}{(x.Bridge ? "B" : "")}")));
                         }
-                        var (edL, edR) = TerrainClearance.Edges(st);
+                        var (edL, edR) = TerrainClearance.Ground(st); var (walkL, walkR) = TerrainClearance.Walk(st);
                         float eL = TerrainFill.RoadEdgeInData ? edL : 0;
                         float eR = TerrainFill.RoadEdgeInData ? edR : 0;
                         var pa = rd.Node.Position; var pb = rd.ForwardNode.Position;
@@ -1248,8 +1248,8 @@ public static class MapWriter
                                 : (o, dir, maxD) => others.RayFree(o, dir, maxD, entry, sa2, sb2);
                             Func<Vector2, Vector2, float, float>? ray = !Yards.Any ? ray0
                                 : (o, dir, maxD) => MathF.Min(ray0?.Invoke(o, dir, maxD) ?? maxD, Yards.RayFree(o, dir, maxD, entry));
-                            if (TerrainFill.ShapeRoadSide(rd.Left.Terrain, tg2, pa, pb, rd.Left.Terrain.Size, -1, eL, ta, tb, cap, da, db, ray, prefabNear, rollA, rollB, kitNear) < 0) bad++;
-                            if (TerrainFill.ShapeRoadSide(rd.Right.Terrain, tg2, pa, pb, rd.Right.Terrain.Size, +1, eR, ta, tb, cap, da, db, ray, prefabNear, rollA, rollB, kitNear) < 0) bad++;
+                            if (TerrainFill.ShapeRoadSide(rd.Left.Terrain, tg2, pa, pb, rd.Left.Terrain.Size, -1, eL, ta, tb, cap, da, db, ray, prefabNear, rollA, rollB, kitNear, walkL ? TerrainClearance.WalkHeight : 0) < 0) bad++;
+                            if (TerrainFill.ShapeRoadSide(rd.Right.Terrain, tg2, pa, pb, rd.Right.Terrain.Size, +1, eR, ta, tb, cap, da, db, ray, prefabNear, rollA, rollB, kitNear, walkR ? TerrainClearance.WalkHeight : 0) < 0) bad++;
                             // gefaltete Quads (Innenseite enger Kurven/Knoten) → Seite schmaler machen
                             float nl = TerrainFill.FoldFreeSize(rd, rd.Left.Terrain, -1, eL, ta, tb, da, db);
                             float nr = TerrainFill.FoldFreeSize(rd, rd.Right.Terrain, +1, eR, ta, tb, da, db);
@@ -1532,6 +1532,7 @@ public static class MapWriter
         else if (input.Buildings.Count > 0 && buildings is null)
             warnings.Add($"Info: {input.Buildings.Count} Gebäude im Zwischenformat, aber kein Gebäudekatalog (--buildings) – keine gesetzt");
         // zuletzt: Land in den Knoten von Straßen und Prefabs, ein Grenzknoten je Netz
+        if (LookSplits.Apply(map) is > 0 and var lookSplits) warnings.Add($"Info: {lookSplits} Stellen, an denen Gehweg und Straße ohne Kreuzung aneinander hängen, auf zwei Knoten getrennt (sonst sucht das Spiel den Look im falschen Modell)");
         int countryNets = Country.Apply(map, input.Profile);
         if (countryNets > 0) warnings.Add($"Info: Land {Country.Id} an {countryNets} Netzen gesetzt (Grenzknoten)");
         else warnings.Add("Info: kein Land gesetzt (Profil ohne Länder-ID oder OSM2ETS_COUNTRY_ID=0) – länderabhängige Modelle wie Ampeln fehlen");

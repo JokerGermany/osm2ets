@@ -766,6 +766,11 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   the variant `default` with the parts for priority, parking and stop lines.
 - Where a road with a sidewalk at its edge (`sidewalk=both|left|right`) meets a junction prefab, the corner on that side becomes the 3 m sidewalk `sw_a`
   if the prefab has it, on a T junction also the straight side opposite (off: `OSM2ETS_NO_SW_CORNERS=1`).
+- Beside such a sidewalk the road terrain starts at its outer edge, 10 cm higher, as in the SCS map (`TerrainClearance.Ground`; off:
+  `OSM2ETS_NO_WALK_EDGE=1`). The game puts the first terrain row there; with the next row closer to the road the terrain folded back (black
+  strips at the kerb, grass on the sidewalk).
+- Where a foot way and a road hang together at one node without a junction, each gets its own node (`LookSplits.cs`; off:
+  `OSM2ETS_NO_LOOK_SPLITS=1`). Otherwise the game looks for the look of one in the model of the other ("Unknown look name").
 - Where a road changes between asphalt and gravel without a junction, a transition is placed: `2y01o` (10 m) on `ger1`/`ger3`,
   `ch_4202a` (5 m) on `ger4`. It follows the road; behind a bend only the gravel track makes up for the angle. No transition
   less than 20 m from a bridge or where the gravel curve would run into a neighbouring road (`OSM2ETS_NO_SURFACE_TRANS=1` = off).
@@ -843,7 +848,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   (off: `OSM2ETS_NO_SMALL_AWAY=1`). A driveway branches off the road there, even if it goes straight on close to a corner of the road.
 - Sharp corners between long straights (a service road around a building) become tight curves of 10 m radius, 14 m on drivable roads. The game puts a
   curve through the points; without points beside the corner the road swung up to 13 m off its line, sometimes into a house (off:
-  `OSM2ETS_NO_CORNERS=1`).
+  `OSM2ETS_NO_CORNERS=1`). The same goes for an offset of two corners with a short piece (from 5 m) between them if a long straight would swing more
+  than 2 m. The aisle that a car park entrance follows and the service road at its end stay one road, so this corner is rounded, too.
 - Additional parts (`_midlines`, `_giveroad`, `_parking` …) are left out at junctions where only tracks and service roads meet
   (at least one track), unless OSM has a crossing with `crossing:markings` (other than `no`) there.
 - Where three gravel tracks meet, the fork `dlc_blke_173` ("blke road dirt t junction", look 2_balt) is placed. Where a gravel

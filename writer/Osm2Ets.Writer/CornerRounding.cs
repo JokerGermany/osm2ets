@@ -36,6 +36,16 @@ public static class CornerRounding
     /// Richtung dieser Verbindung, und das lange Stück daneben schwänge um ein Siebtel davon nach außen.</summary>
     public const float CornerHeight = 10f;
 
+    /// <summary>Auch zwischen einer langen und einer kurzen Geraden (Versatz um zwei Ecken): Biegt die Straße um mindestens so viel Grad ab und
+    /// schwänge das lange Stück mehr als <see cref="SwingMost"/> m neben seine Linie, wird gerundet; das kurze muss für einen Bogen reichen.</summary>
+    public const float SwingTurn = 60f, SwingMost = 2f, SwingShort = 5f;
+    static bool Swings(Vector2 a, Vector2 b, Vector2 c)
+    {
+        float l1 = Vector2.Distance(a, b), l2 = Vector2.Distance(b, c); if (MathF.Min(l1, l2) < SwingShort) return false;
+        float th = MathF.Acos(Math.Clamp(Vector2.Dot(b - a, c - b) / (l1 * l2), -1, 1));
+        return th >= SwingTurn * MathF.PI / 180 && MathF.Max(l1, l2) * MathF.Sin(th / 2) * 4 / 27 > SwingMost;       // Ausschlag der Hermite-Kurve
+    }
+
     /// <summary>
     /// Scharfe Ecken zwischen langen Geraden an allen übrigen Straßen (Service-Weg um ein Gebäude, Feldweg um ein Feld): Ohne Punkte daneben
     /// schwingt die Straße im Spiel vor und hinter der Ecke bis zu 13 m neben ihre Linie. Ein enger Bogen hält sie darauf. Punkte, an denen
@@ -55,18 +65,23 @@ public static class CornerRounding
             bool Sharp(int i)
             {
                 Vector2 a = P(pts[i - 1]), b = P(pts[i]), c = P(pts[i + 1]), ac = c - a; float l = ac.Length();
-                return used[Key(pts[i])] == 1 && l > 0.1f && MathF.Abs((b.X - a.X) * ac.Y - (b.Y - a.Y) * ac.X) / l > CornerHeight;
+                return used[Key(pts[i])] == 1 && l > 0.1f && (MathF.Abs((b.X - a.X) * ac.Y - (b.Y - a.Y) * ac.X) / l > CornerHeight || Swings(a, b, c));
             }
-            corners += Round(r, r.Runs.Any(x => x.Lanes is >= 3) ? RadiusWide : r.Role == MappingConfig.VisibleRole ? RadiusSight : RadiusDriven, 4, Sharp, 150);
+            corners += Round(r, r.Runs.Any(x => x.Lanes is >= 3) ? RadiusWide : r.Role == MappingConfig.VisibleRole ? RadiusSight : RadiusDriven, 4, Sharp, 150, r.Runs.Any(x => x.Service == "parking_entry"));
         }
         return corners;
     }
+
+    /// <summary>Gerade ab dieser Länge (m) neben einem Bogen bekommt so weit (m) hinter ihm einen eigenen Punkt.</summary>
+    public const float HoldLong = 25f, HoldAt = 6f;
 
     /// <summary>Ecken einer Linie runden: gewünschter Radius <paramref name="R"/>, höchstens knapp die halbe Nachbarstrecke
     /// als Tangente, Punkte etwa alle <paramref name="step"/> m.</summary>
     /// <param name="which">Nur diese Punkte, auch wo ein neuer Abschnitt beginnt (nicht an Brücken und Tunneln).</param>
     /// <param name="maxTurn">Schärfere Ecken (Grad) bleiben.</param>
-    public static int Round(RoadEntry r, float R, float step, Func<int, bool>? which = null, float maxTurn = 90)
+    /// <param name="hold">Lange Geraden neben den Bögen festhalten (<see cref="HoldLong"/>); nur an Straßen mit Parkplatzeinfahrt, wo daneben
+    /// Stellplätze und Nachbarwege liegen – anderswo verschöbe es Kreuzungen, die schon passen.</param>
+    public static int Round(RoadEntry r, float R, float step, Func<int, bool>? which = null, float maxTurn = 90, bool hold = false)
     {
         int corners = 0;
         var pts = r.Points;
@@ -94,6 +109,13 @@ public static class CornerRounding
             double y0 = pts[i][1] + (pts[i - 1][1] - pts[i][1]) * t / l1;
             double y2 = pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t / l2;
             int m = Math.Max(2, (int)MathF.Ceiling(2 * t / step));
+            // lange Gerade neben dem Bogen: ein Punkt auf ihr, sonst wölbt der Rest der Drehung am letzten Bogenpunkt sie auf ganzer Länge
+            void Hold(Vector2 u, float l, int o)
+            {
+                if (!hold || l - t < HoldLong) return;
+                var q = b + u * (t + HoldAt); outPts.Add([q.X, pts[i][1] + (pts[o][1] - pts[i][1]) * (t + HoldAt) / l, q.Y]);
+            }
+            Hold(-u1, l1, i - 1);
             int mid = -1;
             for (int j = 0; j <= m; j++)
             {
@@ -104,6 +126,7 @@ public static class CornerRounding
                 if (j == m / 2) mid = outPts.Count;
                 outPts.Add([q.X, y, q.Y]);
             }
+            Hold(u2, l2, i + 1);
             map[i] = mid;
             corners++;
         }

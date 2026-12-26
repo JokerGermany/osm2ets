@@ -82,11 +82,32 @@ public static class TerrainClearance
 
     /// <summary>Halbe Breite (m) des Asphalts der Landstraße: Ihr Modell (ger1, ger3) ist 10 m breit, die Vorlagen rechnen mit 8 m.</summary>
     public const float PavedHalf = 5f;
-    /// <summary>Wie <see cref="Edges"/>, bis zum Rand des Asphalts – für Gelände, das nicht auf ihn ragen darf.</summary>
-    public static (float L, float R) Paved(ResolvedStyle st)
+    /// <summary>Wie <see cref="Edges"/>, bis zum Rand des Asphalts oder des Gehwegs daneben – für Gelände, das nicht auf ihn ragen darf.</summary>
+    public static (float L, float R) Paved(ResolvedStyle st) => Outside(st, Asphalt(st));
+    static (float L, float R) Asphalt(ResolvedStyle st)
     {
         var (l, r) = Edges(st);
         return st.RoadType is "ger1" or "ger3" ? (MathF.Max(l, PavedHalf), MathF.Max(r, PavedHalf)) : (l, r);
+    }
+
+    /// <summary>Breite (m) des angebauten Gehwegs ger_sw_3m_* ab dem Asphalt und seine Höhe (m) über der Fahrbahn. Gemessen an der SCS-Karte: Dort
+    /// liegt die erste Geländereihe mit Gehweg 3 m weiter außen und 10 cm höher als ohne.</summary>
+    public const float WalkWidth = 3.25f, WalkHeight = 0.1f;
+    public static bool Walks = Environment.GetEnvironmentVariable("OSM2ETS_NO_WALK_EDGE") is null;
+    /// <summary>Hat die Straße links bzw. rechts einen angebauten Gehweg?</summary>
+    public static (bool L, bool R) Walk(ResolvedStyle st)
+    {
+        static bool Is(string? e) => e is not null && e.Contains("_sw_3m");
+        return Walks ? (Is(st.Right?.LeftEdge), Is(st.Right?.RightEdge)) : default;
+    }
+    /// <summary>Beginn des Geländes: Modellrand wie <see cref="Edges"/>, mit Gehweg dessen Außenrand. Das Spiel setzt die erste Reihe dorthin;
+    /// läge die nächste weiter innen, klappte das Gelände um (schwarze Streifen am Bordstein, Gras auf dem Gehweg).</summary>
+    public static (float L, float R) Ground(ResolvedStyle st) => Outside(st, Edges(st));
+    static (float L, float R) Outside(ResolvedStyle st, (float L, float R) e)
+    {
+        var (wl, wr) = Walk(st); if (!wl && !wr) return e;
+        var (l, r) = Asphalt(st);
+        return (wl ? l + WalkWidth : e.L, wr ? r + WalkWidth : e.R);
     }
 
     public static int Apply(List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles,
@@ -122,7 +143,7 @@ public static class TerrainClearance
             {
                 var a = new Vector2((float)r.Points[i][0], (float)r.Points[i][2]);
                 var b = new Vector2((float)r.Points[i + 1][0], (float)r.Points[i + 1][2]);
-                var (el, er) = Edges(st[i]);
+                var (el, er) = Ground(st[i]);
                 AddSeg(new Seg(r, i, a, b, el, er));
             }
         }

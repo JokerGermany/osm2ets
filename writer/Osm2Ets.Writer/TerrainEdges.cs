@@ -93,7 +93,7 @@ public static class TerrainEdges
         {
             var r = seq[n].R;
             if (!styles.TryGetValue(roads[seq[n].Owner], out var st) || st.Length == 0) continue;
-            var (l, rt) = TerrainClearance.Edges(st[Math.Min(seq[n].Index, st.Length - 1)]);
+            var (l, rt) = TerrainClearance.Ground(st[Math.Min(seq[n].Index, st.Length - 1)]);
             var chord = r.ForwardNode.Position - r.Node.Position; float len = Flat(r.ForwardNode.Position, r.Node.Position);
             if (len < 0.1f) continue;
             float ra = TerrainFill.Roll(r.Node.Rotation, chord), rb = TerrainFill.Roll(r.ForwardNode.Rotation, chord);

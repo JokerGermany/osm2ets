@@ -132,6 +132,9 @@ var tests = new List<(string Name, Action Body)>
     ("Schotterweg an einer schmalen Straße und Gabelung 22 m dahinter: zwei Prefabs in einer Kette, Runde geteilt", GravelForkChain),
     ("Schotterwege: Übergang je nach Arm, Straßenmodell „enter“ an schmaler Einmündung, Zufahrt an der 2+1-Straße schmal", GravelArms),
     ("Schotterweg: enger Bogen auf seine Linie, am Prefab bleibt er liegen", GravelLeadHugsLine),
+    ("Angebauter Gehweg: Gelände beginnt an seinem Außenrand, 10 cm höher", GroundBesideWalk),
+    ("Versatz um zwei Ecken: enger Bogen statt einer schwingenden Geraden", OffsetCorners),
+    ("Gehweg und Straße an einem Knoten: zwei Knoten, gleicher Typ bleibt verbunden", LookSplitsAtTypes),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
     ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe und Straße ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
     ("Wasserläufe: Bach unter einer Straße – zwei Abschnitte bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
@@ -7008,4 +7011,32 @@ static void HallBesideDepot()
     Check(rest.Count == 1 && rest[0].Center[0] - rest[0].Length / 2 is > -10 and < -5 && Math.Abs(rest[0].Center[0] + rest[0].Length / 2 - 60) < 1 && Math.Abs(rest[0].Width - 40) < 1, string.Join(" | ", rest.Select(b => $"{b.Center[0]:0}: {b.Length:0} × {b.Width:0}")));
     static CompanyEntry C(string name, string? shop = null) => new() { Landuse = "industrial", Names = [name], Tags = shop is null ? [] : new() { ["shop"] = shop } };
     Check(Junctions.KindOf(C("Popp Fahrzeugbau GmbH")) is { Kind: "construction", Flavor: "workshop" } && Junctions.KindOf(C("Meier Bau GmbH")) is { Kind: "construction", Flavor: not "workshop" }, "Fahrzeugbau als Baufirma");
+}
+
+static void GroundBesideWalk()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    var left = cfg.Resolve(new() { Highway = "tertiary", Lanes = 2, Sidewalk = "left" }); var none = cfg.Resolve(new() { Highway = "tertiary", Lanes = 2 });
+    Check(TerrainClearance.Walk(left) == (true, false) && TerrainClearance.Walk(none) == (false, false), $"Gehweg: {TerrainClearance.Walk(left)}");
+    Check(TerrainClearance.Ground(left) == (5 + TerrainClearance.WalkWidth, 4f) && TerrainClearance.Paved(left) == (5 + TerrainClearance.WalkWidth, 5f), $"Rand: {TerrainClearance.Ground(left)}");
+    Check(TerrainClearance.Ground(none) == TerrainClearance.Edges(none), "ohne Gehweg verschoben");
+}
+
+static void OffsetCorners()
+{
+    // 40 m geradeaus, 7 m Versatz, 40 m weiter
+    RoadEntry R(double off) => NodeRoad("r", "service", "core", 1, 2, [0, 0, 0], [40, 0, 0], [40, 0, off], [80, 0, off]);
+    var r = R(7); Check(CornerRounding.Corners([r]) == 2 && r.Points.Count > 6, $"{r.Points.Count} Punkte");
+    Check(r.Points.All(p => p[2] is >= -0.01 and <= 7.01) && r.Points.Any(p => p[2] == 0 && p[0] is > 30 and < 38), "Bogen verlässt die Linie");
+    Check(CornerRounding.Corners([R(3)]) == 0, "Versatz von 3 m gerundet");
+}
+
+static void LookSplitsAtTypes()
+{
+    var map = new Map(); var a = Road.Add(map, new(0, 0, 0), new(20, 0, 0), "ger4", 0, 0); a.Right.Look = "ger_1";
+    var b = a.Append(new Vector3(40, 0, 0)); var c = b.Append(new Vector3(60, 0, 0)); c.RoadType = "un11_sw"; c.Right.Look = "asph_new_01";
+    var at = c.Node.Position; var turn = c.Node.Rotation;
+    Check(LookSplits.Apply(map) == 1 && LookSplits.Apply(map) == 0, "nicht genau eine Stelle");
+    Check(ReferenceEquals(a.ForwardNode, b.Node) && !ReferenceEquals(b.ForwardNode, c.Node), "falsche Stelle getrennt");
+    Check(c.Node.Position == at && c.Node.Rotation == turn && b.ForwardNode.ForwardItem is null && ReferenceEquals(c.Node.ForwardItem, c), "Knoten falsch gesetzt");
 }

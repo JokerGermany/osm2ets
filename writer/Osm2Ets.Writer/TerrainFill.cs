@@ -800,7 +800,7 @@ public static class TerrainFill
     /// z quer, links negativ). Höhe wird am Weltpunkt neben der Straße abgefragt.
     /// </summary>
     internal static int ShapeRoadSide(RoadTerrain side, TerrainGridEntry grid, Vector3 pa, Vector3 pb, float size, float zSign, float edge, Vector2? tA = null, Vector2? tB = null, Func<float, float, float, (float Dist, float Height, bool Bridge, Vector2 At)>? other = null, Vector3? dA = null, Vector3? dB = null, Func<Vector2, Vector2, float, float>? rayFree = null,
-                                       Func<float, float, (float Dist, float Height)>? prefabNear = null, float rollA = 0, float rollB = 0, Func<float, float, (float Dist, float Height)>? kitNear = null)
+                                       Func<float, float, (float Dist, float Height)>? prefabNear = null, float rollA = 0, float rollB = 0, Func<float, float, (float Dist, float Height)>? kitNear = null, float lift = 0)
     {
         var q = side.QuadData;
         q.Offsets.Clear();
@@ -922,7 +922,7 @@ public static class TerrainFill
                 if (curve3) { var c3 = C3(u); c = new Vector2(c3.X, c3.Z); roadY = c3.Y; var tg = D3(u); nrm = new Vector2(-tg.Y, tg.X); x = 0; }
                 else if (world) { c = C(u); var tg = Dn(u); nrm = new Vector2(-tg.Y, tg.X); x = 0; }
                 else { x = len * u; c = a + f * x; nrm = new Vector2(-f.Y, f.X); }
-                roadY += (rollA + (rollB - rollA) * u) * zSign * edge;      // quer geneigt (an geneigten Prefabs): Höhe des Fahrbahnrands
+                roadY += (rollA + (rollB - rollA) * u) * zSign * edge + lift;      // quer geneigt (an geneigten Prefabs): Höhe des Fahrbahnrands oder des Gehwegs
                 var w = c + nrm * (zSign * d);
                 float h = grid.HeightAt(w.X, w.Y);
                 if (float.IsNaN(h)) continue;
