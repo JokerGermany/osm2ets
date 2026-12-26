@@ -1141,6 +1141,8 @@ blocks on the marking's 2.5 m grid, 5 per edge row (front 0.3 m before the base 
 `commerce_s` ("[context][zone] Commercial zone - small"): per the SCS wiki more cars park there by day than at night.
 Unchecked in game: how the marking and the grounds look, which way the cars face, whether the pool delivers cars without a country definition at the spot.
 
+At straight edges, stalls open towards a visible aisle that runs outside along the edge (car parks without a company, if a second row fits behind them), and a row
+at an edge that an OSM aisle comes too close to is placed if 4.5 m to the next row remain (`EdgeRows`).
 Rows also stand along an entrance that is built as a road. If two parallel aisles are up to 1 m too close for two rows back to back, both
 get narrower, down to 6 m between the cars.
 
