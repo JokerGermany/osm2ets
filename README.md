@@ -1181,6 +1181,7 @@ supermarkets `shop_supermarket_01_de`/`02_de` if their main body fits 50 × 56 m
 largest fitting rectangle along the walls instead of splitting the outline (`market_body`; small annexes may be missing). The canopy with
 the entrance turns to the main entrance in OSM (`entrance=main`, else the nearest car park, else the street), the gates to
 `amenity=loading_dock`. The variant with gates at ground level is used, not the one with a sunken ramp.
+The court in front of the gates is asphalt (`OsmBuildings.PaveCourts`) up to a road or car park within 8 m.
 
 For each building the writer picks from the catalogue `writer/Osm2Ets.Writer/buildings.jsonc` the
 model of its kind (otherwise of a related kind) and variant whose footprint fits best – scaled by at
