@@ -1176,6 +1176,12 @@ size can be met with n modules) and up to 30 modules along and 16 across; the he
 each row as long as the area reaches over its full width (at least 10 m); `building=yes` inside such an
 area counts as greenhouse.
 
+Supermarkets (`shop=supermarket` or `building=supermarket` on the building, or a supermarket node inside it) get one of the two SCS
+supermarkets `shop_supermarket_01_de`/`02_de` if their main body fits 50 × 56 m or 40 × 56 m at 80–115 % per axis: `osm2ets build` takes the
+largest fitting rectangle along the walls instead of splitting the outline (`market_body`; small annexes may be missing). The canopy with
+the entrance turns to the main entrance in OSM (`entrance=main`, else the nearest car park, else the street), the gates to
+`amenity=loading_dock`. The variant with gates at ground level is used, not the one with a sunken ramp.
+
 For each building the writer picks from the catalogue `writer/Osm2Ets.Writer/buildings.jsonc` the
 model of its kind (otherwise of a related kind) and variant whose footprint fits best – scaled by at
 most ±15 % per axis, height included (churches 0.75 to 1.4; houses, garages and sheds that get no model this way 0.72 to 1.25). German models come first, then Austria, Switzerland, without

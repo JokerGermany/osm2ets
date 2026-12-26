@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from osm2ets.buildings import greenhouse_rows, kind_of, min_rect, parse_height
+from osm2ets.buildings import greenhouse_rows, kind_of, market_body, min_rect, parse_height
 from osm2ets.pipeline import build
 
 from .conftest import write_osm
@@ -252,3 +252,27 @@ def test_trees_and_tree_rows_near_route(tmp_path, profile):
     assert trees["n902"]["leaf"] == "broadleaved" and trees["n902"]["height"] == pytest.approx(18)
     assert trees["n903"]["leaf"] == "leafless"
     assert [(r["osm"], r["leaf"], len(r["points"])) for r in model["tree_rows"]] == [("w911", "needleleaved", 2)]
+
+
+def test_market_body_of_a_supermarket(tmp_path, profile):
+    """Supermarkt mit Rücksprung und Anbau: ein Rechteck auf seinem Hauptkörper, längs der Wände; Haupteingang und Punkt-Supermarkt."""
+    ring = np.array([(0, 0), (20, 0), (20, 5), (76, 5), (76, 12), (64, 12), (64, 48), (25, 48), (25, 40), (0, 40)], dtype=float)
+    x, z, length, width, ang, inside = market_body(ring)
+    assert length == pytest.approx(64, abs=0.2) and 42 <= width <= 48 and abs(math.sin(2 * ang)) < 0.01
+    assert x == pytest.approx(32, abs=0.2) and inside > 2400
+    turn = np.array([[math.cos(0.3), math.sin(0.3)], [-math.sin(0.3), math.cos(0.3)]])
+    assert market_body(ring @ turn)[2] == pytest.approx(64, abs=0.3)
+    assert market_body(np.array([(0, 0), (60, 0), (60, 20), (0, 20)], dtype=float)) is None          # zu schmal
+    assert market_body(np.array([(0, 0), (150, 0), (150, 90), (0, 90)], dtype=float)) is None        # viel zu groß
+    nodes, ways = {}, []
+    _motorway(nodes, ways)
+    _box(nodes, ways, 701, 0, 100, 56, 45, tags={"building": "retail", "shop": "supermarket"})
+    _box(nodes, ways, 702, 150, 100, 56, 45, tags={"building": "yes"})
+    _box(nodes, ways, 703, 300, 100, 56, 45, tags={"building": "retail"})
+    nodes[7029] = (*_pt(150, 100), {"shop": "supermarket"})
+    nodes[7019] = (*_pt(10, 77.5), {"entrance": "main"})
+    ways[-3] = (701, [7010, 7019, 7011, 7012, 7013, 7010], ways[-3][2])
+    b = {e["osm"]: e for e in build(str(write_osm(tmp_path / "m.osm", nodes, ways)), profile, "L1")["buildings"]}
+    assert b["w701"]["market"] and b["w702"]["market"] and "market" not in b["w703"]
+    door = np.array(b["w701"]["entrance"]) - np.array(b["w701"]["center"])
+    assert np.hypot(*door) == pytest.approx(math.hypot(10, 22.5), abs=0.5) and b["w702"]["entrance"] is None
