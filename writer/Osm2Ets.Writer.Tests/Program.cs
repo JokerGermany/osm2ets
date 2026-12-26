@@ -137,6 +137,7 @@ var tests = new List<(string Name, Action Body)>
     ("Gehweg und Straße an einem Knoten: zwei Knoten, gleicher Typ bleibt verbunden", LookSplitsAtTypes),
     ("Supermarkt: Modell, Drehung nach Eingang und Laderampe, sonst keins", MarketModel),
     ("Parkplatz: Doppelreihen zwischen zwei Gassen auch bei 16,5 m Abstand, Reihen an der Einfahrt", DoubleRowsBetweenAisles),
+    ("Parkplatz: Reihe am Rand über schmale Gasse, Doppelreihe mit Plätzen zur Fahrgasse draußen", RowsAtEdges),
     ("Gehweg neben einem Prefab: äußere Spur vom einen Arm zum nächsten", WalkBesidePrefab),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
     ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe und Straße ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
@@ -7090,6 +7091,29 @@ static void DoubleRowsBetweenAisles()
     foreach (var d in new[] { 16.5f, 17.6f }) Check(Cars(d, p => p.X > 9 + d / 2 - 1.5f && p.X < 9 + d / 2 + 1.5f) >= 16, $"keine Doppelreihe bei {d} m");
     Check(Cars(15f, p => p.X > 12 && p.X < 21) <= 10, "zwei Reihen auf 15 m");
     Check(Cars(17.6f, p => p.X > 9 + 17.6f + 7 && p.X < 9 + 17.6f + 17.3f - 6) >= 14, "keine Reihe an der Einfahrt");
+}
+
+static void RowsAtEdges()
+{
+    // 21 × 50 m, Gasse 8 m vom linken Rand (zu nah für die übliche Breite), rechts außen eine sichtbare Fahrgasse
+    var lane = MakeRoad("l", [[23.8, 100, -10], [23.8, 100, 25], [23.8, 100, 60]], new RunEntry { From = 0, To = 2, Highway = "service", Role = MappingConfig.VisibleRole });
+    var input = new IntermediateFile
+    {
+        TerrainGrid = new TerrainGridEntry { Origin = [-100, -100], Cell = 5, Nx = 61, Nz = 61, Heights = Enumerable.Repeat(100f, 61 * 61).ToArray() },
+        CarParks = [new CarParkEntry { OsmWay = 7, Surface = "asphalt", Points = [[0, 0], [21, 0], [21, 50], [0, 50], [0, 0]], Aisles = [[[7, 2], [7, 48]]] }],
+    };
+    try
+    {
+        Junctions.DepotPlans.Clear(); Junctions.DepotZones.Clear(); Yards.Flats.Clear(); CarParks.Placed.Clear();
+        var map = new Map();
+        CarParks.Plan(map, input, [lane], new Dictionary<RoadEntry, ResolvedStyle[]> { [lane] = Enumerable.Repeat(MappingConfig.Load(ShippedMapping()).Resolve(lane.Runs[0]), 2).ToArray() }, []);
+        // Autos je Reihe: Knoten an der Front, Blick nach links (−x) oder rechts
+        int Row(float x0, float x1, bool right) => map.MapItems.Values.OfType<Hookup>().Count(h => h.Node.Position.X > x0 && h.Node.Position.X < x1
+            && Vector3.Transform(-Vector3.UnitZ, h.Node.Rotation).X > 0 == right);
+        Check(Row(0, 1.5f, false) >= 10, $"linker Rand: {Row(0, 1.5f, false)}");
+        Check(Row(14, 17, true) >= 10 && Row(14, 17, false) >= 10, $"Doppelreihe: {Row(14, 17, true)}, {Row(14, 17, false)}");
+    }
+    finally { Yards.Flats.Clear(); CarParks.Placed.Clear(); Junctions.DepotZones.Clear(); }
 }
 
 static void WalkBesidePrefab()
