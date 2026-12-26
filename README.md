@@ -479,6 +479,9 @@ L5 adds all ways. Ways without truck traffic get their own flags in the game
 Two-way service roads have no lane markings (variant `no_lanes`). The writer sets no additional parts (`parking_at`, `parking_de`) on any road.
 
 The writer places no junction prefabs on tracks, foot and cycle paths or parking aisles.
+Exception: the start of an aisle that leads from a road into a car park is built as its entrance (`service: parking_entry`), with a
+junction. An aisle that comes in from a road at both ends gets two entrances; of two, one at a track or one that leaves its road at
+less than 45° is left out.
 The model width of `ger4` and `blke27` (4.5 m) is estimated, not measured. Never included:
 steps, construction, proposed roads, raceways, busways; in L1–L4 also parking aisles,
 driveways and ways without motor vehicle access.

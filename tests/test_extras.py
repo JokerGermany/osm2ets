@@ -380,6 +380,15 @@ def test_car_park_with_own_entry_from_the_far_end(tmp_path, profile):
     assert _car_only("3.5") and _car_only("3500 kg") and _car_only("3,5 t") and not _car_only("12") and not _car_only(None)
     roads = list(read_ways(path, frozenset({"unclassified", "track"}), frozenset(), frozenset()))
     assert [(w.id, w.nodes[0]) for w in _parking_entries(path, roads, frozenset())] == [(4, 31)]
+    # führt die Gasse an ihrem anderen Ende ebenfalls von einer Straße herein, sind es zwei Einfahrten
+    nodes |= {52: _pt(170, -122), 53: _pt(170, -60), 54: _pt(400, -60), 55: _pt(200, -128)}
+    both = [w if w[0] != 4 else (4, [53, 52, 55, 50, 31], w[2]) for w in ways] + [(6, [53, 54], {"highway": "residential"})]
+    two = str(write_osm(tmp_path / "pe2.osm", nodes, both)); streets = list(read_ways(two, frozenset({"unclassified", "residential"}), frozenset(), frozenset()))
+    assert [(w.id, w.nodes[0]) for w in _parking_entries(two, streets, frozenset())] == [(4, 53), (4, 31)]
+    # zweigt eine der beiden spitz von ihrer Straße ab, bleibt nur die andere
+    nodes[54] = _pt(190, -110)
+    two = str(write_osm(tmp_path / "pe3.osm", nodes, both))
+    assert [(w.id, w.nodes[0]) for w in _parking_entries(two, streets, frozenset())] == [(4, 31)]
     model = build(path, profile, "L1")
     assert not any(a["kind"].startswith("parking") for a in model["areas"])
     projector = Projector(profile.crs, (11.5, LAT))
