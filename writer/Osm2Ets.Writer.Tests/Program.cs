@@ -3161,7 +3161,7 @@ static void CarParkBlocks()
         {
             var a = new Vector2(c.Node.Position.X, c.Node.Position.Z); var b = new Vector2(c.ForwardNode.Position.X, c.ForwardNode.Position.Z);
             float dl = Vector2.Distance(a, b);
-            Check(Enumerable.Range(CarParks.MinStalls, CarParks.RowStalls - CarParks.MinStalls + 1).Any(st => MathF.Abs(dl - CarParks.RowLen(st)) < 0.01f), "Länge der Randreihe passt nicht zu den Plätzen");
+            Check(Enumerable.Range(1, CarParks.RowStalls).Any(st => MathF.Abs(dl - CarParks.RowLen(st)) < 0.01f), "Länge der Randreihe passt nicht zu den Plätzen");
             var fd = Vector2.Normalize(b - a); var left = new Vector2(fd.Y, -fd.X);
             Check(InPoly((a + b) / 2 + left * 4f, lot), "Plätze der Randreihe nicht auf dem Parkplatz (Seite der Kurve)");
             Check(c.Subcurves[0].CenterPartVariation.ToString() == CarParks.LineCenter && c.Subcurves[0].FirstPart.ToString() == CarParks.LineStart, "Variante der Markierung");
@@ -7104,7 +7104,7 @@ static void DoubleRowsBetweenAisles()
         finally { Yards.Flats.Clear(); CarParks.Placed.Clear(); Junctions.DepotZones.Clear(); }
     }
     foreach (var d in new[] { 16.5f, 17.6f }) Check(Cars(d, p => p.X > 9 + d / 2 - 1.5f && p.X < 9 + d / 2 + 1.5f) >= 16, $"keine Doppelreihe bei {d} m");
-    Check(Cars(15f, p => p.X > 12 && p.X < 21) <= 10, "zwei Reihen auf 15 m");
+    Check(Cars(15f, p => p.X > 12 && p.X < 21) <= 13, "zwei Reihen auf 15 m");      // eine Reihe über die ganze Länge: 40 m
     Check(Cars(17.6f, p => p.X > 9 + 17.6f + 7 && p.X < 9 + 17.6f + 17.3f - 6) >= 14, "keine Reihe an der Einfahrt");
 }
 
@@ -7126,6 +7126,9 @@ static void RowsAtEdges()
         int Row(float x0, float x1, bool right) => map.MapItems.Values.OfType<Hookup>().Count(h => h.Node.Position.X > x0 && h.Node.Position.X < x1
             && Vector3.Transform(-Vector3.UnitZ, h.Node.Rotation).X > 0 == right);
         Check(Row(0, 1.5f, false) >= 10, $"linker Rand: {Row(0, 1.5f, false)}");
+        // bis in die Ecken: an den Rändern bleibt nirgends mehr als eine Gassenbreite leer
+        var edge = map.MapItems.Values.OfType<Hookup>().Select(h => h.Node.Position).Where(p => p.X < 6).Select(p => p.Z).Order().ToList();
+        Check(edge[0] < 8 && edge[^1] > 42 && edge.Zip(edge.Skip(1)).All(p => p.Second - p.First < 8), $"Lücke am Rand: {string.Join(" ", edge.Select(z => z.ToString("0")))}");
         Check(Row(14, 17, true) >= 10 && Row(14, 17, false) >= 10, $"Doppelreihe: {Row(14, 17, true)}, {Row(14, 17, false)}");
     }
     finally { Yards.Flats.Clear(); CarParks.Placed.Clear(); Junctions.DepotZones.Clear(); }
