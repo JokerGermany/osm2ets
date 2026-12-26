@@ -397,6 +397,46 @@ def test_car_park_with_own_entry_from_the_far_end(tmp_path, profile):
     assert p["osm_way"] == 10 and "company" not in p and p["surface"] == "gravel" and len(p["aisles"]) == 1
 
 
+def test_car_park_strips_beside_an_aisle(tmp_path, profile):
+    """Stellplatzstreifen neben einer Fahrgasse, die über eine Einfahrt (service=driveway) an der Straße hängt: Einfahrt und Gasse werden zusammen
+    zur Parkplatzeinfahrt, der Streifen kommt ins Zwischenformat, das Autohaus daneben bekommt einen Hof. Geht die Einfahrt an der Gasse als
+    Zufahrt weiter, zählt sie nicht."""
+    from osm2ets.geometry import Projector
+    from osm2ets.osmread import read_ways
+    from osm2ets.pipeline import _car_parks, _dealer_yards, _parking_entries
+    nodes = {31: _pt(200, -150), 32: _pt(400, -150), 33: _pt(300, -150), 34: _pt(300, -165), 35: _pt(285, -165), 36: _pt(220, -165), 37: _pt(320, -200),
+             40: _pt(220, -156), 41: _pt(290, -156), 42: _pt(290, -161), 43: _pt(220, -161)}
+    ways = [(3, [31, 33, 32], {"highway": "unclassified"}), (4, [33, 34], {"highway": "service", "service": "driveway"}),
+            (5, [34, 35], {"highway": "service", "service": "parking_aisle"}), (6, [35, 36], {"highway": "service", "service": "parking_aisle"}),
+            (10, [40, 41, 42, 43, 40], {"amenity": "parking"})]
+    path = str(write_osm(tmp_path / "st.osm", nodes, ways))
+    roads = list(read_ways(path, frozenset({"unclassified"}), frozenset(), frozenset()))
+    assert [(w.id, list(w.nodes)) for w in _parking_entries(path, roads, frozenset())] == [(5, [33, 34, 35])]
+    on = str(write_osm(tmp_path / "on.osm", nodes, ways + [(7, [34, 37], {"highway": "service", "service": "driveway"})]))
+    assert _parking_entries(on, roads, frozenset()) == []
+    projector = Projector(profile.crs, (11.5, LAT))
+
+    def game(*pts):
+        ll = [_pt(*p) for p in pts]
+        xy = projector.forward(np.array([p[0] for p in ll]), np.array([p[1] for p in ll]))
+        return [[float(x), float(-y)] for x, y in xy]
+
+    parks = _car_parks(path, projector, 1.0, [], lanes=[game((285, -165), (220, -165))])
+    assert [p["osm_way"] for p in parks] == [10] and _car_parks(path, projector, 1.0, [], lanes=[game((285, -190), (220, -190))]) == []
+
+    def street(y):
+        (ax, az), (bx, bz) = game((200, y), (400, y))
+        return {"points": [[ax, 0, az], [bx, 0, bz]], "runs": [{"from": 0, "to": 1, "role": "core"}]}
+
+    house = {"dealer": True, "center": game((255, -180))[0], "length": 50, "width": 20, "angle": 0}
+    _dealer_yards([house], parks, [street(-150)])
+    assert len(house["site"]) >= 6
+    # eine Straße zwischen Haus und Parkplatz: kein Hof darüber
+    house.pop("site")
+    _dealer_yards([house], parks, [street(-165)])
+    assert "site" not in house
+
+
 def test_transport_company_tag_and_own_area(tmp_path, profile):
     """company=transport: als Punkt in einer Gewerbefläche färbt er deren Tags; als eigene geschlossene Fläche
     (ohne landuse, ohne Gebäude) wird er selbst Firmenfläche (landuse "transport")."""

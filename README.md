@@ -479,7 +479,7 @@ L5 adds all ways. Ways without truck traffic get their own flags in the game
 Two-way service roads have no lane markings (variant `no_lanes`). The writer sets no additional parts (`parking_at`, `parking_de`) on any road.
 
 The writer places no junction prefabs on tracks, foot and cycle paths or parking aisles.
-Exception: the start of an aisle that leads from a road into a car park is built as its entrance (`service: parking_entry`), with a
+Exception: the start of an aisle that leads from a road into a car park (also through a `service=driveway` that ends at the aisle, and to a car park beside it) is built as its entrance (`service: parking_entry`), with a
 junction. An aisle that comes in from a road at both ends gets two entrances; of two, one at a track or one that leaves its road at
 less than 45° is left out.
 The model width of `ger4` and `blke27` (4.5 m) is estimated, not measured. Never included:
@@ -564,7 +564,7 @@ This is an approximation from OSM tags, not a survey.
   of the area, then of the buildings and points inside), `named[]` (the same names per object: `brand`/`name`/
   `operator`, `source` = `area`|`building`|`poi`, the object's `tags`), `tags` (category key → values,
   `;`-separated), `reach_m` (length of the access) and `buildings[]` (`center`, `area`, `building`) – see Companies.
-- `car_parks[]`: ground-level car parks on those areas with `osm_way`, `company` (OSM way of the company area),
+- `car_parks[]`: ground-level car parks on those areas, with an entrance of the map, or beside a visible aisle (within 5 m for 10 m), with `osm_way`, `company` (OSM way of the company area),
   `points` [x, z], `surface`, `access`, `aisles` [x, z] – see Car parks on company areas.
 - `rest_areas[]`: rest areas with `osm_way`, `name`, `points` [x, z], `parking[]` (`osm_way`, `points`, `hgv`, `capacity`, `capacity_hgv`,
   `surface`) and `furniture[]` (`osm_node`, `kind` = `picnic_table`|`bench`, `position` [x, z]) – see Rest areas.
@@ -1194,6 +1194,7 @@ in front of the gates up to a road or car park within 8 m.
 Car dealers (`shop=car` on the building or a node inside it) get one of the SCS car dealer models the
 same way (`ChooseDealer`: car dealer 01 de, car dealer, cardealer1–3 mid), with the glass front towards the street. If none fits at
 80–115 % per axis, the building is treated like any other.
+The yard between the building and its car parks (up to 20 m away, no driven road in between) is asphalt (`_dealer_yards`).
 
 For each building the writer picks from the catalogue `writer/Osm2Ets.Writer/buildings.jsonc` the
 model of its kind (otherwise of a related kind) and variant whose footprint fits best – scaled by at
