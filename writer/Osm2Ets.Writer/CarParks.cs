@@ -140,6 +140,14 @@ public static class CarParks
     public const float ExitClear = 2.1f;
     /// <summary>So weit (m) bleibt vor den Plätzen frei, die eine Reihe bis in die Ecke verlängern.</summary>
     public const float CornerExit = 3.5f;
+    /// <summary>Reihen am Fußweg (<c>FootRows</c>): halbe Breite des Fußwegs und Abstand dazu, wie weit er hinter der Reihe liegen und wie weit die neue Reihe über
+    /// sie hinausreichen darf, größte Abweichung von einer Geraden, Gasse davor (nur an der engsten Stelle), so viele Plätze müssen dazukommen.</summary>
+    public const float FootHalf = 1.5f, FootEdge = 0.05f, FootBehind = 5f, FootSpan = 9f, FootBow = 0.6f, FootAisle = 3.4f, FootGrow = 3f;
+    public const int FootGain = 2;
+    /// <summary>So viel (m) darf eine Reihe um die Ecke neben der Ausfahrt des äußersten Platzes stehen.</summary>
+    public const float FootTurn = 0.6f;
+    /// <summary>Abstand (m) einer Reihe am Fußweg zu den Reihen daneben: Die Plätze haben selbst Luft.</summary>
+    public const float FootGap = 0.05f;
     /// <summary>Weg höchstens so weit (m) vor der Ausfahrt einer Reihe in der Ecke, um die er biegt.</summary>
     public const float CornerReach = 6f;
     /// <summary>So nah (m) hinter einer Kante liegt der Rand einer Fahrgasse, zu der sich die Plätze an der Kante öffnen.</summary>
@@ -1033,14 +1041,16 @@ public static class CarParks
                         if (Vector2.Distance(q0, q1) > 1e-3f && !Built(q0, q1)) aisleSegs.Add((q0, q1));
                     }
                 }
+            Yards.Box? footStrip = null; bool footRows = false;      // Streifen zwischen der Fläche und einem Fußweg, für FootRows
+            bool On(Vector2 q) => InRing(ring, q) || footStrip is { } more && more.Contains(q);
             bool Free(Yards.Box b, float edge = EdgeClear, float lane = AisleHalf, Vector2? ahead = null)
             {
                 if (AislesEnabled) foreach (var sg in aisleSegs) if (b.Hits(sg.A, sg.B, lane)) return false;
                 // ganz auf der Fläche (Rand und Inneres im 2-m-Raster)
                 for (float a = -b.HL - edge; a <= b.HL + edge + 0.01f; a += 2)
                     for (float c = -b.HW - edge; c <= b.HW + edge + 0.01f; c += 2)
-                        if (!InRing(ring, b.C + b.U * a + b.V * c)) return false;
-                foreach (var c in b.Corners(edge)) if (!InRing(ring, c)) return false;
+                        if (!On(b.C + b.U * a + b.V * c)) return false;
+                foreach (var c in b.Corners(edge)) if (!On(c)) return false;
                 foreach (var o in nb) if (b.Overlaps(o, BuildingClear)) return false;
                 if (nw.Count > 0 && b.Corners().Append(b.C + b.V * b.HW).Append(b.C - b.V * b.HW).Any(q => OnWalk(q, nw).Deep > WalkLap)) return false;
                 // Reihe am Rand eines Platzes: neben einer Einfahrt viel Abstand, zu einer Spur, die nur davor (ahead: Ausfahrt der Reihe) vorbeiführt, wenig
@@ -1206,8 +1216,8 @@ public static class CarParks
                         bool viaRoad = !roadAisle && ns.Any(g => g.Minor && g.Half > 1 && !g.Elevated && aisle.Hits(g.A, g.B, 0));
                         if (tight && !viaRoad) return false;
                         var need = viaRoad ? new Yards.Box(c + n * (depth / 2 + RoadAisle / 2), u, rl / 2, RoadAisle / 2) : aisle;
-                        if (narrow) need = new Yards.Box(c + n * (depth / 2 + narrowNow / 2), u, rl / 2, narrowNow / 2);
-                        string? why = taken.Any(o => box.Overlaps(o, RowGap / 2) || !roadAisle && need.Overlaps(o, 0)) || kept.Any(o => box.Overlaps(o, 0)) || corner.Any(o => box.Overlaps(o, 0)) || narrow && exits.Any(p => box.Contains(p, ExitClear)) ? "belegt"
+                        if (narrow) need = new Yards.Box(c + n * (depth / 2 + narrowNow / 2), u, rl / 2 - (footStrip is null ? 0 : FootTurn), narrowNow / 2);
+                        string? why = taken.Any(o => box.Overlaps(o, footStrip is null ? RowGap / 2 : FootGap) || !roadAisle && need.Overlaps(o, 0)) || kept.Any(o => box.Overlaps(o, 0)) || corner.Any(o => box.Overlaps(o, 0)) || narrow && exits.Any(p => box.Contains(p, ExitClear)) ? "belegt"
                             : !Free(box, tight || narrow ? tightEdge : roadAisle ? RoadRowEdge : EdgeClear, narrow ? line : AisleHalf, n) ? "nicht frei" : !Ground(box) ? "Gelände"
                             : roadAisle || tight ? null
                             : nb.Any(o => aisle.Overlaps(o, 0)) || nz.Any(zn => aisle.Corners().Any(q => InRing(zn, q)) || zn.Any(q => aisle.Contains(q))) ? "Gasse blockiert"
@@ -1505,6 +1515,50 @@ public static class CarParks
                             }
                         }
                 }
+                // Kurze Reihe an einer Kante, hinter der ein Fußweg schräg wegläuft: am Fußweg ausgerichtet passen in dieselbe Lücke oft mehr Plätze
+                void FootRows()
+                {
+                    var foot = ns.Where(g => g.Minor && !g.Elevated && g.Half <= FootwayRowHalf && Vector2.Distance(g.A, g.B) > 0.1f).ToList(); if (foot.Count == 0) return;
+                    foreach (var (row, old) in undo.Where(t => t.Value.Edge && t.Value.Stalls <= FillStalls).ToList())
+                    {
+                        if (!undo.ContainsKey(row)) continue;
+                        // Fußweg hinter der Reihe (V zeigt irgendwohin: die Seite, auf der er liegt), als Gerade über die ganze Lücke
+                        var by = foot.Where(g => MathF.Abs(Vector2.Dot(Vector2.Normalize(g.B - g.A), row.U)) > 0.9f && row.Distance((g.A + g.B) / 2) < FootBehind).ToList(); if (by.Count == 0) continue;
+                        var at = by.Select(g => (g.A + g.B) / 2).MinBy(q => Vector2.Distance(q, row.C)); var n = Vector2.Dot(row.C - at, row.V) > 0 ? row.V : -row.V;
+                        var span = by.SelectMany(g => new[] { g.A, g.B }).Concat(foot.SelectMany(g => new[] { g.A, g.B }).Where(q => row.Distance(q) < FootSpan)).Where(q => Vector2.Dot(row.C - q, n) > RowDepth / 2).OrderBy(q => Vector2.Dot(q - at, row.U)).ToList();
+                        if (span.Count < 2) continue;
+                        var a = span[0]; float len = Vector2.Distance(a, span[^1]); if (len < RowLen(2)) continue;
+                        var u = (span[^1] - a) / len; var m = new Vector2(-u.Y, u.X); if (Vector2.Dot(m, n) < 0) m = -m;
+                        float bow = span.Max(q => Vector2.Dot(q - a, m)); if (bow > FootBow) continue;
+                        bool Put(float s0, int st, bool commit)
+                        {
+                            float rl = RowLen(st); if (s0 + rl > len) return false;
+                            var c = a + u * (s0 + rl / 2) + m * (bow + FootHalf + FootEdge + RowDepth / 2);
+                            // wie die Reihen am Rand: nur an einer Fahrgasse
+                            var ahead = new Yards.Box(c + m * ((RowDepth + NarrowAisle) / 2 - LineInRow / 2), u, rl / 2, (NarrowAisle + LineInRow) / 2);
+                            return (aisleSegs.Any(g => ahead.Hits(g.A, g.B, 0)) || ns.Any(g => float.IsNaN(g.YA) && ahead.Hits(g.A, g.B, 0)))
+                                && PlaceRow(c, u, m, false, $"Fußweg n{st} s={s0:0.0}", st, commit, tightEdge: PackEdge, narrow: true, line: -LineInRow);
+                        }
+                        int Pack(bool commit)
+                        {
+                            int sum = 0;
+                            for (float s0 = 0; s0 + RowLen(1) <= len; )
+                            {
+                                int k = 0; for (int st = RowStalls; st >= 1 && k == 0; st--) if (Put(s0, st, false)) k = st;
+                                if (k == 0) { s0 += 0.1f; continue; }
+                                if (commit) Put(s0, k, true);
+                                sum += k; s0 += RowLen(k) + PackGap;
+                            }
+                            return sum;
+                        }
+                        int had = old.Stalls; float before = narrowNow; float deep = FootHalf + RowDepth;
+                        footStrip = new Yards.Box(a + u * (len / 2) + m * (bow + FootHalf + (deep - FootHalf) / 2), u, len / 2, (deep - FootHalf) / 2);
+                        taken.Remove(row); narrowNow = FootAisle; int fits = Pack(false); taken.Add(row);
+                        if (RowDebug) Console.Error.WriteLine($"ROWDBG w{park.OsmWay} Fußweg bei ({row.C.X:0}, {row.C.Y:0}): {fits} statt {had}, Länge {len:0.0}, Bogen {bow:0.00}");
+                        if (fits >= had + FootGain) { old.Remove(); int got = Pack(true); footRows = true; if (RowDebug) Console.Error.WriteLine($"ROWDBG w{park.OsmWay} am Fußweg: {got} statt {had} Plätze bei ({row.C.X:0}, {row.C.Y:0})"); }
+                        footStrip = null; narrowNow = before;
+                    }
+                }
                 if (park.Company == 0) EdgeRows(true);
                 // Gerade Außenkante mit schmaler Zufahrt davor: durchgehend an der Kante packen. Reihen, die der Straße
                 // folgen, klaffen an der Außenseite ihrer Knicke auseinander.
@@ -1579,6 +1633,7 @@ public static class CarParks
                     narrowNow = NarrowAisle;
                     Extend(false);
                 }
+                FootRows();
                 // freies Inneres: Doppelreihen mit Fahrgassen dazwischen, längs oder quer zur Fläche, in der Lage mit den meisten Plätzen
                 if (lotArea >= FillArea)
                 {
@@ -1641,7 +1696,7 @@ public static class CarParks
                     Yards.Flats.Add(new(new Yards.Box((la + lb) / 2, lu, ll / 2, LaneFlatHalf), level.At((la + lb) / 2), level.Grad));
                 }
             var shape = ParkEdges.Grow(pave, rowGround,
-                ns.Where(s => s.Minor && !s.Elevated && s.Half > 1).Select(s => (s.A, s.B, MathF.Min(s.Half, ParkRoadHalf))));
+                ns.Where(s => s.Minor && !s.Elevated && s.Half > 1).Select(s => (s.A, s.B, MathF.Min(s.Half, ParkRoadHalf))), footRows ? FootGrow : ParkEdges.MaxGrow);
             ground.Outer = [.. shape.Append(shape[0]).Select(p => new double[] { p.X, p.Y })];
             ParkEdges.Shapes.Add(shape);
             TerrainFill.FineAreas.Add(shape);

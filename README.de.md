@@ -1163,7 +1163,8 @@ Ungeprüft im Spiel: Aussehen der Markierung und der Untergründe, Richtung der 
 
 Parkplätze ohne Depot daneben folgen der Neigung des Geländes. Belegt wird die ganze Fläche: Reihen beiderseits der Fahrgassen aus OSM (auch gewöhnlicher
 Service-Wege auf dem Platz) und entlang einer Einbahn-Schleife, das Innere großer Plätze aufgefüllt, in rund 4 m breiten Streifen Autos längs am Bordstein.
-Auf jedem siebten Platz steht ein Transporter (`traffic.parked.van`). Plätze ab 6000 m² bekommen zwischen parallelen Fahrgassen schräge Stände für Lkw, jeder vierte nur
+Auf jedem siebten Platz steht ein Transporter (`traffic.parked.van`). Läuft hinter einer Kante ein Fußweg schräg weg, richtet sich eine kurze Reihe
+dort nach dem Fußweg, wenn so mindestens zwei Autos mehr passen (`FootRows`). Plätze ab 6000 m² bekommen zwischen parallelen Fahrgassen schräge Stände für Lkw, jeder vierte nur
 mit einem Auflieger – nicht auf Plätzen für Kunden oder mit Berechtigung.
 
 Ungeprüft: wie das Gebäude je Ausbaustufe aussieht.

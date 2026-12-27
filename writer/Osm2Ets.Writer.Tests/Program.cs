@@ -7152,6 +7152,18 @@ static void RowsAtEdges()
         Check(bent >= 4, $"Plätze im Bogen: {bent}");
     }
     finally { Yards.Flats.Clear(); CarParks.Placed.Clear(); Junctions.DepotZones.Clear(); }
+
+    // Kante läuft schräg vom Fußweg weg: dort passen drei Plätze, am Weg ausgerichtet fünf – mit dem Bug dicht an ihm (Rand bei −0,1), aber nicht darauf
+    var walk = MakeRoad("w", [.. Enumerable.Range(0, 20).Select(k => new double[] { -1.6, 100, k * 3 - 5 })], new RunEntry { From = 0, To = 19, Highway = "footway" });
+    input.CarParks = [new CarParkEntry { OsmWay = 9, Surface = "asphalt", Points = [[0, 0], [40, 0], [40, 50], [12, 50], [5, 30], [0, 16], [0, 0]], Aisles = [[[8.5, 1], [8.5, 16], [13.5, 30], [30, 30]]] }];
+    try
+    {
+        Junctions.DepotPlans.Clear(); Yards.Flats.Clear(); CarParks.Placed.Clear();
+        var map = new Map(); CarParks.Plan(map, input, [walk], new Dictionary<RoadEntry, ResolvedStyle[]> { [walk] = Enumerable.Repeat(MappingConfig.Load(ShippedMapping()).Resolve(walk.Runs[0]), 19).ToArray() }, []);
+        var by = map.MapItems.Values.OfType<Hookup>().Where(h => h.Node.Position.Z > 17 && Vector3.Transform(-Vector3.UnitZ, h.Node.Rotation).X < -0.999f && h.Node.Position.X < 6).Select(h => h.Node.Position).OrderBy(p => p.Z).ToList();
+        Check(by.Count == 5 && by.All(p => p.X is > -0.1f and < 0.5f) && by.Zip(by.Skip(1)).All(p => p.Second.Z - p.First.Z is > 3 and < 3.3f), $"Reihe am Fußweg: {string.Join(" ", by)}");
+    }
+    finally { Yards.Flats.Clear(); CarParks.Placed.Clear(); Junctions.DepotZones.Clear(); }
 }
 
 static void FuelBrandFiles()

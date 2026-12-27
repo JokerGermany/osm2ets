@@ -36,7 +36,7 @@ public static class ParkEdges
     /// stehen: die Form bleibt die aus OSM (gleiche Kantenrichtungen), ohne einzelne Ausbuchtungen je Reihe.</summary>
     /// <param name="roads">Schmale Zufahrten (Mittellinie, halbe Breite): läuft eine dicht vor einer Kante entlang, reicht die
     /// Fläche bis an die Fahrbahn (sonst bliebe dazwischen ein Grasstreifen).</param>
-    public static Vector2[] Grow(IReadOnlyList<Vector2> ring, IEnumerable<Vector2[]> rows, IEnumerable<(Vector2 A, Vector2 B, float Half)>? roads = null)
+    public static Vector2[] Grow(IReadOnlyList<Vector2> ring, IEnumerable<Vector2[]> rows, IEnumerable<(Vector2 A, Vector2 B, float Half)>? roads = null, float most = MaxGrow)
     {
         int n = ring.Count;
         float area = 0;
@@ -57,7 +57,7 @@ public static class ParkEdges
                 // Ecken der Reihe, die vor dieser Kante herausragen (auch an einer abgeschrägten Ecke)
                 float g = row.Where(q => Vector2.Dot(q - a, u) is var t && t > -0.3f && t < l + 0.3f).Select(q => Vector2.Dot(q - a, o)).DefaultIfEmpty(0).Max();
                 if (Vector2.Dot(c, u) >= 0 && Vector2.Dot(c, u) <= l) g = MathF.Max(g, row.Max(q => Vector2.Dot(q - a, o)));
-                if (g > Eps && g <= MaxGrow) d[i] = MathF.Max(d[i], g);
+                if (g > Eps && g <= most) d[i] = MathF.Max(d[i], g);
             }
         }
         var near = roads?.ToList() ?? [];
