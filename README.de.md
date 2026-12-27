@@ -901,7 +901,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Läuft ein solcher Abzweig am Parkplatz entlang, steht die Sperre erst dort, wo er ihn verlässt (2 m dahinter).
   Das Rastplatz-Symbol kommt vom Auslöser; die frühere Kartenüberlagerung „Parking“ meldet ETS2 1.62 als veraltet
   („use appropriate parking trigger instead“), sie entfällt.
-  Die Fläche bekommt das Geländematerial Schotter („generic gravel 01 01“), damit der Platz sichtbar ist (nicht auf Rastplätzen, siehe unten).
+  Die Fläche bekommt das Geländematerial Schotter („generic gravel 01 01“), damit der Platz sichtbar ist (nicht auf Rastplätzen, siehe unten, und nicht,
+  wo ein Pkw-Parkplatz seinen Untergrund nach `surface` hat).
 - Tankstellen (`amenity=fuel`): Die Wege auf dem Gelände werden durch ein Tankstellen-Prefab ersetzt
   (getankt wird nur an Tankpunkten in Prefabs). `gas_small_road_01_ger`, wo eine gerade Landstraße 1+1
   (mindestens 188 m ohne Abzweig) vorbeiführt; sonst `gas_universal_03_balt` (Kategorie dlc_balt) mit
@@ -1165,7 +1166,10 @@ Parkplätze ohne Depot daneben folgen der Neigung des Geländes. Belegt wird die
 Service-Wege auf dem Platz) und entlang einer Einbahn-Schleife, das Innere großer Plätze aufgefüllt, in rund 4 m breiten Streifen Autos längs am Bordstein.
 Auf jedem siebten Platz steht ein Transporter (`traffic.parked.van`). Läuft hinter einer Kante ein Fußweg schräg weg, richtet sich eine kurze Reihe
 dort nach dem Fußweg, wenn so mindestens zwei Autos mehr passen (`FootRows`). Der Asphalt reicht bis unter die ganze Reihe
-(`ParkEdges.Attach`), und jedes Geländeviereck unter Stellplätzen wird als Parkplatz bemalt (`Landcover.RowFloors`). Plätze ab 6000 m² bekommen zwischen parallelen Fahrgassen schräge Stände für Lkw, jeder vierte nur
+(`ParkEdges.Attach`), und jedes Geländeviereck unter Stellplätzen wird als Parkplatz bemalt (`Landcover.RowFloors`). Ein Viereck wird immer ganz
+bemalt: Rasterpunkte neben dem Umriss rücken auf ihn, und wo eines noch auf beiden Seiten liegt, geht sein freier Punkt dorthin, wo am wenigsten falsch bemalt ist
+(`ParkEdges.Polish`). Fehlt in einer Lücke zwischen zwei Reihen oder an einer Ecke nur ein Stück für den nächsten Platz, rücken die Reihen daneben auf ihrer Linie um bis zu
+3 m und schieben die nächsten an, wenn dadurch Platz wird (`CloseUp`; aus: `OSM2ETS_NO_SLIDE=1`). Plätze ab 6000 m² bekommen zwischen parallelen Fahrgassen schräge Stände für Lkw, jeder vierte nur
 mit einem Auflieger – nicht auf Plätzen für Kunden oder mit Berechtigung.
 
 Ungeprüft: wie das Gebäude je Ausbaustufe aussieht.

@@ -105,7 +105,8 @@ public static class ParkingTriggers
             // Kein MapOverlay „Parking“ mehr: ETS2 1.62 meldet es als veraltet („use appropriate parking trigger
             // instead“) – das Symbol kommt vom Auslöser hud_parking
             // Platz sichtbar machen: Geländematerial Schotter (Landcover-Art „parking“)
-            if (!rest) landcover?.Add(new LandcoverEntry { Osm = id, Kind = "parking", Outer = a.Points.Select(p => new[] { p[0], p[1] }).ToList() });
+            // – nur wo kein Pkw-Parkplatz (CarParks) schon den Belag aus surface=* gelegt hat
+            if (!rest && landcover?.Any(e => e.Osm == $"carpark{a.OsmWay}") != true) landcover?.Add(new LandcoverEntry { Osm = id, Kind = "parking", Outer = a.Points.Select(p => new[] { p[0], p[1] }).ToList() });
             Placed.Add($"{id} ({area:0} m², {len:0} × {wid:0} m)");
             n++;
         }

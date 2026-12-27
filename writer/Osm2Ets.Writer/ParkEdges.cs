@@ -328,6 +328,126 @@ public static class ParkEdges
         return moved;
     }
 
+    /// <summary>Ab so viel m² auf der falschen Seite rückt an einem Geländeviereck noch ein Punkt, und so viel muss es bringen.</summary>
+    const float Stain = 0.12f, StainGain = 0.06f;
+
+    /// <summary>Fläche (m²), die Umriss und Dreieck gemeinsam haben: der Umriss an den Seiten des Dreiecks beschnitten.</summary>
+    static float Common(Vector2[] ring, Vector2 a, Vector2 b, Vector2 c, List<Vector2> poly, List<Vector2> cut)
+    {
+        // ab der ersten Ecke gerechnet: Weltkoordinaten sind für float zu groß
+        var e = b - a; var f = c - a; float turn = MathF.Sign(Cross(e, f)); if (turn == 0) return 0;
+        poly.Clear(); foreach (var q in ring) poly.Add(q - a);
+        for (int k = 0; k < 3 && poly.Count > 0; k++)
+        {
+            var from = k == 0 ? default : k == 1 ? e : f; var d = (k == 0 ? e : k == 1 ? f : default) - from; cut.Clear();
+            for (int i = 0; i < poly.Count; i++)
+            {
+                var p = poly[i]; var q = poly[(i + 1) % poly.Count]; float sp = turn * Cross(d, p - from), sq = turn * Cross(d, q - from);
+                if (sp >= 0) cut.Add(p);
+                if (sp >= 0 != sq >= 0) cut.Add(p + (q - p) * (sp / (sp - sq)));
+            }
+            (poly, cut) = (cut, poly);
+        }
+        float sum = 0; for (int i = 1; i + 1 < poly.Count; i++) sum += Cross(poly[i] - poly[0], poly[i + 1] - poly[0]);
+        return MathF.Abs(sum) / 2;
+    }
+
+    /// <summary>Letzter Schliff nach dem Ziehen: Ein Viereck wird ganz oder gar nicht bemalt. Liegt eines noch spürbar auf beiden Seiten, bleibt ein grüner Keil im
+    /// Asphalt oder ein Zipfel im Gras; dann rückt der freie Punkt, mit dem am wenigsten falsch bemalt ist, auf der Oberfläche dorthin.</summary>
+    /// <param name="covered">Steht eine Stellplatzreihe auf dem Viereck (dann ist es Asphalt, auch wenn seine Mitte daneben liegt)?</param>
+    internal static int Polish(Vector3[,] p, IReadOnlyList<Vector2[]> shapes, Func<Vector2[], bool> covered)
+    {
+        int ni = p.GetLength(0) - 1, nj = p.GetLength(1) - 1, moved = 0; if (ni < 2 || nj < 2) return 0;
+        float gx0 = float.MaxValue, gx1 = float.MinValue, gz0 = float.MaxValue, gz1 = float.MinValue;
+        foreach (var v in p) { gx0 = MathF.Min(gx0, v.X); gx1 = MathF.Max(gx1, v.X); gz0 = MathF.Min(gz0, v.Z); gz1 = MathF.Max(gz1, v.Z); }
+        var near = shapes.Where(r => r.Max(q => q.X) > gx0 && r.Min(q => q.X) < gx1 && r.Max(q => q.Y) > gz0 && r.Min(q => q.Y) < gz1).ToList(); if (near.Count == 0) return 0;
+        List<Vector2> one = [], two = [];
+        Vector2 V(int i, int j) => new(p[i, j].X, p[i, j].Z);
+        // falsch bemalte Fläche eines Vierecks, Punkt (vi, vj) an der Stelle v
+        float Wrong(int i, int j, int vi, int vj, Vector2 v)
+        {
+            Vector2 W(int x, int z) => x == vi && z == vj ? v : V(x, z);
+            var (a, b, c, d) = (W(i, j), W(i + 1, j), W(i + 1, j + 1), W(i, j + 1)); var mid = (a + b + c + d) / 4; float sum = 0; bool? row = null;
+            // Läuft der Umriss überhaupt durch den Umkreis des Vierecks?
+            float reach = MathF.Max(MathF.Max(Vector2.DistanceSquared(a, mid), Vector2.DistanceSquared(b, mid)), MathF.Max(Vector2.DistanceSquared(c, mid), Vector2.DistanceSquared(d, mid)));
+            bool Meets(Vector2[] r)
+            {
+                for (int k = 0, m = r.Length - 1; k < r.Length; m = k++)
+                {
+                    var e = r[k] - r[m]; float t = Math.Clamp(Vector2.Dot(mid - r[m], e) / MathF.Max(1e-9f, e.LengthSquared()), 0, 1);
+                    if (Vector2.DistanceSquared(mid, r[m] + e * t) < reach) return true;
+                }
+                return false;
+            }
+            foreach (var r in near)
+            {
+                if (!Meets(r)) continue;
+                float whole = (MathF.Abs(Cross(b - a, c - a)) + MathF.Abs(Cross(c - a, d - a))) / 2, inside = Common(r, a, b, c, one, two) + Common(r, a, c, d, one, two);
+                if (inside < 0.02f || whole - inside < 0.02f) continue;
+                sum += Inside(r, mid) || (row ??= covered([a, b, c, d])) ? whole - inside : inside;
+            }
+            return sum;
+        }
+        float Bad(int i, int j, Vector2 v)
+        {
+            float worst = 0;
+            for (int a = i - 1; a <= i; a++)
+                for (int b = j - 1; b <= j; b++)
+                {
+                    Vector2 W(int x, int z) => x == i && z == j ? v : V(x, z);
+                    Vector2 c0 = W(a, b), c1 = W(a + 1, b), c2 = W(a + 1, b + 1), c3 = W(a, b + 1); float s = MathF.Sign(Cross(c2 - c0, c3 - c1));
+                    worst = MathF.Max(worst, MathF.Max(MathF.Max(-s * Cross(c1 - c0, c2 - c1), -s * Cross(c2 - c1, c3 - c2)), MathF.Max(-s * Cross(c3 - c2, c0 - c3), -s * Cross(c0 - c3, c1 - c0))));
+                }
+            return worst;
+        }
+        // Höhe der bisherigen Oberfläche an der neuen Stelle
+        float Height(int i, int j, Vector2 q)
+        {
+            for (int a = i - 1; a <= i; a++)
+                for (int b = j - 1; b <= j; b++)
+                    foreach (var (u, v, w) in new[] { (p[a, b], p[a + 1, b], p[a + 1, b + 1]), (p[a, b], p[a + 1, b + 1], p[a, b + 1]) })
+                    {
+                        Vector2 o = new(u.X, u.Z), e = new Vector2(v.X, v.Z) - o, f = new Vector2(w.X, w.Z) - o; float d = Cross(e, f); if (MathF.Abs(d) < 1e-4f) continue;
+                        float s = Cross(q - o, f) / d, t = Cross(e, q - o) / d; if (s < -0.01f || t < -0.01f || s + t > 1.01f) continue;
+                        return u.Y + s * (v.Y - u.Y) + t * (w.Y - u.Y);
+                    }
+            return float.NaN;
+        }
+        for (int round = 0; round < 3; round++)
+        {
+            var bad = new List<(int I, int J, float W)>();
+            for (int i = 0; i < ni; i++) for (int j = 0; j < nj; j++) if (Wrong(i, j, -1, -1, default) is var w && w > Stain) bad.Add((i, j, w));
+            bool any = false;
+            foreach (var (i, j, _) in bad.OrderByDescending(b => b.W))
+            {
+                if (Wrong(i, j, -1, -1, default) <= Stain) continue;
+                (float Gain, int I, int J, Vector2 To) best = (StainGain, 0, 0, default);
+                foreach (var (vi, vj) in new[] { (i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1) })
+                {
+                    if (vi <= 0 || vj <= 0 || vi >= ni || vj >= nj) continue;
+                    float Cost(Vector2 v) => Wrong(vi - 1, vj - 1, vi, vj, v) + Wrong(vi, vj - 1, vi, vj, v) + Wrong(vi - 1, vj, vi, vj, v) + Wrong(vi, vj, vi, vj, v) + 0.01f * Vector2.Distance(v, V(vi, vj));
+                    var at = V(vi, vj); float now = Cost(at), fold = MathF.Max(0.02f, Bad(vi, vj, at)); var to = at; float least = now;
+                    // erst grob, dann um die beste Stelle fein
+                    foreach (var (reach, step) in new[] { (Tip, 0.5f), (0.4f, 0.1f) })
+                    {
+                        var mid = to;
+                        for (float x = -reach; x <= reach + 1e-3f; x += step)
+                            for (float z = -reach; z <= reach + 1e-3f; z += step)
+                            {
+                                var q = mid + new Vector2(x, z); if (Bad(vi, vj, q) > fold) continue;
+                                float c = Cost(q); if (c < least - 1e-4f) (least, to) = (c, q);
+                            }
+                    }
+                    if (now - least > best.Gain && !float.IsNaN(Height(vi, vj, to))) best = (now - least, vi, vj, to);
+                }
+                if (best.Gain <= StainGain) continue;
+                p[best.I, best.J] = new Vector3(best.To.X, Height(best.I, best.J, best.To), best.To.Y); moved++; any = true;
+            }
+            if (!any) break;
+        }
+        return moved;
+    }
+
     /// <summary>Streifen bis zu dieser mittleren Breite (m) belegen in jedem Geländestück eine Reihe.</summary>
     public const float StripWidth = 6f;
     const float StripGap = 0.3f, StripCross = 30f;      // schräg gequert ist er länger als breit
@@ -405,7 +525,12 @@ public static class ParkEdges
 
     /// <summary>Eine Geländeseite anpassen (Offsets = Lage zum Anfangsknoten, Weltachsen). Straßengelände hat keine
     /// Punkte für Reihe 0 (Fahrbahnrand); dort beginnt das Raster mit Reihe 1.</summary>
-    public static void Apply(RoadTerrain side, Vector3 origin)
+    public static void Apply(RoadTerrain side, Vector3 origin) => Grid(side, origin, g => Snap(g, Shapes));
+
+    /// <summary>Letzter Schliff an einer Geländeseite, nach <see cref="Apply"/> und <see cref="Finish"/>.</summary>
+    internal static void Polish(RoadTerrain side, Vector3 origin, Landcover.RowFloors floors) => Grid(side, origin, g => Polish(g, Shapes, q => floors.Under(q) is not null));
+
+    static void Grid(RoadTerrain side, Vector3 origin, Func<Vector3[,], int> change)
     {
         var q = side.QuadData;
         if (!Enabled || Shapes.Count == 0 || side.Size <= 0 || q.Offsets.Count == 0) return;
@@ -413,7 +538,7 @@ public static class ParkEdges
         if (j0 > 1 || q.Offsets.Count != (q.Cols + 1) * (q.Rows + 1 - j0)) return;      // nur vollständige Raster
         var g = new Vector3[q.Cols + 1, q.Rows + 1 - j0];
         foreach (var o in q.Offsets) { if (o.X > q.Cols || o.Y > q.Rows) return; g[o.X, o.Y - j0] = origin + o.Data; }
-        int n = Snap(g, Shapes);
+        int n = change(g);
         if (n == 0) return;
         Moved += n;
         for (int k = 0; k < q.Offsets.Count; k++)

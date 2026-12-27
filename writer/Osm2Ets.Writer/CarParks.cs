@@ -134,6 +134,11 @@ public static class CarParks
     public const float NarrowAisle = 4.2f, GapAisle = 3.8f, NarrowLine = 0.6f;
     /// <summary>An den Rändern darf die OSM-Linie der Gasse sogar so weit (m) in die Plätze hineinragen, wenn davor die Breite frei ist.</summary>
     public const float LineInRow = 0.9f;
+    /// <summary>Lücken schließen (<c>CloseUp</c>): So lang (m) muss eine Lücke mindestens sein (und so nah schließt ein einzelner
+    /// Platz an eine Reihe an), so weit rückt eine Reihe höchstens, in solchen Schritten.
+    /// OSM2ETS_NO_SLIDE=1 schaltet ab.</summary>
+    public const float SlideGap = 1f, SlideMost = 3f, SlideStep = 0.1f;
+    public static bool SlideEnabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_SLIDE") != "1";
     /// <summary>So viele Plätze muss ein Rand gewinnen, damit gegenüber der letzte Platz einer Reihe weicht.</summary>
     public const int SwapGain = 3;
     /// <summary>So weit (m) bleiben Reihen am Rand von der Stelle weg, an der eine OSM-Fahrgasse den Parkplatz verlässt.</summary>
@@ -350,7 +355,7 @@ public static class CarParks
         }
         return best;
     }
-    static readonly bool RowDebug = Environment.GetEnvironmentVariable("OSM2ETS_ROWDBG") is not null;
+    internal static readonly bool RowDebug = Environment.GetEnvironmentVariable("OSM2ETS_ROWDBG") is not null;
     public static bool RowsEnabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_CARPARK_ROWS") is null;
 
     public sealed record Block(Yards.Box Box, float Level, CarParkEntry Park);
@@ -1205,8 +1210,9 @@ public static class CarParks
                     }
                 var placedRows = new List<(Vector2 C, Vector2 U, Vector2 N, int Stalls)>();
                 // was je Reihe gesetzt ist, damit sie sich kürzen lässt (Aisles: ihre Gasse in own)
-                var undo = new Dictionary<Yards.Box, (Func<int, float, bool, bool> Shorter, Action Remove, bool Edge, int Stalls)>();
+                var undo = new Dictionary<Yards.Box, (Func<int, float, bool, bool> Shorter, Func<Vector2, bool, bool> Move, Action Remove, bool Edge, int Stalls)>();
                 float narrowNow = NarrowAisle;
+                var pinned = new HashSet<Yards.Box>();     // Reihen mit Ausfahrt nach außen: bleiben, wo sie stehen
                 bool PlaceRow(Vector2 c, Vector2 u, Vector2 n, bool roadAisle, string label, int stalls = RowStalls, bool commit = true, bool tight = false, float tightEdge = RoadRowEdge, bool narrow = false, float line = NarrowLine)
                 {
                         float depth = RowDepth, rl = RowLen(stalls);
@@ -1272,7 +1278,8 @@ public static class CarParks
                                 cars++;
                                 rowItems.Add(AddCar(map, front, -n, level.At(front), working && (cars * 5 + park.OsmWay) % VanEvery == 0 ? VanPool : CarPool, level.Grad));
                             }
-                        undo[box] = ((st, side, doit) => PlaceRow(c + u * (side * (rl - RowLen(st)) / 2), u, n, roadAisle, label + " gekürzt", st, doit, tight, tightEdge, narrow, line), () =>
+                        undo[box] = ((st, side, doit) => PlaceRow(c + u * (side * (rl - RowLen(st)) / 2), u, n, roadAisle, label + " gekürzt", st, doit, tight, tightEdge, narrow, line),
+                            (by, doit) => PlaceRow(c + by, u, n, roadAisle, label.EndsWith(" gerückt") ? label : label + " gerückt", stalls, doit, tight, tightEdge, narrow, line), () =>
                         {
                             foreach (var item in rowItems) map.Delete(item);
                             cars -= HookupsEnabled ? stalls : 0; rows--;
@@ -1397,83 +1404,88 @@ public static class CarParks
                         .SelectMany(rr => rr.Points.Zip(rr.Points.Skip(1), (p, q) => (A: new Vector2((float)p[0], (float)p[2]), B: new Vector2((float)q[0], (float)q[2]))))
                         .Where(g => nearBox.Hits(g.A, g.B, 0)).ToList();
                     if (outward && besideLanes.Count == 0) return;
-                    for (int i = 0; i < ring.Length; i++)
+                    for (int i = 0; i < ring.Length; i++) EdgeRow(i, outward ? besideLanes : null, least, swap, true);
+                }
+                // Reihen an der Kante i, zwischen from und to entlang der Kante; Anzahl der Plätze, die dazukommen
+                int EdgeRow(int i, List<(Vector2 A, Vector2 B)>? besideLanes, int least, bool swap, bool commit, float from = 0, float to = float.MaxValue)
+                {
+                    bool outward = besideLanes is not null;
+                    var a = ring[i]; var b = ring[(i + 1) % ring.Length]; float len = Vector2.Distance(a, b);
+                    // kurze Kanten nur in einer Kurve des Rands (beide Nachbarn knicken weniger als 45° ab): ein, zwei Plätze je Kante, möglichst mittig
+                    bool bend = false;
+                    if (len < RowLen(FillStalls))
                     {
-                        var a = ring[i]; var b = ring[(i + 1) % ring.Length]; float len = Vector2.Distance(a, b);
-                        // kurze Kanten nur in einer Kurve des Rands (beide Nachbarn knicken weniger als 45° ab): ein, zwei Plätze je Kante, möglichst mittig
-                        bool bend = false;
-                        if (len < RowLen(FillStalls))
-                        {
-                            bend = !outward && len >= RowLen(1);
-                            foreach (var (p, q) in new[] { (ring[(i + ring.Length - 1) % ring.Length], a), (b, ring[(i + 2) % ring.Length]) })
-                                bend &= Vector2.Distance(p, q) > 0.1f && Vector2.Dot(Vector2.Normalize(q - p), (b - a) / len) > 0.7f;
-                            if (!bend) continue;
-                        }
-                        var u = (b - a) / len; var n = new Vector2(-u.Y, u.X);
-                        if (!InRing(ring, (a + b) / 2 + n * 0.5f)) n = -n;
-                        bool LaneAhead(Vector2 c, float rl) => aisleSegs.Concat(ns.Where(g => float.IsNaN(g.YA)).Select(g => (g.A, g.B))).Any(g => new Yards.Box(c + n * (RowDepth + NarrowAisle - LineInRow - 0.1f) / 2, u, rl / 2, (NarrowAisle + LineInRow + 0.1f) / 2).Hits(g.A, g.B, 0));
-                        bool Put(float s0, int st, float off, bool commit)
-                        {
-                            float rl = RowLen(st); var e = a + u * (s0 + rl / 2);
-                            if (s0 + rl > len + 0.01f) return false;
-                            var c = e + n * (off + RowDepth / 2);
-                            if (!outward) return LaneAhead(c, rl) && PlaceRow(c, u, n, false, $"schmal {i} n{st} s={s0:0.0}", st, commit, tightEdge: PackEdge, narrow: true, line: -LineInRow);
-                            // auf ganzer Länge liegt die Gasse daneben, auch an beiden Enden
-                            foreach (float t in new[] { -rl / 2, 0, rl / 2 })
-                                if (!InRing(ring, e + u * t * 0.9f + n * (2 * RowDepth + 1)) || !besideLanes.Any(g =>
-                                    new Yards.Box(e + u * t - n * (ParkRoadHalf + OutsideLane) / 2, u, 0.5f, (ParkRoadHalf + OutsideLane) / 2).Hits(g.A, g.B, 0))) return false;
-                            if (!PlaceRow(c, u, -n, true, $"außen {i} n{st} s={s0:0.0}", st, commit)) return false;
-                            var back = c + n * (RowDepth + RowGap / 2 + 0.02f);
-                            if (commit && LaneAhead(back, rl)) PlaceRow(back, u, n, false, $"dahinter {i} n{st} s={s0:0.0}", st, tightEdge: PackEdge, narrow: true);
-                            return true;
-                        }
-                        if (bend)
-                        {
-                            for (int st = 2, done = 0; st >= 1 && done == 0; st--)
-                            {
-                                float free = len - RowLen(st);
-                                for (float d = 0; d <= free / 2 && done == 0; d += 0.1f)
-                                    if (Put(free / 2 - d, st, 0.1f, true) || Put(free / 2 + d, st, 0.1f, true)) done = st;
-                            }
-                            continue;
-                        }
-                        int Pack(float off, bool commit)
-                        {
-                            int sum = 0; float lastEnd = float.NegativeInfinity;
-                            for (float s0 = 0; s0 + RowLen(1) <= len; )
-                            {
-                                int k = 0;
-                                for (int st = RowStalls; st >= 1; st--) if (Put(s0, st, off, false)) { k = st; break; }
-                                if (k >= least || k >= 1 && s0 - lastEnd < 1f) { if (commit) Put(s0, k, off, true); sum += k; lastEnd = s0 + RowLen(k); s0 = lastEnd + PackGap; }
-                                else s0 += 0.1f;
-                            }
-                            return sum;
-                        }
-                        // Steht der letzte Platz einer Reihe gegenüber im Weg, weicht er, wenn dadurch am Rand mindestens SwapGain dazukommen
-                        if (swap)
-                        {
-                            var strip = new Yards.Box((a + b) / 2 + n * (RowDepth + GapAisle / 2 + 0.1f), u, len / 2, GapAisle / 2);
-                            foreach (var (row, x) in undo.Where(t => !t.Value.Edge && strip.Overlaps(t.Key, 0)).ToList())
-                                foreach (float side in new[] { -1f, 1f })
-                                {
-                                    int before = Pack(0.1f, false);
-                                    taken.Remove(row);
-                                    bool ok = x.Stalls == 1 || x.Shorter(x.Stalls - 1, side, false);
-                                    var shorter = new Yards.Box(row.C + row.U * (side * (RowLen(x.Stalls) - RowLen(Math.Max(1, x.Stalls - 1))) / 2), row.U, RowLen(Math.Max(1, x.Stalls - 1)) / 2, RowDepth / 2);
-                                    if (ok && x.Stalls > 1) taken.Add(shorter);
-                                    int after = ok ? Pack(0.1f, false) : 0;
-                                    if (ok && x.Stalls > 1) taken.Remove(shorter);
-                                    taken.Add(row);
-                                    if (after - before < SwapGain) continue;
-                                    x.Remove(); if (x.Stalls > 1) x.Shorter(x.Stalls - 1, side, true);
-                                    if (RowDebug) Console.Error.WriteLine($"ROWDBG w{park.OsmWay} Tausch an Kante {i}: {after} statt {before} Plätze für einen");
-                                    break;
-                                }
-                        }
-                        // eine gerade Linie je Kante: so weit hinein, wie es die meisten Plätze bringt
-                        var (most, at) = (outward ? new[] { 0.1f, 0.35f, 0.6f, 0.85f } : [0.1f]).Select(o => (Pack(o, false), o)).MaxBy(t => (t.Item1, -t.o));
-                        if (most > 0) Pack(at, true);
+                        bend = !outward && len >= RowLen(1);
+                        foreach (var (p, q) in new[] { (ring[(i + ring.Length - 1) % ring.Length], a), (b, ring[(i + 2) % ring.Length]) })
+                            bend &= Vector2.Distance(p, q) > 0.1f && Vector2.Dot(Vector2.Normalize(q - p), (b - a) / len) > 0.7f;
+                        if (!bend) return 0;
                     }
+                    var u = (b - a) / len; var n = new Vector2(-u.Y, u.X);
+                    if (!InRing(ring, (a + b) / 2 + n * 0.5f)) n = -n;
+                    bool LaneAhead(Vector2 c, float rl) => aisleSegs.Concat(ns.Where(g => float.IsNaN(g.YA)).Select(g => (g.A, g.B))).Any(g => new Yards.Box(c + n * (RowDepth + NarrowAisle - LineInRow - 0.1f) / 2, u, rl / 2, (NarrowAisle + LineInRow + 0.1f) / 2).Hits(g.A, g.B, 0));
+                    bool Put(float s0, int st, float off, bool set)
+                    {
+                        float rl = RowLen(st); var e = a + u * (s0 + rl / 2);
+                        if (s0 + rl > len + 0.01f || s0 < from || s0 + rl > to) return false;
+                        var c = e + n * (off + RowDepth / 2);
+                        if (!outward) return LaneAhead(c, rl) && PlaceRow(c, u, n, false, $"schmal {i} n{st} s={s0:0.0}", st, set, tightEdge: PackEdge, narrow: true, line: -LineInRow);
+                        // auf ganzer Länge liegt die Gasse daneben, auch an beiden Enden
+                        foreach (float t in new[] { -rl / 2, 0, rl / 2 })
+                            if (!InRing(ring, e + u * t * 0.9f + n * (2 * RowDepth + 1)) || !besideLanes!.Any(g =>
+                                new Yards.Box(e + u * t - n * (ParkRoadHalf + OutsideLane) / 2, u, 0.5f, (ParkRoadHalf + OutsideLane) / 2).Hits(g.A, g.B, 0))) return false;
+                        if (!PlaceRow(c, u, -n, true, $"außen {i} n{st} s={s0:0.0}", st, set)) return false;
+                        if (set) pinned.Add(taken[^1]);
+                        var back = c + n * (RowDepth + RowGap / 2 + 0.02f);
+                        if (set && LaneAhead(back, rl)) PlaceRow(back, u, n, false, $"dahinter {i} n{st} s={s0:0.0}", st, tightEdge: PackEdge, narrow: true);
+                        return true;
+                    }
+                    if (bend)
+                    {
+                        for (int st = 2; st >= 1; st--)
+                        {
+                            float free = len - RowLen(st);
+                            for (float d = 0; d <= free / 2; d += 0.1f)
+                                if (Put(free / 2 - d, st, 0.1f, commit) || Put(free / 2 + d, st, 0.1f, commit)) return st;
+                        }
+                        return 0;
+                    }
+                    int Pack(float off, bool set)
+                    {
+                        int sum = 0; float lastEnd = float.NegativeInfinity;
+                        for (float s0 = MathF.Max(0, from); s0 + RowLen(1) <= MathF.Min(len, to); )
+                        {
+                            int k = 0;
+                            for (int st = RowStalls; st >= 1; st--) if (Put(s0, st, off, false)) { k = st; break; }
+                            if (k >= least || k >= 1 && s0 - lastEnd < 1f) { if (set) Put(s0, k, off, true); sum += k; lastEnd = s0 + RowLen(k); s0 = lastEnd + PackGap; }
+                            else s0 += 0.1f;
+                        }
+                        return sum;
+                    }
+                    // Steht der letzte Platz einer Reihe gegenüber im Weg, weicht er, wenn dadurch am Rand mindestens SwapGain dazukommen
+                    if (swap)
+                    {
+                        var strip = new Yards.Box((a + b) / 2 + n * (RowDepth + GapAisle / 2 + 0.1f), u, len / 2, GapAisle / 2);
+                        foreach (var (row, x) in undo.Where(t => !t.Value.Edge && strip.Overlaps(t.Key, 0)).ToList())
+                            foreach (float side in new[] { -1f, 1f })
+                            {
+                                int before = Pack(0.1f, false);
+                                taken.Remove(row);
+                                bool ok = x.Stalls == 1 || x.Shorter(x.Stalls - 1, side, false);
+                                var shorter = new Yards.Box(row.C + row.U * (side * (RowLen(x.Stalls) - RowLen(Math.Max(1, x.Stalls - 1))) / 2), row.U, RowLen(Math.Max(1, x.Stalls - 1)) / 2, RowDepth / 2);
+                                if (ok && x.Stalls > 1) taken.Add(shorter);
+                                int after = ok ? Pack(0.1f, false) : 0;
+                                if (ok && x.Stalls > 1) taken.Remove(shorter);
+                                taken.Add(row);
+                                if (after - before < SwapGain) continue;
+                                x.Remove(); if (x.Stalls > 1) x.Shorter(x.Stalls - 1, side, true);
+                                if (RowDebug) Console.Error.WriteLine($"ROWDBG w{park.OsmWay} Tausch an Kante {i}: {after} statt {before} Plätze für einen");
+                                break;
+                            }
+                    }
+                    // eine gerade Linie je Kante: so weit hinein, wie es die meisten Plätze bringt
+                    var (most, at) = (outward ? new[] { 0.1f, 0.35f, 0.6f, 0.85f } : [0.1f]).Select(o => (Pack(o, false), o)).MaxBy(t => (t.Item1, -t.o));
+                    if (most > 0 && commit) Pack(at, true);
+                    return most;
                 }
                 // Reihen bis in die Ecke verlängern: ein bis drei Plätze in derselben Linie, wo sie noch auf die Fläche passen.
                 // corners: nur bis in eine Ecke, hinter der die Fläche endet
@@ -1508,12 +1520,133 @@ public static class CarParks
                                     if (InRing(ring, exit.C) || taken.Any(o => exit.Overlaps(o, 0)) || nb.Any(o => exit.Overlaps(o, 0)) || !exit.Corners(-0.5f).All(Paved)
                                         || !ns.Any(g => g.Minor && g.Half > 1 && !g.Elevated && exit.Near(g.A, g.B, CornerReach))) continue;
                                     if (!PlaceRow(e, u, n, true, $"Ecke n{st}", st, tightEdge: PackEdge, narrow: true)) continue;
-                                    corner.Add(exit); at = e; got = st;
+                                    corner.Add(exit); pinned.Add(taken[^1]); at = e; got = st;
                                 }
                                 if (got == 0) break;
                                 have = got;
                             }
                         }
+                }
+                // Lücke, in der knapp ein Platz fehlt: Die Reihen daneben rücken auf ihrer Linie zusammen (samt denen dahinter), wenn dadurch Plätze dazukommen
+                void CloseUp()
+                {
+                    // was jede Reihe rücken muss, damit row um d in Richtung dir rückt; null, wenn etwas im Weg steht
+                    List<(Yards.Box Row, Vector2 By)>? Chain(Yards.Box row, Vector2 dir, float d)
+                    {
+                        var chain = new List<(Yards.Box Row, Vector2 By)> { (row, dir * d) };
+                        for (int k = 0; k < chain.Count; k++)
+                        {
+                            var (at, by) = chain[k]; var moved = at with { C = at.C + by }; float far = by.Length();
+                            foreach (var o in taken.Where(o => chain.All(x => x.Row != o) && moved.Overlaps(o, RowGap / 2)).ToList())
+                            {
+                                float same = Vector2.Dot(o.U, dir); if (!undo.ContainsKey(o) || pinned.Contains(o) || MathF.Abs(same) < 0.99f) return null;
+                                float push = Vector2.Dot(moved.C - o.C, dir) + moved.HL + o.HL + PackGap;
+                                if (push <= 0 || push > far + PackGap || Vector2.Dot(o.C - at.C, dir) < at.HL) return null;      // steht daneben, nicht dahinter
+                                chain.Add((o, o.U * (same > 0 ? push : -push)));
+                            }
+                        }
+                        bool ok = true; foreach (var (x, _) in chain) taken.Remove(x);
+                        int have = taken.Count;
+                        foreach (var (x, by) in chain) { if (!undo[x].Move(by, false)) { ok = false; break; } taken.Add(x with { C = x.C + by }); }
+                        taken.RemoveRange(have, taken.Count - have); taken.AddRange(chain.Select(x => x.Row));
+                        return ok ? chain : null;
+                    }
+                    int Count(List<(Yards.Box Row, Vector2 By)> moved, Func<bool, List<(Yards.Box Row, Vector2 By)>, int> fill)
+                    {
+                        foreach (var (x, _) in moved) taken.Remove(x);
+                        int have = taken.Count; taken.AddRange(moved.Select(x => x.Row with { C = x.Row.C + x.By }));
+                        int n = fill(false, moved); taken.RemoveRange(have, taken.Count - have); taken.AddRange(moved.Select(x => x.Row));
+                        return n;
+                    }
+                    // neue Plätze in der Linie der Reihe, an ihrem Ende in Richtung toward. wide: an derselben Fahrgasse und mit vollem Abstand zu allen Gassen
+                    Func<bool, List<(Yards.Box Row, Vector2 By)>, int> InLine(Yards.Box row, Vector2 toward, bool wide = false) => (set, moved) =>
+                    {
+                        var n = placedRows.First(p => p.C == row.C + (set ? moved.FirstOrDefault(x => x.Row == row).By : default)).N;
+                        var from = row.C + moved.FirstOrDefault(x => x.Row == row).By + toward * (row.HL + RowGap / 2 + 0.02f);
+                        for (int st = RowStalls; st >= 1; st--)
+                        {
+                            var e = from + toward * (RowLen(st) / 2);
+                            if (wide)
+                            {
+                                bool Lane(float t) => aisleSegs.Any(g => new Yards.Box(e + row.U * t + n * (RowDepth / 2 + AisleHalf), row.U, 0.2f, AisleHalf).Hits(g.A, g.B, 0));
+                                if (!Lane(-RowLen(st) / 2) || !Lane(RowLen(st) / 2) || !PlaceRow(e, row.U, n, true, $"Lücke n{st}", st, set)) continue;
+                                return st;
+                            }
+                            if (!PlaceRow(e, row.U, n, false, $"Lücke n{st}", st, set, tightEdge: PackEdge, narrow: true)) continue;
+                            if (set) corner.Add(new(e + n * (RowDepth / 2 + CornerExit / 2), row.U, RowLen(st) / 2, CornerExit / 2 - 0.05f));
+                            return st;
+                        }
+                        return 0;
+                    };
+                    bool Open(List<(Yards.Box Row, Vector2 Dir)> beside, Func<bool, List<(Yards.Box Row, Vector2 By)>, int>[] fills, string where)
+                    {
+                        beside = [.. beside.Where(x => undo.ContainsKey(x.Row) && !pinned.Contains(x.Row))]; if (beside.Count == 0) return false;
+                        int now = fills.Max(f => Count([], f));
+                        // wie weit jede höchstens rücken kann
+                        var most = beside.Select(x => { float d = 0; while (d + SlideStep <= SlideMost && Chain(x.Row, x.Dir, d + SlideStep) is not null) d += SlideStep; return d; }).ToArray();
+                        foreach (var set in beside.Count == 2 ? new[] { new[] { 0 }, [1], [0, 1] } : [[0]])
+                        {
+                            var by = set.Select(k => most[k]).ToArray(); if (by.Any(d => d == 0)) continue;
+                            List<(Yards.Box Row, Vector2 By)> All() => [.. set.SelectMany((k, j) => by[j] == 0 ? [] : Chain(beside[k].Row, beside[k].Dir, by[j])!).DistinctBy(x => x.Row)];
+                            var all = All(); var (best, fill) = fills.Select(f => (N: Count(all, f), F: f)).MaxBy(x => x.N); if (best <= now) continue;
+                            // nur so weit wie nötig
+                            for (int j = 0; j < by.Length; j++)
+                                for (float full = by[j], d = 0; d < full; d += SlideStep) { by[j] = d; if (Count(All(), fill) >= best) break; by[j] = full; }
+                            var go = All().Select(x => (x.Row, x.By, How: undo[x.Row], Exit: corner.Where(o => MathF.Abs(o.HL - x.Row.HL) < 0.1f && MathF.Abs(x.Row.Local(o.C).X) < 0.1f && MathF.Abs(x.Row.Local(o.C).Y) < RowDepth + CornerExit).ToList())).ToList();
+                            foreach (var x in go) x.How.Remove();
+                            foreach (var x in go) { x.How.Move(x.By, true); foreach (var e in x.Exit) { corner.Remove(e); corner.Add(e with { C = e.C + x.By }); } }
+                            int got = fill(true, [.. go.Select(x => (x.Row, x.By))]);
+                            if (RowDebug) Console.Error.WriteLine($"ROWDBG w{park.OsmWay} zusammengerückt {where}: {got} Plätze mehr, {string.Join(", ", go.Select(x => $"({x.Row.C.X:0}, {x.Row.C.Y:0}) um {x.By.Length():0.0} m"))}");
+                            return true;
+                        }
+                        if (now == 0) return false;
+                        // Platz ist auch ohne Rücken, nur war ein einzelner den Regeln davor zu wenig: Er schließt an eine Reihe an
+                        int all0 = taken.Count; fills.MaxBy(f => Count([], f))!(true, []);
+                        foreach (var x in taken.Skip(all0).Where(x => undo[x].Stalls < MinStalls && !taken.Any(o => o != x && x.Overlaps(o, SlideGap))).ToList()) undo[x].Remove();
+                        if (RowDebug && taken.Count > all0) Console.Error.WriteLine($"ROWDBG w{park.OsmWay} angeschlossen {where}: {string.Join(", ", taken.Skip(all0).Select(x => $"{undo[x].Stalls} bei ({x.C.X:0}, {x.C.Y:0})"))}");
+                        return taken.Count > all0;
+                    }
+                    static Vector2 Along(Yards.Box row, Vector2 dir) => Vector2.Dot(row.U, dir) < 0 ? -row.U : row.U;
+                    // Kanten: zwischen zwei Reihen (oder bis zur Ecke) klafft eine Lücke
+                    for (int i = 0; i < ring.Length; i++)
+                    {
+                        var a = ring[i]; var b = ring[(i + 1) % ring.Length]; float len = Vector2.Distance(a, b); if (len < RowLen(1)) continue;
+                        var u = (b - a) / len; var n = new Vector2(-u.Y, u.X); if (!InRing(ring, (a + b) / 2 + n * 0.5f)) n = -n;
+                        var strip = new Yards.Box((a + b) / 2 + n * (0.1f + RowDepth / 2), u, len / 2, RowDepth / 2 - 0.2f);
+                        for (int round = 0; round < 4; round++)
+                        {
+                            var at = taken.Where(o => strip.Overlaps(o, 0)).Select(o => (Row: o, Lo: o.Corners().Min(q => Vector2.Dot(q - a, u)), Hi: o.Corners().Max(q => Vector2.Dot(q - a, u)))).OrderBy(x => x.Lo).ToList();
+                            bool any = false; float end = 0; Yards.Box? last = null;
+                            for (int k = 0; k <= at.Count && !any; k++)
+                            {
+                                float lo = end, hi = k < at.Count ? at[k].Lo : len;
+                                if (hi - lo >= SlideGap)
+                                {
+                                    var beside = new List<(Yards.Box Row, Vector2 Dir)>();
+                                    // Reihe an der Nachbarkante um die Ecke: weicht von dieser Kante weg nach innen
+                                    Vector2 Away(Yards.Box o, Vector2 dir) => Along(o, MathF.Abs(Vector2.Dot(o.U, u)) > 0.5f ? dir : n);
+                                    if (last is { } l) beside.Add((l, Away(l, -u))); if (k < at.Count) beside.Add((at[k].Row, Away(at[k].Row, u)));
+                                    // am liebsten in der Linie der Reihen daneben, sonst an der Kante
+                                    any = Open(beside, [.. beside.Where(x => undo.ContainsKey(x.Row) && !pinned.Contains(x.Row) && MathF.Abs(Vector2.Dot(x.Row.U, u)) > 0.98f).Select(x => InLine(x.Row, -x.Dir)),
+                                        (set, _) => EdgeRow(i, null, 1, false, set, lo - RowDepth / 2, hi + RowDepth / 2)], $"an Kante {i}");
+                                }
+                                if (k < at.Count && at[k].Hi > end) (end, last) = (at[k].Hi, at[k].Row);
+                            }
+                            if (!any) break;
+                        }
+                    }
+                    // übrige Reihen: am Ende fehlt in ihrer Linie nur ein Stück für den nächsten Platz
+                    foreach (var row in undo.Keys.Where(k => !pinned.Contains(k)).ToList())
+                        foreach (float side in new[] { -1f, 1f })
+                            for (int round = 0; round < 2 && undo.ContainsKey(row); round++)
+                            {
+                                var toward = row.U * side; var beyond = new Yards.Box(row.C + toward * (row.HL + (RowLen(1) + RowGap) / 2), row.U, (RowLen(1) + RowGap) / 2, RowDepth / 2 - 0.2f);
+                                var next = taken.Where(o => o != row && beyond.Overlaps(o, 0)).ToList();
+                                var beside = new List<(Yards.Box Row, Vector2 Dir)> { (row, -toward) };
+                                if (next.Count == 1 && MathF.Abs(Vector2.Dot(next[0].U, toward)) > 0.98f) beside.Add((next[0], Along(next[0], toward)));
+                                float free = next.Count == 0 ? RowLen(1) : next.Min(o => o.Corners().Min(q => Vector2.Dot(q - row.C, toward))) - row.HL;
+                                if (free < SlideGap || !Open(beside, [InLine(row, toward, true)], "in der Linie")) break;
+                            }
                 }
                 // Kurze Reihe an einer Kante, hinter der ein Fußweg schräg wegläuft: am Fußweg ausgerichtet passen in dieselbe Lücke oft mehr Plätze
                 void FootRows()
@@ -1634,6 +1767,7 @@ public static class CarParks
                     Extend(false);
                 }
                 FootRows();
+                if (SlideEnabled) { narrowNow = GapAisle; CloseUp(); narrowNow = NarrowAisle; }
                 // freies Inneres: Doppelreihen mit Fahrgassen dazwischen, längs oder quer zur Fläche, in der Lage mit den meisten Plätzen
                 if (lotArea >= FillArea)
                 {

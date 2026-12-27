@@ -890,7 +890,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   If such a branch runs along the parking place, the barrier stands where it leaves it (2 m beyond).
   The rest symbol comes from the trigger; the former map overlay "Parking" is reported as obsolete by ETS2 1.62
   ("use appropriate parking trigger instead") and is no longer written.
-  The area gets the gravel terrain material ("generic gravel 01 01") so the place is visible (not on rest areas, see below).
+  The area gets the gravel terrain material ("generic gravel 01 01") so the place is visible (not on rest areas, see below, and not where a car park
+  has its own ground from `surface`).
 - Fuel stations (`amenity=fuel`): the station's own service ways are replaced by a station prefab
   (fuelling only works at prefab refuel points). `gas_small_road_01_ger` where a straight two-lane
   road (≥ 188 m without junction) runs past; otherwise `gas_universal_03_balt` (category dlc_balt)
@@ -1164,7 +1165,10 @@ roads on the car park) and along a one-way loop, the inside of large car parks f
 place gets a van (`traffic.parked.van`). Where the sidewalk of a road of the map (`sidewalk=*`) reaches into a car park,
 the asphalt ends at it and the rows along that edge move back in one straight line (`CarParks.StraightBehind`). Where a footway runs off at an angle behind
 an edge, a short row there lines up with the footway instead if at least two more cars fit (`FootRows`). The asphalt reaches under all of it
-(`ParkEdges.Attach`), and every terrain quad under a parking row is painted as car park (`Landcover.RowFloors`). Car parks of 6000 m² or more get slanted bays for trucks between parallel aisles, every fourth with only a trailer – not
+(`ParkEdges.Attach`), and every terrain quad under a parking row is painted as car park (`Landcover.RowFloors`). A quad is
+painted as a whole: grid points beside the outline move onto it, and where a quad still lies on both sides, its free point goes to the spot that leaves the least area
+painted wrong (`ParkEdges.Polish`). Where a gap between two rows, or at a corner, is just too short for another stall, the rows beside it move along their line by up to 3 m and
+push the next ones, if that makes room (`CloseUp`; off: `OSM2ETS_NO_SLIDE=1`). Car parks of 6000 m² or more get slanted bays for trucks between parallel aisles, every fourth with only a trailer – not
 those for customers or permit holders.
 
 Unchecked: what the building looks like per upgrade level.

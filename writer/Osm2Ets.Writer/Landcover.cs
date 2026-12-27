@@ -270,9 +270,13 @@ public static class Landcover
                 Terrain t => [(t.Left.Terrain, t.Node.Position), (t.Right.Terrain, t.Node.Position)],
                 _ => [],
             }).Where(g => g.Side.Size > 0 && g.Side.QuadData is { BrushMaterials.Count: > 0, Offsets.Count: > 0 } q && q.Quads.Count == q.Cols * q.Rows).ToList();
+            if (CarParks.RowDebug)
+                foreach (var e in input.Landcover.Where(e => e.Kind.StartsWith("carpark")))
+                    Console.Error.WriteLine($"ROWDBG {e.Osm} Umriss {string.Join(" ", e.Outer.Select(q => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{q[0]:0.00},{q[1]:0.00}")))}");
             ParkEdges.Pending.Clear();
             foreach (var (side, origin) in grids) ParkEdges.Apply(side, origin);
             ParkEdges.Finish(grids);
+            foreach (var (side, origin) in grids) ParkEdges.Polish(side, origin, floors);
         }
         foreach (var it in map.MapItems.Values)
         {
@@ -357,6 +361,9 @@ public static class Landcover
         }
     }
 
+    /// <summary>Belag eines Parkplatzes (auch Schotter der Lkw-Parkplätze)?</summary>
+    static bool Paved(string? kind) => kind is "parking" || kind?.StartsWith("carpark") == true;
+
     /// <summary>Richtung eines Elements (Anfangs- zum Endknoten) in Grad, x-z-Ebene.</summary>
     static float Dir(Vector3 a, Vector3 b) => MathF.Atan2(b.Z - a.Z, b.X - a.X) * 180f / MathF.PI;
 
@@ -382,7 +389,7 @@ public static class Landcover
                     if (!at.TryGetValue((i, 1), out var e0) || !at.TryGetValue((i + 1, 1), out var e1)) continue;
                     var mid = (e0 + e1) / 2; var to = axis - mid; to.Y = 0;
                     var near = mid + to * MathF.Min(1, 0.1f / MathF.Max(0.1f, to.Length()));
-                    if (ix.KindAt(new Vector2(near.X, near.Z))?.StartsWith("carpark") != true) continue;
+                    if (!Paved(ix.KindAt(new Vector2(near.X, near.Z)))) continue;
                     p00 = p10 = near;
                 }
                 else if (!at.TryGetValue((i, j), out p00) | !at.TryGetValue((i + 1, j), out p10)) continue;
@@ -390,7 +397,7 @@ public static class Landcover
                 var c = edge ? p00 : (p00 + p10 + p01 + p11) / 4;
                 var found = ix.MaterialAt(new Vector2(c.X, c.Z));
                 // Mitte neben dem Parkplatz, Stellplätze darauf: Asphalt des Platzes, Linien und Autos stehen nicht im Gras
-                if (found?.Kind.StartsWith("carpark") != true && floors.Under([new(p00.X, p00.Z), new(p10.X, p10.Z), new(p11.X, p11.Z), new(p01.X, p01.Z)]) is { } mid0) found = ix.MaterialAt(mid0) ?? found;
+                if (!Paved(found?.Kind) && floors.Under([new(p00.X, p00.Z), new(p10.X, p10.Z), new(p11.X, p11.Z), new(p01.X, p01.Z)]) is { } mid0) found = ix.MaterialAt(mid0) ?? found;
                 if (found is not { } m) continue;
                 int k = i * q.Rows + j;
                 var quad = q.Quads[k];

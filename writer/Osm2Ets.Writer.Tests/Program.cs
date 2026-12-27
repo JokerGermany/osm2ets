@@ -1054,6 +1054,37 @@ void ParkEdgeSnap()
     List<Vector2> at = [new(5125, 4410), new(5130, 4410), new(5130, 4420), new(5125, 4420)]; var floors = new Landcover.RowFloors([at]);
     if (floors.Under([new(5129, 4413), new(5134, 4413), new(5134, 4414), new(5129, 4414)]) != new Vector2(5127.5f, 4415) || floors.Under([new(5130.1f, 4413), new(5134, 4413), new(5134, 4414), new(5130.1f, 4414)]) is not null)
         throw new Exception("Reihe unter dem Geländeviereck");
+    // Letzter Schliff: Umriss mit stumpfen Ecken, schräg durch 4 × 1-m-Vierecke, weit weg vom Ursprung. Danach ist weniger falsch bemalt, nie mehr, und nichts umgeklappt
+    float before = 0, after = 0;
+    for (int turn = 0; turn < 12; turn++)
+    {
+        var (sa, ca) = MathF.SinCos(turn * 7.5f * MathF.PI / 180); var o = new Vector2(5000 + 0.37f * turn, 3400);
+        Vector2[] lot = [.. new Vector2[] { new(-14, -9), new(4, -9), new(11, -6), new(14, 1), new(14, 9), new(-14, 9) }.Select(q => o + new Vector2(q.X * ca - q.Y * sa, q.X * sa + q.Y * ca))];
+        var net = new Vector3[13, 49]; for (int i = 0; i <= 12; i++) for (int j = 0; j <= 48; j++) net[i, j] = new(o.X - 24.3f + 4 * i, 5 + 0.02f * j, o.Y - 24.2f + j);
+        static bool In(Vector2[] r, Vector2 q) { bool ins = false; for (int i = 0, j = r.Length - 1; i < r.Length; j = i++) if ((r[i].Y > q.Y) != (r[j].Y > q.Y) && q.X < (r[j].X - r[i].X) * (q.Y - r[i].Y) / (r[j].Y - r[i].Y) + r[i].X) ins = !ins; return ins; }
+        // falsch bemalt: Viereck mit der Mitte innen, soweit es draußen liegt, und umgekehrt (je Dreieck 12 × 12 Proben)
+        float Wrong()
+        {
+            float sum = 0;
+            for (int i = 0; i < 12; i++)
+                for (int j = 0; j < 48; j++)
+                {
+                    Vector2 W(int x, int y) => new(net[x, y].X, net[x, y].Z); var (a, b, c, d) = (W(i, j), W(i + 1, j), W(i + 1, j + 1), W(i, j + 1)); bool paint = In(lot, (a + b + c + d) / 4);
+                    foreach (var (p, q, r) in new[] { (a, b, c), (a, c, d) })
+                    {
+                        float size = ((q - p).X * (r - p).Y - (q - p).Y * (r - p).X) / 2; if (size < -0.03f) throw new Exception($"Dreieck in {i},{j} umgeklappt: {size}");
+                        int miss = 0, n = 0;
+                        for (int x = 0; x < 12; x++) for (int y = 0; x + y < 12; y++) { n++; if (In(lot, p + (q - p) * ((x + 0.33f) / 12) + (r - p) * ((y + 0.33f) / 12)) != paint) miss++; }
+                        sum += MathF.Abs(size) * miss / n;
+                    }
+                }
+            return sum;
+        }
+        ParkEdges.Snap(net, [lot]); float had = Wrong(); ParkEdges.Polish(net, [lot], _ => false); float has = Wrong();
+        Check(has <= had + 0.05f, $"Schliff bei {turn * 7.5f}°: {has:0.00} statt {had:0.00} m² falsch"); before += had; after += has;
+        for (int j = 0; j <= 48; j++) if (net[0, j] != new Vector3(o.X - 24.3f, 5 + 0.02f * j, o.Y - 24.2f + j)) throw new Exception("Punkt am Stückrand bewegt");
+    }
+    Check(before > 30 && after < 1.5f, $"Schliff: {after:0.0} statt {before:0.0} m² falsch bemalt");
 }
 
 static void JunctionArmFromNode()
@@ -7162,6 +7193,32 @@ static void RowsAtEdges()
     }
     finally { Yards.Flats.Clear(); CarParks.Placed.Clear(); Junctions.DepotZones.Clear(); }
 
+    // Lücken, in denen knapp ein Platz fehlt: Die Reihen rücken auf ihrer Linie zusammen, bis er hineinpasst
+    List<(Vector3 At, Vector3 Dir)> Lot(double[][] ring, double[][][] aisles, bool slide)
+    {
+        input.CarParks = [new CarParkEntry { OsmWay = 10, Surface = "asphalt", Points = [.. ring, ring[0]], Aisles = [.. aisles.Select(a => a.ToList())] }];
+        try
+        {
+            Junctions.DepotPlans.Clear(); Yards.Flats.Clear(); CarParks.Placed.Clear(); CarParks.SlideEnabled = slide;
+            var map = new Map(); CarParks.Plan(map, input, [], new Dictionary<RoadEntry, ResolvedStyle[]>(), []);
+            return [.. map.MapItems.Values.OfType<Hookup>().Select(h => (h.Node.Position, Vector3.Transform(-Vector3.UnitZ, h.Node.Rotation))).OrderBy(p => p.Position.X)];
+        }
+        finally { Yards.Flats.Clear(); CarParks.Placed.Clear(); Junctions.DepotZones.Clear(); CarParks.SlideEnabled = true; }
+    }
+    // Rand mit drei Reihen (zwei Quergassen teilen die Gasse davor), hinter jeder bleiben 1,5 m übrig: zusammengerückt passt ein Platz mehr hinein
+    double[][] strip = [[0, 0], [51, 0], [51, 17.5], [0, 17.5]]; double[][][] lanes = [[[0, 8.7], [17, 8.7], [34, 8.7], [51, 8.7]], [[17, 0], [17, 8.7]], [[34, 0], [34, 8.7]]];
+    var (loose, tight) = (Lot(strip, lanes, false).Where(p => p.At.Z > 9 && p.Dir.Z > 0.9f).ToList(), Lot(strip, lanes, true).Where(p => p.At.Z > 9 && p.Dir.Z > 0.9f).ToList());
+    Check(loose.Count == 15 && tight.Count == 16 && tight.Zip(tight.Skip(1)).All(p => p.Second.At.X - p.First.At.X > 3) && tight.Max(p => p.At.Z) - tight.Min(p => p.At.Z) < 0.1f,
+          $"Zusammenrücken: {string.Join(" ", loose.Select(p => $"{p.At.X:0.0}"))} | {string.Join(" ", tight.Select(p => $"{p.At.X:0.0}"))}");
+    // abgeschrägte Ecke: Die Reihe daneben rückt weg, an der Schräge steht dann ein Auto
+    double[][] cut = [[0, 0], [41, 0], [41, 32], [33, 40], [0, 40]]; double[][][] loop = [[[8.7, 8.7], [32.3, 8.7], [32.3, 31.3], [8.7, 31.3], [8.7, 8.7]]];
+    var (open, full) = (Lot(cut, loop, false), Lot(cut, loop, true));
+    static bool Slant((Vector3 At, Vector3 Dir) p) => p.Dir.X is > 0.6f and < 0.8f && p.At.X > 33 && p.At.Z > 32;
+    Check(!open.Any(Slant) && full.Any(Slant) && full.Count >= open.Count + 2, $"Schräge: {open.Count} und {full.Count} Autos, an der Ecke {full.Count(Slant)}");
+    // Großer öffentlicher Parkplatz (auch Auslöser für Lkw): Schotter nur, wo kein Pkw-Parkplatz schon seinen Belag gelegt hat
+    var near = MakeRoad("n", [[0, 100, -5], [40, 100, -5]], new RunEntry { From = 0, To = 1, Highway = "residential" }); var area = new AreaEntry { OsmWay = 10, Kind = "parking", Points = [[0, 0], [40, 0], [40, 30], [0, 30], [0, 0]] };
+    List<LandcoverEntry> bare = [], laid = [new() { Osm = "carpark10", Kind = "carpark_asphalt", Outer = area.Points }];
+    Check(ParkingTriggers.Apply(new Map(), [area], [near], null, bare) == 1 && bare is [{ Kind: "parking" }] && ParkingTriggers.Apply(new Map(), [area], [near], null, laid) == 1 && laid.Count == 1, "Schotter über dem Belag des Parkplatzes");
     // Kante läuft schräg vom Fußweg weg: dort passen drei Plätze, am Weg ausgerichtet fünf – mit dem Bug dicht an ihm (Rand bei −0,1), aber nicht darauf
     var walk = MakeRoad("w", [.. Enumerable.Range(0, 20).Select(k => new double[] { -1.6, 100, k * 3 - 5 })], new RunEntry { From = 0, To = 19, Highway = "footway" });
     input.CarParks = [new CarParkEntry { OsmWay = 9, Surface = "asphalt", Points = [[0, 0], [40, 0], [40, 50], [12, 50], [5, 30], [0, 16], [0, 0]], Aisles = [[[8.5, 1], [8.5, 16], [13.5, 30], [30, 30]]] }];
