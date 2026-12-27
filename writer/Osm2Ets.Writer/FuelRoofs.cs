@@ -258,7 +258,7 @@ internal static class FuelRoofs
         }
         return n;
     }
-    const float MastWalk = 3.2f;     // hinter dem Gehweg der Straße
+    const float MastWalk = 4.4f;     // hinter dem Gehweg der Straße (CarParks.WalkEdge, ab der Fahrbahn von 8 m)
     const float MarketFar = 60f, MastMouth = 5f, FacingCost = 5f, MastOff = 0.4f, AisleClear = 3.5f;     // MastMouth: Abstand zu den Spuren einer Kreuzung
 
     /// <summary>Wo Autos fahren und parken, auch ohne eigene Straße in der Karte: Parkplätze und Höfe, dazu die Fahrgassen (führen über den Rand hinaus).</summary>

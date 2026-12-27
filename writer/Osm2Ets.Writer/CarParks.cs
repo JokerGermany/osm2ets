@@ -830,6 +830,78 @@ public static class CarParks
     /// <summary>Eingeebnete Gassen: die weggelassenen Stücke und das Ende der Rampe.</summary>
     static readonly List<(Vector2 A, Vector2 B)> FlatLanes = [];
 
+    /// <summary>Breite (m) des Gehwegs am Fahrbahnrand (ger_sw_3m_a) samt Bordstein; so genau folgt die Kante der Fläche ihm.</summary>
+    public const float WalkWide = 3.2f, WalkFit = 0.2f, WalkLap = 0.15f;
+
+    /// <summary>Außenkante des Gehwegs neben der Straßenlinie (m): Fahrstreifen 4,5 m + shoulder_space aus road_look + 3 m Gehweg; bei „ger road 1“
+    /// liegt der Bordstein damit weiter außen als die sichtbare Fahrbahn ohne Gehweg. Andere Typen: Breite aus der Zuordnung.</summary>
+    internal static float WalkEdge(string? type, float width) => type switch { "ger1" => 8.35f, "ger3" => 8.1f, _ => width / 2 + WalkWide };
+
+    /// <summary>Wie weit ein Punkt auf Gehweg oder Fahrbahn liegt (0: daneben), wohin er rückt und die Richtung der Straße dort.</summary>
+    static (float Deep, Vector2 To, Vector2 Along) OnWalk(Vector2 p, List<(Vector2 A, Vector2 B, Vector2 Out, float Reach)> walks)
+    {
+        (float Deep, Vector2 To, Vector2 Along) most = (0, p, default);
+        foreach (var (a, b, o, reach) in walks)
+        {
+            var d = b - a; float len = d.Length(), t = Vector2.Dot(p - a, d) / len, off = Vector2.Dot(p - a, o);
+            if (t < -0.3f || t > len + 0.3f || off < 0 || off >= reach) continue;
+            if (reach - off > most.Deep) most = (reach - off, p + o * (reach - off), d / len);
+        }
+        return most;
+    }
+
+    /// <summary>Umriss für die Reihen: Kanten längs eines Gehwegs rücken als Ganzes so weit zurück, wie er höchstens hineinragt, und bleiben gerade.</summary>
+    internal static Vector2[] StraightBehind(Vector2[] ring, List<(Vector2 A, Vector2 B, Vector2 Out, float Reach)> walks)
+    {
+        int n = ring.Length; var line = new (Vector2 P, Vector2 U, Vector2 Move)[n];
+        for (int i = 0; i < n; i++)
+        {
+            var a = ring[i]; var b = ring[(i + 1) % n]; float len = Vector2.Distance(a, b); var u = len > 1e-3f ? (b - a) / len : Vector2.UnitX;
+            var inn = new Vector2(-u.Y, u.X); if (!InRing(ring, (a + b) / 2 + inn * 0.1f)) inn = -inn;
+            float deep = 0;
+            for (float t = 0.5f; t < len; t += 0.5f)
+                if (OnWalk(a + u * t, walks) is { Deep: > 0 } w && MathF.Abs(Vector2.Dot(w.Along, u)) > 0.9f && Vector2.Dot(w.To - a - u * t, inn) > 0) deep = MathF.Max(deep, w.Deep);
+            line[i] = (a + inn * deep, u, inn * deep);
+        }
+        var res = new Vector2[n];
+        for (int i = 0; i < n; i++)
+        {
+            var (p, u, m) = line[(i + n - 1) % n]; var (q, v, k) = line[i]; float cross = u.X * v.Y - u.Y * v.X;
+            res[i] = MathF.Abs(cross) > 0.17f ? p + u * (((q.X - p.X) * v.Y - (q.Y - p.Y) * v.X) / cross) : ring[i] + (m.LengthSquared() > k.LengthSquared() ? m : k);
+        }
+        return res;
+    }
+
+    /// <summary>Umriss einer Fläche hinter den Gehwegen, die in ihren Rand ragen: Punkte darauf rücken an dessen Außenkante. null, wenn keiner hineinragt.</summary>
+    internal static Vector2[]? BehindWalks(Vector2[] ring, List<(Vector2 A, Vector2 B, Vector2 Out, float Reach)> walks)
+    {
+        var lo = new Vector2(ring.Min(p => p.X), ring.Min(p => p.Y)) - new Vector2(15); var hi = new Vector2(ring.Max(p => p.X), ring.Max(p => p.Y)) + new Vector2(15);
+        var near = walks.Where(w => MathF.Max(w.A.X, w.B.X) > lo.X && MathF.Min(w.A.X, w.B.X) < hi.X && MathF.Max(w.A.Y, w.B.Y) > lo.Y && MathF.Min(w.A.Y, w.B.Y) < hi.Y).ToList();
+        if (near.Count == 0) return null;
+        var pts = new List<Vector2>(); bool any = false;
+        for (int i = 0; i < ring.Length; i++)
+        {
+            var a = ring[i]; var b = ring[(i + 1) % ring.Length]; int n = Math.Max(1, (int)MathF.Ceiling(Vector2.Distance(a, b)));
+            for (int k = 0; k < n; k++) { var (deep, to, _) = OnWalk(Vector2.Lerp(a, b, (float)k / n), near); any |= deep > WalkFit; pts.Add(to); }
+        }
+        if (!any) return null;
+        // wieder lange gerade Kanten: von zwei weit entfernten Punkten aus nur behalten, was mehr als WalkFit abweicht
+        int far = Enumerable.Range(0, pts.Count).MaxBy(i => Vector2.Distance(pts[0], pts[i]));
+        List<Vector2> Thin(List<Vector2> l)
+        {
+            if (l.Count < 3) return l;
+            var u = l[^1] - l[0]; float len = MathF.Max(u.Length(), 1e-3f); int at = 0; float worst = 0;
+            for (int i = 1; i + 1 < l.Count; i++)
+            {
+                float e = MathF.Abs((l[i].X - l[0].X) * u.Y - (l[i].Y - l[0].Y) * u.X) / len;
+                if (e > worst) (worst, at) = (e, i);
+            }
+            return worst <= WalkFit ? [l[0], l[^1]] : [.. Thin(l[..(at + 1)]), .. Thin(l[at..]).Skip(1)];
+        }
+        var res = Thin(pts[..(far + 1)]); res.AddRange(Thin([.. pts[far..], pts[0]]).Skip(1).SkipLast(1));
+        return res.Count >= 3 ? [.. res] : null;
+    }
+
     /// <summary>Parkplätze planen und setzen (nach <see cref="Yards.Plan"/>, vor Gebäuden und Gelände): Untergrund als
     /// Bodenbedeckung, Blöcke als Modelle, eingeebnete Flächen und Depot-Zonen (Gebäude und Bäume halten Abstand).</summary>
     public static int Plan(Map map, IntermediateFile input, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]>? styles,
@@ -865,10 +937,24 @@ public static class CarParks
                           || hw == "service" && run?.Service is null or "parking_entry" or "drive-through",   // schmale Zufahrten ebenso
                           run is { Bridge: true } or { Tunnel: true }));
             }
+        // Gehweg am Fahrbahnrand (OSM sidewalk=*): Die Straße liegt in der Karte oft näher am Platz als in OSM, dann endet er an ihrem Gehweg
+        var walks = new List<(Vector2 A, Vector2 B, Vector2 Out, float Reach)>();
+        if (styles is not null)
+            foreach (var r in roads)
+                for (int k = 0; k + 1 < r.Points.Count; k++)
+                {
+                    var run = r.Runs.FirstOrDefault(x => x.From <= k && k < x.To);
+                    if (run?.Sidewalk is not { } side || run.Bridge || run.Tunnel || !styles.TryGetValue(r, out var st) || k >= st.Length) continue;
+                    var a = new Vector2((float)r.Points[k][0], (float)r.Points[k][2]); var b = new Vector2((float)r.Points[k + 1][0], (float)r.Points[k + 1][2]);
+                    if (Vector2.Distance(a, b) < 0.05f) continue;
+                    var d = Vector2.Normalize(b - a); var right = new Vector2(-d.Y, d.X); float reachW = WalkEdge(st[k].RoadType, st[k].Width);
+                    if (side is "right" or "both") walks.Add((a, b, right, reachW + st[k].Offset));
+                    if (side is "left" or "both") walks.Add((a, b, -right, reachW - st[k].Offset));
+                }
         // gekürzte Einfahrten: für die Reihen gilt die Spur weiter wie eine Zufahrt
         foreach (var (a, b, half) in CutLanes) segs.Add((a, b, float.NaN, float.NaN, half, true, false));
         var zones = Junctions.DepotZones.Select(z => z.ToArray()).ToList();
-        int parks = 0, total = 0, totalRows = 0, cars = 0, aislesUsed = 0;
+        int parks = 0, total = 0, totalRows = 0, cars = 0, aislesUsed = 0, walked = 0;
         var notes = new List<string>();
         foreach (var park in input.CarParks)
         {
@@ -877,18 +963,25 @@ public static class CarParks
             if (park.Points.Count < 4) continue;
             var ring = park.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToArray();
             if (Vector2.Distance(ring[0], ring[^1]) < 0.01f) ring = ring[..^1];      // Schlusspunkt nur einmal
+            var pave = ring;
+            if (BehindWalks(ring, walks) is { } behind)
+            {
+                // der Asphalt folgt dem Gehweg, die Reihen einer geraden Kante dahinter
+                ring = StraightBehind(ring, walks); pave = behind; walked++;
+                park.Points = [.. pave.Append(pave[0]).Select(p => new double[] { p.X, p.Y })];
+            }
             var min = new Vector2(ring.Min(p => p.X), ring.Min(p => p.Y)); var max = new Vector2(ring.Max(p => p.X), ring.Max(p => p.Y));
             string kind = KindFor(park.Surface);
             // Untergrund auf der ganzen Fläche (das Depot-Prefab hat sein eigenes Gelände)
             var ground = new LandcoverEntry
             {
                 Osm = $"carpark{park.OsmWay}", Kind = kind,
-                Outer = [.. ring.Append(ring[0]).Select(p => new double[] { p.X, p.Y })],
+                Outer = [.. pave.Append(pave[0]).Select(p => new double[] { p.X, p.Y })],
             };
             input.Landcover.Add(ground);
             var rowGround = new List<Vector2[]>();     // Flächen unter den Reihen: der Umriss wächst kantenweise mit
             parks++;
-            TerrainFill.FineAreas.Add(ring);
+            TerrainFill.FineAreas.Add(pave);
             // Kontext „kleine Gewerbezone“: geparkte Autos tagsüber häufiger als nachts
             if (HookupsEnabled)
             {
@@ -905,6 +998,7 @@ public static class CarParks
             var nb = buildings.Where(b => nearBox.Contains(b.C)).ToList();
             var nl = lanes.Where(q => nearBox.Contains(q)).ToList();
             var ns = segs.Where(s => nearBox.Hits(s.A, s.B, 0)).ToList();
+            var nw = walks.Where(w => nearBox.Hits(w.A, w.B, 0)).ToList();
             var nz = zones.Where(z => z.Any(q => nearBox.Contains(q)) || InRing(z, nearBox.C)).ToList();
             if ((Planes.TryGetValue(park.OsmWay, out var known) ? known : HeightOf(ring, grid, nz, depot, [])) is not { } level) { notes.Add($"w{park.OsmWay}: kein Gelände"); continue; }
 
@@ -948,6 +1042,7 @@ public static class CarParks
                         if (!InRing(ring, b.C + b.U * a + b.V * c)) return false;
                 foreach (var c in b.Corners(edge)) if (!InRing(ring, c)) return false;
                 foreach (var o in nb) if (b.Overlaps(o, BuildingClear)) return false;
+                if (nw.Count > 0 && b.Corners().Append(b.C + b.V * b.HW).Append(b.C - b.V * b.HW).Any(q => OnWalk(q, nw).Deep > WalkLap)) return false;
                 // Reihe am Rand eines Platzes: neben einer Einfahrt viel Abstand, zu einer Spur, die nur davor (ahead: Ausfahrt der Reihe) vorbeiführt, wenig
                 if (depot is null && edge < 0 && lane > NarrowLine && ahead is { } fw)
                 {
@@ -963,6 +1058,12 @@ public static class CarParks
                 foreach (var s in ns)
                 {
                     if (s.Elevated) continue;
+                    // weggelassenes Stück einer Einfahrt (nur Asphalt), das längs vor einer Reihe am Rand vorbeiführt: wie eine Fahrgasse
+                    if (lane < 0 && float.IsNaN(s.YA) && Vector2.Distance(s.A, s.B) > 0.1f && MathF.Abs(Vector2.Dot(Vector2.Normalize(s.B - s.A), b.U)) > 0.9f)
+                    {
+                        if (b.Hits(s.A, s.B, lane)) return false;
+                        continue;
+                    }
                     // Fußweg (Half 0): längs neben der Reihe bis FootwayAlong an die Achse, quer dazu die ganze Wegbreite frei
                     bool foot = s.Half <= FootwayRowHalf && s.Minor, across = foot && Vector2.Distance(s.A, s.B) > 0.1f
                         && MathF.Abs(Vector2.Dot(Vector2.Normalize(s.B - s.A), b.U)) < 0.7f;
@@ -1300,7 +1401,7 @@ public static class CarParks
                         }
                         var u = (b - a) / len; var n = new Vector2(-u.Y, u.X);
                         if (!InRing(ring, (a + b) / 2 + n * 0.5f)) n = -n;
-                        bool LaneAhead(Vector2 c, float rl) => aisleSegs.Any(g => new Yards.Box(c + n * (RowDepth + NarrowAisle - LineInRow - 0.1f) / 2, u, rl / 2, (NarrowAisle + LineInRow + 0.1f) / 2).Hits(g.A, g.B, 0));
+                        bool LaneAhead(Vector2 c, float rl) => aisleSegs.Concat(ns.Where(g => float.IsNaN(g.YA)).Select(g => (g.A, g.B))).Any(g => new Yards.Box(c + n * (RowDepth + NarrowAisle - LineInRow - 0.1f) / 2, u, rl / 2, (NarrowAisle + LineInRow + 0.1f) / 2).Hits(g.A, g.B, 0));
                         bool Put(float s0, int st, float off, bool commit)
                         {
                             float rl = RowLen(st); var e = a + u * (s0 + rl / 2);
@@ -1539,7 +1640,7 @@ public static class CarParks
                     float ll = Vector2.Distance(la, lb); var lu = (lb - la) / ll;
                     Yards.Flats.Add(new(new Yards.Box((la + lb) / 2, lu, ll / 2, LaneFlatHalf), level.At((la + lb) / 2), level.Grad));
                 }
-            var shape = ParkEdges.Grow(ring, rowGround,
+            var shape = ParkEdges.Grow(pave, rowGround,
                 ns.Where(s => s.Minor && !s.Elevated && s.Half > 1).Select(s => (s.A, s.B, MathF.Min(s.Half, ParkRoadHalf))));
             ground.Outer = [.. shape.Append(shape[0]).Select(p => new double[] { p.X, p.Y })];
             ParkEdges.Shapes.Add(shape);
@@ -1547,6 +1648,7 @@ public static class CarParks
             notes.Add(string.Create(inv, $"w{park.OsmWay} ({kind[8..]}{(park.Surface is null ? ", ohne surface" : "")}): {best.Count} Blöcke à 32 Plätze, {rows} Reihen bis {RowStalls} Plätze, {trucks.Count} Lkw, {kerbs} Autos längs, {(level.Grad == Vector2.Zero ? "eben" : "mit Gefälle")} auf {level.Level:0.0} m"));
             totalRows += rows;
         }
+        if (walked > 0) warnings.Add($"Info: {walked} Parkplätze am Gehweg der Straße daneben abgeschnitten");
         if (parks > 0)
             warnings.Add($"Info: Parkplätze auf Firmenflächen oder mit eigener Einfahrt: {parks} mit Untergrund, {total} Stellplatz-Blöcke (parked cars 02 empty), {totalRows} Randreihen (at parking lines), {cars} Stellplätze mit geparkten Autos je nach Tageszeit ({CarPool}, Kontext {ContextRule}) – " + string.Join("; ", notes));
         return total;

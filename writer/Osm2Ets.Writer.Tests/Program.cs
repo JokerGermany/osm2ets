@@ -7238,6 +7238,15 @@ static void SpreadLinks()
 
 static void FuelRoofLayout()
 {
+    // Parkplatz am Gehweg: Der ragt bis 2 m hinein, die Kante rückt dahinter und bleibt eine gerade Linie; auf der anderen Straßenseite und daneben nichts
+    Vector2[] park = [new(0, 0), new(40, 0), new(40, 30), new(0, 30)]; var up = -Vector2.UnitY;
+    var cut = CarParks.BehindWalks(park, [(new(-20, 34), new(60, 34), up, 6)]);
+    Check(cut is { Length: 4 } && MathF.Abs(cut.Max(p => p.Y) - 28) < 0.01f && cut.Min(p => p.Y) == 0, $"Gehweg: {string.Join(" ", cut ?? [])}");
+    Check(CarParks.BehindWalks(park, [(new(-20, 34), new(60, 34), -up, 6)]) is null && CarParks.BehindWalks(park, [(new(-20, 37), new(60, 37), up, 6)]) is null, "kein Gehweg auf der Fläche");
+    // Straße im Bogen: der Asphalt folgt ihr, die Kante für die Reihen bleibt gerade und liegt dahinter
+    List<(Vector2, Vector2, Vector2, float)> bow = [(new(-20, 37), new(20, 33), Vector2.Normalize(new(-0.1f, -1)), 6), (new(20, 33), new(60, 37), Vector2.Normalize(new(0.1f, -1)), 6)];
+    var straight = CarParks.StraightBehind(park, bow); var follows = CarParks.BehindWalks(park, bow)!;
+    Check(straight.Length == 4 && MathF.Abs(straight[2].Y - straight[3].Y) < 0.01f && straight[2].Y is > 26.5f and < 27.5f && follows.Length > 4 && follows.All(p => p.Y < 30), $"Bogen: {string.Join(" ", straight)} | {string.Join(" ", follows)}");
     // Mast: nie auf Parkplatz oder Hof und nicht in einer Fahrgasse, die über deren Rand hinausführt
     List<Vector2[]> lot = [[new(0, 0), new(40, 0), new(40, 30), new(0, 30)]]; List<(Vector2, Vector2)> lane = [(new(20, 15), new(20, -20))];
     Yards.Box M(float x, float z) => new(new(x, z), Vector2.UnitX, 1.3f, 0.6f);
