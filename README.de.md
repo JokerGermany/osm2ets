@@ -1175,6 +1175,8 @@ Ungeprüft im Spiel: Aussehen der Markierung und der Untergründe, Richtung der 
 
 Parkplätze ohne Depot daneben folgen der Neigung des Geländes. Belegt wird die ganze Fläche: Reihen beiderseits der Fahrgassen aus OSM (auch gewöhnlicher
 Service-Wege auf dem Platz) und entlang einer Einbahn-Schleife, das Innere großer Plätze aufgefüllt, in rund 4 m breiten Streifen Autos längs am Bordstein.
+Liegen zwei parallele Fahrgassen in OSM etwas zu dicht für zwei Reihen Rücken an Rücken, rücken diese bis auf 1,75 m an die Linien heran, solange jede
+Gasse bis zur Reihe gegenüber mindestens 4,5 m breit bleibt (`LaneFor`).
 Auf jedem siebten Platz steht ein Transporter (`traffic.parked.van`). Läuft hinter einer Kante ein Fußweg schräg weg, richtet sich eine kurze Reihe
 dort nach dem Fußweg, wenn so mindestens zwei Autos mehr passen (`FootRows`). Der Asphalt reicht bis unter die ganze Reihe
 (`ParkEdges.Attach`), und jedes Geländeviereck unter Stellplätzen wird als Parkplatz bemalt (`Landcover.RowFloors`). Ein Viereck wird immer ganz

@@ -1169,7 +1169,8 @@ at an edge that an OSM aisle comes too close to is placed if 4.2 m to the next r
 edge is a curve of short segments, each gets one or two stalls. The last stall of a row opposite gives way if the edge gains at least three stalls by that
 (`SwapGain`), and extended rows keep the exit of rows at the edge clear.
 Rows also stand along an entrance that is built as a road. If two parallel aisles are up to 1 m too close for two rows back to back, both
-get narrower, down to 6 m between the cars.
+get narrower, down to 6 m between the cars. If the OSM lines are even closer, the rows still go between them back to back, as near as 1.75 m to
+the line, provided that the aisle stays at least 4.5 m wide up to the row opposite.
 
 Car parks without a depot beside them follow the slope of the ground. The whole area is used: rows on both sides of the aisles from OSM (including plain service
 roads on the car park) and along a one-way loop, the inside of large car parks filled up, cars parked parallel to the kerb in strips about 4 m wide. Every seventh

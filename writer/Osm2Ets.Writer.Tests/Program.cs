@@ -7223,8 +7223,9 @@ static void DoubleRowsBetweenAisles()
         }
         finally { Yards.Flats.Clear(); CarParks.Placed.Clear(); Junctions.DepotZones.Clear(); }
     }
-    foreach (var d in new[] { 16.5f, 17.6f }) Check(Cars(d, p => p.X > 9 + d / 2 - 1.5f && p.X < 9 + d / 2 + 1.5f) >= 16, $"keine Doppelreihe bei {d} m");
-    Check(Cars(15f, p => p.X > 12 && p.X < 21) <= 13, "zwei Reihen auf 15 m");      // eine Reihe über die ganze Länge: 40 m
+    // bei 15 m liegen die Linien nah vor den Plätzen; nach außen ist Platz, die Gassen bleiben breit genug
+    foreach (var d in new[] { 15f, 16.5f, 17.6f }) Check(Cars(d, p => p.X > 9 + d / 2 - 1.5f && p.X < 9 + d / 2 + 1.5f) >= 16, $"keine Doppelreihe bei {d} m");
+    Check(Cars(13.5f, p => p.X > 11 && p.X < 20.5f) <= 13, "zwei Reihen auf 13,5 m");      // eine Reihe über die ganze Länge: 40 m
     Check(Cars(17.6f, p => p.X > 9 + 17.6f + 7 && p.X < 9 + 17.6f + 17.3f - 6) >= 14, "keine Reihe an der Einfahrt");
 }
 

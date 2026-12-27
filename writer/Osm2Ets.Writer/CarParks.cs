@@ -129,6 +129,8 @@ public static class CarParks
     public const float AisleHalf = 3f;
     /// <summary>So schmal (halbe Breite) wird eine Gasse, damit zwei Reihen zwischen zwei Gassen passen; mit dem Abstand der Reihen bleiben 6 m.</summary>
     public const float AisleHalfLeast = 2.46f;
+    /// <summary>So nah (m) kommen Doppelreihen der Linie einer Gasse, wenn die Gasse bis zur Reihe gegenüber mindestens AisleClear (m) breit bleibt.</summary>
+    public const float AisleHalfOff = 1.2f, AisleClear = 4.5f;
     /// <summary>Reihe an einer Kante, vor der eine OSM-Fahrgasse zu nah liegt: Die Gasse darf dort bis auf diese Breite (m) an die nächste Reihe
     /// heran, ihre Linie so nah (m) an die Plätze. GapAisle: beim Füllen der Lücken danach.</summary>
     public const float NarrowAisle = 4.2f, GapAisle = 3.8f, NarrowLine = 0.6f;
@@ -1294,11 +1296,14 @@ public static class CarParks
                         return true;
                 }
                 // Halbe Breite der Gasse: Fehlt zwischen ihr und der nächsten etwas Platz für zwei Reihen Rücken an Rücken, werden beide schmaler
-                float LaneFor(Vector2 at, Vector2 to, float half)
+                // Liegen ihre Linien noch dichter beisammen, rücken die Reihen über sie hinaus zur Mitte hin weg, wenn auf der anderen Seite der Gasse
+                // bis zur nächsten Reihe genug frei bleibt (AisleClear): In OSM liegt die Linie oft nicht mitten zwischen den Reihen
+                float LaneFor(Vector2 at, Vector2 to, float half, Vector2 u, float rl)
                 {
                     if (half != AisleHalf) return half;
                     float most = 2 * (AisleHalf + 0.55f + RowDepth) + RowGap / 2 + 0.05f, best = most;
-                    foreach (var (a, b) in aisleSegs)
+                    // auch die Gassen, die als Einfahrt begannen und deren Rest nur noch Untergrund ist (CutLanes)
+                    foreach (var (a, b) in aisleSegs.Concat(ns.Where(g => float.IsNaN(g.YA)).Select(g => (g.A, g.B))))
                     {
                         var e = b - a; float l = e.Length();
                         if (l < 1e-3f || MathF.Abs(Vector2.Dot(e, to)) > 0.1f * l) continue;
@@ -1306,7 +1311,10 @@ public static class CarParks
                         if (k is >= 0 and <= 1 && d > 2 * RowDepth) best = MathF.Min(best, d);
                     }
                     float lane = AisleHalf - (most - best) / 2;
-                    return lane >= AisleHalfLeast ? lane : half;
+                    if (lane >= AisleHalfLeast) return lane;
+                    if (lane < AisleHalfOff) return half;
+                    var open = new Yards.Box(at + to * (lane + 0.55f - AisleClear / 2), u, rl / 2, AisleClear / 2);
+                    return taken.Any(o => open.Overlaps(o, 0)) || open.Corners().Any(q => !InRing(ring, q)) ? half : lane;
                 }
                 // zuerst Reihen beiderseits einer Zufahrt (service car_park_road) oder einer OSM-Fahrgasse
                 // (service=parking_aisle, nur Asphalt): die Linie ist die Fahrgasse; entlang nach Bogenlänge, Reihe nur
@@ -1334,12 +1342,28 @@ public static class CarParks
                         var uu = (p1 - p0) / chord;
                         var mid0 = (p0 + p1) / 2; var m = new Vector2(-uu.Y, uu.X);
                         float bulge = Vector2.Dot(pm - mid0, m) * side;
-                        float lane = LaneFor(mid0, m * side, half);
+                        float lane = LaneFor(mid0, m * side, half, uu, rl);
                         var cc = mid0 + m * side * (Math.Max(0, bulge) + lane + 0.55f + RowDepth / 2);
                         if (!InRing(ring, cc)) return false;
                         var probe = new Yards.Box(cc, uu, rl / 2, RowDepth / 2);
                         if (aisleSegs.Any(sg => probe.Hits(sg.A, sg.B, MathF.Min(AisleHalf + 0.3f, lane < half ? lane + 0.5f : 99)))) return false;
-                        return PlaceRow(cc, uu, -m * side, true, $"{id} s{side} n{st} t={t:0}", st, commit);
+                        // näher an der Linie, als eine Gasse breit ist: Sie zählt dann nicht als Fahrbahn, aber vor einer Einmündung bleibt der Platz frei
+                        bool off = half == AisleHalf && lane < AisleHalfLeast;
+                        if (off)
+                        {
+                            // steht die Reihe dahinter schon: genau Rücken an Rücken mit ihr, sonst klafften Lücken, wo die Linien nicht ganz parallel sind
+                            var back = m * side; float push = float.NegativeInfinity; Vector2 along = uu;
+                            foreach (var o in placedRows)
+                            {
+                                if (Vector2.Dot(o.N, back) < 0.998f || MathF.Abs(Vector2.Dot(o.C - cc, uu)) > (rl + RowLen(o.Stalls)) / 2) continue;
+                                float d = RowDepth + RowGap / 2 + 0.02f - Vector2.Dot(o.C - cc, o.N);
+                                if (MathF.Abs(d) < SlideGap && d > push) (push, along, back) = (d, Vector2.Dot(o.U, uu) < 0 ? -o.U : o.U, o.N);
+                            }
+                            if (push > float.NegativeInfinity) { cc -= back * push; uu = along; m = back * side; probe = new Yards.Box(cc, uu, rl / 2, RowDepth / 2); }
+                            var open = new Yards.Box(cc - back * (RowDepth + AisleClear) / 2, uu, rl / 2, AisleClear / 2);
+                            if (taken.Any(o => open.Overlaps(o, 0)) || nl.Any(q => probe.Contains(q, MouthClear))) return false;
+                        }
+                        return PlaceRow(cc, uu, -m * side, true, $"{id} s{side} n{st} t={t:0}", st, commit, narrow: off, line: off ? -LineInRow : NarrowLine);
                     }
                     // dicht gepackt: am ersten freien Platz so viele Plätze wie gehen (bis 5) als Reihe, die nächste
                     // Reihe direkt dahinter; ein einzelner Platz nur als Fortsetzung einer Reihe (Lücke füllen)
