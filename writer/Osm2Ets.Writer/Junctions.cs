@@ -652,7 +652,8 @@ public static partial class Junctions
             var site = Stations.Where(a => a.Kind is "services" or "rest_area")
                 .Select(a => a.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToList())
                 .FirstOrDefault(q => q.Count >= 3 && Inside(c, q)) ?? poly;
-            bool OnSite(RoadEntry r) => r.Runs.All(x => x.Highway == "service" || IsMinorWay(x))
+            // nur Wege, die man fahren kann: Die übrigen gehören zu einer Tankstelle mit Zapfsäulen-Dach (fuel_lanes im Generator)
+            bool OnSite(RoadEntry r) => r.Runs.Any(x => x.Role != MappingConfig.VisibleRole) && r.Runs.All(x => x.Highway == "service" || IsMinorWay(x))
                 && r.Points.Count(p => Inside(new((float)p[0], (float)p[2]), site) || DistToPoly(new((float)p[0], (float)p[2]), site) < 8) * 2 >= r.Points.Count;
             var inner = roads.Where(OnSite).ToList();
             string name = $"Tankstelle {(st.OsmWay > 0 ? "w" : "n")}{Math.Abs(st.OsmWay)}";
@@ -2081,6 +2082,51 @@ public static partial class Junctions
         }
         return n;
     }
+    /// <summary>So lang (m) muss die Straße zwischen einer Kreuzung und einer Einmündung schmaler Service-Wege sein, damit beide Prefabs passen.</summary>
+    public const float SpreadTo = 18.5f; const float SpreadMax = 8f;
+    /// <summary>Kurz hinter einer Kreuzung aus vier sichtbaren Service-Wegen mündet noch einer ein: die Einmündung rückt auf der geradeaus
+    /// weiterführenden Straße um das fehlende Stück weg. Nach <see cref="CollapseShortLinks"/>.</summary>
+    public static int SpreadShortLinks(List<RoadEntry> roads)
+    {
+        SpreadTees.Clear();
+        int n = 0; var at = new Dictionary<long, List<(RoadEntry R, bool Start)>>();
+        foreach (var r in roads)
+            foreach (bool s in new[] { true, false })
+                if ((s ? r.Start : r.End) is { Kind: "node", OsmNode: long id }) (at.TryGetValue(id, out var l) ? l : at[id] = []).Add((r, s));
+        static bool Lane(RoadEntry r) => r.Runs.All(x => x.Highway == "service" && x.Role == MappingConfig.VisibleRole);
+        static Vector2 Pt(RoadEntry r, int i) => new((float)r.Points[i][0], (float)r.Points[i][2]);
+        static Vector2 Away(RoadEntry r, bool s) => Vector2.Normalize(s ? Pt(r, 1) - Pt(r, 0) : Pt(r, r.Points.Count - 2) - Pt(r, r.Points.Count - 1));
+        foreach (var link in roads)
+            foreach (bool s in new[] { true, false })       // s: dieses Ende ist die Einmündung
+            {
+                if ((s ? link.Start : link.End)?.OsmNode is not long tee || (s ? link.End : link.Start)?.OsmNode is not long cross) continue;
+                if (!at.TryGetValue(tee, out var arms) || arms.Count != 3 || !at.TryGetValue(cross, out var four) || four.Count != 4) continue;
+                float gap = SpreadTo - (float)Interchanges.ArcLengthOf(link);
+                if (gap is <= 0 or > SpreadMax || !arms.Concat(four).All(a => Lane(a.R)) || arms.Select(a => a.R).Distinct().Count() < 2) continue;
+                var others = arms.Where(a => a.R != link).ToList(); if (others.Count != 2) continue;
+                var on = others.MinBy(a => Vector2.Dot(Away(a.R, a.Start), Away(link, s))); var side = others.First(a => a != on);
+                if (Vector2.Dot(Away(on.R, on.Start), Away(link, s)) > -0.9f) continue;
+                int i = on.Start ? 0 : on.R.Points.Count - 1, j = on.Start ? 1 : i - 1; float len = Vector2.Distance(Pt(on.R, i), Pt(on.R, j));
+                if (len < gap + 10 || side.R.Points.Count == 2 && Interchanges.ArcLengthOf(side.R) < 20) continue;
+                double[] p = [.. on.R.Points[i].Zip(on.R.Points[j], (a, b) => a + (b - a) * gap / len)];
+                foreach (var (r, st) in arms) { r.Points[st ? 0 : ^1] = (double[])p.Clone(); r.LengthM = Interchanges.ArcLengthOf(r); }
+                SpreadTees.Add(tee); n++;
+                // Die übrigen Arme der Kreuzung: Münden sie in die Verlängerung eines Wegs, dann geradeaus – sonst stünde das Prefab dort schräg und der Weg wiche aus
+                foreach (var (r, st) in four.Where(a => a.R != link))
+                {
+                    if ((st ? r.End : r.Start)?.OsmNode is not long end || !at.TryGetValue(end, out var there) || there.Count != 3 || !there.All(a => Lane(a.R))) continue;
+                    var u = Away(r, !st); var back = there.Where(a => a.R != r).Select(a => -Away(a.R, a.Start)).MaxBy(q => Vector2.Dot(q, u));
+                    if (Vector2.Dot(back, u) is < 0.7f or > 0.99f || Interchanges.ArcLengthOf(r) < 25) continue;
+                    int e = st ? r.Points.Count - 1 : 0, k = st ? e : 1; var q = Pt(r, e) + back * 9;
+                    r.Points.Insert(k, [q.X, r.Points[e][1], q.Y]);
+                    foreach (var x in r.Runs) { if (x.From >= k) x.From++; if (x.To >= k) x.To++; }
+                    r.LengthM = Interchanges.ArcLengthOf(r);
+                }
+            }
+        return n;
+    }
+    /// <summary>Weggerückte Einmündungen: erst nach ihrer Kreuzung setzen, dann schließen sie notfalls direkt an deren Prefab an.</summary>
+    public static readonly HashSet<long> SpreadTees = [];
     public static int SidewalksLedIn;
     private static void LeadIn(RoadEntry pc, bool atStart, Vector2 orig)
     {

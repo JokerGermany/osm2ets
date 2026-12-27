@@ -518,6 +518,7 @@ internal static class OsmBuildings
             Vector2[] ring = [.. b.Site!.Select(p => new Vector2((float)p[0], (float)p[1]))];
             sites.Add(ring); Pave($"site{b.Osm}", ring);
         }
+        FuelRoofs.PaveShops(input);
         foreach (var (osm, ring) in FuelRoofs.Sites) { sites.Add(ring); Pave(osm, ring); }
         foreach (var (osm, a) in Courts)
         {

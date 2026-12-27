@@ -140,6 +140,7 @@ var tests = new List<(string Name, Action Body)>
     ("Parkplatz: Reihe am Rand über schmale Gasse, Doppelreihe mit Plätzen zur Fahrgasse draußen", RowsAtEdges),
     ("Gehweg neben einem Prefab: äußere Spur vom einen Arm zum nächsten", WalkBesidePrefab),
     ("Tankstelle: Zapfsäulen-Dächer nach Größe und Durchfahrt", FuelRoofLayout),
+    ("Einmündung dicht neben einer Kreuzung schmaler Wege rückt weg, der andere Weg mündet geradeaus", SpreadLinks),
     ("Tankstelle: Dach und Mast in den Farben der Marke, Modell lesbar, Schrift und Logo auf der Tafel", FuelBrandFiles),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
     ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe und Straße ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
@@ -7218,6 +7219,21 @@ static void FuelBrandFiles()
     }
     finally { Directory.Delete(root, true); }
     Check(Logos.Find([new("jet", "a")], "Jetter GmbH") is null && Logos.Find([new("aldi sued", "a")], "ALDI SÜD") is not null, "ganze Wörter");
+}
+
+static void SpreadLinks()
+{
+    RoadEntry R(string id, long a, long b, params (double X, double Z)[] p) => new()
+    {
+        Id = id, Role = "visible", Start = new() { Kind = "node", OsmNode = a }, End = new() { Kind = "node", OsmNode = b },
+        Points = [.. p.Select(q => new[] { q.X, 0, q.Z })], Runs = [new() { Highway = "service", Role = "visible", From = 0, To = p.Length - 1 }],
+    };
+    List<RoadEntry> Net() => [R("n", 1, 9, (0, 0), (0, -20)), R("e", 1, 8, (0, 0), (40, 0)), R("s", 1, 3, (0, 0), (0, 26), (-15, 32)), R("l", 1, 2, (0, 0), (-14, 0)),
+        R("w", 2, 3, (-14, 0), (-60, 0), (-60, 32), (-15, 32)), R("q", 2, 3, (-14, 0), (-15, 32))];
+    var net = Net(); Check(Junctions.SpreadShortLinks(net) == 1 && Junctions.SpreadTees.SetEquals([2L]), "nichts verschoben");
+    Check(MathF.Abs((float)net[3].Points[^1][0] + Junctions.SpreadTo) < 0.01f && net[4].Points[0][0] == net[3].Points[^1][0] && net[5].Points[0][0] == net[3].Points[^1][0], "Arme getrennt");
+    var s = net[2]; Check(s.Points.Count == 4 && s.Runs[0].To == 3 && Math.Abs(s.Points[2][1 + 1] - 32) < 0.01 && s.Points[2][0] > -7, "nicht geradeaus: " + string.Join(" ", s.Points.Select(p => $"{p[0]:0},{p[2]:0}")));
+    net = Net(); net[0].Runs[0].Role = "connector"; Check(Junctions.SpreadShortLinks(net) == 0, "befahrbare Straße verschoben");
 }
 
 static void FuelRoofLayout()

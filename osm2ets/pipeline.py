@@ -16,7 +16,7 @@ import numpy as np
 from . import __version__
 from .config import Profile, validate_geometry
 from .elevation import UNDERPASS_MAX_TUNNEL_M, align_partner_points, apply_elevation, dem_label, open_dem
-from .fuel import fuel_roofs
+from .fuel import fuel_lanes, fuel_roofs
 from .geometry import NO_NODE, Projector, build_runs, chain_pieces, clip_piece, densify, finalize_piece
 from .network import Network, build_chains
 from .osmread import STATION_KINDS, Way, read_areas, read_car_parks, read_node_locations, read_rest_areas, read_stations, read_ways
@@ -512,6 +512,13 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         if corners:
             log.info("%d Zufahrten setzen einen Service-Weg an seiner Ecke geradeaus fort", len(corners))
             selected = split_edges(selected + corners, {n for e in corners for n in (e.u, e.v)}, corners)
+    # 5d. Fahrwege auf dem Hof von Tankstellen, die sonst keinen Weg in der Karte haben
+    if use_vis:
+        from .extras import split_edges
+        yard_lanes = fuel_lanes(input_path, selected, profile)
+        if yard_lanes:
+            log.info("%d Fahrwege auf Tankstellen", len(yard_lanes))
+            selected = split_edges(selected + yard_lanes, {n for e in yard_lanes for n in (e.u, e.v)}, yard_lanes)
     # 6. Gleise nahe der Strecke (eigenes Netz; nach allen Straßen, die Bahnübergänge bestimmen)
     rail_stats = None
     if (profile.railway or {}).get("enabled"):

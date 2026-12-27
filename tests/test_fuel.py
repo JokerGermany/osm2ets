@@ -40,3 +40,30 @@ def test_fuel_roofs(tmp_path, profile):
     # der Hof endet an der Grenze der Gewerbefläche vor der Straße
     from shapely.geometry import LineString, Polygon
     assert LineString([(p[0], p[2]) for p in road["points"]]).distance(Polygon(out[15]["site"])) > 3
+
+
+def test_fuel_lanes(tmp_path, profile):
+    """Fahrwege auf dem Hof kommen dazu, wenn sie an der Karte hängen; nicht die Durchfahrt unter dem Dach und nichts, was den Hof ins Leere verlässt."""
+    from osm2ets.fuel import fuel_lanes
+    from osm2ets.network import ROLE_VISIBLE, Network
+    from osm2ets.osmread import Way
+    nodes = {1: _pt(0, 40), 2: _pt(80, 40), 3: _pt(200, 40), 4: _pt(80, 25), 5: _pt(80, 0), 6: _pt(110, 25), 7: _pt(110, 0), 8: _pt(300, -200)}
+    ways = [(10, [1, 2, 3], {"highway": "tertiary"}),
+            (11, _rect(nodes, 11, 118, 0, 126, 16), {"amenity": "fuel", "building": "commercial"}),
+            (12, _rect(nodes, 12, 96, -4, 107, 18), {"building": "roof"}),
+            (13, [2, 4, 5], {"highway": "service", "service": "driveway"}),
+            (14, [4, 6, 7], {"highway": "service", "service": "parking_aisle"}),
+            (15, [5, 7], {"highway": "service", "service": "drive-through"}),
+            (16, [7, 8], {"highway": "service"})]
+    path = str(write_osm(tmp_path / "l.osm", nodes, ways))
+    from array import array
+
+    def edges(role, more=()):
+        es = Network([Way(id=10, nodes=array("q", [1, 2, 3]), tags={"highway": "tertiary"}), *more], profile).edges
+        for e in es:
+            e.role = role
+        return es
+    got = fuel_lanes(path, edges(ROLE_VISIBLE), profile)
+    assert {e.way.id for e in got} == {13, 14} and all(e.role == ROLE_VISIBLE for e in got)
+    # schon ein befahrbarer Weg auf dem Hof: dort setzt der Writer vielleicht die ganze Anlage
+    assert not fuel_lanes(path, edges("connector", [Way(id=13, nodes=array("q", [2, 4, 5]), tags={"highway": "service"})]), profile)

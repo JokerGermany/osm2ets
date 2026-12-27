@@ -260,13 +260,13 @@ public static class MapWriter
             if (ForkSpread.Apply(valid, run => mapping.Resolve(run).Width) is { Count: > 0 } spread)
                 warnings.Add($"Info: {spread.Count} Gabelungen dicht neben ihrer Straße in zwei Einmündungen aufgeteilt: Knoten {string.Join(", ", spread)}");
             Junctions.YieldVisible(valid, run => mapping.Resolve(run).Width / 2, warnings);
-            int collapsed = Junctions.CollapseShortLinks(valid);
+            int collapsed = Junctions.CollapseShortLinks(valid); Junctions.SpreadShortLinks(valid);
             if (collapsed > 0) warnings.Add($"Info: {collapsed} Kreuzungen dicht nebeneinander (Verbindung unter {Junctions.CollapseMax:0} m) zu einer zusammengefasst");
             Junctions.MergeSameSide(valid, run => mapping.Resolve(run).Width / 2, warnings);
             Junctions.ExtendStubs(valid, warnings);
             Junctions.FreeSlips(valid, run => mapping.Resolve(run).Width / 2, warnings);
             var yields = Junctions.YieldCandidates(valid);
-            var pending = Junctions.Find(valid, TypeAt, warnings).OrderBy(p => Junctions.FuelTees.Contains(p.OsmNode) ? 0 : 1).ToList();
+            var pending = Junctions.Find(valid, TypeAt, warnings).OrderBy(p => Junctions.FuelTees.Contains(p.OsmNode) ? 0 : Junctions.SpreadTees.Contains(p.OsmNode) ? 2 : 1).ToList();
             pending.RemoveAll(p => Overlaps.NoPrefabNodes.Contains(p.OsmNode));
             pending = Junctions.OrderPairs(pending, prefabs);
             valid.RemoveAll(Junctions.BypassDrops.Contains);
