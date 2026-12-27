@@ -7192,6 +7192,28 @@ static void FuelBrandFiles()
     }
     finally { Directory.Delete(root, true); }
     foreach (char c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -") HeightSignModel.Glyph(c);
+    // Logo statt Schrift: grünes PNG (4 × 2, rechte Hälfte durchsichtig) auf weißer Tafel; fehlt das Bild, bleibt die Schrift
+    root = Directory.CreateTempSubdirectory("osm2ets").FullName;
+    try
+    {
+        byte[] Chunk(string type, byte[] d) { byte[] n = BitConverter.GetBytes(d.Length); Array.Reverse(n); return [.. n, .. System.Text.Encoding.ASCII.GetBytes(type), .. d, 0, 0, 0, 0]; }
+        using var ms = new MemoryStream();
+        using (var z = new System.IO.Compression.ZLibStream(ms, System.IO.Compression.CompressionMode.Compress, true))
+            for (int y = 0; y < 2; y++) z.Write([0, 0, 200, 0, 255, 0, 200, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0]);
+        var png = Path.Combine(root, "logo.png");
+        File.WriteAllBytes(png, [0x89, (byte)'P', (byte)'N', (byte)'G', 13, 10, 26, 10, .. Chunk("IHDR", [0, 0, 0, 4, 0, 0, 0, 2, 8, 6, 0, 0, 0]), .. Chunk("IDAT", ms.ToArray()), .. Chunk("IEND", [])]);
+        (int B, int G, int R) At(string source, float x, float y)
+        {
+            var mod = Path.Combine(root, "m"); if (Directory.Exists(mod)) Directory.Delete(mod, true);
+            FuelBrand.Write(mod, Path.Combine(mod, "def"), [mast], [new("jet", source)], root);
+            var d = File.ReadAllBytes(Directory.GetFiles(Path.Combine(mod, "model", "osm2ets"), "fuel_plate_*.dds").Single());
+            int o = 128 + ((int)(y * 512) * 512 + (int)(x * 512)) * 4; return (d[o], d[o + 1], d[o + 2]);
+        }
+        Check(At(png, 0.3f, 0.5f) == (0, 200, 0) && At(png, 0.7f, 0.5f) == (255, 255, 255) && At(png, 0.01f, 0.01f) == (255, 255, 255), "Logo");
+        Check(At(Path.Combine(root, "fehlt.png"), 0.01f, 0.01f) == (0x9F, 0x4F, 0), "ohne Bild die Schrift");
+    }
+    finally { Directory.Delete(root, true); }
+    Check(Logos.Find([new("jet", "a")], "Jetter GmbH") is null && Logos.Find([new("aldi sued", "a")], "ALDI SÜD") is not null, "ganze Wörter");
 }
 
 static void FuelRoofLayout()

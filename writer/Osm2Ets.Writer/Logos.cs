@@ -27,6 +27,13 @@ public static class Logos
             .Select(e => new Entry(e.GetProperty("match").GetString()!, e.GetProperty("source").GetString()!)).ToList();
     }
 
+    /// <summary>Eintrag zu einem Namen, nur ganze Wörter („jet“ passt nicht zu „Jetter“).</summary>
+    public static Entry? Find(IEnumerable<Entry> entries, string name)
+    {
+        var words = $" {Junctions.Plain(name)} ";
+        return entries.FirstOrDefault(x => words.Contains($" {Junctions.Plain(x.Match)} "));
+    }
+
     /// <summary>Schreibt die Logos aller passenden Firmen; Rückgabe: geschriebene Logos, Meldungen.</summary>
     public static (int Written, List<string> Notes) Write(string modRoot, IEnumerable<Junctions.RealCompany> companies,
                                                            List<Entry> entries, string cacheDir)
@@ -35,8 +42,7 @@ public static class Logos
         int n = 0;
         foreach (var rc in companies)
         {
-            var plain = Junctions.Plain(rc.Name);
-            var e = entries.FirstOrDefault(x => plain.Contains(Junctions.Plain(x.Match)));
+            var e = Find(entries, rc.Name);
             if (e is null) { notes.Add($"{rc.Token} „{rc.Name}“: kein Logo in der Liste"); continue; }
             try
             {

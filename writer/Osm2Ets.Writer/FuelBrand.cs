@@ -136,8 +136,7 @@ public static class FuelBrand
         }
         byte[] PlateImage(Shape s)
         {
-            var words = $" {Junctions.Plain(s.Label)} ";
-            if (logos.FirstOrDefault(l => words.Contains($" {Junctions.Plain(l.Match)} ")) is { } logo)
+            if (Logos.Find(logos, s.Label) is { } logo)
                 try
                 {
                     var (w, h, rgba) = Logos.DecodePng(Logos.Fetch(logo.Source, cacheDir));
