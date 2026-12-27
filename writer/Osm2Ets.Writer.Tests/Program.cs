@@ -17,6 +17,7 @@ var tests = new List<(string Name, Action Body)>
     ("Stützmauer: steht am tiefen Boden, Höhe und Reihen nach der Geländestufe, dicht an der Straße auf deren Höhe", RetainingWalls),
     ("Mauern: Lärmschutz neben der Autobahn, Abstand zur Fahrbahn, Lücke an kreuzender Straße, Brücke und weit weg entfallen", WallsFromOsm),
     ("Unterteilen: neben einem viel längeren Abschnitt bleiben die Punkte gleichmäßig verteilt und dicht an der Linie", SubdivideBesideLongPiece),
+    ("Bahnübergang ohne eigene Schranken: Schranken und Andreaskreuz nach OSM, richtig herum, Definition ohne Spieldateien", CrossingGuardsFromOsm),
     ("Bahnsteige: Kante neben dem gebauten Gleis, Körper bis in den Boden, Bucht mit Wartehäuschen, Mittelbahnsteig, Platz neben Straßen", PlatformsFromOsm),
     ("Zäune, Tore und Schranken: Lücke am Tor, geschlossen nur auf nicht befahrbaren Straßen, sonst offen", FencesAndGates),
     ("lanes=3 ohne Richtung: Aufteilung aus 2+1-Nachbar oder zwei Richtungsfahrbahnen, sonst Landstraße", LaneSplitFromNeighbours),
@@ -6986,6 +6987,35 @@ static void SubdivideBesideLongPiece()
     var gaps = r.Points.Zip(r.Points.Skip(1), (a, b) => Math.Sqrt(Math.Pow(b[0] - a[0], 2) + Math.Pow(b[2] - a[2], 2))).ToList();
     Check(r.Points.Count == 15 && r.Runs[0].To == 2 && r.Runs[1].To == 14, $"{r.Points.Count} Punkte, Läufe bis {r.Runs[0].To} und {r.Runs[1].To}");
     Check(Math.Abs(r.Points[1][0] - 29) < 1 && Math.Abs(r.Points[1][2]) < 0.6 && gaps.Min() > 20, $"Mitte bei ({r.Points[1][0]:0.0}, {r.Points[1][2]:0.0}), kürzestes Stück {gaps.Min():0.0} m");
+}
+
+static void CrossingGuardsFromOsm()
+{
+    var spec = MappingConfig.Load(ShippedMapping()).LevelCrossings!; Check(spec is not null, "level_crossings in mapping.jsonc");
+    // Straße nach Norden durch (100, 50), Fahrbahn auf 10,3 m
+    var p = new Junctions.Plan { OsmNode = 1, Anchor = new(100, 10.3f, 50), Def = Junctions.RAIL1V, NodePos = [new(100, 10.3f, 54.5f), new(94.5f, 9.85f, 52.75f), new(100, 10.3f, 45.5f), new(105.5f, 9.85f, 52.75f)],
+        Inward = [new(0, 0, -1), new(1, 0, 0), new(0, 0, 1), new(-1, 0, 0)], Arms = [], NodeOf = [] };
+    List<Model> Put(string? barrier, bool light, bool saltire, out Map map, out CrossingGuards.Result r, double x = 101)
+    {
+        map = new Map(); map.AddSector(0, 0);
+        r = CrossingGuards.Apply(map, [new() { Osm = "n1", Position = [x, 50], Barrier = barrier, Light = light, Saltire = saltire }], spec!, [p], new Ground(map));
+        return [.. map.MapItems.Values.OfType<Model>()];
+    }
+    var half = Put("half", true, true, out var m, out var res);
+    Check(half.Count == 2 && res is { Barriers: 2, Saltires: 0, Lights: 0 } && half.All(q => q.Name.ToString() == CrossingGuards.RightToken), $"Halbschranken: {half.Count}");
+    foreach (var (z, heading) in new[] { (54.67f, -1f), (45.33f, 1f) })
+    {
+        // wer nach Norden (heading −1) fährt, hat die Schranke rechts (Osten) vor dem Gleis; Vorderseite (+x) ihm entgegen, Baum (+z) nach links
+        var g = half.Single(q => MathF.Abs(q.Node.Position.Z - z) < 0.05f); var front = Vector3.Transform(Vector3.UnitX, g.Node.Rotation); var bar = Vector3.Transform(Vector3.UnitZ, g.Node.Rotation);
+        Check(MathF.Abs(g.Node.Position.X - (100 - heading * 3.4f)) < 0.05f && front.Z * -heading > 0.99f && bar.X * heading > 0.99f, $"Schranke {g.Node.Position}, vorn {front}, Baum {bar}");
+    }
+    var full = Put("full", false, false, out _, out _);
+    Check(full.Count == 4 && full.Where(q => q.Name.ToString() == CrossingGuards.LeftToken).All(q => MathF.Sign(Vector3.Transform(-Vector3.UnitZ, q.Node.Rotation).X) == MathF.Sign(100 - q.Node.Position.X)), "Vollschranken: Baum links nicht über der Straße");
+    var dir = Directory.CreateTempSubdirectory().FullName; Check(CrossingGuards.Write(dir, spec), "Definition fehlt"); var def = File.ReadAllText(Path.Combine(dir, "world", CrossingGuards.DefFile));
+    Check(def.Contains("model.osm_lc_right") && def.Contains("\"/prefab/level_crossing/level_right_anim_de.pmd\""), def);
+    Check(Put("no", false, true, out m, out res).Count == 0 && res.Saltires == 2 && m.MapItems.Values.OfType<Sign>().All(s => MathF.Abs(Vector3.Transform(-Vector3.UnitZ, s.Node.Rotation).Z) > 0.99f), "Andreaskreuz ohne Schranke");
+    Check(!CrossingGuards.Write(dir, spec) && !File.Exists(Path.Combine(dir, "world", CrossingGuards.DefFile)), "alte Definition bleibt liegen");
+    Put(null, true, false, out m, out res); Check(m.MapItems.Count == 0 && res.Lights == 1, "nur Licht"); Put("half", true, true, out m, out _, 130); Check(m.MapItems.Count == 0, "fremder Übergang");
 }
 
 static void PlatformsFromOsm()

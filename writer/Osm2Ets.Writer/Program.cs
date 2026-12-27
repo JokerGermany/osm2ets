@@ -203,6 +203,10 @@ public static class Program
             HeightSignModel.Write(modRoot, defDir, heightPrefix, MapWriter.HeightsPlaced);
             Console.WriteLine($"Schilder:  {Path.Combine(modRoot, HeightSignModel.Folder)} (Zeichen 265: {string.Join(", ", MapWriter.HeightsPlaced.Select(HeightSignModel.Text))})");
         }
+        {
+            var defDir = Path.GetFullPath(o.GetValueOrDefault("--def-out") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outDir))!, "def"));
+            if (CrossingGuards.Write(defDir, mapping.LevelCrossings)) Console.WriteLine($"Schranken: {Path.Combine(defDir, "world", CrossingGuards.DefFile)}");
+        }
         if (FuelRoofs.Shapes.Count > 0)
         {
             var defDir = Path.GetFullPath(o.GetValueOrDefault("--def-out") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outDir))!, "def"));

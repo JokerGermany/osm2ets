@@ -676,7 +676,8 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     if rail_stats is not None:
         from .platforms import platform_entries
         platforms, stats["platforms"] = platform_entries(rail_stats["platforms"], profile, projector, roads)
-    from .streetitems import gate_entries, wall_entries
+    from .streetitems import gate_entries, level_crossing_entries, wall_entries
+    level_crossings, stats["level_crossings"] = level_crossing_entries(input_path, profile, projector)
     gates, stats["gates"] = gate_entries(input_path, profile, projector)
     walls, stats["walls"] = wall_entries(input_path, profile, projector)
     from .pitches import pitch_entries
@@ -752,6 +753,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         "walls": walls,
         "gates": gates,
         "platforms": platforms,
+        "level_crossings": level_crossings,
         "pitches": pitches,
         "loading_docks": loading_docks,
         "turn_arrows": turn_arrows,

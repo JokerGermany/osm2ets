@@ -75,3 +75,12 @@ def test_walls(tmp_path, profile):
     assert (a["barrier"], b["barrier"], c["barrier"]) == ("wall", "wall", "retaining_wall") and c["points"][0] == a["points"][2]
     assert (a["osm"], a["wall"], a["height"], a["layer"], len(a["points"])) == ("w1920", "noise_barrier", 3.5, 1, 3)
     assert (b["osm"], b["wall"], b["height"], b["layer"]) == ("w1921", None, None, 0) and m["stats"]["walls"]["read"] == 4
+
+
+def test_level_crossings(tmp_path, profile):
+    lon, lat = NODES[2][:2]
+    nodes = {**NODES, 900: (lon, lat + 0.001, {"railway": "level_crossing", "crossing:barrier": "half", "crossing:light": "yes", "crossing:saltire": "yes"}),
+             901: (lon, lat + 0.002, {"railway": "level_crossing"}), 902: (lon, lat + 0.003, {"railway": "crossing"})}
+    got = build(str(write_osm(tmp_path / "a.osm", nodes, WAYS)), profile, "L1")["level_crossings"]
+    assert [(e["osm"], e["barrier"], e["light"], e["saltire"]) for e in got] == [("n900", "half", True, True), ("n901", None, False, False)]
+    assert got[0]["position"][1] > got[1]["position"][1]        # weiter nördlich = kleineres z

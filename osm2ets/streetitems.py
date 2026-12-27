@@ -161,6 +161,19 @@ def wall_entries(input_path: str, profile, projector) -> tuple[list, dict]:
     return out, {"read": len(out), "length_m": round(length)}
 
 
+def level_crossing_entries(input_path: str, profile, projector) -> tuple[list, dict]:
+    """[{osm, position [x, z], barrier, light, saltire}] – Bahnübergänge (railway=level_crossing); barrier: crossing:barrier oder null."""
+    found = [(o.id, o.location.lon, o.location.lat, dict(o.tags)) for o in osmium.FileProcessor(input_path, osmium.osm.NODE)
+             if len(o.tags) and o.tags.get("railway") == "level_crossing" and o.location.valid()]
+    if not found:
+        return [], {"read": 0}
+    xy = projector.forward(np.array([f[1] for f in found], float), np.array([f[2] for f in found], float)) / profile.scale_h
+    out = [{"osm": f"n{i}", "position": [round(float(x), 2), round(float(-y), 2)], "barrier": t.get("crossing:barrier"),
+            "light": t.get("crossing:light") == "yes", "saltire": t.get("crossing:saltire") == "yes"} for (i, _, _, t), (x, y) in zip(found, xy)]
+    out.sort(key=lambda e: int(e["osm"][1:]))
+    return out, {"read": len(out)}
+
+
 #: barrier=* der Tore, Schranken und Drehkreuze
 GATES = ("gate", "lift_gate", "full-height_turnstile")
 

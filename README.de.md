@@ -466,7 +466,7 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
    - Spuren ohne Oberleitung: nur Dieselzüge; Oberleitungen setzt osm2ets nicht.
    - **Bahnübergänge** (auch an Sichtstücken; aus: `OSM2ETS_NO_LEVELCROSSINGS=1`): Prefab je nach Gleiszahl und Winkel –
      eingleisig quer `at_2i04h` oder 60° schräg `ch_2y00a`, zweigleisig quer `ger_2i03j` oder 45° schräg `2i039`/`ger_2i03l`
-     (gespiegelt). An schmalen Straßen (`ger4`) das 4,80 m breite `un_14083` (eingleisig, quer), an Sichtstücken das kürzere `blkw_1401b` ohne Haltlinien und Schranken; bei zwei Gleisen oder schrägem Gleis das
+     (gespiegelt). An schmalen Straßen (`ger4`) das 4,80 m breite `un_14083` (eingleisig, quer), an Sichtstücken das kürzere `blkw_1401b` ohne Haltlinien; Schranken stehen dort nach `crossing:barrier` als feste, offene Modelle (`ab_right_de`, mit Licht und Andreaskreuz; aus: `OSM2ETS_NO_CROSSING_GUARDS=1`), ohne Schranke nach `crossing:saltire` ein Andreaskreuz; bei zwei Gleisen oder schrägem Gleis das
      breite mit dem Übergang `ch_4203b` an beiden Seiten, wenn bis zur nächsten Kreuzung 25 m, sonst 35 m Straße da sind. Schranken und Lichter bringt es selbst mit. Bis 32° Abweichung vom Prefab teilen sich Straße und Gleis. Zwei
      einzelne Gleise bis 9 m nebeneinander bekommen das zweigleisige Prefab; daran hängen sie ohne Verbindung (ein Knoten
      fasst nur eine Straße), Züge fahren dort nicht hinüber. Kein Prefab an Feldwegen, Einbahnstraßen, Straßen
@@ -599,6 +599,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
   [x, z] und `out` (Einheitsvektor von der Wand weg) – siehe Sportplätze, Landeplätze und Laderampen.
 - `platforms[]`: Bahnsteige neben den Gleisen der Karte (`railway=platform`) mit `osm`, `ref`, `height` (m über Schienenoberkante oder null), `surface`,
   `shelter`, `bench`, `bin`, `lit` und `ring` (Umriss, Punkte [x, z]) – siehe Bahnsteige.
+- `level_crossings[]`: Bahnübergänge (`railway=level_crossing`) mit `osm`, `position` [x, z], `barrier` (`crossing:barrier` oder null), `light` und `saltire`.
 - `walls[]`: Mauern und Zäune (`barrier=wall`, `retaining_wall`, `fence`) mit `osm`, `barrier`, `wall` (bei Zäunen `fence_type`), `material`, `height` (m), `layer`, `points` [x, z].
 - `turn_arrows[]`: OSM-Wege der Karte mit `turn:lanes`: `way`, `points` [x, z], `forward`/`backward` (je Fahrstreifen von links seine Richtungen) –
   siehe Fahrbahnmarkierungen.

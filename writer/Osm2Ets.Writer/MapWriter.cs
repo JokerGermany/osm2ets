@@ -1459,6 +1459,9 @@ public static class MapWriter
             warnings.Add($"Info: Objekte an der Straße aus OSM: {N(si.Placed)}" + (si.Shelters > 0 ? $", Wartehäuschen {si.Shelters}" : "") + $"; {si.Moved} vom Fahrbahnrand weggerückt" +
                          (si.Far.Count > 0 ? $"; weiter als {StreetItems.NearRoad:0} m von einer Straße der Karte: {N(si.Far)}" : "") + (si.Blocked.Count > 0 ? $"; ohne Platz: {N(si.Blocked)}" : ""));
         }
+        CrossingGuards.Used = false;
+        if (mapping.LevelCrossings is { } guardSpec && input.LevelCrossings.Count > 0 && CrossingGuards.Apply(map, input.LevelCrossings, guardSpec, junctionPlans, signGround) is var cg && cg.Barriers + cg.Saltires + cg.Lights > 0)
+            warnings.Add($"Info: Bahnübergänge nach OSM: {cg.Barriers} Schranken mit Licht und Andreaskreuz, {cg.Saltires} Andreaskreuze ohne Schranke" + (cg.Lights > 0 ? $", {cg.Lights} mit Licht, aber ohne Schranke (dafür fehlt ein deutsches Modell)" : ""));
         if (mapping.Platforms is { } pfSpec && Platforms.Slabs.Count > 0)
         {
             var b = Platforms.Build(map, pfSpec, signGround, [.. input.StreetItems.Where(x => x.Kind == "street_lamp").Select(x => new Vector2((float)x.Position[0], (float)x.Position[^1]))]);

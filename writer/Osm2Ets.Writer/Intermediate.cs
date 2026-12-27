@@ -56,6 +56,8 @@ public sealed class IntermediateFile
     public List<PitchEntry> Pitches { get; set; } = [];
     /// <summary>Bahnsteige neben den Gleisen der Karte (<see cref="Osm2Ets.Writer.Platforms"/>).</summary>
     public List<PlatformEntry> Platforms { get; set; } = [];
+    /// <summary>Bahnübergänge mit Schranken, Licht und Andreaskreuz (<see cref="Osm2Ets.Writer.CrossingGuards"/>).</summary>
+    public List<LevelCrossingEntry> LevelCrossings { get; set; } = [];
     public List<FuelRoofEntry> FuelRoofs { get; set; } = [];
     public List<LoadingDockEntry> LoadingDocks { get; set; } = [];
     /// <summary>Abbiegepfeile der Fahrstreifen (<see cref="Osm2Ets.Writer.TurnArrows"/>).</summary>
