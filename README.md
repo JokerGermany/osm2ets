@@ -1143,7 +1143,8 @@ Unchecked in game: how the marking and the grounds look, which way the cars face
 
 At straight edges, stalls open towards a visible aisle that runs outside along the edge (car parks without a company, if a second row fits behind them), and a row
 at an edge that an OSM aisle comes too close to is placed if 4.2 m to the next row remain (`EdgeRows`). At last every row is extended by up to three stalls at its ends, as far as it still fits (`Extend`). Where the
-edge is a curve of short segments, each gets one or two stalls.
+edge is a curve of short segments, each gets one or two stalls. The last stall of a row opposite gives way if the edge gains at least three stalls by that
+(`SwapGain`), and extended rows keep the exit of rows at the edge clear.
 Rows also stand along an entrance that is built as a road. If two parallel aisles are up to 1 m too close for two rows back to back, both
 get narrower, down to 6 m between the cars.
 
