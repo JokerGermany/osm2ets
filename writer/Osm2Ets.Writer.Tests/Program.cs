@@ -214,6 +214,9 @@ var tests = new List<(string Name, Action Body)>
     ("Breite Straße: Ecke 9 m neben einem querenden Radweg wird ein Bogen", CornerBesidePath),
     ("Einmündung an einer Einbahnstraße in Sichtweite", SightOnewayTee),
     ("Zwei Zufahrten dicht nebeneinander: eine behält die Einmündung, 3-m-Stummel entfällt", TwinDrives),
+    ("Zwei Zufahrten 8 m nebeneinander: rücken auseinander, beide bekommen ihre Einmündung; Hof gleich dahinter schließt im Bogen an", DrivesSpread),
+    ("Kreuzungsarm an einer langen Geraden: Zufahrt hinter dem Bogen zurück auf der Linie, breitere Straßen wie bisher", ArmBackOnItsLine),
+    ("Zwei Zufahrten 4 m nebeneinander: die kürzere rückt ab, neben ihrem festen Ende die andere; befahrene Straßen bleiben", LanesApart),
     ("Nebenfahrbahn dicht neben der Straße: rückt hinaus und mündet an beiden Enden quer", LaybyWidened),
     ("Gelöster Weg vor einem Prefab: bis an den Rand, schräg ankommend quer eingebogen, auf dessen Höhe", DetachedWayReachesPrefab),
     ("Zufahrt, deren Straße in der Karte weiter außen liegt: endet dort, kein Stück jenseits davon", DrivewayStopsAtMovedRoad),
@@ -6618,6 +6621,76 @@ static void TwinDrives()
     Junctions.Detached.Clear();
 }
 
+static void DrivesSpread()
+{
+    // Straße nach Süden, Zufahrten nach Osten; yard: Hofecke hinter der zweiten Einmündung (nach Osten, nach Süden)
+    static List<RoadEntry> Net(double gap, double south = 90, (double X, double Z)? yard = null)
+    {
+        List<RoadEntry> l = [TwoWay("n", "tertiary", 1, 2, null, (0, -80), (0, 0)), TwoWay("k", "tertiary", 2, 3, null, (0, 0), (0, gap)), TwoWay("s", "tertiary", 3, 4, null, (0, gap), (0, gap + south)), TwoWay("a", "service", 2, 5, null, (0, 0), (90, 0))];
+        if (yard is not var (x, d)) l.Add(TwoWay("b", "service", 3, 6, null, (0, gap), (60, gap)));
+        else l.AddRange([TwoWay("b", "service", 3, 6, null, (0, gap), (x, gap + d)), TwoWay("on", "service", 6, 7, null, (x, gap + d), (x + 60, gap + d + 25)), TwoWay("west", "service", 6, 8, null, (x, gap + d), (x + 10, gap + d + 60))]);
+        foreach (var r in l) r.Role = r.Runs[0].Role = MappingConfig.VisibleRole;
+        return l;
+    }
+    static double At(List<RoadEntry> l, string id) => l.Single(r => r.Id == id).Points[0][2];
+    var said = new List<string>(); var l = Net(8.5); Junctions.DetachMinorWays(l, _ => 2.5f, said);
+    Check(l.Count == 5 && l.All(r => r.Start!.Kind == "node") && Math.Abs(At(l, "b") - At(l, "a") - 15.2) < 0.05 && Math.Abs(At(l, "a") + 3.35) < 0.05 && said.Any(t => t.Contains("2/3")), $"a bei {At(l, "a"):0.0}, b bei {At(l, "b"):0.0}");
+    foreach (var (id, z) in new[] { ("a", 0), ("b", 8.5) })
+        Check(l.Single(r => r.Id == id).Points is var p && p.Count == 3 && p.Skip(1).All(q => Math.Abs(q[2] - z) < 0.01) && Math.Abs(p[1][0] - 25) < 0.01 && l.Single(r => r.Id == id).Runs[^1].To == 2, $"{id} kommt nicht auf ihre Linie zurück");
+    Check(Math.Abs(LenOf(l.Single(r => r.Id == "k")) - 15.2) < 0.05 && Math.Abs(l.Single(r => r.Id == "n").Points[^1][2] - At(l, "a")) < 0.01, "Straße nicht geteilt, wo die Zufahrten abgehen");
+    // nach Süden nur 16 m bis zur nächsten Kreuzung: Dann müsste die andere 6,7 m weit rücken – eine hört am Rand auf
+    l = Net(8.5, 16); l.AddRange([TwoWay("x", "tertiary", 4, 9, null, (0, 24.5), (0, 90)), TwoWay("y", "tertiary", 4, 10, null, (0, 24.5), (-60, 24.5))]); Junctions.DetachMinorWays(l, _ => 2.5f, []);
+    Check(l.Single(r => r.Id == "b").Start!.Kind == "trimmed" && l.Single(r => r.Id == "a").Points[0][2] == 0, "ohne Platz gerückt");
+    // Hof gleich hinter der zweiten: Sie rückt weniger. Läge die Kreuzung im Hof weit neben ihrer Stelle, läuft die Zufahrt durch, und der dritte Weg endet daneben
+    l = Net(8.5, 90, (14, 7)); Junctions.DetachMinorWays(l, _ => 2.5f, []); var b = l.Single(r => r.Id == "b"); var west = l.Single(r => r.Id == "west");
+    Check(Math.Abs(At(l, "a") + 4.69) < 0.05 && l.All(r => r.Id != "on") && b.End!.OsmNode == 7 && LenOf(b) > 75 && west.Start!.Kind == "trimmed", $"a bei {At(l, "a"):0.0}, {string.Join(", ", l.Select(r => $"{r.Id} {LenOf(r):0} m"))}");
+    l = Net(8.5, 90, (17, 1)); Junctions.DetachMinorWays(l, _ => 2.5f, []); Check(l.Any(r => r.Id == "on") && l.Single(r => r.Id == "west").Start!.Kind == "node", "Kreuzung im Hof aufgelöst, obwohl sie passt");
+    Junctions.Detached.Clear();
+}
+
+static void ArmBackOnItsLine()
+{
+    // Prefab-Arm zeigt nach Osten, die Straße geht 20° schräg ab und hat auf 100 m keinen Punkt
+    static (double Off, RoadEntry R) Arm(string hw, string role, bool rev, bool keep, double len = 100)
+    {
+        double c = Math.Cos(Math.PI / 9), s = Math.Sin(Math.PI / 9); List<(double, double)> p = [(8 * c, 8 * s), (len * c, len * s), ((len + 60) * c, (len + 60) * s)];
+        if (rev) p.Reverse();
+        var r = TwoWay("r", hw, 1, 2, null, [.. p]); r.Role = r.Runs[0].Role = role; var at = new Vector3(8, 0, 0);
+        if (keep) Junctions.KeepLine(r, !rev, at, Vector3.UnitX, 8, 0);
+        if (rev) Interchanges.SetTail(r, at, -Vector3.UnitX, 8, 0, fromNode: true); else Interchanges.SetHead(r, at, Vector3.UnitX, 8, 0, fromNode: true);
+        Check(r.Runs[0].From == 0 && r.Runs[^1].To == r.Points.Count - 1 && r.Points[rev ? ^1 : 0] is [8, _, 0], "Lauf oder Ende verschoben");
+        return (r.Points.Where(q => q[0] > 30).Max(q => Math.Abs(q[2] * c - q[0] * s)), r);
+    }
+    foreach (bool rev in new[] { false, true })
+    {
+        double was = Arm("service", "visible", rev, false).Off, now = Arm("service", "visible", rev, true).Off;
+        Check(was > 4 && now < 0.3, $"{was:0.0} → {now:0.0} m neben der Linie");
+    }
+    // breitere Straße: behält ihren weiten Bogen
+    Check(Arm("tertiary", "visible", false, true).Off == Arm("tertiary", "visible", false, false).Off, "breite Straße in ein S gelegt");
+    // Punkte dicht genug: nichts zu tun
+    Junctions.KeptOnLine.Clear(); Arm("service", "visible", false, true, 24); Check(Junctions.KeptOnLine.Count == 0, "kurzes Stück geteilt"); Junctions.KeptOnLine.Clear();
+}
+
+static void LanesApart()
+{
+    static (float, float) Edges(RunEntry _) => (2.25f, 2.25f);
+    static RoadEntry Lane(string id, double z, double x0, double x1, string role = "visible", double y = 0)
+    {
+        var r = MakeRoad(id, [.. Enumerable.Range(0, 1 + (int)((x1 - x0) / 5)).Select(i => new[] { x0 + 5 * i, y, z })], MakeRun(0, (int)((x1 - x0) / 5), "service", role)); r.Role = role; return r;
+    }
+    static double Mid(RoadEntry r) => r.Points.MinBy(p => Math.Abs(p[0] - 60))![2];
+    var a = Lane("a", 0, -40, 160); var b = Lane("b", 4.2, 0, 120); var got = LaneGaps.Apply([a, b], Edges);
+    Check(got.Select(g => g.Id).SequenceEqual(["b", "a"]) && Math.Abs(Mid(b) - 5.3) < 0.01 && b.Points[0][2] == 4.2 && b.Points[^1][2] == 4.2, $"{string.Join(", ", got)}: {Mid(b):0.00}");
+    // an den Enden der kürzeren, die liegen bleiben, rückt die längere das Übrige ab
+    Check(Mid(a) == 0 && a.Points.Where(p => p[0] is > 0 and < 20 or > 100 and < 120).Min(p => p[2]) is < -0.4 and > -1.1 && a.Points[0][2] == 0 && a.Points[^1][2] == 0, $"die längere: {a.Points.Min(p => p[2]):0.0}");
+    // befahrene Straße, andere Höhe, aufeinander, weit genug: bleibt
+    b = Lane("b", 4.2, 0, 120, "connector"); a = Lane("a", 0, -40, 160, "connector"); Check(LaneGaps.Apply([a, b], Edges).Count == 0, "befahrene Straße gerückt");
+    foreach (var (z, y) in new[] { (4.2, 3.0), (0.5, 0.0), (6.0, 0.0) }) Check(LaneGaps.Apply([Lane("a", 0, -40, 160), Lane("b", z, 0, 120, "visible", y)], Edges).Count == 0, $"bei {z} m gerückt");
+    // auf beiden Seiten eng: bleibt
+    Check(LaneGaps.Apply([Lane("a", 0, -40, 160, "connector"), Lane("b", 4.2, 0, 120), Lane("c", 8.4, -40, 160, "connector")], Edges).Count == 0, "zwischen zwei Straßen gerückt");
+}
+
 static void LaybyWidened()
 {
     // Straße nach Osten, der Weg läuft 7 m daneben von (0, 0) nach (75, 0)
@@ -6811,7 +6884,7 @@ static void WallsFromOsm()
     // zu nah an der Straße: rückt an den Rand; ohne Autobahn daneben eine gewöhnliche Mauer
     var half = styles[yard][0].Width / 2;
     var m = Put(null, 0, [303, 100], [303, 160]);
-    Check(m.R is { Plain: 1, Noise: 0 } && m.C[0].Subcurves[0].Model.ToString() == cfg.Walls!["stone"].Model && m.C.All(c => c.Node.Position.X >= 300 + half + cfg.Walls!["stone"].Clearance - 0.05f && c.Node.Position.X < 309), $"Abstand {m.C[0].Node.Position.X}");
+    Check(m.R is { Plain: 1, Noise: 0 } && m.C[0].Subcurves[0].Model.ToString() == cfg.Walls!["stone"].Model && m.C.All(c => c.Subcurves[0].Look.ToString() == "light") && m.C.All(c => c.Node.Position.X >= 300 + half + cfg.Walls!["stone"].Clearance - 0.05f && c.Node.Position.X < 309), $"Abstand {m.C[0].Node.Position.X}");
     Check(Put("noise_barrier", 1, [20, 100], [20, 160]).R is { Bridge: 1, Items.Count: 0 } && Put(null, 0, [900, 0], [900, 60]).R is { Far: 1, Items.Count: 0 }, "Brücke oder weit weg");
 }
 

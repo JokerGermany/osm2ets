@@ -479,15 +479,17 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         cpr = Projector(profile.crs, profile.origin_lonlat)
         def real_xy(ll):
             return cpr.forward(ll[:, 0], ll[:, 1])
+        # gewöhnliche Wege, die an ihnen hängen: Über sie kommt ein sonst offenes Ende an die Karte
+        own = {n for w in extra for n in w.nodes}
+        near = [w for w in all_ways if w.tags.get("highway") not in _FOOT and own.intersection(w.nodes)]
+        cloc.update(read_node_locations(input_path, {n for w in near for n in w.nodes}))
         found = closed_roads(extra, selected, cloc, profile, real_xy, seen=seen, near_m=vis_near,
                              stretch_m=ext["visible_stretch_m"] * profile.scale_h, link_m=ext["visible_join_m"] * profile.scale_h,
-                             yards=yards if sites else None, lanes=lanes, keep_off=_fuel_sites(input_path, real_xy), on_lots=on_lots)
+                             yards=yards if sites else None, lanes=lanes, keep_off=_fuel_sites(input_path, real_xy), on_lots=on_lots,
+                             open_ways=near, open_m=ext["visible_link_m"] * profile.scale_h)
         vis_stats["closed"] = len(found)
         if found:
             log.info("%d gesperrte Wege und Fahrgassen in Sicht", len(found))
-            tips = {n for e in found for n in (e.u, e.v)}
-            near = [w for w in all_ways if w.tags.get("highway") not in _FOOT and tips.intersection(w.nodes)]
-            cloc.update(read_node_locations(input_path, {n for w in near for n in w.nodes}))
             links = closed_links(near, found, selected, cloc, profile, real_xy, ext["visible_link_m"] * profile.scale_h)
             if links:
                 log.info("%d kurze Wege schließen sie an die Karte an", len(links))

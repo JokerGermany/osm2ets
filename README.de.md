@@ -409,7 +409,9 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
    - Gesperrte Straßen und Feldwege (`access=no|private`) und Fahrgassen abseits der Parkplätze, die man sieht, kommen ebenso dazu, ohne befahrbar
      zu werden (`extras.visible_closed`, `false` = aus). Auf Firmenflächen nur dicht an der Strecke. Nicht dabei sind Umfahrten unter 120 m um ein
      Haus und Wege an einer Tankstelle oder bis 40 m daneben: Der Writer ersetzt sie durch sein Prefab und braucht die Straße davor für die Zufahrt.
-     Endet so ein Weg offen neben einem Weg der Karte, kommt ein gewöhnlicher Weg bis 50 m dazwischen (`extras.visible_link_m`) auch dazu.
+     Endet so ein Weg offen neben einem Weg der Karte, kommt ein gewöhnlicher Weg bis 50 m dazwischen (`extras.visible_link_m`) auch dazu, etwa die
+     Einfahrt vom Tor zur Straße: hinter einem querenden Fußweg weiter bis zur Fahrbahn, und das Stück hinter dem Tor bleibt, auch wenn es kürzer
+     als 15 m ist.
      Verdeckte gesperrte Wege zwischen zwei gezeigten kommen bis 150 m dazu (`extras.visible_join_m`), auch über mehrere OSM-Wege hinweg.
    - Setzt eine Grundstückszufahrt einen Service-Weg der Karte an seiner Ecke geradeaus fort, hängt sie dort an ihm, damit der Writer eine
      Einmündung bauen kann.
@@ -799,6 +801,11 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
 - An versetzten und kleinen Einmündungen werden befestigte Arme, die dicht hinter dem Prefab enger als 16 m Radius biegen, auf bis zu 45 m in
   einem weiteren Bogen geführt, höchstens 4 m neben ihrer Linie. An einem Knick der Straße rückt ein Feldweg so weit, dass der Bogen
   Platz hat und das Stück bis zur nächsten Kreuzung höchstens 13 % steil wird (aus: `OSM2ETS_NO_EASE=1`).
+- Hinter dem Anschlussbogen einer Kreuzung liegt eine Zufahrt wieder auf ihrer Linie. Auf langen Geraden ohne OSM-Punkte reichte der Bogen bis zum
+  nächsten Punkt und lag bis 15 m daneben; dort endet er jetzt so früh, wie es sein Radius zulässt: 12 m auf Zufahrten, die man nur sieht, 20 m auf
+  befahrbaren; breitere Straßen behalten den weiten Bogen (aus: `OSM2ETS_NO_KEEPLINE=1`).
+- Zwei Zufahrten nebeneinander, deren Linien in OSM nur rund 4 m auseinanderliegen: Die kürzere, die man nur sieht, rückt ab, bis 0,8 m Grün zwischen den
+  Fahrbahnen liegen, höchstens 3 m; neben ihren festen Enden die andere (`LaneGaps.cs`; aus: `OSM2ETS_NO_LANEGAPS=1`).
 - Liefe der weite Anschlussbogen eines schrägen Kreuzungsarms durch Häuser, an denen die Straße in OSM vorbeiführt, kommt ein engerer
   Bogen (Radius ab 9 m), der näher an ihrer Linie bleibt (aus: `OSM2ETS_NO_AVOID_HOUSES=1`).
 - Straßen, die neben einer Autobahn oder Rampe zur Seite rücken, behalten ihre Enden an Prefabs; die Verschiebung läuft dort auf 25 m aus
@@ -830,7 +837,10 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
 - Ein freier Rechtsabbieger, der spitz in eine Kreuzung mit drei anderen Straßen läuft, endet am Fahrbahnrand. Ein befahrbarer nur, wenn man auf den anderen
   Straßen nach höchstens 300 m an seinen Anfang kommt; dann übernimmt die Kreuzung das Abbiegen, und man sieht ihn nur noch. An einer
   2+1-Straße gilt das auch ohne weitere Straße (dafür gibt es kein Prefab); ein an beiden Enden gelöster entfällt.
-- Zwei Zufahrten weniger als 10 m nebeneinander auf derselben Seite einer nur sichtbaren Straße: Eine behält die Einmündung, die kürzere endet davor.
+- Zwei Zufahrten weniger als 10 m nebeneinander auf derselben Seite einer nur sichtbaren Straße rücken auseinander, bis ihre Einmündungen direkt
+  aneinander passen (15,2 m, jede höchstens 5,5 m; aus: `OSM2ETS_NO_DRIVESPREAD=1`). Kommt gleich hinter einer die nächste Kreuzung, rückt sie weniger;
+  läge diese Kreuzung danach mehr als 4 m neben ihrer Stelle, läuft die Zufahrt dort durch, und der dritte Weg endet an ihrem Rand. Fehlt der Platz
+  oder liegen sie unter 6,5 m auseinander, behält eine die Einmündung, die kürzere endet davor.
   Die Ecke einer Straße mit drei oder mehr Spuren dicht neben einem querenden Weg wird als eine Straße gerundet.
 - Ein Service-Weg, der von einer Straße abgeht, weniger als 13 m neben ihr herläuft und wieder in sie mündet, rückt auf 15 bis 18 m hinaus. So mündet
   er an beiden Enden quer und bekommt eine Kreuzung; Häuser und andere Straßen begrenzen den Abstand.
@@ -1439,7 +1449,7 @@ dort kein Platz (Haus, Firmen-Depot), entfällt es. Das Protokoll zählt gesetzt
 
 `Walls.cs` baut `barrier=wall` als Kurven auf dem fertigen Gelände (`walls` in `mapping.jsonc`): `wall=noise_barrier` als Lärmschutzwand, ebenso Mauern ohne
 `wall=*`, die mindestens 50 m lang sind und zu 70 % höchstens 40 m neben einer Autobahn oder Kraftfahrstraße herlaufen; `material=concrete` als Betonmauer, alles
-andere als Steinmauer. Modelle nur nach ihren Namen gewählt; `height` wird gelesen, aber nicht umgesetzt. Steht die Mauer zu nah an einer Straße der Karte, rückt
+andere als Steinmauer. Modelle nur nach ihren Namen gewählt, `look` je Modell (Standard `default`; die Steinmauer kennt nur `light` und `dark`); `height` wird gelesen, aber nicht umgesetzt. Steht die Mauer zu nah an einer Straße der Karte, rückt
 sie bis 6 m an den Rand. Offen bleibt sie, wo eine Straße sie kreuzt, in Häusern, neben Brücken mit tiefer liegendem Boden und an Böschungen über 70 %. Weiter als
 60 m (Lärmschutz 150 m) von jeder Straße und auf Brücken (`layer` > 0) entfällt sie. Aus: `OSM2ETS_NO_WALLS=1`.
 

@@ -26,6 +26,8 @@ public sealed class WallSpec
     public string Variation { get; set; } = "";
     public string? Start { get; set; }
     public string? End { get; set; }
+    /// <summary>Look des Modells; hat es keinen „default“, meldet der Editor für jedes Stück „Unknown look name“.</summary>
+    public string Look { get; set; } = "default";
     /// <summary>Mindestabstand (m) der Mauer vom Rand einer Straße.</summary>
     public float Clearance { get; set; } = 1f;
     public ushort ViewDistance { get; set; } = 400;
@@ -39,6 +41,7 @@ public sealed class WallSpec
         if (name.Contains("retaining") && Height is not (> 0 and <= 20)) errors.Add($"{name}.height: 0–20 erwartet");
         if (Color is < 0 or > 15) errors.Add($"{name}.color: 0–15 erwartet");
         StyleSpec.CheckToken(Model, $"{name}.model", errors); StyleSpec.CheckToken(Variation, $"{name}.variation", errors);
+        StyleSpec.CheckToken(Look, $"{name}.look", errors);
         StyleSpec.CheckToken(Start, $"{name}.start", errors); StyleSpec.CheckToken(End, $"{name}.end", errors);
         if (Clearance is < 0 or > 20) errors.Add($"{name}.clearance: 0–20 erwartet");
     }
@@ -272,7 +275,7 @@ internal static class Walls
                 for (int k = 0; k < chain.Count; k++)
                 {
                     var c = chain[k]; var sc = c.Subcurves[0];
-                    sc.CenterPartVariation = spec.Variation; sc.FirstPart = k == 0 ? spec.Start ?? "" : ""; sc.LastPart = k == chain.Count - 1 ? spec.End ?? "" : "";
+                    sc.CenterPartVariation = spec.Variation; sc.Look = spec.Look; sc.FirstPart = k == 0 ? spec.Start ?? "" : ""; sc.LastPart = k == chain.Count - 1 ? spec.End ?? "" : "";
                     sc.Stretch = 1; sc.Scale = 1; sc.Seed = (uint)(StableSeed(w.Osm) + k + row * 1000); c.ColorVariant = (TruckLib.Nibble)spec.Color;
                     c.UseLinearPath = true; c.Collision = true; c.Shadows = true; c.ViewDistance = spec.ViewDistance;
                     map.AddSector(Map.GetSectorOfCoordinate((c.Node.Position + c.ForwardNode.Position) / 2f));

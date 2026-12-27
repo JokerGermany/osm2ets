@@ -74,6 +74,57 @@ public static partial class Junctions
         return log.Count;
     }
 
+    /// <summary>Zufahrten dicht nebeneinander auseinanderrücken, statt eine zu kürzen (aus: OSM2ETS_NO_DRIVESPREAD=1).</summary>
+    public static bool UseDriveSpread = Environment.GetEnvironmentVariable("OSM2ETS_NO_DRIVESPREAD") != "1";
+    /// <summary>Halbe Länge (m) der Einmündung <see cref="TMINIM"/>; so weit rückt eine höchstens; liegen zwei Knoten dichter beisammen als DriveOne m, ist es eine Zufahrt; auf den ersten DriveBlend m kommt
+    /// eine verlegte Zufahrt auf ihre Linie zurück; DriveStiff: Anteil der Zufahrt, bei der kurz dahinter eine Kreuzung kommt; so weit (m) darf diese danebenliegen.</summary>
+    const float DriveHalf = 7.6f, DriveMost = 5.5f, DriveOne = 6.5f, DriveBlend = 25f, DriveStiff = 0.3f, DriveOff = 4f;
+
+    /// <summary>
+    /// Zwei Zufahrten zweigen so dicht nebeneinander auf derselben Seite ab, dass für die zweite Einmündung ein paar Meter fehlen. Läuft die Straße dort gerade und
+    /// ist Platz, rücken die Knoten auseinander, bis die beiden Einmündungen aneinander passen: jede um die Hälfte; kommt nur bei einer gleich dahinter die nächste
+    /// Kreuzung, rückt sie weniger als die andere, sonst läge auch diese Kreuzung weit neben ihrer Stelle.
+    /// </summary>
+    static bool SpreadDrives(Func<RoadEntry, bool, int> armsAtFarEnd, RoadEntry link, (RoadEntry R, bool AtStart) mainA, (RoadEntry R, bool AtStart) driveA, (RoadEntry R, bool AtStart) mainB, (RoadEntry R, bool AtStart) driveB)
+    {
+        float gap = (float)Interchanges.ArcLengthOf(link), need = 2 * DriveHalf - gap;
+        if (!UseDriveSpread || gap < DriveOne || need <= 0 || mainA.R == mainB.R || driveA.R == driveB.R || new[] { driveA, driveB }.Any(d => d.R == mainA.R || d.R == mainB.R)) return false;
+        var u = Vector2.Normalize(P(link.Points[^1]) - P(link.Points[0]));
+        // Platz auf der Straße hinter der Einmündung; an deren anderem Ende braucht vielleicht noch eine Kreuzung ihren Arm
+        float Room((RoadEntry R, bool AtStart) m, Vector2 on)
+        {
+            if (m.R.Closed || m.R.Runs.Any(x => x.Bridge || x.Tunnel || x.Oneway)) return 0;
+            float len = (float)Interchanges.ArcLengthOf(m.R), s = 0;
+            while (s < need + DriveHalf && s + 2 < len && Vector2.Dot(Vector2.Normalize(PointAlong(m.R, m.AtStart, s + 2) - PointAlong(m.R, m.AtStart, s)), on) > 0.985f) s += 0.5f;
+            return Math.Clamp(MathF.Min(s - DriveHalf, len - DriveHalf - MinTail - (armsAtFarEnd(m.R, m.AtStart) > 2 ? DriveHalf : 0)), 0, MathF.Min(need, DriveMost));
+        }
+        float ra = Room(mainA, -u), rb = Room(mainB, u); if (ra + rb < need) return false;
+        bool Stiff((RoadEntry R, bool AtStart) d) => Interchanges.ArcLengthOf(d.R) < DriveBlend && armsAtFarEnd(d.R, d.AtStart) > 2;
+        bool sa = Stiff(driveA), sb = Stiff(driveB); float a = Math.Clamp(sa == sb ? need / 2 : need * (sa ? DriveStiff : 1 - DriveStiff), need - rb, ra), b = need - a;
+        // der Arm des Prefabs muss auf die Zufahrt passen
+        if (new[] { driveA, driveB }.Any(d => d.R.Closed || Interchanges.ArcLengthOf(d.R) < PavedArm + 3)) return false;
+        Move(mainA, driveA, true, a); Move(mainB, driveB, false, b); link.LengthM = Interchanges.ArcLengthOf(link);
+        return true;
+
+        void Move((RoadEntry R, bool AtStart) m, (RoadEntry R, bool AtStart) d, bool start, float by)
+        {
+            if (by < 0.05f) return;
+            Vector2 to = PointAlong(m.R, m.AtStart, by), off = to - P(link.Points[start ? 0 : ^1]); double[] q = [to.X, HeightAt(m.R, m.AtStart, by), to.Y];
+            Overlaps.CutEnd(m.R, m.AtStart, by); m.R.LengthM = Interchanges.ArcLengthOf(m.R);
+            Prepend(link, start, q);
+            var r = d.R; if (!d.AtStart) Connector.Reverse(r);
+            double len = Interchanges.ArcLengthOf(r), blend = Math.Min(DriveBlend, len), done = 0;
+            if (blend < len - 1) InsertPoint(r, blend);
+            for (int i = 0; i < r.Points.Count && done < blend - 0.01; i++)
+            {
+                var c = r.Points[i]; double left = 1 - done / blend;
+                if (i + 1 < r.Points.Count) done += Dist(c, r.Points[i + 1]);
+                r.Points[i] = [c[0] + off.X * left, i == 0 ? q[1] : c[1], c[2] + off.Y * left];
+            }
+            r.LengthM = Interchanges.ArcLengthOf(r); if (!d.AtStart) Connector.Reverse(r);
+        }
+    }
+
     /// <summary>Kürzer als <see cref="StubShort"/> m wird ein abgeschnittener Straßenrest an einer Kreuzung auf <see cref="StubLong"/> m verlängert.</summary>
     public const float StubShort = 15f, StubLong = 18f;
 

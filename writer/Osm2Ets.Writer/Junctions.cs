@@ -1107,7 +1107,7 @@ public static partial class Junctions
         static bool Fast((RoadEntry R, bool AtStart) e) => RunAt(e).Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link";
         // auch Kreuzungen aus Sichtstücken: Die kleinen Prefabs passen dort, und ein Fußweg am Knoten soll sie nicht verhindern
         static bool Real(List<(RoadEntry R, bool AtStart)> major) => major.Count(e => UseVisibleDetach || RunAt(e).Role != MappingConfig.VisibleRole) >= 3;
-        int detached = 0, joined = 0, removed = 0; var corners = new List<long>();
+        int detached = 0, joined = 0, removed = 0; var corners = new List<long>(); var apart = new List<string>();
         Detached.Clear();
         bool Detach((RoadEntry R, bool AtStart) m, List<RoadEntry> others, long node)
         {
@@ -1136,6 +1136,20 @@ public static partial class Junctions
             detached++;
             return true;
         }
+        // Gleich hinter einer gerückten Einmündung die nächste Kreuzung von Zufahrten: Deren Prefab hinge direkt an der Einmündung und übernähme ihre Richtung. Geht die
+        // Zufahrt schräg ab oder ist sie zu kurz für beide, läge die Kreuzung mehr als DriveOff m neben ihrer Stelle und schöbe die Straße dahinter durch Häuser – dann läuft die Zufahrt dort im Bogen
+        // durch, und der dritte Weg endet an ihrem Rand
+        void GoOn((RoadEntry R, bool AtStart) d, RoadEntry main)
+        {
+            if ((d.AtStart ? d.R.End : d.R.Start) is not { Kind: "node", OsmNode: long f } || Interchanges.ArcLengthOf(d.R) >= DriveBlend) return;
+            var l = Ends()[f]; var back = l.FirstOrDefault(e => e.R == d.R); var rest = l.Where(e => e.R != d.R).ToList();
+            if (rest.Count != 2 || rest[0].R == rest[1].R || l.Any(e => e.R.Closed || e.R.Role != MappingConfig.VisibleRole || RunAt(e) is not { Highway: "service", Oneway: false, Bridge: false, Tunnel: false })) return;
+            Vector2 mouth = P(d.R.Points[d.AtStart ? 0 : ^1]), node = P(d.R.Points[d.AtStart ? ^1 : 0]), u = Vector2.Normalize(P(main.Points[^1]) - P(main.Points[0])), n = new(-u.Y, u.X);
+            if (Vector2.Dot(n, node - mouth) < 0) n = -n;
+            var into = AwayWithin(back.R, back.AtStart, SmallAway); rest = [.. rest.OrderBy(e => Vector2.Dot(AwayWithin(e.R, e.AtStart, SmallAway), into))];
+            if (Vector2.Distance(mouth + n * (2 * PavedArm), node) < DriveOff || Vector2.Dot(AwayWithin(rest[0].R, rest[0].AtStart, SmallAway), into) > -0.8f) return;
+            if (Detach(rest[1], [back.R, rest[0].R], f)) JoinPair(roads, back, rest[0]);
+        }
         // 0. zwei Zufahrten dicht nebeneinander auf derselben Seite einer Straße: Für beide gibt es kein Prefab, die kürzere hört am Fahrbahnrand auf
         {
             // bis zu 10 m Straße bis zum Fußweg: zu kurz für einen Kreuzungsarm
@@ -1159,6 +1173,11 @@ public static partial class Junctions
                     .Where(q => q.A.R != q.B.R && Vector2.Dot(AwayWithin(q.A.R, q.A.AtStart, SmallAway), AwayWithin(q.B.R, q.B.AtStart, SmallAway)) > 0.87f).ToList();
                 if (pairs.Count != 1) continue;
                 var (a1, b1) = pairs[0]; bool first = Interchanges.ArcLengthOf(a1.R) < Interchanges.ArcLengthOf(b1.R);
+                if (SpreadDrives((r, st) => (st ? r.End : r.Start) is { Kind: "node", OsmNode: long f } ? ends[f].Count(x => !Minor(x)) : 0, k, la.First(e => e != a1), a1, lb.First(e => e != b1), b1))
+                {
+                    apart.Add($"{na}/{nb}"); GoOn(a1, k); GoOn(b1, k);
+                    continue;
+                }
                 var gone = first ? a1 : b1; long at = first ? na : nb;
                 Detach(gone, [.. (first ? la : lb).Where(e => e != gone).Select(e => e.R), k], at);
                 // Die Einmündung daneben ist breiter als die Fahrbahn: vor ihrem Prefab aufhören
@@ -1234,6 +1253,7 @@ public static partial class Junctions
                 if (minor.Select(m => Detach(m, majorRoads, node)).ToList().All(x => x))
                     warnings.Add($"Info: Knoten {node}: Feld-/Fußweg am Wechsel 2+1 ↔ Landstraße gelöst (Platz für den Übergang)");
             }
+        if (apart.Count > 0) warnings.Add($"Info: {apart.Count} Paare dicht benachbarter Zufahrten auseinandergerückt (Platz für zwei Einmündungen): Knoten {string.Join(", ", apart)}");
         if (corners.Count > 0) warnings.Add($"Info: an {corners.Count} Ecken zwei Straßen zu einer mit engem Bogen verbunden: Knoten {string.Join(", ", corners)}");
         if (detached + joined + removed > 0)
             warnings.Add($"Info: {detached} Feld-/Fußwege an Kreuzungen vom Knoten gelöst (am Fahrbahnrand gekürzt), {removed} kurze ganz entfernt, " +
@@ -2388,7 +2408,7 @@ public static partial class Junctions
     /// <summary>OSM-Knoten mit noch nicht gesetzter Kreuzung (dürfen kurze Arme „übernehmen“).</summary>
     public static readonly HashSet<long> PendingNodes = [];
 
-    public static void Reset() { Fixed.Clear(); PlacedEnds.Clear(); Dropped.Clear(); PendingNodes.Clear(); ShiftedForks.Clear(); ForksShifted = 0; HatchParent.Clear(); Dragged = 0; DraggedOn = 0; HousesAvoided.Clear(); PairFitted.Clear(); }
+    public static void Reset() { Fixed.Clear(); PlacedEnds.Clear(); Dropped.Clear(); PendingNodes.Clear(); ShiftedForks.Clear(); ForksShifted = 0; HatchParent.Clear(); Dragged = 0; DraggedOn = 0; HousesAvoided.Clear(); PairFitted.Clear(); KeptOnLine.Clear(); }
 
     /// <summary>Übergang HATCH11 → Einmündung mit Abbiegespur, an deren gegenüberliegendem Arm er liegt.</summary>
     public static readonly Dictionary<Plan, Plan> HatchParent = [];
@@ -4495,6 +4515,7 @@ public static partial class Junctions
                     continue;
                 }
             }
+            KeepLine(a.Road, atStart, n, -inward, lead, p.Bend[i]);
             var was = (Points: a.Road.Points.Select(q => (double[])q.Clone()).ToList(), Runs: a.Road.Runs.Select(x => x.Span(x.From, x.To)).ToList());
             if (atStart) Interchanges.SetHead(a.Road, n, -inward, lead, p.Bend[i], fromNode: SmoothFromNode);
             else Interchanges.SetTail(a.Road, n, inward, lead, p.Bend[i], fromNode: SmoothFromNode);

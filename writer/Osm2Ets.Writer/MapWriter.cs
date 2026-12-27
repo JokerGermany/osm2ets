@@ -309,6 +309,7 @@ public static class MapWriter
             int reached = Junctions.ReachPrefabs(junctionPlans, run => mapping.Resolve(run).Width / 2);
             if (reached > 0) warnings.Add($"Info: {reached} gelöste Feld-/Fußwege bis an den Rand des Kreuzungs-Prefabs verlängert");
             Junctions.TuckAtSide50(junctionPlans, run => mapping.Resolve(run).Width / 2);
+            if (Junctions.KeptOnLine.Count > 0) warnings.Add($"Info: {Junctions.KeptOnLine.Count} Kreuzungsarme gleich hinter ihrem Bogen zurück auf der Linie (auf einer langen Geraden lagen sie bis zu deren Ende daneben): {string.Join(", ", Junctions.KeptOnLine)}");
             if (Junctions.HousesAvoided.Count > 0) warnings.Add($"Info: {Junctions.HousesAvoided.Count} Kreuzungsarme enger angeschlossen, der weite Bogen lief durch Häuser: {string.Join(", ", Junctions.HousesAvoided)}");
             int asideOf = OneWayForks.Clear(valid, junctionPlans, p => [.. JunctionLowerRoads([p], prefabs, true).Where((_, i) => i % 3 == 0).Select(l => l.Points.Select(q => new Vector2((float)q[0], (float)q[2])).ToList())],
                 run => mapping.Resolve(run) is var st ? (st.Width / 2 - st.ModelCenter, st.Width / 2 + st.ModelCenter) : default);
@@ -516,6 +517,8 @@ public static class MapWriter
             MinorPush.Apply(valid, run => { var st = mapping.Resolve(run); return (st.Width / 2, st.ModelCenter); }, pfObs, warnings, links: true);
             MinorPush.Apply(valid, run => { var st = mapping.Resolve(run); return (st.Width / 2, st.ModelCenter); }, pfObs, warnings);
             MinorPush.Apply(valid, run => { var st = mapping.Resolve(run); return (st.Width / 2, st.ModelCenter); }, pfObs, warnings, tracks: true, junctions: junctionLanes);
+            if (LaneGaps.Apply(valid, run => mapping.Resolve(run) is var st ? (st.Width / 2 - st.ModelCenter, st.Width / 2 + st.ModelCenter) : default) is { Count: > 0 } gaps)
+                warnings.Add($"Info: {gaps.Count} Zufahrten von einer Straße dicht daneben weggerückt, höchstens {gaps.Max(g => g.M):0.0} m: {string.Join(", ", gaps.Select(g => g.Id))}");
             RProbe("push", valid);
             var pathCorners = CarParks.PathCorners(valid, input.CarParks);
             int offWalls = OsmBuildings.PathsOffBuildings(valid, input.Buildings);

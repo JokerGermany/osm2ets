@@ -617,7 +617,8 @@ def _length(xy) -> float:
 
 
 def closed_roads(ways: list, edges: list, loc: dict, profile, to_xy, seen=None, near_m: float = 60.0, stretch_m: float = 50.0,
-                 link_m: float = 150.0, yards=None, lanes=frozenset(), step_m: float = 10.0, keep_off=None, on_lots=frozenset()) -> list:
+                 link_m: float = 150.0, yards=None, lanes=frozenset(), step_m: float = 10.0, keep_off=None, on_lots=frozenset(),
+                 open_ways=(), open_m: float = 50.0) -> list:
     """Wege, die im Netz fehlen, aber neben der Strecke zu sehen sind: gesperrte (access=no|private) und Fahrgassen abseits der
     Parkplätze. Befahrbar werden sie nicht, sie bekommen die Rolle 'visible'.
 
@@ -629,7 +630,9 @@ def closed_roads(ways: list, edges: list, loc: dict, profile, to_xy, seen=None, 
     (``lanes``, OSM-Wege) verbinden dort Parkplätze und bleiben. Auf ``keep_off`` (Umriss in Echtmetern: Tankstellen samt Umgebung) kommt
     keine Kante dazu, die dort liegt oder dort an eine Straße der Karte stößt: Der Writer ersetzt die Wege der Tankstelle durch ihr Prefab
     und braucht für dessen Zufahrt eine freie Straße davor. ``on_lots``: Fahrgassen auf Parkplätzen (OSM-Wege), sie zeichnet der Writer mit
-    dem Platz; nur Stücke bis LOT_LINK_M verbinden hier zwei andere Wege (vom Parkdeck zur Brücke auf die Straße)."""
+    dem Platz; nur Stücke bis LOT_LINK_M verbinden hier zwei andere Wege (vom Parkdeck zur Brücke auf die Straße). ``open_ways``: gewöhnliche
+    Wege, die an diesen hängen. Ein kurzer Stummel bleibt, wenn sie ihn über höchstens ``open_m`` an die Karte anschließen (closed_links): Er ist die
+    Einfahrt, etwa vom Tor eines Parkplatzes zur Straße."""
     import numpy as np
     from shapely import STRtree
     from shapely.geometry import LineString, Point
@@ -753,8 +756,9 @@ def closed_roads(ways: list, edges: list, loc: dict, profile, to_xy, seen=None, 
             continue
         e = cand[i]
         out.append(replace(e, i0=e.i0 + a, i1=e.i0 + b, role=ROLE_VISIBLE))
-    # Stummel unter 15 m, die frei enden
+    # Stummel unter 15 m, die frei enden, außer es geht dort auf einem gewöhnlichen Weg zur Karte weiter
     xy_of = {n: to_xy(np.array([loc[n]], float))[0] for e in out for n in e.node_ids()}
+    known |= {n for e in closed_links(open_ways, out, edges, loc, profile, to_xy, open_m) for n in (e.u, e.v)} if open_ways else set()
     while True:
         use: dict = {}
         for e in out:
@@ -768,11 +772,13 @@ def closed_roads(ways: list, edges: list, loc: dict, profile, to_xy, seen=None, 
 
 def closed_links(ways: list, found: list, edges: list, loc: dict, profile, to_xy, link_m: float) -> list:
     """Kurze gewöhnliche Wege (bis ``link_m`` Echtmeter), über die ein sonst offenes Ende eines gesperrten Wegs (``found``, aus
-    closed_roads) an den nächsten Weg der Karte (``edges``) kommt: Als die Lücken der übrigen Wege geschlossen wurden, fehlte er noch."""
+    closed_roads) an den nächsten Weg der Karte (``edges``) kommt: Als die Lücken der übrigen Wege geschlossen wurden, fehlte er noch.
+    Kreuzt davor ein Fußweg der Karte, geht es hinter ihm weiter bis zur Straße."""
     import numpy as np
     from .network import ROLE_RAIL, ROLE_VISIBLE, Network, is_bridge, is_tunnel
     roads = [e for e in edges if e.role != ROLE_RAIL]
     known = {n for e in roads for n in e.node_ids()}
+    streets = {n for e in roads if e.highway not in FOOT_ONLY for n in e.node_ids()}
     use: dict = {}
     for e in found:
         for n in (e.u, e.v):
@@ -780,16 +786,36 @@ def closed_links(ways: list, found: list, edges: list, loc: dict, profile, to_xy
     free = {n for n, k in use.items() if k == 1 and n not in known}
     drawn = {frozenset(p) for e in roads + found for p in zip(e.node_ids(), e.node_ids()[1:])}
     ways = [w for w in ways if free.intersection(w.nodes) and not is_bridge(w.tags) and not is_tunnel(w.tags) and all(n in loc for n in w.nodes)]
-    out = []
+    at: dict = {}                        # Knoten → [(anderer Knoten, Länge, Kante)]
     for e in split_edges(Network(ways, profile).edges, known | free):
         ids = e.node_ids()
-        if not (e.u in free and e.v in known or e.v in free and e.u in known) or any(frozenset(p) in drawn for p in zip(ids, ids[1:])):
+        if e.u == e.v or any(frozenset(p) in drawn for p in zip(ids, ids[1:])):
             continue
-        xy = to_xy(np.array([loc[n] for n in ids], float))
-        if sum(math.dist(p, q) for p, q in zip(xy, xy[1:])) <= link_m:
+        length = _length(to_xy(np.array([loc[n] for n in ids], float)))
+        at.setdefault(e.u, []).append((e.v, length, e))
+        at.setdefault(e.v, []).append((e.u, length, e))
+    out: dict = {}
+    for n in sorted(free.intersection(at)):
+        # kürzeste Kette bis zu einer Straße, ohne die bis zu irgendeinem Weg der Karte
+        first = None
+        heap, done = [(0.0, n, ())], set()
+        while heap:
+            d, m, path = heapq.heappop(heap)
+            if m in done:
+                continue
+            done.add(m)
+            if m in known and first is None or m in streets:
+                first = path
+                if m in streets:
+                    break
+            for k, (o, length, _) in enumerate(at.get(m, ())):
+                if o not in done and d + length <= link_m and (o not in free or o == n):
+                    heapq.heappush(heap, (d + length, o, path + ((m, k),)))
+        for m, k in first or ():
+            e = at[m][k][2]
             e.role = ROLE_VISIBLE
-            out.append(e)
-    return out
+            out[id(e)] = e
+    return list(out.values())
 
 
 def split_edges(edges: list, nodes: set, keep: list = ()) -> list:

@@ -404,7 +404,9 @@ In addition, in every level (`extras` and `industry` in the profile):
    - Closed roads and tracks (`access=no|private`) and parking aisles away from car parks that can be seen are included as well, without becoming
      drivable (`extras.visible_closed`, `false` = off). On company areas only next to the route. Left out are loops under 120 m around a house and
      ways at a petrol station or within 40 m of it: the writer replaces them by its prefab and needs the road in front for the access.
-     If one ends open next to a way of the map, an ordinary way of up to 50 m between them (`extras.visible_link_m`) is included, too.
+     If one ends open next to a way of the map, an ordinary way of up to 50 m between them (`extras.visible_link_m`) is included, too, such as the
+     entry from a gate to the road: it goes on behind a crossing foot way up to the carriageway, and the piece behind the gate stays even if it
+     is shorter than 15 m.
      Hidden closed ways between two shown ones are filled in up to 150 m (`extras.visible_join_m`), also across several OSM ways.
    - A driveway that continues a service road of the map straight on at its corner is joined to it there, so that the writer can build a junction.
    - Gaps in the network up to 50 m are closed (`extras.visible_link_m`, 0 = off): a piece that ends that close to a node
@@ -793,6 +795,11 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - At moved and small junctions, paved arms that turn tighter than 16 m radius right behind the prefab are laid in a wider curve over up to 45 m,
   at most 4 m off their line. At a bend of the road a track moves so far that the curve fits and the piece up to the next junction gets
   at most 13 % steep (off: `OSM2ETS_NO_EASE=1`).
+- Behind the connecting curve of a junction a drive is back on its line. On long straights without OSM points the curve reached to the next point and
+  lay up to 15 m off; it now ends there as early as its radius allows: 12 m on drives that are only seen, 20 m on drivable ones; wider roads keep
+  the wide curve (off: `OSM2ETS_NO_KEEPLINE=1`).
+- Two drives side by side whose lines are only about 4 m apart in OSM: the shorter one that is only seen moves aside until 0.8 m of green lie
+  between the carriageways, at most 3 m; beside its fixed ends the other one does (`LaneGaps.cs`; off: `OSM2ETS_NO_LANEGAPS=1`).
 - If the wide curve onto a slanting junction arm would run through houses that the road passes by in OSM, a tighter curve (radius from 9 m)
   that stays closer to its line is used (off: `OSM2ETS_NO_AVOID_HOUSES=1`).
 - Roads moved sideways next to a motorway or ramp keep their ends at prefabs; the shift fades out over 25 m there (`OSM2ETS_PUSH_PREFABENDS=0`: as
@@ -823,7 +830,10 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - A slip road that runs into a junction of three other roads at a sharp angle ends at the road edge. A drivable one only if its start can be
   reached over the other roads within 300 m; the junction then takes over the turn and the slip road is only visible. On a 2+1 road the same
   holds without a further side road (there is no prefab for it); a slip road cut off at both ends is dropped.
-- Two drives less than 10 m apart on the same side of a sight-only road: one keeps the junction, the shorter one ends in front of it. A corner
+- Two drives less than 10 m apart on the same side of a sight-only road move apart until their junctions fit side by side (15.2 m, each by at most
+  5.5 m; off: `OSM2ETS_NO_DRIVESPREAD=1`). If the next junction follows right behind one of them, that one moves less; if this junction then lay more
+  than 4 m off its place, the drive runs through there and the third way ends at its edge. Without room, or if they are less than 6.5 m apart, one
+  keeps the junction and the shorter one ends in front of it. A corner
   of a road with three or more lanes close to a crossing path is rounded as one road.
 - A service road that leaves a road, runs less than 13 m beside it and joins it again is moved out to 15–18 m, so that both ends meet the road at a
   right angle and get a junction; closer only if houses or other roads are in the way.
@@ -1422,7 +1432,7 @@ room (house, company depot) it is left out. The log counts what was placed and l
 
 `Walls.cs` builds `barrier=wall` as curves on the finished terrain (`walls` in `mapping.jsonc`): `wall=noise_barrier` as a noise barrier, likewise walls without
 `wall=*` that are at least 50 m long and run for 70 % within 40 m of a motorway or trunk road; `material=concrete` as a concrete wall, everything else as a stone
-wall. The models were chosen by name only; `height` is read but not used. A wall too close to a road of the map moves up to 6 m to its edge. It stays open where a
+wall. The models were chosen by name only, `look` per model (default `default`; the stone wall only knows `light` and `dark`); `height` is read but not used. A wall too close to a road of the map moves up to 6 m to its edge. It stays open where a
 road crosses it, inside houses, beside bridges with lower ground and on slopes above 70 %. Farther than 60 m (noise barriers 150 m) from any road and on bridges
 (`layer` > 0) it is left out. Off: `OSM2ETS_NO_WALLS=1`.
 

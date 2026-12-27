@@ -214,6 +214,38 @@ def test_closed_ways_fill_a_gap_together(profile):
     assert got(100.0) == set()
 
 
+def test_entry_behind_a_gate_keeps_its_road(profile):
+    """Vom Tor eines gesperrten Hofs führt ein gewöhnlicher Weg über den Gehweg zur Straße: Das 6 m lange Stück zwischen Tor und Hof bleibt, und der Weg
+    schließt es bis zur Straße an, nicht nur bis zum Gehweg. Führt er nirgends hin oder ist er zu lang, fällt der Stummel weg."""
+    from array import array
+
+    from osm2ets.extras import closed_links, closed_roads
+    from osm2ets.geometry import Projector
+    from osm2ets.network import Network
+    from osm2ets.osmread import Way
+    pr = Projector(profile.crs, profile.origin_lonlat)
+
+    def xy(ll):
+        return pr.forward(ll[:, 0], ll[:, 1])
+
+    def got(entry, open_m=50.0):
+        nodes = {81: _pt(-300, 0), 82: _pt(0, 0), 83: _pt(300, 0), 91: _pt(-300, 4), 92: _pt(0, 4), 93: _pt(300, 4),
+                 84: _pt(0, 7), 85: _pt(0, 13), 86: _pt(-60, 13), 87: _pt(60, 13), 88: _pt(0, -20)}
+        W = {i: Way(id=i, nodes=array("q", n), tags=t) for i, n, t in (
+            (1, [81, 82, 83], {"highway": "tertiary"}), (2, [91, 92, 93], {"highway": "footway"}), (3, entry, {"highway": "service"}),
+            (4, [84, 85], {"highway": "service", "access": "private"}), (5, [86, 85, 87], {"highway": "service", "access": "private"}))}
+        roads = Network([W[1], W[2]], profile).edges
+        for e in roads:
+            e.role = "visible"
+        found = closed_roads([W[4], W[5]], roads, nodes, profile, xy, seen=lambda lon, lat: True, open_ways=[W[3]] if entry else [], open_m=open_m)
+        links = closed_links([W[3]], found, roads, nodes, profile, xy, open_m) if entry else []
+        return {e.way.id for e in found}, {frozenset((e.u, e.v)) for e in links}
+    assert got([]) == ({5}, set())
+    assert got([82, 92, 84]) == ({4, 5}, {frozenset((82, 92)), frozenset((92, 84))})
+    assert got([82, 92, 84], open_m=5.0) == ({4, 5}, {frozenset((92, 84))})
+    assert got([82, 92, 84], open_m=2.0) == ({5}, set())
+
+
 def test_car_park_deck_reaches_the_road_over_a_short_bridge(profile):
     """Gesperrter Weg vom Parkdeck: ein 6 m langes Stück Fahrgasse und ein 10 m langer Steg verbinden ihn mit der Straße. Über eine längere
     Brücke kommt er nicht hin, und eine Fahrgasse auf dem Platz bleibt für sich weg."""
