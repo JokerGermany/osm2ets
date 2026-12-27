@@ -140,6 +140,8 @@ public static class CarParks
     public const float ExitClear = 2.1f;
     /// <summary>So weit (m) bleibt vor den Plätzen frei, die eine Reihe bis in die Ecke verlängern.</summary>
     public const float CornerExit = 3.5f;
+    /// <summary>Weg höchstens so weit (m) vor der Ausfahrt einer Reihe in der Ecke, um die er biegt.</summary>
+    public const float CornerReach = 6f;
     /// <summary>So nah (m) hinter einer Kante liegt der Rand einer Fahrgasse, zu der sich die Plätze an der Kante öffnen.</summary>
     public const float OutsideLane = 3f;
     public static bool AislesEnabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_AISLE_ROWS") != "1";
@@ -718,6 +720,7 @@ public static class CarParks
     public const float EntryStub = 3f;
     /// <summary>Parkplatz ohne Depot: Abstand (m) der Reihen zu den Spuren eines Kreuzungs-Prefabs (dessen Fahrbahn drückt
     /// das Gelände daneben nach unten) und Tiefe (m) der ebenen Fläche hinter den Reihen.</summary>
+    public const float MouthFront = 1.1f;
     public const float MouthClear = 4f, RowBehind = 1.5f;
     /// <summary>Abstand (m) der eingeebneten Gasse vom Ende dieses Arms.</summary>
     public const float ArmClear = 9f;
@@ -936,7 +939,7 @@ public static class CarParks
                         if (Vector2.Distance(q0, q1) > 1e-3f && !Built(q0, q1)) aisleSegs.Add((q0, q1));
                     }
                 }
-            bool Free(Yards.Box b, float edge = EdgeClear, float lane = AisleHalf)
+            bool Free(Yards.Box b, float edge = EdgeClear, float lane = AisleHalf, Vector2? ahead = null)
             {
                 if (AislesEnabled) foreach (var sg in aisleSegs) if (b.Hits(sg.A, sg.B, lane)) return false;
                 // ganz auf der Fläche (Rand und Inneres im 2-m-Raster)
@@ -945,7 +948,12 @@ public static class CarParks
                         if (!InRing(ring, b.C + b.U * a + b.V * c)) return false;
                 foreach (var c in b.Corners(edge)) if (!InRing(ring, c)) return false;
                 foreach (var o in nb) if (b.Overlaps(o, BuildingClear)) return false;
-                foreach (var q in nl) if (b.Contains(q, lane <= NarrowLine ? RoadClear : depot is null ? MouthClear : edge < 0 ? AisleLaneClear : LaneClear)) return false;
+                // Reihe am Rand eines Platzes: neben einer Einfahrt viel Abstand, zu einer Spur, die nur davor (ahead: Ausfahrt der Reihe) vorbeiführt, wenig
+                if (depot is null && edge < 0 && lane > NarrowLine && ahead is { } fw)
+                {
+                    foreach (var q in nl) { var l = b.Local(q); if (MathF.Abs(l.X) <= b.HL + MouthClear && MathF.Abs(l.Y) <= b.HW + (Vector2.Dot(q - b.C, fw) > 0 ? MouthFront : MouthClear)) return false; }
+                }
+                else foreach (var q in nl) if (b.Contains(q, lane <= NarrowLine ? RoadClear : depot is null ? MouthClear : edge < 0 ? AisleLaneClear : LaneClear)) return false;
                 foreach (var zn in nz)
                 {
                     foreach (var q in zn) if (b.Contains(q, ZoneClear)) return false;
@@ -1067,6 +1075,9 @@ public static class CarParks
             // Randreihen: entlang der Kanten der Fläche Reihen à fünf Plätze, Fahrgasse nach innen frei (nicht auf
             // Blöcken, Gebäuden, Depots); Modelle gemischt, fest je Fläche
             int rows = 0, kerbs = 0;
+            // befestigte Flächen daneben: Höfe von Supermärkten und Autohäusern, andere Parkplätze
+            var paved = input.Buildings.Where(b => b.Site is { Count: > 2 }).Select(b => b.Site!).Concat(input.CarParks.Where(p => p != park && p.Points.Count > 2).Select(p => p.Points))
+                .Select(l => l.Select(q => new Vector2((float)q[0], (float)q[1])).ToArray()).Where(l => l.Any(q => nearBox.Contains(q)) || nearBox.Corners().Any(q => InRing(l, q))).ToList();
             if (RowsEnabled)
             {
                 var taken = best.Concat(trucks).ToList();
@@ -1096,7 +1107,7 @@ public static class CarParks
                         var need = viaRoad ? new Yards.Box(c + n * (depth / 2 + RoadAisle / 2), u, rl / 2, RoadAisle / 2) : aisle;
                         if (narrow) need = new Yards.Box(c + n * (depth / 2 + narrowNow / 2), u, rl / 2, narrowNow / 2);
                         string? why = taken.Any(o => box.Overlaps(o, RowGap / 2) || !roadAisle && need.Overlaps(o, 0)) || kept.Any(o => box.Overlaps(o, 0)) || corner.Any(o => box.Overlaps(o, 0)) || narrow && exits.Any(p => box.Contains(p, ExitClear)) ? "belegt"
-                            : !Free(box, tight || narrow ? tightEdge : roadAisle ? RoadRowEdge : EdgeClear, narrow ? line : AisleHalf) ? "nicht frei" : !Ground(box) ? "Gelände"
+                            : !Free(box, tight || narrow ? tightEdge : roadAisle ? RoadRowEdge : EdgeClear, narrow ? line : AisleHalf, n) ? "nicht frei" : !Ground(box) ? "Gelände"
                             : roadAisle || tight ? null
                             : nb.Any(o => aisle.Overlaps(o, 0)) || nz.Any(zn => aisle.Corners().Any(q => InRing(zn, q)) || zn.Any(q => aisle.Contains(q))) ? "Gasse blockiert"
                             : aisle.Corners().Count(q => InRing(ring, q)) < 2 ? "Gasse außerhalb" : null;
@@ -1368,6 +1379,31 @@ public static class CarParks
                                 break;
                             }
                 }
+                // Reihen an einem Weg neben dem Platz bis in die Ecke, in der er abbiegt: Dort liegt zwischen Reihe und Weg noch ein Stück Asphalt
+                void AlongCorner()
+                {
+                    bool Paved(Vector2 q) => InRing(ring, q) || paved.Any(p => InRing(p, q));
+                    foreach (var (c, u, n, stalls) in placedRows.ToList())
+                        foreach (float side in new[] { -1f, 1f })
+                        {
+                            var at = c; int have = stalls;
+                            for (int round = 0; round < 3; round++)
+                            {
+                                int got = 0;
+                                for (int st = 3; st >= 1 && got == 0; st--)
+                                {
+                                    var e = at + u * (side * (RowLen(have) / 2 + RowGap / 2 + 0.02f + RowLen(st) / 2));
+                                    var exit = new Yards.Box(e + n * (RowDepth / 2 + RoadAisle / 2), u, RowLen(st) / 2 - 0.05f, RoadAisle / 2);
+                                    if (InRing(ring, exit.C) || taken.Any(o => exit.Overlaps(o, 0)) || nb.Any(o => exit.Overlaps(o, 0)) || !exit.Corners(-0.5f).All(Paved)
+                                        || !ns.Any(g => g.Minor && g.Half > 1 && !g.Elevated && exit.Near(g.A, g.B, CornerReach))) continue;
+                                    if (!PlaceRow(e, u, n, true, $"Ecke n{st}", st, tightEdge: PackEdge, narrow: true)) continue;
+                                    corner.Add(exit); at = e; got = st;
+                                }
+                                if (got == 0) break;
+                                have = got;
+                            }
+                        }
+                }
                 if (park.Company == 0) EdgeRows(true);
                 // Gerade Außenkante mit schmaler Zufahrt davor: durchgehend an der Kante packen. Reihen, die der Straße
                 // folgen, klaffen an der Außenseite ihrer Knicke auseinander.
@@ -1404,6 +1440,7 @@ public static class CarParks
                         }
                     }
                 }
+                AlongCorner();
                 RoadAndAisleRows(3);   // kurze 2er-Reihen erst nach den Randreihen, sonst verdrängen sie längere
                 float area2 = 0;
                 for (int i = 0, j = ring.Length - 1; i < ring.Length; j = i++) area2 += ring[j].X * ring[i].Y - ring[i].X * ring[j].Y;

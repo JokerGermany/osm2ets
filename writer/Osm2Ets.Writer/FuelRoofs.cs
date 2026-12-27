@@ -134,7 +134,9 @@ internal static class FuelRoofs
             // Asphalt: Platz unter dem Dach und die Durchfahrt bis zu den Fahrwegen davor und dahinter; der Weg zum Shop folgt in PaveShops
             float ahead = ToRoad(around, box, 1), behind = ToRoad(around, box, -1);
             var pave = new Yards.Box(box.C + box.U * ((ahead - behind) / 2), box.U, box.HL + (ahead + behind) / 2, box.HW + PaveSide);
-            Sites.Add(($"fuel{Math.Abs(f.OsmWay)}", pave.Corners())); Pumps.Add((f.OsmWay, box));
+            // dazu die Fläche zwischen der Durchfahrt und den schmalen Fahrwegen, die um sie herumführen
+            var lanePoints = around.Roads.Where(r => r.Half <= LaneHalf).SelectMany(r => new[] { r.A, (r.A + r.B) / 2, r.B }).Where(q => box.Distance(q) < PaveMost);
+            Sites.Add(($"fuel{Math.Abs(f.OsmWay)}", Hull([.. pave.Corners(), .. lanePoints]))); Pumps.Add((f.OsmWay, box));
             if (f.Site is { Count: > 2 } yard && Mast(around, input.Buildings, [.. yard.Select(q => new Vector2((float)q[0], (float)q[1]))],
                 new(box.C, box.U, box.HL + DriveClear, box.HW + 1)) is { } mast)
             {

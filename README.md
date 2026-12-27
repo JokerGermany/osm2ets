@@ -900,7 +900,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   Stations without room for that (or without ways of the map on the site) within 80 m of a road of the map get free-standing pumps with a roof
   (`fuel_roofs[]`, `FuelRoofs.cs`: gas station truck modern 01/02 global, as SCS places them) under the OSM roof (`building=roof` on or within 12 m of
   the station, else its own outline, which they then replace), up to four next to each other in the direction of the service way below, on asphalt
-  that reaches to the lanes before and behind the pumps and around the shop. The service ways of the yard that hang on a road of the map become visible
+  that reaches to the lanes before, behind and around the pumps and around the shop. The service ways of the yard that hang on a road of the map become visible
   roads (`fuel.fuel_lanes`), except the drive-through below the roof and ways leaving the yard to nowhere. `OSM2ETS_NO_FUEL_ROOFS=1` disables them.
   The SCS prefabs are only the pumps; the roof above them (size as in OSM, 5 m clearance) and a mast by the road are models written into the mod
   (`FuelBrand.cs`, `model/osm2ets/fuel_*`, `def/world/model.osm2ets.sii`) in the colours of the brand (`fuel_brands` in mapping.jsonc) with its name
