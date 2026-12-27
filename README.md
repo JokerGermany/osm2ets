@@ -906,7 +906,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   (`FuelBrand.cs`, `model/osm2ets/fuel_*`, `def/world/model.osm2ets.sii`) in the colours of the brand (`fuel_brands` in mapping.jsonc) with its name
   (`brand`, else `name`) in plain letters. With `--logos` the image of a matching entry in logos.jsonc replaces the letters. The pumps keep the SCS brand.
   The shop (building with `amenity=fuel` on it or inside it) becomes gas shop 02 with its front to the pumps where it fits. Supermarkets (`shop=supermarket`,
-  built up to `buildings.market_m` from the drivable roads) get the same kind of mast beside them. `OSM2ETS_NO_MARKET_MASTS=1` disables these.
+  built up to `buildings.market_m` from the drivable roads) get the same kind of mast by the street,
+  never on a car park, a yard or an aisle. `OSM2ETS_NO_MARKET_MASTS=1` disables these.
 - Node roles and directions come from the `.ppd` files, variants/looks from the `.pmd`.
 
 ### Rest areas

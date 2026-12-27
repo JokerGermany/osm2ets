@@ -137,7 +137,7 @@ internal static class FuelRoofs
             // dazu die Fläche zwischen der Durchfahrt und den schmalen Fahrwegen, die um sie herumführen
             var lanePoints = around.Roads.Where(r => r.Half <= LaneHalf).SelectMany(r => new[] { r.A, (r.A + r.B) / 2, r.B }).Where(q => box.Distance(q) < PaveMost);
             Sites.Add(($"fuel{Math.Abs(f.OsmWay)}", Hull([.. pave.Corners(), .. lanePoints]))); Pumps.Add((f.OsmWay, box));
-            if (f.Site is { Count: > 2 } yard && Mast(around, input.Buildings, [.. yard.Select(q => new Vector2((float)q[0], (float)q[1]))],
+            if (f.Site is { Count: > 2 } yard && Mast(around, Paved(input), input.Buildings, [.. yard.Select(q => new Vector2((float)q[0], (float)q[1]))],
                 new(box.C, box.U, box.HL + DriveClear, box.HW + 1)) is { } mast)
             {
                 Set(map, FuelBrand.Totem(spec), mast.C, mast.U, level);
@@ -219,6 +219,7 @@ internal static class FuelRoofs
         var around = Pitches.Surroundings(map, roads, styles); int n = 0;
         var boxes = OsmBuildings.Boxes.Values.Select(b => b.Area).ToList();
         var things = map.MapItems.Values.OfType<Model>().Select(m => new Vector2(m.Node.Position.X, m.Node.Position.Z)).ToList();
+        var (rings, lanes) = Paved(input); rings.AddRange(ParkEdges.Shapes.Select(s => s.ToArray()));
         foreach (var b in todo)
         {
             var own = OsmBuildings.Boxes.Where(k => k.Key == b.Osm || k.Key.StartsWith(b.Osm + "/")).Select(k => k.Value.Area).ToList();
@@ -226,16 +227,29 @@ internal static class FuelRoofs
             var c = new Vector2((float)b.Center[0], (float)b.Center[1]); float r = (float)b.Length / 2 + MarketFar;
             var near = things.Where(q => Vector2.Distance(q, c) < r + 5).ToList(); var walls = boxes.Where(x => x.Distance(c) < r + 5).ToList();
             (Yards.Box Box, float Cost)? best = null;
+            var here = around with
+            {
+                Roads = [.. around.Roads.Where(s => Vector2.Distance((s.A + s.B) / 2, c) < r + 150)], Lanes = [.. around.Lanes.Where(q => Vector2.Distance(q, c) < r + 10)],
+                Zones = [.. around.Zones.Where(z => z.Any(q => Vector2.Distance(q, c) < r + 60))],
+            };
+            // an die Straße, von der man kommt, nicht an einen Lieferweg
+            var street = here with { Roads = [.. here.Roads.Where(s => s.Half > LaneHalf)] }; if (street.Roads.Count == 0) street = here;
             for (float x = -r; x <= r; x += 1) for (float z = -r; z <= r; z += 1)
             {
                 var p = c + new Vector2(x, z); float wall = own.Min(o => o.Distance(p));
                 if (wall is < 2.5f or > MarketFar) continue;
-                var (d, at, t) = Road(around, p); if (d < MastClear) continue;
-                float cost = d + 0.5f * wall; if (best is { } o1 && cost >= o1.Cost) continue;
-                var normal = d < 40 ? t : Vector2.Normalize(at - p);
+                if (rings.Any(g => Pitches.InRing(g, p))) continue;
+                if (Road(here, p).D < MastClear) continue;
+                var (d, at, t) = Road(street, p); float cost = d + 0.25f * wall; if (best is { } o1 && cost >= o1.Cost) continue;
+                // längs lesbar; im schmalen Streifen neben der Straße oder weit weg zur Straße hin
+                foreach (bool facing in d < 40 ? new[] { false, true } : [true])
+                {
+                float price = cost + (facing && d < 40 ? FacingCost : 0); if (best is { } o2 && price >= o2.Cost) continue;
+                var normal = facing ? Vector2.Normalize(at - p) : t;
                 var box = new Yards.Box(p, new(-normal.Y, normal.X), FuelBrand.TotemWidth / 2 + 0.3f, 0.6f);
-                if (!around.Free(box) || walls.Any(w => w.Overlaps(box, 1)) || near.Any(q => box.Distance(q) < 3) || float.IsNaN(height(p.X, p.Y))) continue;
-                best = (box, cost);
+                if (!here.Free(box) || box.Corners().Any(q => Road(street, q).D < MastWalk) || !OffPaved(box, rings, lanes) || here.Lanes.Any(q => box.Distance(q) < MastMouth) || walls.Any(w => w.Overlaps(box, 1)) || near.Any(q => box.Distance(q) < 3) || float.IsNaN(height(p.X, p.Y))) continue;
+                best = (box, price); break;
+                }
             }
             if (best is not { } mast) continue;
             Set(map, FuelBrand.Totem(FuelBrand.Find(brands, b.Brand)), mast.Box.C, mast.Box.U, mast.Box.Corners().Append(mast.Box.C).Min(q => height(q.X, q.Y) is var h && float.IsNaN(h) ? float.MaxValue : h) + TerrainFill.FillDrop);
@@ -244,7 +258,21 @@ internal static class FuelRoofs
         }
         return n;
     }
-    const float MarketFar = 15f;
+    const float MastWalk = 3.2f;     // hinter dem Gehweg der Straße
+    const float MarketFar = 60f, MastMouth = 5f, FacingCost = 5f, MastOff = 0.4f, AisleClear = 3.5f;     // MastMouth: Abstand zu den Spuren einer Kreuzung
+
+    /// <summary>Wo Autos fahren und parken, auch ohne eigene Straße in der Karte: Parkplätze und Höfe, dazu die Fahrgassen (führen über den Rand hinaus).</summary>
+    static (List<Vector2[]> Rings, List<(Vector2 A, Vector2 B)> Lanes) Paved(IntermediateFile input)
+    {
+        static Vector2[] Pts(IEnumerable<double[]> l) => [.. l.Select(q => new Vector2((float)q[0], (float)q[1]))];
+        return ([.. input.CarParks.Select(p => p.Points).Concat(input.Buildings.Where(b => b.Site is { Count: > 2 }).Select(b => b.Site!)).Select(Pts)],
+            [.. input.CarParks.SelectMany(p => p.Aisles).Select(Pts).SelectMany(l => l.Zip(l.Skip(1)))]);
+    }
+
+    /// <summary>Steht der Mast ganz neben den befestigten Flächen und Fahrgassen?</summary>
+    internal static bool OffPaved(Yards.Box b, List<Vector2[]> rings, List<(Vector2 A, Vector2 B)> lanes) =>
+        !rings.Any(g => b.Corners().Append(b.C).Any(q => Pitches.InRing(g, q)) || Enumerable.Range(0, g.Length).Any(i => b.Near(g[i], g[(i + 1) % g.Length], MastOff)))
+        && !lanes.Any(l => b.Near(l.A, l.B, AisleClear));
 
     /// <summary>Nächste Fahrbahn: Abstand vom Rand, Punkt auf der Achse, Richtung.</summary>
     static (float D, Vector2 At, Vector2 T) Road(Pitches.Around around, Vector2 p)
@@ -268,7 +296,7 @@ internal static class FuelRoofs
     }
 
     /// <summary>Platz für den Mast: auf dem Hof, frei, nicht vor oder hinter den Zapfsäulen (<paramref name="lanes"/>), möglichst nah an der nächsten Straße; die Bildseiten zeigen in deren Richtung.</summary>
-    static Yards.Box? Mast(Pitches.Around around, List<BuildingEntry> buildings, List<Vector2> yard, Yards.Box lanes)
+    static Yards.Box? Mast(Pitches.Around around, (List<Vector2[]> Rings, List<(Vector2 A, Vector2 B)> Lanes) paved, List<BuildingEntry> buildings, List<Vector2> yard, Yards.Box lanes)
     {
         Yards.Box? best = null; float cost = float.PositiveInfinity;
         // an die Straße davor, nicht an einen Fahrweg auf dem Hof
@@ -284,7 +312,7 @@ internal static class FuelRoofs
             float c = near.D + 0.15f * Vector2.Distance(p, lanes.C);
             if (c >= cost) continue;
             var box = new Yards.Box(p, new(-near.T.Y, near.T.X), FuelBrand.TotemWidth / 2 + 0.3f, 0.6f);
-            if (!box.Corners().All(q => Pitches.InRing([.. yard], q)) || lanes.Overlaps(box, 0) || !around.Free(box)) continue;
+            if (!box.Corners().All(q => Pitches.InRing([.. yard], q)) || lanes.Overlaps(box, 0) || !around.Free(box) || !OffPaved(box, paved.Rings, paved.Lanes)) continue;
             if (buildings.Any(b => Vector2.Distance(p, new((float)b.Center[0], (float)b.Center[1])) < 80 && OsmBuildings.Overlap([.. box.Corners(1.5f)], b) > 0)) continue;
             (best, cost) = (box, c);
         }

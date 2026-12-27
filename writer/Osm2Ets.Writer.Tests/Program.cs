@@ -7238,6 +7238,10 @@ static void SpreadLinks()
 
 static void FuelRoofLayout()
 {
+    // Mast: nie auf Parkplatz oder Hof und nicht in einer Fahrgasse, die über deren Rand hinausführt
+    List<Vector2[]> lot = [[new(0, 0), new(40, 0), new(40, 30), new(0, 30)]]; List<(Vector2, Vector2)> lane = [(new(20, 15), new(20, -20))];
+    Yards.Box M(float x, float z) => new(new(x, z), Vector2.UnitX, 1.3f, 0.6f);
+    Check(!FuelRoofs.OffPaved(M(10, 10), lot, []) && !FuelRoofs.OffPaved(M(10, -0.8f), lot, []) && FuelRoofs.OffPaved(M(10, -2), lot, lane) && !FuelRoofs.OffPaved(M(22, -5), lot, lane), "Mast auf der Fahrgasse");
     var a = FuelRoofs.Choose(16, 8.5f);
     Check(a is { Roof.Unit: "3v00a", Row: 1, Side: 1, Across: false }, $"ein Dach längs: {a}");
     var b = FuelRoofs.Choose(25.6f, 9.9f);
