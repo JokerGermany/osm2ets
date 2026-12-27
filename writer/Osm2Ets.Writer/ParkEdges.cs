@@ -21,8 +21,54 @@ public static class ParkEdges
     /// <summary>So weit (m) reicht der Asphalt unter den Rand einer Zufahrt vor der Kante.</summary>
     public const float RoadLap = 0.3f;
     const float Eps = 0.01f;
+    /// <summary>So weit (m) rückt ein übriggebliebener Punkt höchstens auf den Rand; an der Naht zweier Stücke bis <see cref="Seam"/> vor den Nachbarn, höchstens <see cref="SeamStep"/>.</summary>
+    const float Tip = 2.5f, Seam = 0.15f, SeamStep = 4.5f;
+
+    /// <summary>Punkte am Rand eines Geländestücks, die entlang des Rands zu ihrem Nachbarn rücken sollen.</summary>
+    internal static readonly List<(Vector3 From, Vector3 Next)> Pending = [];
 
     static float Cross(Vector2 a, Vector2 b) => a.X * b.Y - a.Y * b.X;
+
+    /// <summary>Vorgemerkte Randpunkte verschieben: nur, wenn jedes Geländestück mit diesem Punkt auch den Nachbarn hat und kein Quad umklappt – sonst
+    /// klaffte zwischen den Stücken ein Spalt.</summary>
+    public static int Finish(IEnumerable<(RoadTerrain Side, Vector3 Origin)> sides)
+    {
+        if (Pending.Count == 0) return 0;
+        static (int, int) Key(Vector3 v) => ((int)MathF.Round(v.X * 20), (int)MathF.Round(v.Z * 20));
+        static bool Same(Vector3 a, Vector3 b) => MathF.Abs(a.X - b.X) < 0.01f && MathF.Abs(a.Z - b.Z) < 0.01f && MathF.Abs(a.Y - b.Y) < 0.05f;
+        var wanted = new HashSet<(int, int)>();
+        foreach (var (from, _) in Pending) { var (x, z) = Key(from); for (int a = -1; a <= 1; a++) for (int b = -1; b <= 1; b++) wanted.Add((x + a, z + b)); }
+        var held = new List<(RoadTerrain Side, Vector3 Origin, int K, Vector3 P)>();
+        foreach (var (side, origin) in sides)
+            for (int k = 0; k < side.QuadData.Offsets.Count; k++)
+                if (origin + side.QuadData.Offsets[k].Data is var v && wanted.Contains(Key(v))) held.Add((side, origin, k, v));
+        int moved = 0; var done = new List<Vector3>();
+        foreach (var (from, next) in Pending)
+        {
+            if (done.Any(d => Same(d, from) || Same(d, next))) continue;
+            float t = 1 - Seam / Vector2.Distance(new(from.X, from.Z), new(next.X, next.Z)); var to = Vector3.Lerp(from, next, t);
+            var all = held.Where(h => Same(h.P, from)).ToList();
+            bool Fits((RoadTerrain Side, Vector3 Origin, int K, Vector3 P) h)
+            {
+                var q = h.Side.QuadData; var o = q.Offsets[h.K]; var at = q.Offsets.Where(x => Math.Abs(x.X - o.X) <= 1 && Math.Abs(x.Y - o.Y) <= 1).ToDictionary(x => (x.X - o.X, x.Y - o.Y), x => h.Origin + x.Data);
+                if (!new[] { (1, 0), (-1, 0), (0, 1), (0, -1) }.Any(d => at.TryGetValue(d, out var v) && Same(v, next))) return false;
+                foreach (int a in new[] { -1, 0 })
+                    foreach (int b in new[] { -1, 0 })
+                    {
+                        if (!at.TryGetValue((a, b), out var p0) || !at.TryGetValue((a + 1, b), out var p1) || !at.TryGetValue((a + 1, b + 1), out var p2) || !at.TryGetValue((a, b + 1), out var p3)) continue;
+                        var c = new[] { p0, p1, p2, p3 }.Select(v => new Vector2(v.X, v.Z)).ToArray(); float s = MathF.Sign(Cross(c[2] - c[0], c[3] - c[1]));
+                        c[a == 0 ? b == 0 ? 0 : 3 : b == 0 ? 1 : 2] = new(to.X, to.Z);
+                        for (int k = 0; k < 4; k++) if (s * Cross(c[(k + 1) % 4] - c[k], c[(k + 2) % 4] - c[(k + 1) % 4]) < -0.05f) return false;
+                    }
+                return true;
+            }
+            if (!all.All(Fits)) continue;
+            foreach (var h in all) { var o = h.Side.QuadData.Offsets[h.K]; h.Side.QuadData.Offsets[h.K] = new VertexData { X = o.X, Y = o.Y, Data = to - h.Origin }; }
+            done.Add(from); done.Add(next); moved++;
+        }
+        Moved += moved; Pending.Clear();
+        return moved;
+    }
 
     static bool Inside(Vector2[] r, Vector2 p)
     {
@@ -89,6 +135,48 @@ public static class ParkEdges
             if (MathF.Abs(x) < 0.2f) { res.Add(a); if (Vector2.Distance(a, b) > Eps) res.Add(b); }
             else res.Add(a + u0 * (Cross(b - a, u1) / x));
         }
+        return [.. res];
+    }
+
+    /// <summary>So weit (m) neben einer angesetzten Reihe trifft der Rand schräg wieder auf die alte Kante (keine einspringende Ecke, an der das Gelände ausfranst).</summary>
+    public const float Blend = 6f;
+
+    /// <summary>Umriss samt einer Reihe, die mit der Rückseite darüber hinausragt: Rückseite angesetzt, seitlich schräg an die alte Kante.</summary>
+    /// <param name="row">Rechteck der Reihe; Ecken der Reihe nach.</param>
+    public static Vector2[] Attach(Vector2[] ring, Vector2[] row)
+    {
+        int n = ring.Length; var s = new float[n + 1];
+        for (int i = 0; i < n; i++) s[i + 1] = s[i] + Vector2.Distance(ring[i], ring[(i + 1) % n]);
+        float all = s[n];
+        Vector2 At(float t) { t = (t % all + all) % all; int i = 0; while (i < n - 1 && s[i + 1] < t) i++; return Vector2.Lerp(ring[i], ring[(i + 1) % n], (t - s[i]) / MathF.Max(Eps, s[i + 1] - s[i])); }
+        // Schnitt der Strecke von innen (a) nach außen (b) mit dem Umriss, als Länge entlang
+        float? Cut(Vector2 a, Vector2 b)
+        {
+            (float T, float S)? best = null;
+            for (int i = 0; i < n; i++)
+            {
+                var rd = ring[(i + 1) % n] - ring[i]; float den = Cross(b - a, rd); if (MathF.Abs(den) < 1e-7f) continue;
+                float t = Cross(ring[i] - a, rd) / den, q = Cross(ring[i] - a, b - a) / den;
+                if (t is >= 0 and <= 1 && q is >= 0 and <= 1 && (best is null || t > best.Value.T)) best = (t, s[i] + q * (s[i + 1] - s[i]));
+            }
+            return best?.S;
+        }
+        // Rückseite: die Seite, deren Mitte am weitesten draußen liegt
+        float Off(Vector2 q) => Inside(ring, q) ? 0 : Enumerable.Range(0, n).Min(i => { var d = ring[(i + 1) % n] - ring[i]; return Vector2.Distance(q, ring[i] + d * Math.Clamp(Vector2.Dot(q - ring[i], d) / MathF.Max(1e-9f, d.LengthSquared()), 0, 1)); });
+        int k = Enumerable.Range(0, 4).MaxBy(i => Off((row[i] + row[(i + 1) % 4]) / 2));
+        Vector2 b0 = row[k], b1 = row[(k + 1) % 4], f0 = row[(k + 3) % 4], f1 = row[(k + 2) % 4];
+        float o0 = Off(b0), o1 = Off(b1); if (MathF.Max(o0, o1) < Eps) return ring;
+        // eine Ecke innen: dort beginnt das neue Stück, wo die Rückseite den Umriss verlässt
+        float? c0 = o0 > 0 ? Cut(f0, b0) : Cut(b0, b1), c1 = o1 > 0 ? Cut(f1, b1) : Cut(b1, b0);
+        if (c0 is not { } a0 || c1 is not { } a1) return ring;
+        float ahead = ((a1 - a0) % all + all) % all;
+        if (ahead > all / 2) { (a0, a1, b0, b1, o0, o1) = (a1, a0, b1, b0, o1, o0); ahead = all - ahead; }
+        // je weiter die Ecke draußen liegt, desto weiter weg setzt der Rand an
+        float from = a0 - MathF.Min(Blend, 3 * o0), len = ahead + a0 - from + MathF.Min(Blend, 3 * o1);
+        var res = new List<Vector2>();
+        void Add(Vector2 q) { if (res.Count == 0 || Vector2.Distance(res[^1], q) > 0.1f && Vector2.Distance(res[0], q) > 0.1f) res.Add(q); }
+        Add(At(from)); if (o0 > 0) Add(b0); if (o1 > 0) Add(b1); Add(At(from + len));
+        foreach (var i in Enumerable.Range(0, n).Select(i => (P: ring[i], D: ((s[i] - from) % all + all) % all)).Where(q => q.D > len).OrderBy(q => q.D)) Add(i.P);
         return [.. res];
     }
 
@@ -211,6 +299,31 @@ public static class ParkEdges
                     }
                 if (!any) break;
             }
+            // 4. Rest: ein Quad reicht noch von innen nach außen, weil ein Punkt nicht rücken durfte, solange seine Nachbarn anders lagen. Der
+            //    nähere der freien Punkte auf den Rand, sonst bliebe ein Zipfel
+            for (int i = 0; i < ni; i++)
+                for (int j = 0; j < nj; j++)
+                {
+                    var far = new[] { (I: i, J: j), (I: i + 1, J: j), (I: i + 1, J: j + 1), (I: i, J: j + 1) }
+                        .Select(c => (c.I, c.J, D: Dist(V(c.I, c.J), out var q), Q: q, In: Inside(ring, V(c.I, c.J)))).Where(c => c.D > 0.1f).OrderBy(c => c.D).ToList();
+                    if (far.All(c => c.In) || !far.Any(c => c.In)) continue;
+                    foreach (var c in far)
+                    {
+                        if (c.D > Tip || on[c.I, c.J]) continue;
+                        if (FreeAt(c.I, c.J)) { if (Move(c.I, c.J, c.Q, p[c.I, c.J].Y)) break; continue; }
+                        // Punkt am Stückrand: nur entlang, bis dicht vor den Nachbarn, der schon auf dem Umriss liegt – mit allen Stücken zugleich (Finish)
+                        if (c.In) continue;
+                        bool hit = false;
+                        foreach (var (di, dj) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+                        {
+                            int x = c.I + di, z = c.J + dj; if (di != 0 ? !AlongI(c.I) : !AlongJ(c.J)) continue;
+                            if (!on[x, z]) continue;
+                            var to = V(x, z) - V(c.I, c.J); float len = to.Length(); if (len is < 2 * Seam or > SeamStep) continue;
+                            Pending.Add((p[c.I, c.J], p[x, z])); hit = true; break;
+                        }
+                        if (hit) break;
+                    }
+                }
         }
         return moved;
     }

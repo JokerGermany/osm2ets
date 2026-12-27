@@ -1163,7 +1163,8 @@ Car parks without a depot beside them follow the slope of the ground. The whole 
 roads on the car park) and along a one-way loop, the inside of large car parks filled up, cars parked parallel to the kerb in strips about 4 m wide. Every seventh
 place gets a van (`traffic.parked.van`). Where the sidewalk of a road of the map (`sidewalk=*`) reaches into a car park,
 the asphalt ends at it and the rows along that edge move back in one straight line (`CarParks.StraightBehind`). Where a footway runs off at an angle behind
-an edge, a short row there lines up with the footway instead if at least two more cars fit (`FootRows`). Car parks of 6000 m² or more get slanted bays for trucks between parallel aisles, every fourth with only a trailer – not
+an edge, a short row there lines up with the footway instead if at least two more cars fit (`FootRows`). The asphalt reaches under all of it
+(`ParkEdges.Attach`), and every terrain quad under a parking row is painted as car park (`Landcover.RowFloors`). Car parks of 6000 m² or more get slanted bays for trucks between parallel aisles, every fourth with only a trailer – not
 those for customers or permit holders.
 
 Unchecked: what the building looks like per upgrade level.

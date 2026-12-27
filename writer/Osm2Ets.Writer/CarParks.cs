@@ -142,7 +142,7 @@ public static class CarParks
     public const float CornerExit = 3.5f;
     /// <summary>Reihen am Fußweg (<c>FootRows</c>): halbe Breite des Fußwegs und Abstand dazu, wie weit er hinter der Reihe liegen und wie weit die neue Reihe über
     /// sie hinausreichen darf, größte Abweichung von einer Geraden, Gasse davor (nur an der engsten Stelle), so viele Plätze müssen dazukommen.</summary>
-    public const float FootHalf = 1.5f, FootEdge = 0.05f, FootBehind = 5f, FootSpan = 9f, FootBow = 0.6f, FootAisle = 3.4f, FootGrow = 3f;
+    public const float FootHalf = 1.5f, FootEdge = 0.2f, FootBehind = 5f, FootSpan = 9f, FootBow = 0.6f, FootAisle = 3.4f;
     public const int FootGain = 2;
     /// <summary>So viel (m) darf eine Reihe um die Ecke neben der Ausfahrt des äußersten Platzes stehen.</summary>
     public const float FootTurn = 0.6f;
@@ -1041,7 +1041,7 @@ public static class CarParks
                         if (Vector2.Distance(q0, q1) > 1e-3f && !Built(q0, q1)) aisleSegs.Add((q0, q1));
                     }
                 }
-            Yards.Box? footStrip = null; bool footRows = false;      // Streifen zwischen der Fläche und einem Fußweg, für FootRows
+            Yards.Box? footStrip = null; var footGround = new List<Vector2[]>();      // Streifen zwischen der Fläche und einem Fußweg, für FootRows
             bool On(Vector2 q) => InRing(ring, q) || footStrip is { } more && more.Contains(q);
             bool Free(Yards.Box b, float edge = EdgeClear, float lane = AisleHalf, Vector2? ahead = null)
             {
@@ -1240,7 +1240,7 @@ public static class CarParks
                             bool path = ns.Any(g => g.Minor && g.Half <= FootwayRowHalf && back.Hits(g.A, g.B, 1.5f));
                             float grow = path ? PathStrip : 0.2f;
                             var under = new Yards.Box(c - n * (grow / 2), u, rl / 2 + 0.3f, (depth + grow) / 2).Corners().ToArray();
-                            rowGround.Add(under);
+                            rowGround.Add(under); if (footStrip is not null) footGround.Add(under);
                         }
                         var ground = rowGround[^1]; var flatEntry = Yards.Flats[^1];
                         List<Vector2> zone = [.. box.Corners()];
@@ -1555,7 +1555,7 @@ public static class CarParks
                         footStrip = new Yards.Box(a + u * (len / 2) + m * (bow + FootHalf + (deep - FootHalf) / 2), u, len / 2, (deep - FootHalf) / 2);
                         taken.Remove(row); narrowNow = FootAisle; int fits = Pack(false); taken.Add(row);
                         if (RowDebug) Console.Error.WriteLine($"ROWDBG w{park.OsmWay} Fußweg bei ({row.C.X:0}, {row.C.Y:0}): {fits} statt {had}, Länge {len:0.0}, Bogen {bow:0.00}");
-                        if (fits >= had + FootGain) { old.Remove(); int got = Pack(true); footRows = true; if (RowDebug) Console.Error.WriteLine($"ROWDBG w{park.OsmWay} am Fußweg: {got} statt {had} Plätze bei ({row.C.X:0}, {row.C.Y:0})"); }
+                        if (fits >= had + FootGain) { old.Remove(); int got = Pack(true); if (RowDebug) Console.Error.WriteLine($"ROWDBG w{park.OsmWay} am Fußweg: {got} statt {had} Plätze bei ({row.C.X:0}, {row.C.Y:0})"); }
                         footStrip = null; narrowNow = before;
                     }
                 }
@@ -1695,8 +1695,9 @@ public static class CarParks
                     float ll = Vector2.Distance(la, lb); var lu = (lb - la) / ll;
                     Yards.Flats.Add(new(new Yards.Box((la + lb) / 2, lu, ll / 2, LaneFlatHalf), level.At((la + lb) / 2), level.Grad));
                 }
-            var shape = ParkEdges.Grow(pave, rowGround,
-                ns.Where(s => s.Minor && !s.Elevated && s.Half > 1).Select(s => (s.A, s.B, MathF.Min(s.Half, ParkRoadHalf))), footRows ? FootGrow : ParkEdges.MaxGrow);
+            var shape = ParkEdges.Grow(pave, rowGround.Where(g => !footGround.Contains(g)),
+                ns.Where(s => s.Minor && !s.Elevated && s.Half > 1).Select(s => (s.A, s.B, MathF.Min(s.Half, ParkRoadHalf))));
+            foreach (var g in footGround.Where(rowGround.Contains)) shape = ParkEdges.Attach(shape, g);
             ground.Outer = [.. shape.Append(shape[0]).Select(p => new double[] { p.X, p.Y })];
             ParkEdges.Shapes.Add(shape);
             TerrainFill.FineAreas.Add(shape);

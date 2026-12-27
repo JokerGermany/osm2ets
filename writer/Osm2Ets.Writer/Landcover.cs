@@ -260,17 +260,31 @@ public static class Landcover
         var ix = new Index(input.Landcover, input.Landcover.Any(e => e.Kind == "farmland") ? RoadDistance(input.Roads) : null);
         int sides = 0, quads = 0, prefabSides = 0, rotated = 0;
         var byKind = new Dictionary<string, int>();
+        var floors = new RowFloors(Junctions.ParkRowZones);
+        // erst alle Ränder ziehen, dann bemalen: Punkte an der Naht zweier Stücke rücken gemeinsam
+        if (ix.Count > 0 && ParkEdges.Enabled && ParkEdges.Shapes.Count > 0)
+        {
+            var grids = map.MapItems.Values.SelectMany<MapItem, (RoadTerrain Side, Vector3 Origin)>(it => it switch
+            {
+                Road r => [(r.Left.Terrain, r.Node.Position), (r.Right.Terrain, r.Node.Position)],
+                Terrain t => [(t.Left.Terrain, t.Node.Position), (t.Right.Terrain, t.Node.Position)],
+                _ => [],
+            }).Where(g => g.Side.Size > 0 && g.Side.QuadData is { BrushMaterials.Count: > 0, Offsets.Count: > 0 } q && q.Quads.Count == q.Cols * q.Rows).ToList();
+            ParkEdges.Pending.Clear();
+            foreach (var (side, origin) in grids) ParkEdges.Apply(side, origin);
+            ParkEdges.Finish(grids);
+        }
         foreach (var it in map.MapItems.Values)
         {
             switch (it)
             {
                 case Road r:
                     foreach (var side in new[] { r.Left.Terrain, r.Right.Terrain })
-                        if (Paint(side, true, r.Node.Position, (r.Node.Position + r.ForwardNode.Position) / 2, Dir(r.Node.Position, r.ForwardNode.Position), ix, byKind, ref quads, ref rotated)) sides++;
+                        if (Paint(side, true, r.Node.Position, (r.Node.Position + r.ForwardNode.Position) / 2, Dir(r.Node.Position, r.ForwardNode.Position), ix, floors, byKind, ref quads, ref rotated)) sides++;
                     break;
                 case Terrain t:
                     foreach (var side in new[] { t.Left.Terrain, t.Right.Terrain })
-                        if (Paint(side, false, t.Node.Position, t.Node.Position, Dir(t.Node.Position, t.ForwardNode.Position), ix, byKind, ref quads, ref rotated)) sides++;
+                        if (Paint(side, false, t.Node.Position, t.Node.Position, Dir(t.Node.Position, t.ForwardNode.Position), ix, floors, byKind, ref quads, ref rotated)) sides++;
                     break;
                 case Prefab p:
                     foreach (var n in p.PrefabNodes)
@@ -285,10 +299,68 @@ public static class Landcover
         return new Result(sides, quads, byKind, prefabSides, ix.Fields, ix.FieldDistance, rotated);
     }
 
+    /// <summary>Stellplatzreihen im 10-m-Raster: welche liegt mit mehr als <see cref="MinLap"/> auf einem Geländeviereck?</summary>
+    internal sealed class RowFloors
+    {
+        public const float MinLap = 0.1f;
+        const float Cell = 10f;
+        readonly Dictionary<(int, int), List<List<Vector2>>> cells = [];
+
+        public RowFloors(IEnumerable<List<Vector2>> rows)
+        {
+            foreach (var z in rows)
+                for (int x = (int)MathF.Floor(z.Min(p => p.X) / Cell); x <= (int)MathF.Floor(z.Max(p => p.X) / Cell); x++)
+                    for (int y = (int)MathF.Floor(z.Min(p => p.Y) / Cell); y <= (int)MathF.Floor(z.Max(p => p.Y) / Cell); y++)
+                    {
+                        if (!cells.TryGetValue((x, y), out var l)) cells[(x, y)] = l = [];
+                        l.Add(z);
+                    }
+        }
+
+        /// <summary>Mitte der Reihe, die am weitesten auf das Viereck ragt.</summary>
+        public Vector2? Under(Vector2[] quad)
+        {
+            if (cells.Count == 0) return null;
+            float most = MinLap; Vector2? at = null;
+            for (int x = (int)MathF.Floor(quad.Min(p => p.X) / Cell); x <= (int)MathF.Floor(quad.Max(p => p.X) / Cell); x++)
+                for (int y = (int)MathF.Floor(quad.Min(p => p.Y) / Cell); y <= (int)MathF.Floor(quad.Max(p => p.Y) / Cell); y++)
+                    foreach (var z in cells.GetValueOrDefault((x, y)) ?? [])
+                    {
+                        // als zwei Dreiecke: am gezogenen Rand ist manches Viereck eingedrückt oder überschlagen
+                        float lap = Lap([quad[0], quad[1], quad[2]], z) + Lap([quad[0], quad[2], quad[3]], z);
+                        if (lap > most) { most = lap; at = z.Aggregate(Vector2.Zero, (s, p) => s + p) / z.Count; }
+                    }
+            return at;
+        }
+
+        static float Cross(Vector2 a, Vector2 b) => a.X * b.Y - a.Y * b.X;
+
+        /// <summary>Gemeinsame Fläche (m²) eines Dreiecks und eines Rechtecks: an dessen Seiten beschnitten.</summary>
+        internal static float Lap(IReadOnlyList<Vector2> tri, IReadOnlyList<Vector2> rect)
+        {
+            float turn = MathF.Sign(Cross(rect[1] - rect[0], rect[2] - rect[1]));
+            var poly = tri.ToList();
+            for (int i = 0; i < rect.Count && poly.Count > 0; i++)
+            {
+                var a = rect[i]; var d = rect[(i + 1) % rect.Count] - a; var cut = new List<Vector2>();
+                for (int k = 0; k < poly.Count; k++)
+                {
+                    var p = poly[k]; var q = poly[(k + 1) % poly.Count];
+                    float sp = turn * Cross(d, p - a), sq = turn * Cross(d, q - a);
+                    if (sp >= 0) cut.Add(p);
+                    if (sp >= 0 != sq >= 0) cut.Add(p + (q - p) * (sp / (sp - sq)));
+                }
+                poly = cut;
+            }
+            float sum = 0; for (int k = 1; k + 1 < poly.Count; k++) sum += Cross(poly[k] - poly[0], poly[k + 1] - poly[0]);      // ab der ersten Ecke: Weltkoordinaten sind für float zu groß
+            return MathF.Abs(sum) / 2;
+        }
+    }
+
     /// <summary>Richtung eines Elements (Anfangs- zum Endknoten) in Grad, x-z-Ebene.</summary>
     static float Dir(Vector3 a, Vector3 b) => MathF.Atan2(b.Z - a.Z, b.X - a.X) * 180f / MathF.PI;
 
-    static bool Paint(RoadTerrain side, bool road, Vector3 origin, Vector3 axis, float dir, Index ix, Dictionary<string, int> byKind, ref int painted, ref int rotated)
+    static bool Paint(RoadTerrain side, bool road, Vector3 origin, Vector3 axis, float dir, Index ix, RowFloors floors, Dictionary<string, int> byKind, ref int painted, ref int rotated)
     {
         var q = side.QuadData;
         if (side.Size <= 0 || q.BrushMaterials.Count == 0) return false;
@@ -296,7 +368,6 @@ public static class Landcover
         if (ix.Count == 0 || q.Offsets.Count == 0 || q.Quads.Count != q.Cols * q.Rows) return true;
         // Zufahrt auf einem Parkplatz: außerhalb der OSM-Fläche Gras wie überall
         if (ParkEdges.Enabled && q.BrushMaterials[0].Name == new Token(Materials["carpark_asphalt"])) q.BrushMaterials[0] = new Material(Default);
-        ParkEdges.Apply(side, origin);
         var at = new Dictionary<(int, int), Vector3>(q.Offsets.Count);
         foreach (var o in q.Offsets) at[(o.X, o.Y)] = origin + o.Data;       // Weltachsen ab Anfangsknoten
         for (int i = 0; i < q.Cols; i++)
@@ -317,7 +388,10 @@ public static class Landcover
                 else if (!at.TryGetValue((i, j), out p00) | !at.TryGetValue((i + 1, j), out p10)) continue;
                 if (!at.TryGetValue((i, j + 1), out var p01) || !at.TryGetValue((i + 1, j + 1), out var p11)) continue;
                 var c = edge ? p00 : (p00 + p10 + p01 + p11) / 4;
-                if (ix.MaterialAt(new Vector2(c.X, c.Z)) is not { } m) continue;
+                var found = ix.MaterialAt(new Vector2(c.X, c.Z));
+                // Mitte neben dem Parkplatz, Stellplätze darauf: Asphalt des Platzes, Linien und Autos stehen nicht im Gras
+                if (found?.Kind.StartsWith("carpark") != true && floors.Under([new(p00.X, p00.Z), new(p10.X, p10.Z), new(p11.X, p11.Z), new(p01.X, p01.Z)]) is { } mid0) found = ix.MaterialAt(mid0) ?? found;
+                if (found is not { } m) continue;
                 int k = i * q.Rows + j;
                 var quad = q.Quads[k];
                 if (quad.MainMaterial != 0) continue;       // schon bemalt (z. B. Stein unter Brücken, Grund im Wasser)

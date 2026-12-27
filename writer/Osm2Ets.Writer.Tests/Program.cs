@@ -1045,6 +1045,15 @@ void ParkEdgeSnap()
     // Zufahrt 1 m vor der oberen Kante: Fläche bis unter ihren Rand; eine 5 m entfernte zählt nicht
     var toRoad = ParkEdges.Grow(box, [], [(new(-8, 18.25f), new(8, 18.25f), 2.25f), (new(-17, -9), new(-17, 9), 2f)]);
     if (MathF.Abs(toRoad.Max(q => q.Y) - 16.3f) > 0.01f || MathF.Abs(toRoad.Min(q => q.X) + 10) > 0.01f) throw new Exception("Fläche nicht bis an die Zufahrt");
+    // Reihe am Fußweg ragt mit der Rückseite schräg über die linke Kante: Rückseite angesetzt, die ganze Reihe liegt auf der Fläche, die übrigen Ecken bleiben
+    Vector2[] row = [new(-6, -4), new(-6, 4), new(-12, 4.5f), new(-11, -4)];
+    var with = ParkEdges.Attach(box, row);
+    if (!box.All(q => with.Any(w => Vector2.Distance(w, q) < 0.01f)) || !with.Contains(row[2]) || !with.Contains(row[3]) || with.Length != 8) throw new Exception($"Reihe nicht angesetzt: {string.Join(" ", with)}");
+    if (MathF.Abs(ParkEdges.Attach([.. box.Reverse()], row).Min(q => q.X) + 12) > 0.01f || ParkEdges.Attach(box, [new(-6, -4), new(-6, 4), new(-9, 4), new(-9, -4)]) != box) throw new Exception("Umlaufsinn oder Reihe innen");
+    // Geländeviereck unter einer Reihe, dessen Mitte daneben liegt; weit weg vom Ursprung (float)
+    List<Vector2> at = [new(5125, 4410), new(5130, 4410), new(5130, 4420), new(5125, 4420)]; var floors = new Landcover.RowFloors([at]);
+    if (floors.Under([new(5129, 4413), new(5134, 4413), new(5134, 4414), new(5129, 4414)]) != new Vector2(5127.5f, 4415) || floors.Under([new(5130.1f, 4413), new(5134, 4413), new(5134, 4414), new(5130.1f, 4414)]) is not null)
+        throw new Exception("Reihe unter dem Geländeviereck");
 }
 
 static void JunctionArmFromNode()
