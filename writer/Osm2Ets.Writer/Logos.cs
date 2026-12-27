@@ -56,7 +56,7 @@ public static class Logos
         return (n, notes);
     }
 
-    private static byte[] Fetch(string source, string cacheDir)
+    internal static byte[] Fetch(string source, string cacheDir)
     {
         if (!source.StartsWith("http://") && !source.StartsWith("https://")) return File.ReadAllBytes(source);
         Directory.CreateDirectory(cacheDir);

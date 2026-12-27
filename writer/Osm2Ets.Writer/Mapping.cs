@@ -14,6 +14,8 @@ public sealed class MappingConfig
 {
     public StyleSpec Default { get; set; } = new();
     public List<RuleSpec> Rules { get; set; } = [];
+    /// <summary>Farben der Tankstellen-Marken (Dach und Mast, FuelBrand.cs).</summary>
+    public List<FuelBrandSpec>? FuelBrands { get; set; }
     /// <summary>Überschreibt Werte auf Brücken (z. B. kein Gelände).</summary>
     public StyleSpec? Bridge { get; set; }
     /// <summary>Überschreibt Werte in Tunneln.</summary>

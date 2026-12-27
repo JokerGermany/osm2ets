@@ -25,7 +25,7 @@ def test_fuel_roofs(tmp_path, profile):
             (15, _rect(nodes, 15, 300, -9, 316, 0), {"amenity": "fuel", "building": "yes"}),
             (16, _rect(nodes, 16, 300, -409, 316, -400), {"amenity": "fuel"}),
             (17, _rect(nodes, 17, 60, -60, 330, 25), {"landuse": "retail"})]
-    nodes[21] = (*_pt(205, -4), {"amenity": "fuel"})
+    nodes[21] = (*_pt(205, -4), {"amenity": "fuel", "name": "Frei", "brand": "JET"})
     nodes[22] = (*_pt(220, -4), {"amenity": "fuel"})
     path = str(write_osm(tmp_path / "f.osm", nodes, ways))
     import numpy as np
@@ -34,6 +34,7 @@ def test_fuel_roofs(tmp_path, profile):
     out = {e["osm_way"]: e for e in fuel_roofs(path, proj, 1.0, [road])}
     assert set(out) == {11, -21, 15}
     assert out[11]["building"] is None and out[11]["across"] is True and (out[11]["length"], out[11]["width"]) == pytest.approx((16, 9), abs=0.2)
+    assert out[-21]["brand"] == "JET" and out[11]["brand"] is None
     assert out[-21]["across"] is None and out[-21]["length"] == pytest.approx(26, abs=0.3)
     assert out[15]["building"] == "w15" and len(out[15]["site"]) >= 4
     # der Hof endet an der Grenze der Gewerbefläche vor der Straße

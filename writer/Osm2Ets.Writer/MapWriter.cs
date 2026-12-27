@@ -1073,7 +1073,7 @@ public static class MapWriter
         // Tankstellen ohne ganze Anlage: Dach mit Zapfsäulen, vor Gebäuden, Parkplätzen und Gelände
         if (prefabs is not null && FuelRoofs.Enabled && input.FuelRoofs.Count > 0)
         {
-            var (roofs, noRoof) = FuelRoofs.Plan(map, input, valid, styles, prefabs.Get);
+            var (roofs, noRoof) = FuelRoofs.Plan(map, input, valid, styles, prefabs.Get, mapping.FuelBrands);
             warnings.Add($"Info: Tankstellen als Zapfsäulen-Dach: {roofs} von {input.FuelRoofs.Count(f => !Junctions.FuelPlaced.Contains(f.OsmWay))}{(noRoof.Count > 0 ? "; nicht: " + string.Join("; ", noRoof) : "")}");
         }
         if (OsmBuildings.CutByDepots(input.Buildings, Junctions.DepotZones) is > 0 and var cutHalls)

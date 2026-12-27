@@ -59,7 +59,7 @@ public static class HeightSignModel
         return sb.Append("}\n").ToString();
     }
 
-    static string Mat(string name) =>
+    internal static string Mat(string name) =>
         "effect : \"eut2.dif.spec.rfx\" {\n\tadditional_ambient : 0.000000\n\tdiffuse : { 1.000000 , 1.000000 , 1.000000 }\n\treflection : 0.000000\n" +
         "\tshininess : 20.000000\n\tspecular : { 0.100000 , 0.100000 , 0.100000 }\n\ttexture : \"texture_base\" {\n" +
         $"\t\tsource : \"/{Folder}/{name}.tobj\"\n\t\tu_address : clamp\n\t\tv_address : clamp\n\t}}\n}}\n";
@@ -67,7 +67,7 @@ public static class HeightSignModel
     // ---- Modell ------------------------------------------------------------------------------------------------------
 
     /// <summary>Teil mit einem Material: Punkte (Ort, Normale, Bild) und Dreiecke.</summary>
-    sealed class Mesh
+    internal sealed class Mesh
     {
         public readonly List<(Vector3 P, Vector3 N, Vector2 T)> V = [];
         public readonly List<ushort> I = [];
@@ -116,18 +116,21 @@ public static class HeightSignModel
     static byte[] Bytes(Action<BinaryWriter> f) { using var ms = new MemoryStream(); using (var w = new BinaryWriter(ms)) f(w); return ms.ToArray(); }
     static ulong Tok(string s) => ((Token)s).Value;
 
-    public static byte[] Pmg() => Bytes(w =>
+    public static byte[] Pmg() => Pmg(Parts());
+
+    /// <summary>.pmg aus Teilen, Reihenfolge wie die Materialien der .pmd.</summary>
+    internal static byte[] Pmg(IReadOnlyList<Mesh> parts) => Bytes(w =>
     {
-        const int Start = 112, Stride = 36; var parts = Parts();
-        int pieces = Start + 24, verts = pieces + parts.Length * 100, tris = verts + parts.Sum(p => p.V.Count) * Stride;
+        const int Start = 112, Stride = 36;
+        int pieces = Start + 24, verts = pieces + parts.Count * 100, tris = verts + parts.Sum(p => p.V.Count) * Stride;
         w.Write((byte)0x15); w.Write("gmP"u8);
-        w.Write(parts.Length); w.Write(1); w.Write(0); w.Write(0); w.Write(0); w.Write(0UL);
+        w.Write(parts.Count); w.Write(1); w.Write(0); w.Write(0); w.Write(0); w.Write(0UL);
         Box(w, parts.SelectMany(p => p.V).Select(v => v.P));
         int size = parts.Sum(p => p.I.Count) * 2;
         foreach (int x in new[] { Start, Start, pieces, pieces, verts, 0, verts, tris - verts, tris, size }) w.Write(x);
-        w.Write(Tok("defaultpart")); w.Write(parts.Length); w.Write(0); w.Write(0); w.Write(0);
+        w.Write(Tok("defaultpart")); w.Write(parts.Count); w.Write(0); w.Write(0); w.Write(0);
         int v0 = verts, t0 = tris;
-        for (int m = 0; m < parts.Length; m++)
+        for (int m = 0; m < parts.Count; m++)
         {
             var p = parts[m];
             w.Write(p.I.Count); w.Write(p.V.Count); w.Write(0xFFFFFFF0u); w.Write(1); w.Write(m);
@@ -154,7 +157,7 @@ public static class HeightSignModel
     // ---- Bild --------------------------------------------------------------------------------------------------------
 
     /// <summary>Ziffern, Komma und m als Striche (Höhe 1, y nach oben, Strichmitte).</summary>
-    static (float Width, List<Vector2[]> Lines) Glyph(char c)
+    internal static (float Width, List<Vector2[]> Lines) Glyph(char c)
     {
         const float B = 0.5f;   // Breite der Ziffern
         static Vector2[] Arc(float x, float y, float rx, float ry, float from, float to)
@@ -173,6 +176,35 @@ public static class HeightSignModel
             '9' => (B, [[new(.14f, 0), .. Arc(.25f, .71f, .25f, .29f, -25, 335)]]),
             ',' => (.06f, [[new(.05f, .02f), new(0, -.14f)]]),
             'm' => (.7f, [[new(0, 0), new(0, .65f)], [new(0, .4f), .. Arc(.175f, .47f, .175f, .18f, 180, 0), new(.35f, 0)], [new(.35f, .4f), .. Arc(.525f, .47f, .175f, .18f, 180, 0), new(.7f, 0)]]),
+            // Großbuchstaben (Namen an Tankstellen, FuelBrand)
+            'A' => (.6f, [[new(0, 0), new(.3f, 1), new(.6f, 0)], [new(.1f, .33f), new(.5f, .33f)]]),
+            'B' => (B, [[new(0, 0), new(0, 1), new(.24f, 1), .. Arc(.24f, .76f, .22f, .24f, 90, -90), new(0, .52f)], [new(.24f, .52f), .. Arc(.24f, .26f, .26f, .26f, 90, -90), new(0, 0)]]),
+            'C' => (.55f, [[.. Arc(.3f, .7f, .3f, .3f, 35, 180), .. Arc(.3f, .3f, .3f, .3f, 180, 325)]]),
+            'D' => (.55f, [[new(0, 0), new(0, 1), new(.2f, 1), .. Arc(.2f, .65f, .35f, .35f, 90, 0), .. Arc(.2f, .35f, .35f, .35f, 0, -90), new(0, 0)]]),
+            'E' => (.46f, [[new(.46f, 1), new(0, 1), new(0, 0), new(.46f, 0)], [new(0, .52f), new(.4f, .52f)]]),
+            'F' => (.44f, [[new(.44f, 1), new(0, 1), new(0, 0)], [new(0, .52f), new(.38f, .52f)]]),
+            'G' => (.58f, [[.. Arc(.3f, .7f, .3f, .3f, 35, 180), .. Arc(.3f, .3f, .3f, .3f, 180, 360), new(.6f, .48f), new(.34f, .48f)]]),
+            'H' => (.54f, [[new(0, 0), new(0, 1)], [new(.54f, 0), new(.54f, 1)], [new(0, .52f), new(.54f, .52f)]]),
+            'I' => (.02f, [[new(.01f, 0), new(.01f, 1)]]),
+            'J' => (.4f, [[new(.4f, 1), new(.4f, .22f), .. Arc(.2f, .22f, .2f, .22f, 0, -170)]]),
+            'K' => (.52f, [[new(0, 0), new(0, 1)], [new(.5f, 1), new(0, .4f)], [new(.17f, .6f), new(.52f, 0)]]),
+            'L' => (.44f, [[new(0, 1), new(0, 0), new(.44f, 0)]]),
+            'M' => (.68f, [[new(0, 0), new(0, 1), new(.34f, .3f), new(.68f, 1), new(.68f, 0)]]),
+            'N' => (.55f, [[new(0, 0), new(0, 1), new(.55f, 0), new(.55f, 1)]]),
+            'O' => (.6f, [[.. Arc(.3f, .7f, .3f, .3f, 0, 180), .. Arc(.3f, .3f, .3f, .3f, 180, 360), new(.6f, .7f)]]),
+            'P' => (B, [[new(0, 0), new(0, 1), new(.24f, 1), .. Arc(.24f, .73f, .26f, .27f, 90, -90), new(0, .46f)]]),
+            'Q' => (.6f, [[.. Arc(.3f, .7f, .3f, .3f, 0, 180), .. Arc(.3f, .3f, .3f, .3f, 180, 360), new(.6f, .7f)], [new(.38f, .22f), new(.62f, -.04f)]]),
+            'R' => (.52f, [[new(0, 0), new(0, 1), new(.24f, 1), .. Arc(.24f, .74f, .26f, .26f, 90, -90), new(0, .48f)], [new(.26f, .48f), new(.52f, 0)]]),
+            'S' => (B, [[.. Arc(.25f, .75f, .24f, .25f, 25, 270), .. Arc(.25f, .25f, .25f, .25f, 90, -155)]]),
+            'T' => (.52f, [[new(0, 1), new(.52f, 1)], [new(.26f, 1), new(.26f, 0)]]),
+            'U' => (.54f, [[new(0, 1), .. Arc(.27f, .27f, .27f, .27f, 180, 360), new(.54f, 1)]]),
+            'V' => (.58f, [[new(0, 1), new(.29f, 0), new(.58f, 1)]]),
+            'W' => (.8f, [[new(0, 1), new(.2f, 0), new(.4f, .75f), new(.6f, 0), new(.8f, 1)]]),
+            'X' => (.55f, [[new(0, 0), new(.55f, 1)], [new(0, 1), new(.55f, 0)]]),
+            'Y' => (.56f, [[new(0, 1), new(.28f, .48f), new(.56f, 1)], [new(.28f, .48f), new(.28f, 0)]]),
+            'Z' => (.52f, [[new(0, 1), new(.52f, 1), new(0, 0), new(.52f, 0)]]),
+            '-' => (.3f, [[new(0, .48f), new(.3f, .48f)]]),
+            ' ' => (.25f, []),
             _ => throw new ArgumentOutOfRangeException(nameof(c), c, null),
         };
     }

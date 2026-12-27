@@ -77,7 +77,7 @@ internal static class Pitches
             && !Zones.Any(z => z.Any(q => b.Contains(q)) || b.Corners().Any(q => InRing(z, q)) || Enumerable.Range(0, z.Length).Any(i => b.Hits(z[i], z[(i + 1) % z.Length], 0)));
     }
 
-    static bool InRing(Vector2[] r, Vector2 p)
+    internal static bool InRing(Vector2[] r, Vector2 p)
     {
         bool inside = false;
         for (int i = 0, j = r.Length - 1; i < r.Length; j = i++)

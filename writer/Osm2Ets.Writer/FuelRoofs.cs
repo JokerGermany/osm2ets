@@ -11,6 +11,8 @@ public sealed class FuelRoofEntry
 {
     /// <summary>OSM-Weg, bei einem Punkt negativ (wie <c>areas[]</c>).</summary>
     public long OsmWay { get; set; }
+    /// <summary>Marke, sonst Name.</summary>
+    public string? Brand { get; set; }
     /// <summary>Gebäude, das selbst die Tankstelle ist: Das Dach ersetzt es.</summary>
     public string? Building { get; set; }
     public double[] Center { get; set; } = [0, 0];
@@ -45,7 +47,10 @@ internal static class FuelRoofs
     /// <summary>Höfe der gesetzten Dächer, für den Untergrund.</summary>
     public static readonly List<(string Osm, Vector2[] Ring)> Sites = [];
 
-    /// <summary>Gesetzte Dächer.</summary>
+    /// <summary>Eigene Modelle (Dach und Mast), die ins Mod gehören.</summary>
+    public static readonly List<FuelBrand.Shape> Shapes = [];
+
+    /// <summary>Gesetzte Zapfsäulen.</summary>
     public static readonly List<Prefab> Items = [];
 
     /// <summary>Dach, Anzahl hintereinander und nebeneinander, Fahrtrichtung quer zum Rechteck: was das Rechteck am besten deckt;
@@ -67,9 +72,10 @@ internal static class FuelRoofs
     }
 
     public static (int Placed, List<string> Blocked) Plan(Map map, IntermediateFile input, List<RoadEntry> roads,
-        IReadOnlyDictionary<RoadEntry, ResolvedStyle[]> styles, Func<string, PrefabDescriptor> ppds)
+        IReadOnlyDictionary<RoadEntry, ResolvedStyle[]> styles, Func<string, PrefabDescriptor> ppds,
+        IReadOnlyList<FuelBrandSpec>? brands = null)
     {
-        Sites.Clear(); Items.Clear(); var blocked = new List<string>(); int placed = 0;
+        Sites.Clear(); Items.Clear(); Shapes.Clear(); var blocked = new List<string>(); int placed = 0;
         if (input.TerrainGrid is not { Nx: > 1, Nz: > 1 } grid) return (0, blocked);
         var around = Pitches.Surroundings(map, roads, styles);
         foreach (var f in input.FuelRoofs.Where(f => !Junctions.FuelPlaced.Contains(f.OsmWay)))
@@ -110,13 +116,69 @@ internal static class FuelRoofs
                 pf.Variant = roof.Variant; pf.Look = roof.Look; pf.ViewDistance = 950; Items.Add(pf);
                 foreach (var n in pf.Nodes) map.AddSector(Map.GetSectorOfCoordinate(n.Position));
             }
+            // das Dach selbst ist ein eigenes Modell (FuelBrand): Größe wie in OSM, mindestens über allen Zapfsäulen; Stützen auf deren Inseln
+            var spec = FuelBrand.Find(brands, f.Brand);
+            float rl = MathF.Max((float)f.Length, 2 * (across ? box.HW - 1.5f : box.HL - 1.5f)), rw = MathF.Max((float)f.Width, 2 * (across ? box.HL - 1.5f : box.HW - 1.5f));
+            var posts = new List<Vector2>();
+            for (int i = 0; i < count; i++)
+                foreach (int s in new[] { -1, 1 })
+                {
+                    var q = along * (s * (row * roof.Length / 2 - PostInset)) + side * ((i - (count - 1) / 2f) * roof.Width);
+                    posts.Add(new(Vector2.Dot(q, u), Vector2.Dot(q, v)));
+                }
+            Set(map, FuelBrand.Canopy(spec, rl, rw, posts), box.C, u, level);
             Yards.Flats.Add(new(new(box.C, box.U, box.HL + 3, box.HW + 3), level));
             List<Vector2> zone = [.. box.Corners()];
             Junctions.DepotZones.Add(zone); around.Zones.Add([.. zone]);
             if (f.Building is { } own) input.Buildings.RemoveAll(b => b.Osm.Split('/')[0] == own);
             if (f.Site is { Count: > 2 } site) Sites.Add(($"fuel{Math.Abs(f.OsmWay)}", [.. site.Select(q => new Vector2((float)q[0], (float)q[1]))]));
+            if (f.Site is { Count: > 2 } yard && Mast(around, input.Buildings, [.. yard.Select(q => new Vector2((float)q[0], (float)q[1]))],
+                new(box.C, box.U, box.HL + DriveClear, box.HW + 1)) is { } mast)
+            {
+                Set(map, FuelBrand.Totem(spec), mast.C, mast.U, level);
+                List<Vector2> own2 = [.. mast.Corners()]; Junctions.DepotZones.Add(own2); around.Zones.Add([.. own2]);
+            }
             placed++;
         }
         return (placed, blocked);
     }
+
+    /// <summary>Stützen so weit (m) vor dem Ende der Zapfsäulen-Reihe, auf deren Mittellinie: zwischen den Spuren.</summary>
+    const float PostInset = 1.4f;
+
+    static void Set(Map map, FuelBrand.Shape shape, Vector2 at, Vector2 u, float level)
+    {
+        if (Shapes.All(s => s.Token != shape.Token)) Shapes.Add(shape);
+        var item = Model.Add(map, new Vector3(at.X, level - TerrainFill.FillDrop, at.Y), shape.Token, "default", "default");
+        item.Node.Rotation = OsmBuildings.Facing(new(u.Y, -u.X)); item.ViewDistance = 950;     // lokales x nach u
+        Kdop.ModelBoxes[item] = shape.Bounds();
+    }
+
+    /// <summary>Platz für den Mast: auf dem Hof, frei, nicht vor oder hinter den Zapfsäulen (<paramref name="lanes"/>), möglichst nah an der nächsten Straße; die Bildseiten zeigen in deren Richtung.</summary>
+    static Yards.Box? Mast(Pitches.Around around, List<BuildingEntry> buildings, List<Vector2> yard, Yards.Box lanes)
+    {
+        Yards.Box? best = null; float cost = float.PositiveInfinity;
+        float x0 = yard.Min(q => q.X), x1 = yard.Max(q => q.X), z0 = yard.Min(q => q.Y), z1 = yard.Max(q => q.Y);
+        for (float x = x0; x <= x1; x += 1) for (float z = z0; z <= z1; z += 1)
+        {
+            var p = new Vector2(x, z);
+            if (!Pitches.InRing([.. yard], p)) continue;
+            (float D, Vector2 T) near = (float.PositiveInfinity, Vector2.UnitX);
+            foreach (var (a, b, half) in around.Roads)
+            {
+                var ab = b - a; float l2 = ab.LengthSquared(); if (l2 < 1e-4f) continue;
+                float d = Vector2.Distance(p, a + ab * Math.Clamp(Vector2.Dot(p - a, ab) / l2, 0, 1)) - half;
+                if (d < near.D) near = (d, ab / MathF.Sqrt(l2));
+            }
+            float c = near.D + 0.15f * Vector2.Distance(p, lanes.C);
+            if (near.D < MastClear || c >= cost) continue;
+            var box = new Yards.Box(p, new(-near.T.Y, near.T.X), FuelBrand.TotemWidth / 2 + 0.3f, 0.6f);
+            if (!box.Corners().All(q => Pitches.InRing([.. yard], q)) || lanes.Overlaps(box, 0) || !around.Free(box)) continue;
+            if (buildings.Any(b => Vector2.Distance(p, new((float)b.Center[0], (float)b.Center[1])) < 80 && OsmBuildings.Overlap([.. box.Corners(1.5f)], b) > 0)) continue;
+            (best, cost) = (box, c);
+        }
+        return best;
+    }
+    const float DriveClear = 9f;    // so weit bleibt die Durchfahrt vor und hinter den Zapfsäulen frei
+    const float MastClear = 3f;     // Abstand zum Fahrbahnrand: davor kann ein Gehweg liegen
 }

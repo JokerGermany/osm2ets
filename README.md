@@ -897,10 +897,13 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   with a 20 m access road joining the road in front of the site where the T junction prefab
   fits (20 m to a road end, 26 m to a 2+1 change, 45 m to another junction); otherwise unchanged.
   `OSM2ETS_NO_FUEL=1` / `OSM2ETS_NO_FUEL_BALT=1` disable them.
-  Stations without room for that (or without ways of the map on the site) within 80 m of a road of the map get free-standing pump roofs
-  (`fuel_roofs[]`, `FuelRoofs.cs`: gas station truck modern 01/02 global, as SCS places them) on the OSM roof (`building=roof` on or within 12 m of
+  Stations without room for that (or without ways of the map on the site) within 80 m of a road of the map get free-standing pumps with a roof
+  (`fuel_roofs[]`, `FuelRoofs.cs`: gas station truck modern 01/02 global, as SCS places them) under the OSM roof (`building=roof` on or within 12 m of
   the station, else its own outline, which they then replace), up to four next to each other in the direction of the service way below, on an
   asphalt yard up to the roads around (at most 30 m, within the commercial area). `OSM2ETS_NO_FUEL_ROOFS=1` disables them.
+  The SCS prefabs are only the pumps; the roof above them (size as in OSM, 5 m clearance) and a mast by the road are models written into the mod
+  (`FuelBrand.cs`, `model/osm2ets/fuel_*`, `def/world/model.osm2ets.sii`) in the colours of the brand (`fuel_brands` in mapping.jsonc) with its name
+  (`brand`, else `name`) in plain letters. With `--logos` the image of a matching entry in logos.jsonc replaces the letters. The pumps keep the SCS brand.
 - Node roles and directions come from the `.ppd` files, variants/looks from the `.pmd`.
 
 ### Rest areas

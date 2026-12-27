@@ -26,7 +26,7 @@ class _Reader(osmium.SimpleHandler):
 
     def node(self, n):
         if n.tags.get("amenity") == "fuel":
-            self.nodes.append((-n.id, [(n.location.lon, n.location.lat)]))
+            self.nodes.append((-n.id, [(n.location.lon, n.location.lat)], n.tags.get("brand") or n.tags.get("name")))
 
     def way(self, w):
         t = w.tags
@@ -39,7 +39,7 @@ class _Reader(osmium.SimpleHandler):
             return
         ll = [(n.lon, n.lat) for n in w.nodes]
         if fuel:
-            self.ways.append((w.id, ll))
+            self.ways.append((w.id, ll, t.get("brand") or t.get("name")))
         elif roof:
             self.roofs.append((w.id, ll))
         if land:
@@ -114,7 +114,7 @@ def _coords(g):
 
 def fuel_roofs(input_path: str, projector, scale: float, roads: list[dict]) -> list[dict]:
     """Je Tankstelle ein Dach: ``osm_way`` (Punkte negativ), Rechteck (center, length, width, angle in Grad), ``building`` (OSM-Kennung des Gebäudes,
-    wenn es kein eigenes Dach daneben gibt: Das Dach ersetzt es), ``across`` (Durchfahrt quer zur Längsseite) und ``site`` (Hof). Zwei Punkte unter demselben Dach ergeben eines."""
+    wenn es kein eigenes Dach daneben gibt: Das Dach ersetzt es), ``brand`` (Marke, sonst Name), ``across`` (Durchfahrt quer zur Längsseite) und ``site`` (Hof). Zwei Punkte unter demselben Dach ergeben eines."""
     from shapely.geometry import LineString, Point, Polygon
     rd = _Reader()
     rd.apply_file(input_path, locations=True)
@@ -131,7 +131,7 @@ def fuel_roofs(input_path: str, projector, scale: float, roads: list[dict]) -> l
     land = [Polygon(game(ll)).buffer(0) for ll in rd.land]
     lanes = [LineString(game(ll)) for ll in rd.lanes]
     out, used = [], set()
-    for sid, ll in rd.ways + rd.nodes:
+    for sid, ll, brand in rd.ways + rd.nodes:
         g = game(ll)
         at = Point(g.mean(axis=0)) if len(g) == 1 else Polygon(g).buffer(0).centroid
         close = [ls for ls in lines if ls.distance(at) <= ROAD_NEAR_M / scale]
@@ -151,7 +151,7 @@ def fuel_roofs(input_path: str, projector, scale: float, roads: list[dict]) -> l
             continue
         used.add(key)
         cx, cz, length, width, ang = (float(v) for v in rect)
-        out.append({"osm_way": sid, "building": own, "across": _across(rect, lanes), "center": [round(cx, 2), round(cz, 2)], "length": round(length, 2),
+        out.append({"osm_way": sid, "brand": brand, "building": own, "across": _across(rect, lanes), "center": [round(cx, 2), round(cz, 2)], "length": round(length, 2),
                     "width": round(width, 2), "angle": round(math.degrees(ang), 2),
                     "site": _yard((cx, cz, length, width, ang), [s for s in close if s.distance(at) <= 60 / scale], land, scale)})
     log.info("%d Tankstellendächer", len(out))

@@ -203,6 +203,19 @@ public static class Program
             HeightSignModel.Write(modRoot, defDir, heightPrefix, MapWriter.HeightsPlaced);
             Console.WriteLine($"Schilder:  {Path.Combine(modRoot, HeightSignModel.Folder)} (Zeichen 265: {string.Join(", ", MapWriter.HeightsPlaced.Select(HeightSignModel.Text))})");
         }
+        if (FuelRoofs.Shapes.Count > 0)
+        {
+            var defDir = Path.GetFullPath(o.GetValueOrDefault("--def-out") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outDir))!, "def"));
+            var modRoot = Path.GetDirectoryName(defDir)!; List<Logos.Entry> logos = [];
+            if (o.GetValueOrDefault("--logos") is { } list)
+            {
+                var path = File.Exists(list) ? list : Path.Combine(AppContext.BaseDirectory, list);
+                if (!File.Exists(path)) throw new UsageException($"Logo-Liste nicht gefunden: {list}");
+                logos = Logos.Load(path);
+            }
+            foreach (var note in FuelBrand.Write(modRoot, defDir, FuelRoofs.Shapes, logos, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "osm2ets", "logos")))
+                Console.WriteLine($"Tankstelle: {note}");
+        }
         {
             // Firmen je Stadt: def/company/<firma>/editor/<stadt>.sii (Fracht und Firmen selbst kommen aus dem Spiel).
             // Vorher die Dateien eines früheren Laufs für diese Karte entfernen (nur unsere, an der Kopfzeile erkannt).

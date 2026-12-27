@@ -140,6 +140,7 @@ var tests = new List<(string Name, Action Body)>
     ("Parkplatz: Reihe am Rand über schmale Gasse, Doppelreihe mit Plätzen zur Fahrgasse draußen", RowsAtEdges),
     ("Gehweg neben einem Prefab: äußere Spur vom einen Arm zum nächsten", WalkBesidePrefab),
     ("Tankstelle: Zapfsäulen-Dächer nach Größe und Durchfahrt", FuelRoofLayout),
+    ("Tankstelle: Dach und Mast in den Farben der Marke, Modell lesbar, Schrift und Logo auf der Tafel", FuelBrandFiles),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
     ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe und Straße ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
     ("Wasserläufe: Bach unter einer Straße – zwei Abschnitte bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
@@ -7146,6 +7147,51 @@ static void RowsAtEdges()
         Check(bent >= 4, $"Plätze im Bogen: {bent}");
     }
     finally { Yards.Flats.Clear(); CarParks.Placed.Clear(); Junctions.DepotZones.Clear(); }
+}
+
+static void FuelBrandFiles()
+{
+    List<FuelBrandSpec> list = [new() { Match = "jet", Band = "#FFD500", Stripe = "#004F9F", Plate = "#004F9F", Text = "#FFD500" }];
+    var jet = FuelBrand.Find(list, "JET"); Check(jet is { Label: "JET", Colors.Band: "#FFD500" }, $"{jet}");
+    Check(FuelBrand.Find(list, "Jetzt Tanken") is { Label: "JETZT TANKEN", Colors.Match: "" }, "nur ganze Wörter");
+    Check(FuelBrand.Find(list, null).Label == "TANKSTELLE" && FuelBrand.Label("Müller & Söhne Mineralöle") == "MUELLER", "Name");
+    var roof = FuelBrand.Canopy(jet, 22.2f, 8.6f, [new(-4.4f, 3.1f), new(4.4f, -3.1f)]); var mast = FuelBrand.Totem(jet);
+    Check(roof.Token.Length <= 12 && roof.Token != mast.Token && roof.Token == FuelBrand.Canopy(jet, 22.2f, 8.6f, [new(-4.4f, 3.1f), new(4.4f, -3.1f)]).Token, "Namen");
+    var root = Directory.CreateTempSubdirectory("osm2ets").FullName;
+    try
+    {
+        var def = Path.Combine(root, "def"); FuelBrand.Write(root, def, [roof], [], root); FuelBrand.Write(root, def, [mast], [], root);
+        var sii = File.ReadAllText(Path.Combine(def, "world", FuelBrand.DefFile));
+        Check(sii.Contains("model." + roof.Token) && sii.Contains("model." + mast.Token), sii);
+        foreach (var s in new[] { roof, mast })
+        {
+            var file = Path.Combine(root, "model", "osm2ets", "fuel_" + s.Token[5..]);
+            var m = TruckLib.Models.Model.Load(File.ReadAllBytes(file + ".pmd"), File.ReadAllBytes(file + ".pmg"));
+            var mats = m.Looks.Single().Materials; var pieces = m.Parts.Single().Pieces;
+            Check(mats.Count == pieces.Count && mats.All(x => File.Exists(root + x)), string.Join(" ", mats));
+            var (min, max) = s.Bounds();
+            foreach (var p in pieces)
+            {
+                Check(p.Vertices.All(v => Vector3.Min(v.Position, min - new Vector3(0.01f)) == min - new Vector3(0.01f) && Vector3.Max(v.Position, max + new Vector3(0.01f)) == max + new Vector3(0.01f)), "Hülle");
+                foreach (var t in p.Triangles)
+                {
+                    var v = new[] { t.A, t.B, t.C }.Select(i => p.Vertices[i]).ToArray();
+                    Check(Vector3.Dot(Vector3.Cross(v[1].Position - v[0].Position, v[2].Position - v[0].Position), v[0].Normal) < 0, "Dreieck falsch herum");
+                }
+            }
+            // Tafel von vorn: rechts = u 1, oben = v 0
+            foreach (var v in pieces[0].Vertices)
+            {
+                var r = Vector3.Cross(Vector3.UnitY, v.Normal); var c = pieces[0].Vertices.Where(q => q.Normal == v.Normal).Aggregate(Vector3.Zero, (q, z) => q + z.Position) / 4;
+                Check(Vector3.Dot(v.Position - c, r) > 0 == v.TextureCoordinates[0].X > 0.5f && v.Position.Y > c.Y == v.TextureCoordinates[0].Y < 0.5f, "Tafel gespiegelt");
+            }
+        }
+        // unter dem Dach bleibt bis auf die Stützen alles frei
+        var low = FuelBrand.Parts(roof).SelectMany(p => p.Mesh.V).Where(v => v.P.Y < FuelBrand.Under - 0.01f).ToList();
+        Check(low.Count > 0 && low.All(v => roof.Posts.Any(p => MathF.Abs(v.P.X - p.X) < 0.2f && MathF.Abs(v.P.Z - p.Y) < 0.2f)), "Stützen");
+    }
+    finally { Directory.Delete(root, true); }
+    foreach (char c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -") HeightSignModel.Glyph(c);
 }
 
 static void FuelRoofLayout()
