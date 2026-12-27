@@ -70,7 +70,7 @@ internal static class Pitches
 
     public sealed record Result(int Placed, int Docks, List<string> Blocked);
 
-    sealed record Around(List<(Vector2 A, Vector2 B, float Half)> Roads, List<Vector2> Lanes, List<Vector2[]> Zones)
+    internal sealed record Around(List<(Vector2 A, Vector2 B, float Half)> Roads, List<Vector2> Lanes, List<Vector2[]> Zones)
     {
         /// <summary>Ist das Rechteck frei von Straßen, Prefab-Spuren und belegten Flächen?</summary>
         public bool Free(Yards.Box b) => !Roads.Any(s => b.Near(s.A, s.B, s.Half + RoadClear)) && !Lanes.Any(q => b.Contains(q, LaneClear))
@@ -85,7 +85,7 @@ internal static class Pitches
         return inside;
     }
 
-    static Around Surroundings(Map map, List<RoadEntry> roads, IReadOnlyDictionary<RoadEntry, ResolvedStyle[]> styles)
+    internal static Around Surroundings(Map map, List<RoadEntry> roads, IReadOnlyDictionary<RoadEntry, ResolvedStyle[]> styles)
     {
         var segs = new List<(Vector2, Vector2, float)>();
         foreach (var r in roads)

@@ -1070,6 +1070,12 @@ public static class MapWriter
         PrefabFootprint.FixPitch(map);
         if (prefabs is not null) Junctions.FinishDepots(map, prefabs.Get, junctionPlans, warnings);
         Time("Straßen gesetzt");
+        // Tankstellen ohne ganze Anlage: Dach mit Zapfsäulen, vor Gebäuden, Parkplätzen und Gelände
+        if (prefabs is not null && FuelRoofs.Enabled && input.FuelRoofs.Count > 0)
+        {
+            var (roofs, noRoof) = FuelRoofs.Plan(map, input, valid, styles, prefabs.Get);
+            warnings.Add($"Info: Tankstellen als Zapfsäulen-Dach: {roofs} von {input.FuelRoofs.Count(f => !Junctions.FuelPlaced.Contains(f.OsmWay))}{(noRoof.Count > 0 ? "; nicht: " + string.Join("; ", noRoof) : "")}");
+        }
         if (OsmBuildings.CutByDepots(input.Buildings, Junctions.DepotZones) is > 0 and var cutHalls)
             warnings.Add($"Info: {cutHalls} große Gebäude neben ihrem Firmen-Depot gekürzt (der Rest steht als eigene Halle daneben)");
         // Firmenhöfe auf den OSM-Flächen: vor Gebäuden, Bäumen und Gelände (die halten Abstand, das Gelände wird eben)
@@ -1379,6 +1385,7 @@ public static class MapWriter
         if (Reachability.Apply(map, valid.Where(e => e.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link") && firstItem.ContainsKey(e)).Select(e => (IMapItem)firstItem[e]).Concat(Overlaps.Through.Where(firstItem.ContainsKey).Select(e => (IMapItem)firstItem[e])), RampItemLinks(firstItem, lastItem)) is int unreach and > 0)
             warnings.Add($"Info: {unreach} nicht erreichbare Straßenstücke/Prefabs (auch geheime) nicht auf der Karte");
         {
+            foreach (var pf in FuelRoofs.Items) pf.ShowInUiMap = true;     // ohne Straßenanschluss, aber mit Tanksymbol wie bei SCS
             int sl = SecretLinks.Apply(map, RampItemLinks(firstItem, lastItem));
             if (sl > 0) warnings.Add($"Info: {sl} Sichtstraßen-Stücke als Anschluss von Geheimwegen ans Kartennetz ebenfalls Geheimstraße");
         }

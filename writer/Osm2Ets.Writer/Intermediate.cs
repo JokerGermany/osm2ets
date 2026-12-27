@@ -54,6 +54,7 @@ public sealed class IntermediateFile
     public List<GateEntry> Gates { get; set; } = [];
     /// <summary>Fußball- und Hubschrauberlandeplätze, Laderampen (<see cref="Osm2Ets.Writer.Pitches"/>).</summary>
     public List<PitchEntry> Pitches { get; set; } = [];
+    public List<FuelRoofEntry> FuelRoofs { get; set; } = [];
     public List<LoadingDockEntry> LoadingDocks { get; set; } = [];
     /// <summary>Abbiegepfeile der Fahrstreifen (<see cref="Osm2Ets.Writer.TurnArrows"/>).</summary>
     public List<TurnEntry> TurnArrows { get; set; } = [];

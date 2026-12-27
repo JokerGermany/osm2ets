@@ -16,6 +16,7 @@ import numpy as np
 from . import __version__
 from .config import Profile, validate_geometry
 from .elevation import UNDERPASS_MAX_TUNNEL_M, align_partner_points, apply_elevation, dem_label, open_dem
+from .fuel import fuel_roofs
 from .geometry import NO_NODE, Projector, build_runs, chain_pieces, clip_piece, densify, finalize_piece
 from .network import Network, build_chains
 from .osmread import STATION_KINDS, Way, read_areas, read_car_parks, read_node_locations, read_rest_areas, read_stations, read_ways
@@ -728,6 +729,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         "places": places,
         "companies": companies,
         "car_parks": car_parks,
+        "fuel_roofs": fuel_roofs(input_path, projector, profile.scale_h, roads),
         "rest_areas": rest_areas,
         "signs": signs,
         "street_items": street_items,

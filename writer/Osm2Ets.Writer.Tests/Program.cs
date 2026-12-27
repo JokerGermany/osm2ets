@@ -139,6 +139,7 @@ var tests = new List<(string Name, Action Body)>
     ("Parkplatz: Doppelreihen zwischen zwei Gassen auch bei 16,5 m Abstand, Reihen an der Einfahrt", DoubleRowsBetweenAisles),
     ("Parkplatz: Reihe am Rand über schmale Gasse, Doppelreihe mit Plätzen zur Fahrgasse draußen", RowsAtEdges),
     ("Gehweg neben einem Prefab: äußere Spur vom einen Arm zum nächsten", WalkBesidePrefab),
+    ("Tankstelle: Zapfsäulen-Dächer nach Größe und Durchfahrt", FuelRoofLayout),
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
     ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe und Straße ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
     ("Wasserläufe: Bach unter einer Straße – zwei Abschnitte bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
@@ -7145,6 +7146,16 @@ static void RowsAtEdges()
         Check(bent >= 4, $"Plätze im Bogen: {bent}");
     }
     finally { Yards.Flats.Clear(); CarParks.Placed.Clear(); Junctions.DepotZones.Clear(); }
+}
+
+static void FuelRoofLayout()
+{
+    var a = FuelRoofs.Choose(16, 8.5f);
+    Check(a is { Roof.Unit: "3v00a", Row: 1, Side: 1, Across: false }, $"ein Dach längs: {a}");
+    var b = FuelRoofs.Choose(25.6f, 9.9f);
+    Check(b is { Roof.Unit: "3v009", Row: 1, Side: 3, Across: true }, $"drei nebeneinander: {b}");
+    var c = FuelRoofs.Choose(22, 8.6f, false);
+    Check(c is { Side: 1, Across: false, Row: 2, Roof.Unit: "3v009" }, $"Durchfahrt längs: {c}");
 }
 
 static void WalkBesidePrefab()

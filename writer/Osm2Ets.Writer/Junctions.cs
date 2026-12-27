@@ -90,6 +90,8 @@ public static partial class Junctions
     /// <summary>Knoten der Einmündungen von Tankstellen-Zufahrten: ihre Lage ist auf die Tankstelle
     /// abgestimmt, sie werden vor den übrigen Kreuzungen gesetzt (Nachbarn schließen an sie an).</summary>
     public static readonly HashSet<long> FuelTees = [];
+    /// <summary>Tankstellen (OSM-Weg, Punkte negativ), die als ganze Anlage gesetzt sind; die übrigen bekommen ein Dach (<see cref="FuelRoofs"/>).</summary>
+    public static readonly HashSet<long> FuelPlaced = [];
     private static long synthGas = -1_500_000;
     private const float GasHalf = 69.05f, GasTail = 25f, GasStraight = 1.5f, GasAccess = 20f, GasNeedPrefab = 45f, GasNeedChange = 26f, GasNeedFree = 20f;
     public static readonly Def HATCH11 = new(new("mod_ger_99", "/prefab2/fork_temp/ger/ger_fork_road_1_x_1_plus_1_tmpl.ppd", "clean", "ger_1"), [0, 1], []);
@@ -638,7 +640,7 @@ public static partial class Junctions
     /// </summary>
     public static int PrepareFuel(List<RoadEntry> roads, List<string> warnings)
     {
-        PendingGasR.Clear(); PendingGasB.Clear(); FuelTees.Clear();
+        PendingGasR.Clear(); PendingGasB.Clear(); FuelTees.Clear(); FuelPlaced.Clear();
         if (!UseFuel) return 0;
         int placed = 0;
         foreach (var st in Stations.Where(a => a.Kind == "fuel"))
@@ -687,7 +689,7 @@ public static partial class Junctions
                     // Anlage links der Fahrt von Knoten 1 nach Knoten 0: Arm 0 in Fahrtrichtung, wenn sie links liegt
                     PendingGasR.Add(stationLeft ? (node, far, best) : (node, best, far));
                     warnings.Add($"Info: {name}: Prefab gas_small_road_01_ger an {best.Id} ({bestCost:0} m längs von der OSM-Lage), {inner.Count} Wege des Geländes ersetzt");
-                    placed++;
+                    FuelPlaced.Add(st.OsmWay); placed++;
                     continue;
                 }
             }
@@ -728,7 +730,7 @@ public static partial class Junctions
                 roads.Add(access);
                 PendingGasB.Add((node, access));
                 warnings.Add($"Info: {name}: Prefab gas_universal_03_balt mit Einmündung an {host.Id} und {GasAccess:0} m Zufahrt (keine gerade Landstraße für gas_small_road_01_ger), {inner.Count} Wege des Geländes ersetzt");
-                placed++;
+                FuelPlaced.Add(st.OsmWay); placed++;
             }
         }
         return placed;
