@@ -1450,7 +1450,7 @@ edge on top, `blkw_14004` below it down into the ground, four layers at most. Wi
 the platform lies more than 3 m away in OSM, the distance from OSM counts. With a track on the other side too it reaches up to that one. Height: `height=*`, otherwise 0.55 m above the
 rail. It gets narrower beside roads, and there is a gap where a footway of the map crosses the track. Buildings, trees and terrain keep clear.
 
-Equipment follows the OSM tags of the platform: `shelter=yes` a shelter, `bench=yes` a bench every 60 m, `bin=yes` a bin beside each, `lit=yes` a lamp every 25 m (unless street lamps
+Paving follows `surface=*` (`platforms.surfaces`), paving stones if untagged. Equipment follows the OSM tags of the platform: `shelter=yes` a shelter, `bench=yes` a bench every 60 m, `bin=yes` a bin beside each, `lit=yes` a lamp every 25 m (unless street lamps
 are mapped there). The shelter stands in the bay of the outline; a narrow platform without one gets a bay behind it. Each platform has one width, and its ends are vertical, without
 ramps. The log lists what was left out; `OSM2ETS_PLATFORMDBG=1` lists every piece. Off: `OSM2ETS_NO_PLATFORMS=1`.
 

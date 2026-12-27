@@ -1467,7 +1467,7 @@ auf Säulen und italienische Bahnsteige mit Dach auf ganzer Länge); wie an Bahn
 1,7 m neben dessen Mitte; liegt der Bahnsteig in OSM weiter als 3 m daneben, gilt der Abstand aus OSM. Liegt auf der anderen Seite auch ein Gleis, reicht er bis dorthin. Höhe:
 `height=*`, sonst 0,55 m über der Schiene. Neben Straßen wird er schmaler, wo ein Fußweg der Karte das Gleis quert, bleibt eine Lücke. Gebäude, Bäume und Gelände halten Abstand.
 
-Ausstattung nach den OSM-Merkmalen des Bahnsteigs: `shelter=yes` ein Wartehäuschen, `bench=yes` alle 60 m eine Bank, `bin=yes` daneben je ein Abfalleimer, `lit=yes` alle 25 m eine Lampe
+Belag nach `surface=*` (`platforms.surfaces`), ohne Angabe Pflaster. Ausstattung nach den OSM-Merkmalen des Bahnsteigs: `shelter=yes` ein Wartehäuschen, `bench=yes` alle 60 m eine Bank, `bin=yes` daneben je ein Abfalleimer, `lit=yes` alle 25 m eine Lampe
 (außer dort sind schon Laternen gemappt). Das Häuschen steht in der Ausbuchtung des Umrisses; hat ein schmaler Bahnsteig keine, bekommt er dahinter eine. Breiten sind je Bahnsteig
 gleichbleibend, Enden senkrecht, ohne Rampen. Das Protokoll nennt weggelassene; `OSM2ETS_PLATFORMDBG=1` nennt jedes Stück. Aus: `OSM2ETS_NO_PLATFORMS=1`.
 

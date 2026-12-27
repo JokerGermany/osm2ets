@@ -408,6 +408,13 @@
     "top": { "model": "blkw_14006", "variation": "4m", "start": "s1", "end": "e1", "look": "white", "color": 1, "left": 1.02, "right": 2.05, "up": 0.14, "down": 0.2 },
     "base": { "model": "blkw_14004", "variation": "2m", "start": "s1", "end": "e1", "look": "new", "color": 2, "left": 1.02, "right": 0.14, "up": 0.14, "down": 0.2 },
     "height": 0.55, "rail_top": 0.34, "gap": 1.7, "min_width": 1.5, "view_distance": 600,
+    // Belag je surface=* (terrain_material.sii; "" = Gras, Vorgabe des Modells): 219 = sidewalk un t02a (Pflaster), share_42 = sidewalk asphalt 01 01 blkw,
+    // share_104 = sidewalk concrete cracks 01 01 blkw, share_37 = generic gravel 01 01. Ohne surface: Pflaster.
+    "surfaces": {
+      "default": "219", "paving_stones": "219", "sett": "219", "asphalt": "share_42", "concrete": "share_104",
+      "gravel": "share_37", "fine_gravel": "share_37", "compacted": "share_37", "pebblestone": "share_37", "unpaved": "share_37",
+      "grass": "", "ground": "", "dirt": "", "earth": ""
+    },
     // Rückwand 0,2 m hinter dem Knoten, offene Seite nach vorn
     "shelter": { "model": "de_12004", "look": "adv1", "turn": 0, "clearance": 0.35 },
     // ok_bench_city_generic: Lehne auf der Vorderseite des Modells

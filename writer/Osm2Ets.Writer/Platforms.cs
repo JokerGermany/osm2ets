@@ -60,6 +60,9 @@ public sealed class PlatformSpec
     public float Gap { get; set; } = 1.7f;
     public float MinWidth { get; set; } = 1.5f;
     public ushort ViewDistance { get; set; } = 600;
+    /// <summary>Belag (terrain_mat.*) je OSM surface, „default“ ohne oder bei unbekannter Angabe; "" = der des Modells (Gras).</summary>
+    public Dictionary<string, string> Surfaces { get; set; } = [];
+    internal string SurfaceOf(string? surface) => (surface is not null && Surfaces.TryGetValue(surface.Split(':', ';')[0], out var s) ? s : null) ?? Surfaces.GetValueOrDefault("default", "");
     /// <summary>Ausstattung nach shelter, bench, bin und lit=yes: turn gegen die Richtung zum Gleis, clearance = Abstand des Knotens von der Hinterkante.</summary>
     public StreetItemSpec? Shelter { get; set; }
     public StreetItemSpec? Bench { get; set; }
@@ -70,6 +73,7 @@ public sealed class PlatformSpec
     {
         Top.Validate($"{name}.top", errors); Base.Validate($"{name}.base", errors);
         Shelter?.Validate($"{name}.shelter", errors); Bench?.Validate($"{name}.bench", errors); Bin?.Validate($"{name}.bin", errors); Lamp?.Validate($"{name}.lamp", errors);
+        foreach (var (k, m) in Surfaces) if (m != "") StyleSpec.CheckToken(m, $"{name}.surfaces.{k}", errors);
         if (Height is < 0.1f or > 1.5f) errors.Add($"{name}.height: 0,1–1,5 erwartet");
         if (Gap is < 1 or > 4) errors.Add($"{name}.gap: 1–4 erwartet");
         if (MinWidth is < 0.5f or > 10) errors.Add($"{name}.min_width: 0,5–10 erwartet");
@@ -369,17 +373,18 @@ internal static class Platforms
         int curves = 0, shelters = 0, benches = 0, bins = 0, lights = 0;
         foreach (var s in Slabs)
         {
-            Body(s.Line, s.Near, s.Width, s.Rise);
+            string cover = spec.SurfaceOf(s.Entry.Surface);
+            Body(s.Line, s.Near, s.Width, s.Rise, cover);
             foreach (var (from, to, depth) in s.Bays)
             {
                 float wide = MathF.Max(s.Width, depth + 0.2f);          // reicht unter den Bahnsteig, dort knapp tiefer
-                Body(s.Line.GetRange(from, to - from + 1), s.Rear + depth - wide, wide, s.Rise - 0.01f);
+                Body(s.Line.GetRange(from, to - from + 1), s.Rear + depth - wide, wide, s.Rise - 0.01f, cover);
             }
             Furnish(s);
         }
         return new(curves, shelters, benches, bins, lights);
 
-        void Body(List<Station> line, float near, float width, float rise)
+        void Body(List<Station> line, float near, float width, float rise, string cover)
         {
             // bis zum tiefsten Boden darunter
             float deep = 0;
@@ -387,18 +392,18 @@ internal static class Platforms
                 foreach (float u in new[] { near, near + width / 2, near + width })
                     deep = MathF.Max(deep, ground.At(q.At(u)) is { } y ? q.Y + rise - y + Sink : rise + 0.45f);
             float scale = width / (spec.Top.Left + spec.Top.Right), done = (spec.Top.Up + spec.Top.Down) * scale;
-            curves += Chain(line, spec.Top, near + spec.Top.Left * scale, rise - spec.Top.Up * scale, scale, 0);
+            curves += Chain(line, spec.Top, near + spec.Top.Left * scale, rise - spec.Top.Up * scale, scale, 0, cover);
             float below = (width - 2 * Inset) / (spec.Base.Left + spec.Base.Right), thick = (spec.Base.Up + spec.Base.Down) * below;
             for (int k = 0; k < MaxLayers && done < deep; k++)
             {
                 done -= Lap;
-                curves += Chain(line, spec.Base, near + Inset + spec.Base.Left * below, rise - done - spec.Base.Up * below, below, Inset);
+                curves += Chain(line, spec.Base, near + Inset + spec.Base.Left * below, rise - done - spec.Base.Up * below, below, Inset, cover);
                 done += thick;
             }
         }
 
         // Kurve neben dem Gleis: seitlicher Abstand und Höhe gegen die Gleislinie
-        int Chain(List<Station> line, PlatformLayer layer, float side, float up, float scale, float trim)
+        int Chain(List<Station> line, PlatformLayer layer, float side, float up, float scale, float trim, string cover)
         {
             var q = line.Select(s => { var p = s.At(side); return new Vector3(p.X, s.Y + up, p.Y); }).ToList();
             Vector3 Dir(int i) => Vector3.Normalize(q[Math.Min(i + 1, q.Count - 1)] - q[Math.Max(i - 1, 0)]);
@@ -427,7 +432,7 @@ internal static class Platforms
             {
                 var c = chain[k]; var sc = c.Subcurves[0];
                 sc.CenterPartVariation = layer.Variation; sc.Look = layer.Look; sc.FirstPart = k == 0 ? layer.Start ?? "" : ""; sc.LastPart = k == chain.Count - 1 ? layer.End ?? "" : "";
-                sc.Stretch = 1; sc.Scale = scale; sc.Seed = (uint)(k + 1); c.ColorVariant = (TruckLib.Nibble)layer.Color;
+                sc.Stretch = 1; sc.Scale = scale; if (cover != "") sc.TerrainMaterial = cover; sc.Seed = (uint)(k + 1); c.ColorVariant = (TruckLib.Nibble)layer.Color;
                 c.Node.Rotation = TruckLib.MathEx.GetNodeRotation(Dir(idx[k])); c.ForwardNode.Rotation = TruckLib.MathEx.GetNodeRotation(Dir(idx[k + 1]));
                 c.Length = 0; for (int i = idx[k]; i < idx[k + 1]; i++) c.Length += Vector3.Distance(q[i], q[i + 1]);
                 c.Collision = true; c.Shadows = true; c.ViewDistance = spec.ViewDistance;

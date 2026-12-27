@@ -7033,6 +7033,8 @@ static void PlatformsFromOsm()
         Check(Vector3.Transform(-Vector3.UnitZ, n.Rotation).Z < 0, "Laufrichtung");
     }
     Check(top.Where(c => Off(c.Node.Position) < 3.5f).Count(c => c.Subcurves[0].FirstPart.ToString() == spec.Top.Start) == 1 && top.All(c => c.Length > 1), "ein Anfang");
+    // Belag nach surface; ohne Angabe Pflaster statt Gras
+    Check(top.All(c => c.Subcurves[0].TerrainMaterial.ToString() == "219") && spec.SurfaceOf("paving_stones") == "219" && spec.SurfaceOf("asphalt") == "share_42" && spec.SurfaceOf("concrete:plates") == "share_104" && spec.SurfaceOf("grass") == "" && spec.SurfaceOf("metal") == "219", "Belag");
     float lowest = under.Min(c => c.Node.Position.Y - spec.Base.Down * c.Subcurves[0].Scale);
     Check(lowest < 9.75f && lowest > 8.5f, $"Körper reicht bis {lowest:0.00}, Boden 9,80");
     foreach (var c in under)
@@ -7632,6 +7634,9 @@ static void WalkBesidePrefab()
         [new(2, 0, 10), new(2, 0, -10)], [new(10, 0, -2), new(-2, 0, 10)]];
     var path = WalksBeside.LanePath(lines, new(0, 10), new(0, -1), new(10, 0), new(-1, 0));
     Check(path.Count == 5 && path[0] == new Vector2(2, 10) && path[^1] == new Vector2(10, 2), $"Rechtsabbieger nicht gefunden ({path.Count} Punkte)");
+    // Spuren, die 1 m hinter dem Knoten beginnen oder enden: der Weg reicht trotzdem von Knoten zu Knoten
+    var shortened = WalksBeside.LanePath([[new(2, 0, 9), new(2, 0, 4), new(4, 0, 2), new(9, 0, 2)]], new(0, 10), new(0, -1), new(10, 0), new(-1, 0));
+    Check(shortened.Count == 6 && Vector2.Distance(shortened[0], new(2, 10)) < 0.01f && Vector2.Distance(shortened[^1], new(10, 2)) < 0.01f, "Weg endet vor dem Knoten");
     Check(WalksBeside.LanePath(lines, new(0, -10), new(0, 1), new(10, 0), new(-1, 0)).Count == 0, "Weg gegen die Fahrtrichtung");
 
     // Straße nach Süden (Anschluss am Ursprung), Gehweg im Westen; das Stück endet offen bei (-20, -10) neben einem Fußweg

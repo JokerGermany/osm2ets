@@ -68,6 +68,13 @@ internal static class WalksBeside
                 }
             }
         }
+        // manche Spuren beginnen oder enden bis zu 1,5 m vor dem Knoten: gerade bis an ihn heran, sonst fehlt dem Gehweg dort ein Stück
+        if (best.Count > 1)
+        {
+            float a = Vector2.Dot(best[0] - from, inFrom), b = Vector2.Dot(best[^1] - to, inTo);
+            if (a > 0.05f) best.Insert(0, best[0] - inFrom * a);
+            if (b > 0.05f) best.Add(best[^1] - inTo * b);
+        }
         return best;
     }
 
