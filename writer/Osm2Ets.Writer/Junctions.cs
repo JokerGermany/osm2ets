@@ -2180,7 +2180,7 @@ public static partial class Junctions
 
     /// <summary>Gehweg-Ecken: Für jeden an der Kreuzung endenden eigenen Gehweg die Ecke des Prefabs zwischen den
     /// beiden Armen, in deren Winkel er endet, als Gehweg-Ecke „sw_c“ (prefab_corner, falls das Prefab sie hat).
-    /// Ecke k liegt zwischen den .ppd-Knoten k und k+1 (wie im Editor: Knoten 2 = Ecke zum nächsten Knoten).</summary>
+    /// Welche Ecke zwischen welchen Knoten liegt: <see cref="CornerNodes"/>.</summary>
     private static int SidewalkCorners(Plan p, Prefab pf, Interchanges.PpdSource src)
     {
         if (!SidewalkEnds.TryGetValue(p, out var ends) || pf.PrefabNodes is not { } pn) return 0;
@@ -2190,14 +2190,15 @@ public static partial class Junctions
         foreach (var e in ends)
         {
             float ae = Ang(e);
-            // Ecke: Knotenpaar k, k+1, dessen Winkelbereich (ohne andere Knoten darin) den Gehweg enthält
-            for (int k = 0; k < n; k++)
+            // Ecke: Knotenpaar, dessen Winkelbereich (ohne andere Knoten darin) den Gehweg enthält
+            for (int k = 0; k < Math.Min(n, pn.Length); k++)
             {
-                float a0 = Ang(new Vector2(p.NodePos[k].X, p.NodePos[k].Z)), a1 = Ang(new Vector2(p.NodePos[(k + 1) % n].X, p.NodePos[(k + 1) % n].Z));
+                var (from, to) = CornerNodes(k, n);
+                float a0 = Ang(new Vector2(p.NodePos[from].X, p.NodePos[from].Z)), a1 = Ang(new Vector2(p.NodePos[to].X, p.NodePos[to].Z));
                 bool Between(float x, float lo, float hi) { float span = Norm(hi - lo), off = Norm(x - lo); return off > 0 && off < span; }
                 static float Norm(float a) { while (a < 0) a += 2 * MathF.PI; while (a >= 2 * MathF.PI) a -= 2 * MathF.PI; return a; }
                 // Richtung so wählen, dass kein anderer Knoten im Bereich liegt
-                bool fwd = !Enumerable.Range(0, n).Where(j => j != k && j != (k + 1) % n)
+                bool fwd = !Enumerable.Range(0, n).Where(j => j != from && j != to)
                     .Any(j => Between(Ang(new Vector2(p.NodePos[j].X, p.NodePos[j].Z)), a0, a1));
                 bool hit = fwd ? Between(ae, a0, a1) : Between(ae, a1, a0);
                 if (!hit) continue;
@@ -2211,6 +2212,10 @@ public static partial class Junctions
     }
     public static int SidewalkCornersSet, RoadSidewalkCorners;
 
+    /// <summary>.ppd-Knoten, zwischen denen die Ecke <paramref name="corner"/> (Liste corner<c>k</c>[] der Prefab-Definition) liegt: k−1 und k. Abzulesen
+    /// an den Einmündungen des Grundspiels: Das gerade Randstück gegenüber dem Seitenarm (z. B. sw_a_narrow) steht immer in dieser Liste.</summary>
+    internal static (int From, int To) CornerNodes(int corner, int nodes) => ((corner + nodes - 1) % nodes, corner);
+
     /// <summary>Gehweg am Fahrbahnrand (OSM sidewalk=both/left/right) geht an der Kreuzung weiter: Ecke k, an der ein Arm auf der ihr
     /// zugewandten Seite einen Gehweg hat, wird „sw_a“ (der 3-m-Gehweg der Straßen, im Editor gewählt), falls das Prefab sie hat und dort
     /// nicht schon die Ecke eines eigenen Gehwegs sitzt. Bei der Einmündung ist auch die gerade Seite gegenüber eine Ecke.</summary>
@@ -2222,11 +2227,11 @@ public static partial class Junctions
         var ang = p.NodePos.Select(q => MathF.Atan2(q.Z - c.Y, q.X - c.X)).ToArray();
         for (int k = 0; k < Math.Min(n, pn.Length); k++)
         {
-            int m = (k + 1) % n;
+            var (a, m) = CornerNodes(k, n);
             if (!string.IsNullOrEmpty(pn[k].Model.ToString())) continue;
-            // im Uhrzeigersinn (x nach rechts, z nach unten) von k nach m, wenn dazwischen kein anderer Knoten liegt
-            bool cw = !Enumerable.Range(0, n).Any(j => j != k && j != m && Turn(ang[j] - ang[k]) < Turn(ang[m] - ang[k]));
-            if (!SidewalkAt(p, k, cw) && !SidewalkAt(p, m, !cw)) continue;
+            // im Uhrzeigersinn (x nach rechts, z nach unten) von a nach m, wenn dazwischen kein anderer Knoten liegt
+            bool cw = !Enumerable.Range(0, n).Any(j => j != a && j != m && Turn(ang[j] - ang[a]) < Turn(ang[m] - ang[a]));
+            if (!SidewalkAt(p, a, cw) && !SidewalkAt(p, m, !cw)) continue;
             if (src.CornerToken(p.Def.Prefab.Unit, k, "sw_a") is not { } tok) continue;
             pn[k].Model = tok; pn[k].Look = "ger_1"; pn[k].Variant = src.CornerVariant(tok) ?? "default";
             set++;

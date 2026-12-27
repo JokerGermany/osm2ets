@@ -7332,6 +7332,8 @@ static void SpreadLinks()
 
 static void FuelRoofLayout()
 {
+    // Ecke k eines Prefabs liegt zwischen den Knoten k-1 und k: bei mod_ger_45 (Seitenarm Knoten 0, durchgehend 1 und 2) ist Ecke 2 die gerade Seite gegenüber
+    Check(Junctions.CornerNodes(2, 3) == (1, 2) && Junctions.CornerNodes(0, 3) == (2, 0) && Junctions.CornerNodes(0, 4) == (3, 0), "Knoten der Prefab-Ecken");
     // Parkplatz am Gehweg: Der ragt bis 2 m hinein, die Kante rückt dahinter und bleibt eine gerade Linie; auf der anderen Straßenseite und daneben nichts
     Vector2[] park = [new(0, 0), new(40, 0), new(40, 30), new(0, 30)]; var up = -Vector2.UnitY;
     var cut = CarParks.BehindWalks(park, [(new(-20, 34), new(60, 34), up, 6)]);

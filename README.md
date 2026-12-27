@@ -765,7 +765,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   The other small junctions only exist as `clean`; their markings are additional parts. T junctions with turning lanes (`un_14022`, `un_14023`, `un_14079`) use
   the variant `default` with the parts for priority, parking and stop lines.
 - Where a road with a sidewalk at its edge (`sidewalk=both|left|right`) meets a junction prefab, the corner on that side becomes the 3 m sidewalk `sw_a`
-  if the prefab has it, on a T junction also the straight side opposite (off: `OSM2ETS_NO_SW_CORNERS=1`).
+  if the prefab has it, on a T junction also the straight side opposite (off: `OSM2ETS_NO_SW_CORNERS=1`). List `cornerK[]` of the prefab definition is the corner between the
+  nodes K-1 and K (`Junctions.CornerNodes`).
 - Prefabs without sidewalk corners (roundabouts, transitions, small junctions) get a separate sidewalk beside them (`WalksBeside.cs`, `un11_sw`; off:
   `OSM2ETS_NO_WALKS_BESIDE=1`): it follows the outer lane from one arm to the next and joins the sidewalks of the roads behind the prefab. It runs
   across the mouth of a track and is left out where a foot way, a road or a building already lies. A foot way that cuts such a corner through the grass to the same

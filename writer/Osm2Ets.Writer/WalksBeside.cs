@@ -211,7 +211,7 @@ internal static class WalksBeside
                 if (over) { int t = m; m = Enumerable.Range(0, n).Where(j => j != k && j != t).MinBy(j => Turn(ang[j] - ang[k])); if (Track(m)) continue; }
                 bool atK = Junctions.SidewalkAt(p, k, true), atM = Junctions.SidewalkAt(p, m, false);
                 if (!atK && !atM) continue;
-                int corner = over ? -1 : (k + 1) % n == m ? k : (m + 1) % n == k ? m : -1;
+                int corner = over ? -1 : Enumerable.Range(0, n).FirstOrDefault(i => Junctions.CornerNodes(i, n) is var (a, b) && (a == k && b == m || a == m && b == k), -1);
                 if (n >= 3 && corner >= 0 && (src.CornerToken(p.Def.Prefab.Unit, corner, "sw_a") is not null
                     || Junctions.SidewalkEnds.ContainsKey(p) && src.CornerToken(p.Def.Prefab.Unit, corner, "sw_c") is not null)) continue;
                 var path = LanePath(lines, V(p.NodePos[m]), In(m), V(p.NodePos[k]), In(k));

@@ -779,7 +779,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Fahrbahnmarkierung). Die anderen kleinen Kreuzungen gibt es nur als `clean`; dort sind die Markierungen Zusatzteile. Einmündungen mit
   Abbiegespur (`un_14022`, `un_14023`, `un_14079`) bekommen die Variante `default` mit den Teilen für Vorfahrt, Parken und Haltlinien.
 - Trifft eine Straße mit Gehweg am Fahrbahnrand (`sidewalk=both|left|right`) auf ein Kreuzungs-Prefab, wird die Ecke auf dieser Seite der 3-m-Gehweg
-  `sw_a`, wenn das Prefab ihn hat, an der Einmündung auch die gerade Seite gegenüber (aus: `OSM2ETS_NO_SW_CORNERS=1`).
+  `sw_a`, wenn das Prefab ihn hat, an der Einmündung auch die gerade Seite gegenüber (aus: `OSM2ETS_NO_SW_CORNERS=1`). Die Liste `cornerK[]` der
+  Prefab-Definition ist die Ecke zwischen den Knoten K−1 und K (`Junctions.CornerNodes`).
 - Wechselt eine Straße ohne Kreuzung zwischen Asphalt und Schotter, sitzt dort ein Übergang: `2y01o` (10 m) an `ger1`/`ger3`,
   `ch_4202a` (5 m) an `ger4`. Er liegt in Richtung der Straße, hinter einem Knick gleicht der Schotterweg allein aus. Ohne
   Übergang bleibt der Wechsel unter 20 m vor einer Brücke und wo der Schotterbogen in eine Nachbarstraße liefe
