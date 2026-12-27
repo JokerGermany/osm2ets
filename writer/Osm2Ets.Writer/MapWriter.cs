@@ -987,10 +987,10 @@ public static class MapWriter
             var uOut = ArmAxisOut(pf, ni, dir);
             var rot = Interchanges.YawTo(tppd, t.Unit, v01, -uOut);
             var pos0 = wideFirst ? at : at + uOut * new Vector2(v01.X, v01.Z).Length();
-            var part = Prefab.Add(map, pos0, t.Unit, tppd, rot);
+            var part = Interchanges.AddPrefab(map, pos0, t.Unit, tppd, rot);
             // Lage nachjustieren: Straßenknoten genau auf den Kreuzungsknoten
             var delta = at - part.Nodes.MinBy(nn => Vector3.Distance(nn.Position, at))!.Position;
-            if (delta.Length() > 0.01f) { map.Delete(part); part = Prefab.Add(map, pos0 + delta, t.Unit, tppd, rot); }
+            if (delta.Length() > 0.01f) { map.Delete(part); part = Interchanges.AddPrefab(map, pos0 + delta, t.Unit, tppd, rot); }
             part.Variant = t.Variant; part.Look = t.Look; part.ViewDistance = 1400;
             PrefabTerrainPoints.Register(part, tppd);
             PrefabFootprint.Register(part, tppd);            // Gelände darunter absenken wie unter Kreuzungen

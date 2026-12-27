@@ -109,10 +109,10 @@ internal static class FuelRoofs
             {
                 var m = box.C + along * ((j - (row - 1) / 2f) * roof.Length) + side * ((i - (count - 1) / 2f) * roof.Width);
                 var want = new Vector3(m.X, level - TerrainFill.FillDrop, m.Y);
-                var pf = Prefab.Add(map, want, unit, ppd, rot);
+                var pf = Interchanges.AddPrefab(map, want, unit, ppd, rot);
                 var delta = want - (pf.Nodes[0].Position + pf.Nodes[1].Position) / 2;
                 map.Delete(pf);
-                pf = Prefab.Add(map, want + delta, unit, ppd, rot);
+                pf = Interchanges.AddPrefab(map, want + delta, unit, ppd, rot);
                 pf.Variant = roof.Variant; pf.Look = roof.Look; pf.ViewDistance = 950; Items.Add(pf);
                 foreach (var n in pf.Nodes) map.AddSector(Map.GetSectorOfCoordinate(n.Position));
             }

@@ -25,15 +25,20 @@ public static partial class Junctions
     /// <summary>Schmale Straße (ger4) × ein Gleis: „un cross 1-1 minim x 0-1 rail“, am Knoten 4,80 m breit wie sie. Mehr gibt es schmal nicht: Zwei Gleise und
     /// spitzere Winkel bekommen das breite Prefab, dort setzt der Aufrufer den Übergang breit → schmal (<see cref="WideArm"/>).</summary>
     public static readonly Def RAIL1N = new(new("un_14083", "/prefab2/cross_temp/un/un_cross_1-1_minim_x_rail_0-1.ppd", "default", "asp_rough_05"), [0, 2], []);
-    static readonly Def[] Narrow1 = [RAIL1N];
+    /// <summary>Dasselbe an Sichtstücken: „blkw r1 minim x rail 01“, 9 statt 15 m lang, ohne Haltlinien, Schranken und Lichter – dort fährt niemand, und der Belag passt
+    /// besser zur Straße: SCS setzt 1_blkw neben ger_1.</summary>
+    public static readonly Def RAIL1V = new(new("blkw_1401b", "/prefab2/cross_temp/blkw/blkw_r1_minim_x_rail_01_tmpl.ppd", "no_lines", "1_blkw"), [0, 2], []);
+    static readonly Def[] Narrow1 = [RAIL1N], NarrowVisible = [RAIL1V];
     static readonly Def[] OneTrack = [RAIL1, RAIL1Y], TwoTracks = [RAIL2, RAIL2Y, RAIL2M];
 
-    public static bool IsLevelCrossing(Def d) => d == RAIL1N || OneTrack.Contains(d) || TwoTracks.Contains(d);
-    public static bool IsLevelCrossing(string unit) => OneTrack.Concat(TwoTracks).Append(RAIL1N).Any(d => d.Prefab.Unit == unit);
+    public static bool IsNarrowCrossing(Def d) => d == RAIL1N || d == RAIL1V;
+    public static bool IsLevelCrossing(Def d) => IsNarrowCrossing(d) || OneTrack.Contains(d) || TwoTracks.Contains(d);
+    public static bool IsLevelCrossing(string unit) => OneTrack.Concat(TwoTracks).Append(RAIL1N).Append(RAIL1V).Any(d => d.Prefab.Unit == unit);
 
     /// <summary>Zusatzteile und Eckmodelle (Ecken 0/2 und 1/3) eines Bahnübergangs.</summary>
     static (string[] Parts, string Even, string Odd, string Variant) RailLook(Def d) =>
         d == RAIL1N ? (["_cross_a", "_smp"], "un_42006", "un_42007", "default")      // _prk (Randlinien) nicht: schmale Straßen haben keine
+        : d == RAIL1V ? (["_cross_a", "_decal"], "blkw_1402v", "blkw_1402w", "default")
         : d == RAIL1Y ? (["_cross_a", "_single", "_semaphore"], "ch_2y003", "ch_2y004", "sh")
         : d == RAIL2 ? (["_cross_a"], "2i04v", "2i04w", "default")
         : d == RAIL2Y ? (["_cross_a"], "2i04a", "2i04b", "default")
@@ -48,7 +53,7 @@ public static partial class Junctions
     /// <summary>Erstes, gerades Stück eines Gleises am Prefab (m). Das Spiel staucht die Vorlage auf die Länge des Stücks: Auf 2 m verschmierten Schwellen und Schienen.</summary>
     public const float RailFirst = 10f;
     /// <summary>Halbe Breite der Fahrbahn auf dem Übergang (m).</summary>
-    public static float CrossingHalf(string unit) => unit == RAIL1N.Prefab.Unit ? 2.4f : 5f;
+    public static float CrossingHalf(string unit) => unit == RAIL1N.Prefab.Unit || unit == RAIL1V.Prefab.Unit ? 2.4f : 5f;
     const long RailNode = -2_400_000_000;
 
     /// <summary>Gleis an einer Straße: vor (<paramref name="In"/>, bis Bogenlänge <paramref name="Arc"/>) und hinter ihr (<paramref name="Out"/>; null: läuft
@@ -166,7 +171,7 @@ public static partial class Junctions
         // Prefab mit dem passendsten Winkel; near = Knoten, an dem das vordere Straßenstück endet, ein = Knoten, an dem das Gleis hineinläuft
         (Def D, ushort Near, ushort In, float Rot, float Dev)? best = null;
         // schmale Straße: erst das schmale Prefab, das breite nur, wenn dessen Winkel nicht passt
-        foreach (var set in new[] { !two && typeOf(run) == "ger4" ? Narrow1 : [], two ? TwoTracks : OneTrack })
+        foreach (var set in new[] { !two && typeOf(run) == "ger4" ? run.Role == MappingConfig.VisibleRole ? NarrowVisible : Narrow1 : [], two ? TwoTracks : OneTrack })
         if (best is null || MathF.Abs(best.Value.Dev) * 180 / MathF.PI > RailMaxDeg)
         foreach (var d in set)
         {

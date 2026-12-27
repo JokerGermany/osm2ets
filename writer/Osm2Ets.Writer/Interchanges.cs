@@ -1090,11 +1090,21 @@ public static class Interchanges
 
     // ------------------------------------------------------------------ Prefabs setzen
 
+    /// <summary>Prefab einsetzen. TruckLib spiegelt die Lage der Knoten an Knoten 0, auch ihre Höhe: Liegen sie in der .ppd verschieden hoch (Bahnübergänge: Gleis 0,34 m
+    /// unter der Straße), stand das tiefere obenauf. In der SCS-Karte liegen sie wie in der .ppd.</summary>
+    internal static Prefab AddPrefab(Map map, Vector3 pos, Token unit, PrefabDescriptor ppd, Quaternion rot)
+    {
+        var pf = Prefab.Add(map, pos, unit, ppd, rot);
+        for (int i = 0; i < Math.Min(pf.Nodes.Count, ppd.Nodes.Count); i++)
+            if (ppd.Nodes[i].Position.Y - ppd.Nodes[0].Position.Y is var dy && MathF.Abs(dy) > 1e-3f) pf.Nodes[i].Position += new Vector3(0, 2 * dy, 0);
+        return pf;
+    }
+
     /// <summary>Lage aller Prefab-Knoten bei Einsatz an der Stelle 0 ohne Drehung (empirisch über TruckLib).</summary>
     private static Vector3[] Calibrate(PrefabDescriptor ppd, Token unit, Quaternion rot)
     {
         var scratch = new Map();
-        var pf = Prefab.Add(scratch, Vector3.Zero, unit, ppd, rot);
+        var pf = AddPrefab(scratch, Vector3.Zero, unit, ppd, rot);
         return pf.Nodes.Select(n => n.Position).ToArray();
     }
 
@@ -1181,7 +1191,7 @@ public static class Interchanges
         }
         var rotated = Calibrate(ppd, def.Unit, rot);
         var pos = target - rotated[anchorNode] + rotated[0];
-        var pf = Prefab.Add(map, pos, def.Unit, ppd, rot);
+        var pf = AddPrefab(map, pos, def.Unit, ppd, rot);
         PrefabTerrainPoints.Register(pf, ppd);
         pf.Variant = def.Variant;
         pf.Look = def.Look;

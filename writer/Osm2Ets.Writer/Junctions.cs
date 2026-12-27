@@ -2894,7 +2894,7 @@ public static partial class Junctions
     public static Interchanges.PrefabDef Plain(Interchanges.PrefabDef d) => d == MinimTrans || d == XMM.Prefab || SmallRounds.WideFirst(d) ? d with { Variant = "no_lines" } : d;
     public static bool UseMinimTrans = Environment.GetEnvironmentVariable("OSM2ETS_NO_MINIM_TRANS") != "1";
     /// <summary>Ist der Arm am Prefab-Knoten <paramref name="node"/> so breit wie eine Landstraße?</summary>
-    public static bool WideArm(Def d, ushort node) => IsLevelCrossing(d) && d != RAIL1N && d.Through.Contains(node) || RestAreas.IsTee(d) && node == d.Side[0] || d == SmallRounds.Tee || d == TR2 && node == d.Side[0] || d == TR1 || d == XR1 || d == XDIRT || d == TENTER
+    public static bool WideArm(Def d, ushort node) => IsLevelCrossing(d) && !IsNarrowCrossing(d) && d.Through.Contains(node) || RestAreas.IsTee(d) && node == d.Side[0] || d == SmallRounds.Tee || d == TR2 && node == d.Side[0] || d == TR1 || d == XR1 || d == XDIRT || d == TENTER
         || (d == TMINIM || d == XMINIM || FieldT is not null && d == FieldT) && d.Through.Contains(node)
         || (d == UNTL || d == UNTR || d == T21L || d == T21R) && d.Side.Contains(node);
     public const float CrossTransMinimLength = 5f;
@@ -4726,7 +4726,7 @@ public static partial class Junctions
     public static Prefab Build(Map map, Plan p, Interchanges.PpdSource src)
     {
         var ppd = src.Get(p.Def.Prefab.PpdPath);
-        var pf = Prefab.Add(map, p.Position, p.Def.Prefab.Unit, ppd, p.Rotation);
+        var pf = Interchanges.AddPrefab(map, p.Position, p.Def.Prefab.Unit, ppd, p.Rotation);
         PrefabTerrainPoints.Register(pf, ppd);
         pf.Variant = p.Def.Prefab.Variant;
         pf.Look = p.Def.Prefab.Look;
