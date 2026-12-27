@@ -16,6 +16,8 @@ var tests = new List<(string Name, Action Body)>
     ("Speichern und erneut laden", SaveAndReopen),
     ("Stützmauer: steht am tiefen Boden, Höhe und Reihen nach der Geländestufe, dicht an der Straße auf deren Höhe", RetainingWalls),
     ("Mauern: Lärmschutz neben der Autobahn, Abstand zur Fahrbahn, Lücke an kreuzender Straße, Brücke und weit weg entfallen", WallsFromOsm),
+    ("Unterteilen: neben einem viel längeren Abschnitt bleiben die Punkte gleichmäßig verteilt und dicht an der Linie", SubdivideBesideLongPiece),
+    ("Bahnsteige: Kante neben dem gebauten Gleis, Körper bis in den Boden, Bucht mit Wartehäuschen, Mittelbahnsteig, Platz neben Straßen", PlatformsFromOsm),
     ("Zäune, Tore und Schranken: Lücke am Tor, geschlossen nur auf nicht befahrbaren Straßen, sonst offen", FencesAndGates),
     ("lanes=3 ohne Richtung: Aufteilung aus 2+1-Nachbar oder zwei Richtungsfahrbahnen, sonst Landstraße", LaneSplitFromNeighbours),
     ("Mod: Manifest, Beschreibung und LIESMICH neben der Karte, eigene Dateien bleiben", ModFilesWritten),
@@ -452,6 +454,8 @@ static void LevelCrossingsPlaced()
                 Check((st ? r.Start : r.End)!.Kind == "prefab" && MathF.Abs((float)r.Points[st ? 0 : ^1][1] - n.Y) < 0.01f, $"{what}: Arm {i} Ende");
                 if (i >= 2 && lanes == 1) Check(p.NodeOf[i] == (st ? 3 : 1), $"{what}: Zug fährt falsch herum hinein");
                 if (p.NodeOf[i] == p.Origin) Check(!st, $"{what}: Straße beginnt am Ursprung");
+                // das Spiel staucht die Vorlage auf die Länge eines Stücks: kein Gleisstück darf kürzer als 5 m sein
+                if (i >= 2) Check(r.Points.Zip(r.Points.Skip(1), (x, y) => Math.Sqrt(Math.Pow(x[0] - y[0], 2) + Math.Pow(x[2] - y[2], 2))).Min() > 5, $"{what}: kurzes Gleisstück");
             }
         }
     // schmale Straße: das schmale Prefab, bei zwei Gleisen und spitzem Winkel das breite (dessen Straßenknoten einen Übergang bekommen)
@@ -1213,6 +1217,9 @@ static void BendAroundRamp()
     Check(way.Points.Where(q => q[0] > 151 && q[0] < 249).All(q => q[2] >= want - 0.01), "Abstand: " + string.Join(" ", way.Points.Select(q => $"{q[0]:0}/{q[2]:0.0}")));
     Check(way.Points[0][2] == 40 && way.Points[^1][2] == 40 && way.Runs[0].From == 0 && way.Runs[0].To == way.Points.Count - 1, "Enden/Abschnitt");
     Check(ramp.Points.Count == 2 && ramp.Points.All(q => q[2] == 0), "Rampe verändert");
+    // ein Gleis weicht keiner Straße aus
+    var rail = MakeRoad("g", [[0.0, 0, 9], [200.0, 0, 9], [400.0, 0, 9]], new RunEntry { From = 0, To = 2, Highway = MapWriter.RailClass, Role = "rail", Lanes = 1 });
+    Check(ParallelClearance.Bend([ramp, rail], _ => 4f).Moved == 0 && rail.Points.All(q => q[2] == 9), "Gleis verschoben");
 }
 
 static void WaterwayInMap()
@@ -6964,6 +6971,110 @@ static void WallsFromOsm()
     var m = Put(null, 0, [303, 100], [303, 160]);
     Check(m.R is { Plain: 1, Noise: 0 } && m.C[0].Subcurves[0].Model.ToString() == cfg.Walls!["stone"].Model && m.C.All(c => c.Subcurves[0].Look.ToString() == "light") && m.C.All(c => c.Node.Position.X >= 300 + half + cfg.Walls!["stone"].Clearance - 0.05f && c.Node.Position.X < 309), $"Abstand {m.C[0].Node.Position.X}");
     Check(Put("noise_barrier", 1, [20, 100], [20, 160]).R is { Bridge: 1, Items.Count: 0 } && Put(null, 0, [900, 0], [900, 60]).R is { Far: 1, Items.Count: 0 }, "Brücke oder weit weg");
+}
+
+static void SubdivideBesideLongPiece()
+{
+    var r = MakeRoad("r", [[0, 0, 0], [58, 0, 0], [523, 0, 65]], MakeRun(0, 1, "railway", "rail"), MakeRun(1, 2, "railway", "rail"));
+    MapWriter.Subdivide(r, 40f);
+    var gaps = r.Points.Zip(r.Points.Skip(1), (a, b) => Math.Sqrt(Math.Pow(b[0] - a[0], 2) + Math.Pow(b[2] - a[2], 2))).ToList();
+    Check(r.Points.Count == 15 && r.Runs[0].To == 2 && r.Runs[1].To == 14, $"{r.Points.Count} Punkte, Läufe bis {r.Runs[0].To} und {r.Runs[1].To}");
+    Check(Math.Abs(r.Points[1][0] - 29) < 1 && Math.Abs(r.Points[1][2]) < 0.6 && gaps.Min() > 20, $"Mitte bei ({r.Points[1][0]:0.0}, {r.Points[1][2]:0.0}), kürzestes Stück {gaps.Min():0.0} m");
+}
+
+static void PlatformsFromOsm()
+{
+    var cfg = MappingConfig.Load(ShippedMapping()); var spec = cfg.Platforms!; Check(spec is { Shelter: not null, Bench: not null, Bin: not null, Lamp: not null }, "platforms in mapping.jsonc");
+    // Gleise nach Süden, gebaut 2,75 m rechts (westlich) neben ihrer Linie; das erste ab z = 200 in einem Bogen nach Osten (Radius 500 m)
+    static double[] At(double x, double s) => s <= 200 ? [x, 10, s] : [500 - (500 - x) * Math.Cos((s - 200) / 500), 10, 200 + (500 - x) * Math.Sin((s - 200) / 500)];
+    (Platforms.Result R, Map Map, Platforms.Built B) Put(List<PlatformEntry> entries, double[] rails, params RoadEntry[] roads)
+    {
+        var map = new Map(); map.AddSector(0, 0); var all = new List<RoadEntry>(roads); var first = new Dictionary<RoadEntry, Road>(); var last = new Dictionary<RoadEntry, Road>();
+        foreach (double x in rails)
+        {
+            var r = MakeRoad("g" + x, [.. Enumerable.Range(0, 21).Select(k => At(x, k * 20))], new RunEntry { From = 0, To = 20, Highway = MapWriter.RailClass, Role = "rail", Lanes = 1 }); r.Role = "rail"; all.Add(r);
+            var p = Enumerable.Range(0, 21).Select(k => MapWriter.ToVector(At(x - 2.75, k * 20))).ToList();
+            var cur = Road.Add(map, p[0], p[1], cfg.Resolve(r.Runs[0]).RoadType, 0, 0); first[r] = cur;
+            for (int k = 2; k <= 20; k++) cur = cur.Append(p[k]);
+            last[r] = cur;
+        }
+        var g = Terrain.Add(map, new(-40, 9.8f, -10), new(-40, 9.8f, 420), "1", 20, 20); var t = g.Left.Terrain;       // Boden 20 cm unter der Gleislinie
+        t.QuadData.Offsets.Clear(); t.QuadData.Cols = 1; t.QuadData.Rows = 1;
+        foreach (var (i, j, ox, oz) in new[] { (0, 0, 0f, 0f), (1, 0, 0f, 430f), (0, 1, 200f, 0f), (1, 1, 200f, 430f) }) t.QuadData.Offsets.Add(new() { X = (ushort)i, Y = (ushort)j, Data = new Vector3(ox, 0, oz) });
+        var styles = all.ToDictionary(r => r, r => Enumerable.Range(0, r.Points.Count - 1).Select(i => cfg.Resolve(r.Runs.First(x => x.From <= i && i < x.To))).ToArray());
+        var res = Platforms.Plan(entries, spec, all, styles, first, last); int rest = map.MapItems.Count;
+        var built = Platforms.Build(map, spec, new Ground(map), []);
+        Check(map.MapItems.Count - rest == built.Curves + built.Shelters + built.Benches + built.Bins + built.Lamps, "Objekte in der Karte"); return (res, map, built);
+    }
+    PlatformEntry Area(string osm, double height, double x0, double x1, double s0, double s1, bool full = true) => new() { Osm = osm, Height = height == 0 ? null : height, Shelter = full, Bench = full, Bin = full, Lit = full,
+        Ring = [.. Enumerable.Range(0, 11).Select(k => At(x0, s0 + (s1 - s0) * k / 10)).Concat(Enumerable.Range(0, 11).Select(k => At(x1, s1 - (s1 - s0) * k / 10))).Select(p => new[] { p[0], p[2] })] };
+    List<Curve> Layer(Map m, PlatformLayer l) => [.. m.MapItems.Values.OfType<Curve>().Where(c => c.Subcurves[0].Model.ToString() == l.Model)];
+    // Abstand von der Gleismitte x = 0: gerade bis z = 200, dann auf dem Bogen um (500, 200)
+    static float Off(Vector3 p) => p.Z <= 200 ? p.X : 500 - Vector2.Distance(new(p.X, p.Z), new(500, 200));
+
+    // Seitenbahnsteig östlich, in OSM 2,0 bis 5,2 m neben der Gleismitte, Bucht von 2 m
+    var side = Area("w1", 0.55, 2, 5.2, 60, 230);
+    side.Ring = [.. Enumerable.Range(0, 11).Select(k => (2.0, 60 + 17.0 * k)).Concat([(5.2, 230), (5.2, 220), (5.2, 210), (5.2, 200), (5.2, 106), (7.2, 106), (7.2, 100), (5.2, 100), (5.2, 60)]).Select(q => At(q.Item1, q.Item2)).Select(p => new[] { p[0], p[2] })];
+    var a = Put([side], [0]);
+    Check(a.R is { Placed: 1, Skipped.Count: 0 } && MathF.Abs(a.R.Length - 170) < 3, $"{a.R.Placed} Bahnsteige, {a.R.Length:0} m, {string.Join(", ", a.R.Skipped)}");
+    var top = Layer(a.Map, spec.Top); var under = Layer(a.Map, spec.Base); float s = top[0].Subcurves[0].Scale;
+    Check(MathF.Abs(s * (spec.Top.Left + spec.Top.Right) - 3.2f) < 0.05f, $"Breite {s * (spec.Top.Left + spec.Top.Right):0.00}");
+    foreach (var n in top.Where(c => Off(c.Node.Position) < 3.5f).SelectMany(c => new[] { c.Node, c.ForwardNode }))       // ohne die Bucht
+    {
+        Check(MathF.Abs(Off(n.Position) - spec.Top.Left * s - spec.Gap) < 0.03f, $"Kante {Off(n.Position) - spec.Top.Left * s:0.00} m neben der Gleismitte bei z = {n.Position.Z:0}");
+        Check(MathF.Abs(n.Position.Y + spec.Top.Up * s - (10 + spec.RailTop + 0.55f)) < 0.01f, $"Oberfläche {n.Position.Y + spec.Top.Up * s:0.00}");
+        // das Gleis liegt links der Laufrichtung, dort ist die Kante
+        Check(Vector3.Transform(-Vector3.UnitZ, n.Rotation).Z < 0, "Laufrichtung");
+    }
+    Check(top.Where(c => Off(c.Node.Position) < 3.5f).Count(c => c.Subcurves[0].FirstPart.ToString() == spec.Top.Start) == 1 && top.All(c => c.Length > 1), "ein Anfang");
+    float lowest = under.Min(c => c.Node.Position.Y - spec.Base.Down * c.Subcurves[0].Scale);
+    Check(lowest < 9.75f && lowest > 8.5f, $"Körper reicht bis {lowest:0.00}, Boden 9,80");
+    foreach (var c in under)
+    {
+        float k = c.Subcurves[0].Scale, o = Off(c.Node.Position);
+        Check(o - spec.Base.Left * k > 1.7f && (o + spec.Base.Right * k < 4.9f || c.Node.Position.Z is > 98 and < 108 && o + spec.Base.Right * k < 6.9f), $"untere Lage {o - spec.Base.Left * k:0.00} bis {o + spec.Base.Right * k:0.00} m");
+    }
+    var hut = a.Map.MapItems.Values.OfType<Model>().Single(m => m.Name.ToString() == spec.Shelter!.Model); var look = Vector3.Transform(-Vector3.UnitZ, hut.Node.Rotation);
+    Check(hut.Node.Position is { Z: > 101 and < 105 } && MathF.Abs(hut.Node.Position.X - (1.7f + 3.2f + 2 - spec.Shelter!.Clearance)) < 0.15f && look.X < -0.99f, $"Wartehäuschen {hut.Node.Position}, Blick {look}");
+    Check(a.B is { Shelters: 1, Lamps: 7, Benches: 3, Bins: 3 }, $"{a.B}");
+    var things = a.Map.MapItems.Values.Where(i => i is Model or Sign).Cast<SingleNodeItem>().Select(i => i.Node.Position).ToList();
+    Check(things.All(p => MathF.Abs(p.Y - 10.89f) < 0.01f && (Off(p) is > 4.2f and < 4.7f || p == hut.Node.Position)) && things.SelectMany((p, i) => things.Skip(i + 1).Select(q => Vector3.Distance(p, q))).Min() > 0.75f, $"Ausstattung an der Hinterkante, nicht ineinander: {string.Join(" ", things.Select(p => FormattableString.Invariant($"{Off(p):0.00}/{p.Y:0.00}/{p.Z:0.0}")))}");
+    // Rücksicht der anderen: Boden, Häuser und Pflanzen
+    Check(Platforms.Post(null)!(3, 150, 14) is > 10.7f and < 10.9f && Platforms.Post(null)!(8, 150, 14) is > 12 and < 13.5f && Platforms.Post(null)!(3, 150, 9) == 9 && Platforms.Post(null)!(40, 150, 14) == 14, "Gelände über dem Bahnsteig gesenkt");
+    Check(Platforms.Near(new(3, 150), 0) && !Platforms.Near(new(7, 150), 1) && Platforms.Near(new(7, 150), 2.5f) && Platforms.FloorAt(new(3, 150)) is > 10.88f and < 10.9f && Platforms.FloorAt(new(12, 150)) is null, "Umriss");
+    // westlich, ohne Höhe und Bucht, zu schmal für ein Wartehäuschen: bekommt eine Bucht dahinter
+    var w = Put([Area("w2", 0, -4.4, -2, 60, 150)], [0]); var wt = Layer(w.Map, spec.Top);
+    Check(w.R.Placed == 1 && w.B.Shelters == 1 && wt.All(c => c.Node.Position.X < 0) && MathF.Abs(wt.Max(c => c.Node.Position.X + spec.Top.Left * c.Subcurves[0].Scale) + spec.Gap) < 0.03f, "Seite");
+    Check(MathF.Abs(w.Map.MapItems.Values.OfType<Model>().Single(m => m.Name.ToString() == spec.Shelter.Model).Node.Position.X + 1.7f + Platforms.HutDepth + Platforms.Pass - spec.Shelter.Clearance) < 0.1f, "Bucht hinter dem schmalen Bahnsteig");
+    // Mittelbahnsteig: von Gleis zu Gleis; ein Gleis weiter weg begrenzt nur
+    var mid = Put([Area("w3", 0, 2, 6.2, 40, 180)], [0, 8.4]); float ms = Layer(mid.Map, spec.Top)[0].Subcurves[0].Scale * (spec.Top.Left + spec.Top.Right);
+    Check(MathF.Abs(ms - (8.4f - 2 * spec.Gap)) < 0.05f, $"Mittelbahnsteig {ms:0.00} m breit");
+    var tight = Put([Area("w4", 0, 2, 6, 40, 180, false)], [0, 5.5, 60]); float ts = Layer(tight.Map, spec.Top)[0].Subcurves[0].Scale * (spec.Top.Left + spec.Top.Right);
+    Check(ts <= 5.5f - 2 * spec.Gap + 0.05f && tight.B is { Shelters: 0, Lamps: 0, Benches: 0 }, $"{ts:0.00} m zwischen zwei nahen Gleisen");
+    // Straße dicht daneben: schmaler; Fußweg quer hinüber: Lücke; kein Gleis: ausgelassen
+    var road = MakeRoad("s", [[10.5, 10, 0], [10.5, 10, 400]], MakeRun(0, 1, "residential", "visible")); float half = StreetItems.Half(cfg.Resolve(road.Runs[0])) - cfg.Resolve(road.Runs[0]).ModelCenter;
+    var near = Put([Area("w5", 0, 2, 6.5, 40, 180)], [0], road); float ns = Layer(near.Map, spec.Top)[0].Subcurves[0].Scale * (spec.Top.Left + spec.Top.Right);
+    Check(near.R.Placed == 1 && spec.Gap + ns < 10.5f - half && ns > 1.5f, $"neben der Straße {ns:0.00} m breit, frei bis {10.5f - half:0.00}");
+    var path = MakeRoad("f", [[-20, 10, 120], [20, 10, 120]], MakeRun(0, 1, "footway", "visible"));
+    var cut = Put([Area("w6", 0, 2, 5, 40, 180, false)], [0], path);
+    Check(Platforms.Slabs.Count == 2 && Platforms.Slabs.All(q => q.Line.All(x => MathF.Abs(x.P.Y - 120) > 1)) && MathF.Abs(cut.R.Length - 134) < 3, $"Fußweg: {Platforms.Slabs.Count} Stücke, {cut.R.Length:0} m");
+    Check(Put([Area("w7", 0, 20, 23, 40, 180)], [0]).R is { Placed: 0, Skipped.Count: 1 }, "ohne Gleis");
+    // ganze Karte am Hang, der gleich neben dem Gleis steigt: Der Boden ragt nicht durch den Bahnsteig
+    int nx = 41, nz = 41; var heights = new float[nx * nz];
+    for (int j = 0; j < nz; j++) for (int i = 0; i < nx; i++) heights[j * nx + i] = 10 + MathF.Max(0, -200 + i * 10) * 0.5f;
+    var track = MakeRoad("g", [[0, 10, -180], [0, 10, -60], [0, 10, 60], [0, 10, 180]], new RunEntry { From = 0, To = 3, Highway = MapWriter.RailClass, Role = "rail", Lanes = 1 }); track.Role = "rail";
+    var input = new IntermediateFile
+    {
+        Format = IntermediateFile.ExpectedFormat, Version = 1, Projection = new ProjectionInfo { Scale = 1, VerticalScale = 1 },
+        Roads = [track, MakeRoad("s", [[-40, 10, -180], [-40, 10, 0], [-40, 10, 180]], MakeRun(0, 2, "secondary"))],
+        TerrainGrid = new TerrainGridEntry { Origin = [-200, -200], Cell = 10, Nx = nx, Nz = nz, Heights = heights },
+        Platforms = [new() { Osm = "w8", Height = 0.55, Ring = [[1.8, -70], [8.6, -70], [8.6, 70], [1.8, 70]] }],
+    };
+    var (whole, result) = MapWriter.Build(input, cfg); var soil = new Ground(whole);
+    Check(Layer(whole, spec.Top).Count > 0 && result.Warnings.Any(x => x.Contains("Bahnsteige (railway=platform): 1 von 1")), "Bahnsteig in der Karte");
+    var high = Enumerable.Range(-12, 25).SelectMany(k => new[] { 1.8f, 5, 8.2f }.Select(x => soil.At(new(x, k * 5)) ?? 0)).Max();
+    Check(high is > 9 and < 10.87f && soil.At(new(18, 0)) is > 12, $"Boden unter dem Bahnsteig bis {high:0.00}, Oberfläche 10,89; daneben {soil.At(new(18, 0)):0.00}");
+    Platforms.Reset();
 }
 
 static void FencesAndGates()

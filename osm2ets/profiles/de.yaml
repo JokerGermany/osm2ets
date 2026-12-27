@@ -179,6 +179,8 @@ railway:
   exclude_service: [siding, spur, yard, crossover]
   # Überholgleise (service=siding) dicht neben einem gezeigten Gleis, so weit wie dieses, ohne Weichen und Züge
   sidings: true
+  # Bahnsteige (railway=platform) neben den gezeigten Gleisen; endet eins höchstens gap_m davor, läuft es an ihnen entlang weiter
+  platforms: true
   # Abschnitte höchstens so weit neben einer Straße der Stufe (Spielmeter; bei 1:1 = Echtmeter)
   near_m: 300
   # Kreuzt ein Gleis eine Straße der Stufe höhenfrei (unter einer Brücke hindurch, auf einer Brücke

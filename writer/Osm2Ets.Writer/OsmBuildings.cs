@@ -928,6 +928,7 @@ internal static class OsmBuildings
                     float hq = terrain?.Invoke(q.X, q.Y) ?? float.NaN;
                     if (float.IsNaN(hq)) hq = float.IsNaN(nq.Y) ? 0 : nq.Y;
                     if (Junctions.InDepot(q, DepotGap, rows: false)) return "depot";
+                    if (Platforms.Near(q, 0.5f)) return "platform";
                     if (nq.Edge < RoadGap - 0.02f || InBank(nq.Edge, nq.Y - hq)) return "road";
                     hmin = MathF.Min(hmin, hq); hmax = MathF.Max(hmax, hq);
                 }
@@ -1009,9 +1010,9 @@ internal static class OsmBuildings
             }
             if (why is not null)
             {
-                if (why is "road" or "path") onRoad++; else onPrefab++;
+                if (why is "road" or "path" or "platform") onRoad++; else onPrefab++;
                 if (b.Area >= YieldArea && why != "path") Squeezed.Add((b, why));
-                if (Debug) Console.Error.WriteLine($"{(why is "road" or "path" ? "BROAD" : "BPREFAB")} {b.Kind} {b.Osm} {why}");
+                if (Debug) Console.Error.WriteLine($"{(why is "road" or "path" or "platform" ? "BROAD" : "BPREFAB")} {b.Kind} {b.Osm} {why}");
                 continue;
             }
             // ein anderes Haus ist vor der Straße hierher gewichen und überdeckt dieses zum größten Teil

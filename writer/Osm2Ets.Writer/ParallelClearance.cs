@@ -9,7 +9,7 @@ namespace Osm2Ets.Writer;
 /// (Reichweite des Modells, <see cref="Reach"/>) <see cref="Gap"/> m frei sind – mit 1 m berührten sich im Spiel noch die Ränder.
 /// Gilt für alle Rollen (auch Sichtstücke): auf höheren Stufen werden sie befahrbar.
 /// Verschoben wird die Straße der niedrigeren Klasse (bei gleicher Klasse keine), nur wo beide fast parallel laufen
-/// (≤ <see cref="MaxAngleDeg"/>°) und auf gleicher Höhe liegen (≤ <see cref="MaxDy"/> m); Brücken und Tunnel bleiben.
+/// (≤ <see cref="MaxAngleDeg"/>°) und auf gleicher Höhe liegen (≤ <see cref="MaxDy"/> m); Brücken, Tunnel und Gleise bleiben.
 /// Zu den Enden der Straße hin klingt die Verschiebung über <see cref="Fade"/> m aus – dort hängen Kreuzungen und
 /// Prefabs. Höchstens <see cref="MaxShift"/> m. Aus: OSM2ETS_NO_PARALLEL=1.
 /// </summary>
@@ -152,7 +152,8 @@ public static class ParallelClearance
         }
         foreach (var r in roads)
         {
-            if (r.Points.Count < 2 || r.Runs.Any(x => x.Bridge || x.Tunnel)) continue;
+            // ein Gleis läuft auf seiner Linie weiter, auch dicht neben einem Weg
+            if (r.Points.Count < 2 || MapWriter.IsRail(r) || r.Runs.Any(x => x.Bridge || x.Tunnel)) continue;
             var job = Prepare(r);
             var (pts, map, arc, shift) = job;
             int n = pts.Count;

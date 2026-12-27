@@ -295,7 +295,7 @@ public static class Forests
                 }
             float pc = trunk ? TrunkPrefabClear : PrefabClear;
             // Firmen-Depots (eigene Gebäude und Hof, keine Fahrspuren in der .ppd)
-            if (Junctions.InDepot(p, trunk ? 2f : 4f)) return true;
+            if (Junctions.InDepot(p, trunk ? 2f : 4f) || Platforms.Near(p, trunk ? 1f : 2f)) return true;
             if (lanes.TryGetValue(k, out var ll))
                 foreach (var q in ll) if (Vector2.DistanceSquared(p, q) < pc * pc) return true;
             float bc = trunk ? 1f : BuildingClear;

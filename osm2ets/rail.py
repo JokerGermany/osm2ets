@@ -15,6 +15,10 @@ Sichtstücken: Auf ihnen fährt niemand, das Gleis läuft durch (von der Strecke
 Überholgleise (``service=siding``) kommen dazu, wo sie dicht neben einem gezeigten Gleis liegen (``sidings``): als eigenes Netz ohne
 Weichen-Prefabs, auf der Höhe des Gleises daneben. An der Weiche laufen beide ineinander.
 
+Bahnsteige (``platforms``): Endet ein gezeigtes Gleis höchstens ``gap_m`` vor einem oder mitten daneben, läuft es an ihm entlang und noch ein
+Stück weiter, höchstens bis vor den nächsten Bahnübergang (``platforms.platform_tracks``) – sonst stünde er neben einem Gleis, das vor ihm
+aufhört.
+
 Intern laufen Gleise als Pseudo-Straßenklasse ``railway`` (osmread.RAIL_CLASS), mit der Gleiszahl
 als ``lanes``. Alle Abstände in Echtmetern.
 """
@@ -26,6 +30,7 @@ import math
 from .extras import local_xy, visible_roads
 from .network import ROLE_CORE, ROLE_LINK, ROLE_RAIL, ROLE_VISIBLE, Network
 from .osmread import RAIL_CLASS, Way, read_node_locations, read_railways
+from .platforms import TAIL_M, outline, platform_tracks, read_platforms
 
 log = logging.getLogger(__name__)
 
@@ -43,13 +48,13 @@ def rail_sections(input_path: str, profile, selected: list, ways=None, sidings=N
     ``selected``: Kanten der Karte (alle Rollen); Kern und Rampen sind die Bezugsstraßen, alle
     zusammen bestimmen die Bahnübergänge. ``ways``, ``sidings``: Gleise, Überholgleise (Vorgabe: aus ``input_path`` lesen).
     Rückgabe: (Kanten, {"ways", "crossings", "near_ways", "edges", "partial", "dropped",
-    "level_crossings", "open_crossings", "locations"}).
+    "level_crossings", "open_crossings", "stations", "platforms", "locations"}); platforms: alle Bahnsteige der Datei.
     """
     from array import array
 
     cfg = profile.railway or {}
     stats = {"ways": 0, "crossings": 0, "near_ways": 0, "edges": 0, "partial": 0, "dropped": 0,
-             "level_crossings": 0, "open_crossings": 0, "locations": {}}
+             "level_crossings": 0, "open_crossings": 0, "stations": 0, "platforms": [], "locations": {}}
     if not cfg.get("enabled"):
         return [], stats
     if ways is None:
@@ -69,14 +74,27 @@ def rail_sections(input_path: str, profile, selected: list, ways=None, sidings=N
     if twin:
         ways = [Way(id=w.id, nodes=array("q", [twin.get(n, n) for n in w.nodes]), tags=w.tags) for w in ways]
         loc.update({t: loc[n] for n, t in twin.items()})
-    net = Network(ways, profile)
     scale = profile.scale_h      # Spielmeter → Echtmeter
-    st = visible_roads(net, local_xy(loc), loc, frozenset({RAIL_CLASS}),
-                       cross_m=float(cfg["crossing_m"]) * scale, near_m=float(cfg["near_m"]) * scale,
-                       extra_edges=anchors, gap_m=float(cfg["gap_m"]) * scale,
-                       min_m=float(cfg["min_m"]) * scale, keep_off_m=0.0, id_start=RAIL_ID_START,
-                       role=ROLE_RAIL, cut_nodes=cut_nodes,
-                       cut_m=float(cfg["level_crossing_gap_m"]) * scale, label="Gleisabschnitte")
+    xy = local_xy(loc)
+
+    def select(include=()):
+        net = Network(ways, profile)
+        return net, visible_roads(net, xy, loc, frozenset({RAIL_CLASS}),
+                                  cross_m=float(cfg["crossing_m"]) * scale, near_m=float(cfg["near_m"]) * scale,
+                                  extra_edges=anchors, gap_m=float(cfg["gap_m"]) * scale,
+                                  min_m=float(cfg["min_m"]) * scale, keep_off_m=0.0, id_start=RAIL_ID_START,
+                                  role=ROLE_RAIL, cut_nodes=cut_nodes,
+                                  cut_m=float(cfg["level_crossing_gap_m"]) * scale, label="Gleisabschnitte", include=include)
+
+    net, st = select()
+    if cfg.get("platforms", True) and st["shown"] and (plats := read_platforms(input_path)):
+        stats["platforms"] = plats
+        pts = local_xy({(i, k): q for i, p in enumerate(plats) for k, q in enumerate(p.line)}, like=loc)
+        areas = [a for i, p in enumerate(plats) if (a := outline(p, [pts[i, k] for k in range(len(p.line))])) is not None]
+        along, stats["stations"] = platform_tracks(net, xy, st["shown"], areas, float(cfg["gap_m"]) * scale, TAIL_M * scale,
+                                                   cut_nodes | set(twin.values()), float(cfg["level_crossing_gap_m"]) * scale)
+        if along:
+            net, st = select(along)
     edges = [e for e in net.edges if e.role == ROLE_RAIL] + st["partial"]
     stats.update(crossings=st["crossings"], near_ways=st["near_ways"], edges=st["edges"],
                  partial=len(st["partial"]), dropped=st["dropped"], level_crossings=st["cut_points"],
@@ -91,8 +109,8 @@ def rail_sections(input_path: str, profile, selected: list, ways=None, sidings=N
         stats["locations"].update(at)
         edges += more
     log.info("Gleise: %d Wege gelesen, %d höhenfreie Kreuzungen, %d ganze Kanten, %d angeschnitten, "
-             "%d Bahnübergänge unterbrochen, %d mit Sichtstücken durchgehend", len(ways), stats["crossings"], stats["edges"],
-             stats["partial"], stats["level_crossings"], stats["open_crossings"])
+             "%d Bahnübergänge unterbrochen, %d mit Sichtstücken durchgehend, an %d Bahnsteigen entlanggeführt", len(ways), stats["crossings"],
+             stats["edges"], stats["partial"], stats["level_crossings"], stats["open_crossings"], stats["stations"])
     return edges, stats
 
 

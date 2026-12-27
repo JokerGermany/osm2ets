@@ -73,7 +73,7 @@ internal static class StreetItems
     static Vector2 P(double[] p) => new((float)p[0], (float)p[^1]);
 
     /// <summary>Halbe Breite der befestigten Fläche (m); ger1 und ger3 haben neben den Fahrstreifen (8 m) noch einen Rand.</summary>
-    static float Half(ResolvedStyle s) => s.RoadType is "ger1" or "ger3" ? MathF.Max(s.Width / 2, 5.25f) : s.Width / 2;
+    internal static float Half(ResolvedStyle s) => s.RoadType is "ger1" or "ger3" ? MathF.Max(s.Width / 2, 5.25f) : s.Width / 2;
 
     public static Result Apply(Map map, List<StreetItemEntry> items, Dictionary<string, StreetItemSpec> specs, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles,
         IEnumerable<JunctionLane> lanes, List<BuildingEntry> buildings, Ground ground)
@@ -138,25 +138,7 @@ internal static class StreetItems
             if (near.N.S.Half == 0) return null;
             return near.N.Dist > 0.05f ? (near.N.Foot - p) / near.N.Dist : new Vector2(near.N.Dir.Y, -near.N.Dir.X);
         }
-        static Vector2 Turn(Vector2 d, float deg) { float a = deg * MathF.PI / 180; return new(d.X * MathF.Cos(a) - d.Y * MathF.Sin(a), d.X * MathF.Sin(a) + d.Y * MathF.Cos(a)); }
-
-        void Put(StreetItemSpec spec, Vector2 p, float y, Vector2 toRoad, string? look = null)
-        {
-            var f = Turn(toRoad, spec.Turn); var rot = MathEx.GetNodeRotation(new Vector3(f.X, 0, f.Y));
-            var pos = new Vector3(p.X, Ground.Stand(ground.At(p), y), p.Y);
-            if (spec.Sign is { } sign)
-            {
-                var it = Sign.Add(map, pos, sign);
-                it.Node.Rotation = rot; it.ItemFile = ItemFile.Base; it.ViewDistance = spec.ViewDistance;
-                if ((look ?? spec.Look) is { } l) it.Look = l;
-                if (spec.Variant is { } v) it.Variant = v;
-            }
-            else
-            {
-                var it = Model.Add(map, pos, spec.Model!, spec.Variant ?? "default", look ?? spec.Look ?? "default");
-                it.Node.Rotation = rot; it.ItemFile = ItemFile.Base; it.ViewDistance = spec.ViewDistance;
-            }
-        }
+        void Put(StreetItemSpec spec, Vector2 p, float y, Vector2 toRoad) => Set(map, spec, new Vector3(p.X, Platforms.FloorAt(p) ?? Ground.Stand(ground.At(p), y), p.Y), toRoad);
         void Count(SortedDictionary<string, int> c, string kind) => c[kind] = c.GetValueOrDefault(kind) + 1;
 
         foreach (var e in items)
@@ -187,6 +169,26 @@ internal static class StreetItems
                 if (Settle(at, y, hut.Clearance) is { } h && !Junctions.InDepot(h, 1) && ToRoad(h, y) is { } ht) { Put(hut, h, y, ht); shelters++; break; }
         }
         return new(placed, far, blocked, shelters, moved);
+    }
+
+    static Vector2 Turn(Vector2 d, float deg) { float a = deg * MathF.PI / 180; return new(d.X * MathF.Cos(a) - d.Y * MathF.Sin(a), d.X * MathF.Sin(a) + d.Y * MathF.Cos(a)); }
+
+    /// <summary>Objekt setzen, gedreht gegen die Richtung <paramref name="to"/> (zur Straße, auf Bahnsteigen zum Gleis).</summary>
+    internal static void Set(Map map, StreetItemSpec spec, Vector3 pos, Vector2 to)
+    {
+        var f = Turn(to, spec.Turn); var rot = MathEx.GetNodeRotation(new Vector3(f.X, 0, f.Y));
+        if (spec.Sign is { } sign)
+        {
+            var it = Sign.Add(map, pos, sign);
+            it.Node.Rotation = rot; it.ItemFile = ItemFile.Base; it.ViewDistance = spec.ViewDistance;
+            if (spec.Look is { } l) it.Look = l;
+            if (spec.Variant is { } v) it.Variant = v;
+        }
+        else
+        {
+            var it = Model.Add(map, pos, spec.Model!, spec.Variant ?? "default", spec.Look ?? "default");
+            it.Node.Rotation = rot; it.ItemFile = ItemFile.Base; it.ViewDistance = spec.ViewDistance;
+        }
     }
 
     /// <summary>Modell für einen Wertstoff: Glas im großen Container, Papier, Verpackungen und Altkleider in Tonnen.</summary>

@@ -60,6 +60,8 @@ public sealed class MappingConfig
     /// <summary>Modelle für Fußballplätze (soccer) und Hubschrauberlandeplätze (helipad), je Art mehrere Größen (siehe <see cref="Osm2Ets.Writer.Pitches"/>);
     /// eine fehlende Art wird nicht gesetzt.</summary>
     public Dictionary<string, List<PitchSpec>>? Pitches { get; set; }
+    /// <summary>Bahnsteige (siehe <see cref="Osm2Ets.Writer.Platforms"/>); null = keine.</summary>
+    public PlatformSpec? Platforms { get; set; }
     /// <summary>Richtungspfeile nach OSM turn:lanes (siehe <see cref="Osm2Ets.Writer.TurnArrows"/>); null = keine.</summary>
     public TurnArrowSpec? TurnArrows { get; set; }
 
@@ -119,6 +121,7 @@ public sealed class MappingConfig
         foreach (var (kind, wall) in Walls ?? []) wall.Validate($"walls.{kind}", errors);
         foreach (var (kind, sizes) in Pitches ?? []) for (int i = 0; i < sizes.Count; i++) sizes[i].Validate($"pitches.{kind}[{i}]", errors);
         foreach (var (kind, item) in StreetItems ?? []) item.Validate($"street_items.{kind}", errors);
+        Platforms?.Validate("platforms", errors);
         TurnArrows?.Validate("turn_arrows", errors);
         Cities?.Validate("cities", errors);
         if (errors.Count > 0)

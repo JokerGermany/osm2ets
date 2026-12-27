@@ -672,6 +672,10 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     signs, stats["signs"] = sign_entries(input_path, profile, projector, map_ways)
     from .streetitems import street_item_entries, turn_entries
     street_items, stats["street_items"] = street_item_entries(input_path, profile, projector)
+    platforms = []
+    if rail_stats is not None:
+        from .platforms import platform_entries
+        platforms, stats["platforms"] = platform_entries(rail_stats["platforms"], profile, projector, roads)
     from .streetitems import gate_entries, wall_entries
     gates, stats["gates"] = gate_entries(input_path, profile, projector)
     walls, stats["walls"] = wall_entries(input_path, profile, projector)
@@ -693,7 +697,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     stats["services_access"] = services_stats
     stats["end_extensions"] = ({k: v for k, v in ends_stats.items() if k in ("ends", "edges")}
                                | {"partial": len(ends_stats["partial"])}) if ends_stats else None
-    stats["railway"] = ({k: v for k, v in rail_stats.items() if k != "locations"}
+    stats["railway"] = ({k: v for k, v in rail_stats.items() if k not in ("locations", "platforms")}
                         if rail_stats else None)
     stats["visible_roads"] = ({k: v for k, v in vis_stats.items()
                                if k in ("crossings", "ways", "near_ways", "edges", "dropped", "kept_off", "steep_m",
@@ -747,6 +751,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         "street_items": street_items,
         "walls": walls,
         "gates": gates,
+        "platforms": platforms,
         "pitches": pitches,
         "loading_docks": loading_docks,
         "turn_arrows": turn_arrows,

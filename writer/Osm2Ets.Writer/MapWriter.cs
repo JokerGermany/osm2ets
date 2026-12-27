@@ -88,7 +88,7 @@ public static class MapWriter
 
         var warnings = new List<string>();
         OneWayRoads.Clear();
-        Kdop.Reset();
+        Kdop.Reset(); Platforms.Reset();
         int written = 0, skipped = 0, items = 0, styleChanges = 0;
         // Wasserflächen nur mit Geländeraster (Becken und Wasserspiegel kommen aus den Rasterhöhen)
         TerrainFill.ExtraZoneRects = null;
@@ -1097,6 +1097,9 @@ public static class MapWriter
         // Fußball- und Hubschrauberlandeplätze: vor Gebäuden, Bäumen und Gelände
         if (mapping.Pitches is { Count: > 0 } pitchSpecs && Pitches.Plan(map, input, pitchSpecs, valid, styles) is { } pt && pt.Placed + pt.Blocked.Count > 0)
             warnings.Add($"Info: Plätze aus OSM: {pt.Placed} von {input.Pitches.Count} gesetzt (sport=soccer, aeroway=helipad){(pt.Blocked.Count > 0 ? "; nicht: " + string.Join("; ", pt.Blocked) : "")}");
+        // Bahnsteige neben den gebauten Gleisen: ebenfalls vor Gebäuden, Bäumen und Gelände
+        if (mapping.Platforms is { } platformSpec && Platforms.Plan(input.Platforms, platformSpec, valid, styles, firstItem, lastItem) is var pl0 && pl0.Placed + pl0.Skipped.Count > 0)
+            warnings.Add($"Info: Bahnsteige (railway=platform): {pl0.Placed} von {input.Platforms.Count}, zusammen {pl0.Length:0} m{(pl0.Skipped.Count > 0 ? "; ohne: " + string.Join("; ", pl0.Skipped) : "")}");
         // Rastplätze: Stellplätze für Lkw und Pkw neben den Fahrgassen
         Time("Parkplätze");
         RestParking.Reset();
@@ -1196,6 +1199,7 @@ public static class MapWriter
             // Firmenhöfe: eben, Zufahrt als Rampe – als letzte Nachbearbeitung, damit keine Böschung o. Ä. die Ebene
             // wieder verändert; feinere Füllreihen dort. Straßengelände endet vor Hof und Zufahrt und läuft in
             // ihrer Nähe ganz ins Raster (sonst hingen seine großen Quads in den Hof hinein, bis 2 m)
+            tg2.Post = Platforms.Post(tg2.Post);
             if (Yards.Any)
             {
                 tg2.Post = Yards.Post(tg2.Post);
@@ -1454,6 +1458,11 @@ public static class MapWriter
             string N(SortedDictionary<string, int> c) => string.Join(", ", c.Select(kv => $"{kv.Key} {kv.Value}"));
             warnings.Add($"Info: Objekte an der Straße aus OSM: {N(si.Placed)}" + (si.Shelters > 0 ? $", Wartehäuschen {si.Shelters}" : "") + $"; {si.Moved} vom Fahrbahnrand weggerückt" +
                          (si.Far.Count > 0 ? $"; weiter als {StreetItems.NearRoad:0} m von einer Straße der Karte: {N(si.Far)}" : "") + (si.Blocked.Count > 0 ? $"; ohne Platz: {N(si.Blocked)}" : ""));
+        }
+        if (mapping.Platforms is { } pfSpec && Platforms.Slabs.Count > 0)
+        {
+            var b = Platforms.Build(map, pfSpec, signGround, [.. input.StreetItems.Where(x => x.Kind == "street_lamp").Select(x => new Vector2((float)x.Position[0], (float)x.Position[^1]))]);
+            warnings.Add($"Info: Bahnsteige gebaut: {b.Curves} Kurven, {b.Shelters} Wartehäuschen, {b.Benches} Bänke, {b.Bins} Abfalleimer, {b.Lamps} Lampen");
         }
         var fenceItems = new List<Curve>();
         if (mapping.Walls is { Count: > 0 } wallSpecs && Walls.Enabled && input.Walls.Count > 0)
@@ -1744,6 +1753,9 @@ public static class MapWriter
             var p0 = i > 0 ? V(p[i - 1]) : 2 * V(a) - V(b);
             var p3 = i + 2 < p.Count ? V(p[i + 2]) : 2 * V(b) - V(a);
             var p1 = V(a); var p2 = V(b);
+            // Nachbarabschnitte zählen höchstens mit der eigenen Länge: Ein viel längerer schöbe die Punkte sonst bis vor das andere Ende und zur Seite
+            Vector2 Near(Vector2 at, Vector2 q) => Vector2.Distance(at, q) is var d && d > len ? at + (q - at) * (len / d) : q;
+            p0 = Near(p1, p0); p3 = Near(p2, p3);
             for (int k = 1; k < n; k++)
             {
                 float t = (float)k / n, t2 = t * t, t3 = t2 * t;

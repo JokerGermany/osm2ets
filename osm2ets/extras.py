@@ -28,11 +28,12 @@ from .network import FOOT_ONLY
 log = logging.getLogger(__name__)
 
 
-def local_xy(loc: dict) -> dict:
-    """{Knoten: (lon, lat)} -> {Knoten: (x, y)} in Metern (gleichabständig, für Längen)."""
+def local_xy(loc: dict, like: dict | None = None) -> dict:
+    """{Knoten: (lon, lat)} -> {Knoten: (x, y)} in Metern (gleichabständig, für Längen); ``like``: in denselben Metern wie diese Knoten."""
     if not loc:
         return {}
-    lat0 = sum(v[1] for v in loc.values()) / len(loc)
+    like = like or loc
+    lat0 = sum(v[1] for v in like.values()) / len(like)
     k = 111320.0
     c = math.cos(math.radians(lat0))
     return {n: (lo * k * c, la * k) for n, (lo, la) in loc.items()}
@@ -1036,7 +1037,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                   cut_nodes=frozenset(), cut_m: float = 0.0, label: str = "Sichtstücke",
                   bend_gap: float = BEND_GAP, in_sight=None, sight_m: float = 0.0, through_m: float = 0.0,
                   link_m: float = 0.0, join_m: float = 0.0, stretch_m: float = 0.0, rests=None, near_only=frozenset(),
-                  twins=None, round_m: float = 0.0) -> dict:
+                  twins=None, round_m: float = 0.0, include=()) -> dict:
     """5. Straßen, die man von der Strecke aus sieht oder die unmittelbar daneben liegen.
 
     Straßen, die nicht zur Auswahl gehören (Klasse in ``classes``), werden mit aufgenommen:
@@ -1092,9 +1093,11 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
     ``xy`` muss auch die berechneten Knoten der ``extra_edges`` enthalten.
     ``role``: Rolle der aufgenommenen Kanten (Vorgabe ``visible``); ``cut_nodes``: Knoten, um die
     herum die Stücke immer ``cut_m`` weit unterbrochen werden (Gleise an Bahnübergängen).
+    ``include``: Abschnitte [(Kante, von, bis)], die immer dazugehören (Gleise an Bahnsteigen); ein Stück, das als kurzer Stummel
+    entfiele, bleibt so weit.
 
     Rückgabe: {"crossings", "ways", "near_ways", "edges", "dropped", "kept_off", "seen_m", "continued": {Kante},
-    "partial": [Edge], "locations": {id: (lon, lat)}}.
+    "partial": [Edge], "shown": [(Kante, von, bis)] der aufgenommenen Stücke, "locations": {id: (lon, lat)}}.
     """
     from array import array
 
@@ -1105,7 +1108,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
 
     role = role or ROLE_VISIBLE
     stats = {"crossings": 0, "ways": 0, "near_ways": 0, "edges": 0, "dropped": 0, "kept_off": 0,
-             "steep_m": 0.0, "cut_points": 0, "seen_m": 0.0, "continued": set(), "partial": [], "locations": {}}
+             "steep_m": 0.0, "cut_points": 0, "seen_m": 0.0, "continued": set(), "partial": [], "shown": [], "locations": {}}
     if cross_m <= 0 and near_m <= 0:
         return stats
 
@@ -1384,6 +1387,11 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                 add(e.idx, a, b, False)
             if good.any():
                 near_ways.add(e.way.id)
+
+    must: dict[int, list] = {}
+    for ei, a, b in include:
+        add(ei, a, b, False)
+        must.setdefault(ei, []).append((a, b))
 
     close = {ei: _merge(ivs, 0.0) for ei, ivs in cover.items()}      # nah an der Strecke oder an einer Kreuzung
 
@@ -1842,6 +1850,10 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             if not foot[i] and b - a < FOOT_LEAD_MIN and not any(free):     # zu kurz, um einen Fußweg weiterzuführen
                 free = [n is None or n not in sel_nodes and use_road.get(real(n), 0) - (use_foot.get(real(n)) == 1) <= 1 for n in ends(i)]
             if any(free) and not all(free):
+                own = [(max(a, x), min(b, y)) for x, y in must.get(ei, ()) if x < b and y > a]
+                if own:
+                    pieces[i][1:3] = min(x for x, _ in own), max(y for _, y in own)
+                    continue
                 keep[i] = False
                 stats["stubs"] = stats.get("stubs", 0) + 1
                 changed = True
@@ -1854,6 +1866,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
         if not keep[i]:
             stats["dropped"] += 1
             continue
+        stats["shown"].append((ei, a, b))
         e = net.edges[ei]
         ids, pts, cum = geo(ei)
         length = cum[-1]

@@ -37,7 +37,7 @@ v1–v46 (see commits).
 | Underpasses: open terrain under bridges over roads, stone slopes, bridge railings | implemented, not yet checked in game |
 | Bridge bodies (deck, abutments, parapets) for all bridges: SCS bridge models per road type | implemented, not yet checked in game |
 | Visible pieces: roads of higher levels under/over bridges and right next to the route | implemented, not yet checked in game |
-| Railways: tracks near the route with AI trains and level crossings (no switches, overhead wires) | implemented, not yet checked in game |
+| Railways: tracks near the route with AI trains, level crossings and platforms (no switches, overhead wires) | implemented, not yet checked in game |
 | Lane markings and turn arrows from OSM; bus stops, street lamps, post boxes, containers, hydrants, emergency phones | implemented, not yet checked in game |
 | Buildings: OSM `building=*` near the route as SCS models (base game, German models preferred) | implemented, not yet checked in game |
 | Forests as tree walls (edges up to 300 m from the route, roads through forests), tree rows | implemented, not yet checked in game |
@@ -466,6 +466,9 @@ In addition, in every level (`extras` and `industry` in the profile):
      close to a junction or bridge: there the track stays interrupted 15 m on both sides at drivable roads
      (`railway.level_crossing_gap_m`), at visible pieces it runs through. At switches
      between lines only the straightest pair runs through.
+   - **Platforms** (`railway=platform`, `railway.platforms`; area, multipolygon or line, not underground): if one lies within 4 m of a track that is shown
+     anyway at most 300 m further along, the track runs on along it and up to 30 m beyond, before the next level crossing only up to 15 m from
+     the road; passing loops come along. Platforms without a shown track are left out. How they are built: see "Platforms".
    - Model widths (5 m and 11 m) estimated, shoulder edge `shldr_rail` not set; whether AI trains
      disappear cleanly at the open track ends is untested.
    - Farm tracks and footpaths are never pushed across a railway track to its other side.
@@ -588,6 +591,8 @@ This is an approximation from OSM tags, not a survey.
 - `pitches[]`: football pitches and helipads (`sport=soccer`, `aeroway=helipad`) with `osm`, `kind` (`soccer`, `helipad`), `center` [x, z],
   `length`/`width`, `angle`; `loading_docks[]`: loading docks (`amenity=loading_dock` on the wall of a building) with `osm`, `building`, `position`
   [x, z] and `out` (unit vector away from the wall) – see Pitches, helipads and loading docks.
+- `platforms[]`: platforms beside the tracks of the map (`railway=platform`) with `osm`, `ref`, `height` (m above the rail or null), `surface`,
+  `shelter`, `bench`, `bin`, `lit` and `ring` (outline, points [x, z]) – see Platforms.
 - `walls[]`: walls and fences (`barrier=wall`, `retaining_wall`, `fence`) with `osm`, `barrier`, `wall` (`fence_type` for fences), `material`, `height` (m), `layer`, `points` [x, z].
 - `turn_arrows[]`: OSM ways of the map with `turn:lanes`: `way`, `points` [x, z], `forward`/`backward` (the directions of each lane, from the
   left) – see Lane markings.
@@ -1436,6 +1441,18 @@ They stand where they are in OSM and, as in the German sectors of the SCS map, f
 roads of the map are often wider than in reality: what would stand on the carriageway moves to its edge, at most 9 m, also beside junctions. If there is no
 room (house, company depot) it is left out. The log counts what was placed and left out; `OSM2ETS_ITEMDBG=1` lists every object. Off:
 `OSM2ETS_NO_STREET_ITEMS=1`.
+
+## Platforms
+
+`Platforms.cs` builds `railway=platform` beside the tracks of the map (`platforms` in `mapping.jsonc`). The base game has no ready model that fits (only a roof on
+columns and Italian platforms roofed over their full length), so, as at stations of the SCS map, stretched kerb curves lie on top of each other: `blkw_14006` with a light
+edge on top, `blkw_14004` below it down into the ground, four layers at most. Width and length come from OSM. The edge follows the track as built, 1.7 m from its centre; if
+the platform lies more than 3 m away in OSM, the distance from OSM counts. With a track on the other side too it reaches up to that one. Height: `height=*`, otherwise 0.55 m above the
+rail. It gets narrower beside roads, and there is a gap where a footway of the map crosses the track. Buildings, trees and terrain keep clear.
+
+Equipment follows the OSM tags of the platform: `shelter=yes` a shelter, `bench=yes` a bench every 60 m, `bin=yes` a bin beside each, `lit=yes` a lamp every 25 m (unless street lamps
+are mapped there). The shelter stands in the bay of the outline; a narrow platform without one gets a bay behind it. Each platform has one width, and its ends are vertical, without
+ramps. The log lists what was left out; `OSM2ETS_PLATFORMDBG=1` lists every piece. Off: `OSM2ETS_NO_PLATFORMS=1`.
 
 ## Walls
 

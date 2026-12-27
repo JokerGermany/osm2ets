@@ -37,7 +37,7 @@ v1–v46 (siehe Commits).
 | Unterführungen: offenes Gelände unter Brücken über Straßen, Steinböschungen, Brückengeländer | umgesetzt, im Spiel noch nicht geprüft |
 | Brückenkörper (Überbau, Widerlager, Brüstung) für alle Brücken: SCS-Brückenmodelle je Straßentyp | umgesetzt, im Spiel noch nicht geprüft |
 | Sichtstücke: Straßen höherer Stufen unter/über Brücken und unmittelbar neben der Strecke | umgesetzt, im Spiel noch nicht geprüft |
-| Eisenbahn: Gleise nahe der Strecke mit KI-Zügen und Bahnübergängen (ohne Weichen, Oberleitung) | umgesetzt, im Spiel noch nicht geprüft |
+| Eisenbahn: Gleise nahe der Strecke mit KI-Zügen, Bahnübergängen und Bahnsteigen (ohne Weichen, Oberleitung) | umgesetzt, im Spiel noch nicht geprüft |
 | Fahrbahnmarkierungen und Richtungspfeile nach OSM; Haltestellen, Laternen, Briefkästen, Container, Hydranten, Notrufsäulen | umgesetzt, im Spiel noch nicht geprüft |
 | Gebäude: OSM-`building=*` nahe der Strecke als SCS-Modelle (Grundspiel, deutsche bevorzugt) | umgesetzt, im Spiel noch nicht geprüft |
 | Wälder als Waldwände (Ränder bis 300 m neben der Strecke, Straßen durch Wald), Baumreihen | umgesetzt, im Spiel noch nicht geprüft |
@@ -473,6 +473,9 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
      mit mehr als zwei Spuren, ab drei Gleisen, bei spitzerem Winkel oder zu nah an einer Kreuzung oder Brücke: Dort bleibt das Gleis an befahrbaren
      Straßen beiderseits 15 m unterbrochen (`railway.level_crossing_gap_m`), an Sichtstücken läuft es durch. An Weichen
      zwischen Strecken läuft nur das geradeste Paar durch.
+   - **Bahnsteige** (`railway=platform`, `railway.platforms`; Fläche, Multipolygon oder Linie, nicht unterirdisch): Liegt einer höchstens 4 m
+     neben einem Gleis, das höchstens 300 m weiter ohnehin gezeigt wird, läuft es an ihm entlang und bis 30 m dahinter, vor dem nächsten Bahnübergang
+     nur bis 15 m an die Straße; Überholgleise kommen mit. Bahnsteige ohne gezeigtes Gleis entfallen. Aufbau im Writer: siehe „Bahnsteige“.
    - Modellbreiten (5 m bzw. 11 m) geschätzt, Randstreifen `shldr_rail` nicht gesetzt; ob KI-Züge an
      den offenen Gleisenden sauber verschwinden, ist ungeprüft.
    - Feld-/Fußwege werden nie über ein Gleis hinweg auf dessen andere Seite geschoben.
@@ -594,6 +597,8 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 - `pitches[]`: Fußballplätze und Hubschrauberlandeplätze (`sport=soccer`, `aeroway=helipad`) mit `osm`, `kind` (`soccer`, `helipad`), `center` [x, z],
   `length`/`width`, `angle`; `loading_docks[]`: Laderampen (`amenity=loading_dock` an der Wand eines Gebäudes) mit `osm`, `building`, `position`
   [x, z] und `out` (Einheitsvektor von der Wand weg) – siehe Sportplätze, Landeplätze und Laderampen.
+- `platforms[]`: Bahnsteige neben den Gleisen der Karte (`railway=platform`) mit `osm`, `ref`, `height` (m über Schienenoberkante oder null), `surface`,
+  `shelter`, `bench`, `bin`, `lit` und `ring` (Umriss, Punkte [x, z]) – siehe Bahnsteige.
 - `walls[]`: Mauern und Zäune (`barrier=wall`, `retaining_wall`, `fence`) mit `osm`, `barrier`, `wall` (bei Zäunen `fence_type`), `material`, `height` (m), `layer`, `points` [x, z].
 - `turn_arrows[]`: OSM-Wege der Karte mit `turn:lanes`: `way`, `points` [x, z], `forward`/`backward` (je Fahrstreifen von links seine Richtungen) –
   siehe Fahrbahnmarkierungen.
@@ -1453,6 +1458,18 @@ Sie stehen, wo sie in OSM stehen, und blicken wie in den deutschen Sektoren der 
 Die Straßen der Karte sind oft breiter als in Wirklichkeit: Was auf der Fahrbahn stünde, rückt höchstens 9 m an ihren Rand, auch neben Kreuzungen. Findet sich
 dort kein Platz (Haus, Firmen-Depot), entfällt es. Das Protokoll zählt gesetzte und weggelassene; `OSM2ETS_ITEMDBG=1` nennt jedes einzeln. Aus:
 `OSM2ETS_NO_STREET_ITEMS=1`.
+
+## Bahnsteige
+
+`Platforms.cs` baut `railway=platform` neben den Gleisen der Karte (`platforms` in `mapping.jsonc`). Ein passendes fertiges Modell hat das Grundspiel nicht (nur ein Dach
+auf Säulen und italienische Bahnsteige mit Dach auf ganzer Länge); wie an Bahnhöfen der SCS-Karte liegen deshalb gestreckte Bordstein-Kurven übereinander: oben
+`blkw_14006` mit heller Kante, darunter `blkw_14004` bis in den Boden, höchstens vier Lagen. Breite und Länge kommen aus OSM. Die Kante folgt dem gebauten Gleis,
+1,7 m neben dessen Mitte; liegt der Bahnsteig in OSM weiter als 3 m daneben, gilt der Abstand aus OSM. Liegt auf der anderen Seite auch ein Gleis, reicht er bis dorthin. Höhe:
+`height=*`, sonst 0,55 m über der Schiene. Neben Straßen wird er schmaler, wo ein Fußweg der Karte das Gleis quert, bleibt eine Lücke. Gebäude, Bäume und Gelände halten Abstand.
+
+Ausstattung nach den OSM-Merkmalen des Bahnsteigs: `shelter=yes` ein Wartehäuschen, `bench=yes` alle 60 m eine Bank, `bin=yes` daneben je ein Abfalleimer, `lit=yes` alle 25 m eine Lampe
+(außer dort sind schon Laternen gemappt). Das Häuschen steht in der Ausbuchtung des Umrisses; hat ein schmaler Bahnsteig keine, bekommt er dahinter eine. Breiten sind je Bahnsteig
+gleichbleibend, Enden senkrecht, ohne Rampen. Das Protokoll nennt weggelassene; `OSM2ETS_PLATFORMDBG=1` nennt jedes Stück. Aus: `OSM2ETS_NO_PLATFORMS=1`.
 
 ## Mauern
 

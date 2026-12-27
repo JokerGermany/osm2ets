@@ -45,6 +45,8 @@ public static partial class Junctions
     public const float RailGapMax = 40f, RailMaxDy = 2.5f, RailMaxDeg = 32f, RailPairMax = 9f;
     /// <summary>Gleismitte neben der Achse des zweigleisigen Prefabs (m), kürzester Bogen eines Gleises zum Prefab (m) und größte Neigung darin.</summary>
     public const float RailPairHalf = 3f, RailLead = 30f, RailGrade = 0.02f;
+    /// <summary>Erstes, gerades Stück eines Gleises am Prefab (m). Das Spiel staucht die Vorlage auf die Länge des Stücks: Auf 2 m verschmierten Schwellen und Schienen.</summary>
+    public const float RailFirst = 10f;
     /// <summary>Halbe Breite der Fahrbahn auf dem Übergang (m).</summary>
     public static float CrossingHalf(string unit) => unit == RAIL1N.Prefab.Unit ? 2.4f : 5f;
     const long RailNode = -2_400_000_000;
@@ -267,10 +269,10 @@ public static partial class Junctions
         float curve = Math.Clamp(MathF.Max(BendLength(deg), dy / RailGrade), RailLead, MathF.Max(RailLead, len - 10));
         // Endpunkt des Bogens auf der Linie; ohne ihn reichte er auf einer Geraden bis zu deren nächstem Punkt
         double gap = Vector2.Distance(P(r.Points[atStart ? 0 : ^1]), P(V(node))); bool beyond = Vector2.Dot(P(r.Points[atStart ? 0 : ^1]) - P(V(node)), new(dirOut.X, dirOut.Z)) > 0;
-        double s = curve + 2 + (beyond ? -gap : gap);
+        double s = curve + RailFirst + (beyond ? -gap : gap);
         if (s > 2 && s < len - 2) InsertPoint(r, atStart ? s : len - s);
-        if (atStart) Interchanges.SetHead(r, node, dirOut, 2, curve, fromNode: SmoothFromNode);
-        else Interchanges.SetTail(r, node, -dirOut, 2, curve, fromNode: SmoothFromNode);
+        if (atStart) Interchanges.SetHead(r, node, dirOut, RailFirst, curve, fromNode: SmoothFromNode);
+        else Interchanges.SetTail(r, node, -dirOut, RailFirst, curve, fromNode: SmoothFromNode);
     }
 
     /// <summary>Belag zwischen den Schienen, Schranken und Ecken.</summary>
