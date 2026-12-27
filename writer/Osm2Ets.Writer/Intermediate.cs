@@ -185,6 +185,10 @@ public sealed class BuildingEntry
     public double[]? Entrance { get; set; }
     /// <summary>Autohaus: Das Rechteck ist sein Hauptkörper, passend zu den Autohaus-Modellen.</summary>
     public bool Dealer { get; set; }
+    /// <summary>Shop einer Tankstelle.</summary>
+    public bool FuelShop { get; set; }
+    /// <summary>Supermarkt: Marke, sonst Name, für den Mast davor (nur am ersten Teil).</summary>
+    public string? Brand { get; set; }
     /// <summary>Supermarkt: sein Grundstück (landuse) bis 20 m um das Gebäude, Ring [x, z]. Autohaus: der Hof bis zu seinen Parkplätzen.</summary>
     public List<double[]>? Site { get; set; }
 }

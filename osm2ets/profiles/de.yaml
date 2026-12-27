@@ -200,6 +200,8 @@ buildings:
   enabled: true
   # höchstens so weit neben einer befahrbaren Straße der Stufe (Kern, Rampen, Anschlussstraßen; Spielmeter)
   near_m: 300
+  # Supermärkte als Orientierung etwas weiter (Spielmeter)
+  market_m: 600
   # Kirchen sieht man weiter: so weit (Spielmeter)
   landmark_m: 1500
   # nie (offene Dächer, Baustellen, Ruinen, Brücken, Zelte …)

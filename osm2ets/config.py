@@ -266,6 +266,7 @@ def parse_profile(data: dict, source: str = "<profil>") -> Profile:
     buildings = {
         "enabled": bool(bd.get("enabled", True)),
         "near_m": _float(bd, "near_m", "buildings", default=300.0, positive=False),
+        "market_m": _float(bd, "market_m", "buildings", default=600.0, positive=False),
         "landmark_m": _float(bd, "landmark_m", "buildings", default=1500.0, positive=False),
         "exclude": _str_set(bd.get("exclude", ["roof", "carport", "construction", "ruins", "no", "bridge",
                                                 "tent", "ship", "container", "grandstand", "proposed",

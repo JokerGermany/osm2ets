@@ -364,6 +364,7 @@
     { "token": "4s00e", "variant": "left", "looks": ["blue"], "kind": "dealer", "country": "-", "min": [-36.7, -0.9, -14.8], "max": [18.5, 8.65, 14.8], "model": "/model2/building/shop/tx_cardealer2.pmd" },
     { "token": "4s00e", "variant": "simple", "looks": ["blue"], "kind": "dealer", "country": "-", "min": [-18.5, -0.9, -14.8], "max": [18.5, 8.65, 14.8], "model": "/model2/building/shop/tx_cardealer2.pmd" },
     { "token": "4s00f", "variant": "default", "looks": ["blue", "white"], "kind": "dealer", "country": "-", "min": [-14.06, -0.9, -18.52], "max": [13.48, 7.27, 17.29], "model": "/model2/building/shop/tx_cardealer3.pmd" },
+    { "token": "blkw_3v00l", "variant": "var1", "looks": ["default"], "kind": "fuel_shop", "country": "-", "min": [-14.0, -1.0, -5.6], "max": [5.3, 4.2, 5.1], "model": "/model2/building/shop/gas_shop_02_blkw.pmd" },
     { "token": "de_1s001", "variant": "clear", "looks": ["default"], "kind": "retail", "country": "de", "min": [-23.05, -1.19, -23.39], "max": [16.83, 8.53, 32.48], "model": "/model2/building/shop/shop_supermarket_01_de.pmd" },
     { "token": "de_1s001", "variant": "default", "looks": ["default"], "kind": "retail", "country": "de", "min": [-23.05, -1.25, -23.39], "max": [26.72, 8.53, 32.48], "model": "/model2/building/shop/shop_supermarket_01_de.pmd" },
     { "token": "de_1s001", "variant": "gate", "looks": ["default"], "kind": "retail", "country": "de", "min": [-23.05, -1.19, -23.39], "max": [26.72, 8.53, 32.48], "model": "/model2/building/shop/shop_supermarket_01_de.pmd" },

@@ -546,6 +546,17 @@ internal static class OsmBuildings
             }
         return all.Count == 0 ? null : all.OrderBy(t => t.Cost).ThenBy(t => t.Fit.Model.Token, StringComparer.Ordinal).ThenBy(t => t.Fit.Model.Variant, StringComparer.Ordinal).First().Fit;
     }
+    /// <summary>Flacher Shop einer Tankstelle; seine Glasfront (+z) zu den Zapfsäulen oder zur Straße (<paramref name="front"/>). null, wenn er nicht passt.</summary>
+    public static MarketFit? ChooseFuelShop(BuildingCatalog cat, BuildingEntry b, Vector2? front)
+    {
+        float a = (float)(b.Angle * Math.PI / 180); var u = new Vector2(MathF.Cos(a), MathF.Sin(a)); var n = new Vector2(-u.Y, u.X);
+        if (cat.Models.FirstOrDefault(m => m.Kind == "fuel_shop") is not { } m) return null;
+        float sx = (float)b.Length / m.SizeX, sz = (float)b.Width / m.SizeZ;
+        if (!In(sx, FuelShopMin, FuelShopMax) || !In(sz, FuelShopMin, FuelShopMax)) return null;
+        var back = front is { } f && Vector2.Dot(f, n) > 0 ? -n : n;
+        return new(m, back, sx, sz, Math.Clamp(MathF.Sqrt(sx * sz), 1 / MaxScale, MaxScale));
+    }
+    const float FuelShopMin = 0.7f, FuelShopMax = 1.4f;
     const float MarketHall = 16.8f, MarketGate = -7f, MarketMin = 0.8f;
     public sealed record MarketFit(BuildingModel Model, Vector2 NegZ, float ScaleX, float ScaleZ, float ScaleY);
     /// <summary>Supermarkt für das Rechteck: Modell, Variante und eine der vier Drehungen so, dass der Eingang möglichst nah an dem aus OSM
@@ -933,7 +944,8 @@ internal static class OsmBuildings
             var door = b.Market ? MarketDoorOf(b, input.CarParks) : null;
             var dock = b.Market ? input.LoadingDocks.Where(d => d.Building == b.Osm).Select(d => (Vector2?)new Vector2((float)d.Position[0], (float)d.Position[1])).FirstOrDefault() : null;
             Vector2? street = b.Street is { Length: 2 } sd ? new Vector2((float)sd[0], (float)sd[1]) : null;
-            MarketFit? Special(BuildingEntry e, bool cut = false) => b.Market ? ChooseMarket(cat, e, door, dock) : b.Dealer ? ChooseDealer(cat, e, street, cut ? DealerCut : MarketMin) : null;
+            MarketFit? Special(BuildingEntry e, bool cut = false) => b.Market ? ChooseMarket(cat, e, door, dock) : b.Dealer ? ChooseDealer(cat, e, street, cut ? DealerCut : MarketMin)
+                : b.FuelShop ? ChooseFuelShop(cat, e, FuelRoofs.Nearest(center0) ?? street) : null;
             var market = Special(b);
             static Choice Of(MarketFit f) => new(f.Model, 1, f.ScaleZ, f.ScaleX, f.ScaleY, 0);
             var ch = market is { } mf ? Of(mf) : Choose(cat, b.Kind, b.Length, b.Width, h, b.Osm);
@@ -1020,7 +1032,7 @@ internal static class OsmBuildings
             var negZ = cat.Front == "-z" ? front : -front;
             var rot = Facing(negZ);
             float sx = (m.LongIsX ? ch.ScaleLong : ch.ScaleShort) * fac, sz = (m.LongIsX ? ch.ScaleShort : ch.ScaleLong) * fac;
-            if (market is not null) { rot = Facing(market.NegZ); (sx, sz) = (market.ScaleX * fac, market.ScaleZ * fac); MarketsPlaced.Add(b.Osm); if (b.Market) markets++; else DealersPlaced++; }
+            if (market is not null) { rot = Facing(market.NegZ); (sx, sz) = (market.ScaleX * fac, market.ScaleZ * fac); MarketsPlaced.Add(b.Osm); if (b.Market) markets++; else if (b.Dealer) DealersPlaced++; }
             var scale = new Vector3(sx, ch.ScaleY, sz);
             if (Debug) Console.Error.WriteLine($"BTILT {hmax - hmin:0.00} {b.Kind} {m.Min[1]:0.00} {b.Osm}");
             // Hanglage: das Modell so weit anheben, wie sein Sockel unter y = 0 reicht (höchstens um den

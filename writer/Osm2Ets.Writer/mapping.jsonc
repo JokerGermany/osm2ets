@@ -423,7 +423,7 @@
     "city_start_template": "sign_templ.694", "city_end_template": "sign_templ.695",
     "urban_village": "village_area", "urban_city": "city_area", "urban_xl": "city_xl_area", "urban_xl_population": 500000
   },
-  // Tankstellen (FuelBrand.cs): Farben für Dach und Mast je Marke. match: Teil von brand, sonst name in OSM. band: Blende, stripe: Streifen darunter,
+  // Tankstellen und Supermärkte (FuelBrand.cs): Farben für Dach und Mast je Marke. match: Teil von brand, sonst name in OSM. band: Blende, stripe: Streifen darunter,
   // plate/text: Tafel und Schrift. Andere Marken bekommen neutrale Farben mit ihrem Namen. Mit --logos steht statt der Schrift das Bild
   // aus logos.jsonc auf der Tafel (weiß, oder logo_plate), wenn die Marke dort eingetragen ist.
   "fuel_brands": [
@@ -431,7 +431,10 @@
     { "match": "shell", "band": "#FBCE07", "stripe": "#DD1D21", "plate": "#DD1D21", "text": "#FFFFFF" },
     { "match": "aral", "band": "#0063CB", "stripe": "#FFFFFF", "plate": "#0063CB", "text": "#FFFFFF" },
     { "match": "esso", "band": "#FFFFFF", "stripe": "#003C8C", "plate": "#FFFFFF", "text": "#D8171F" },
-    { "match": "avia", "band": "#D8171F", "stripe": "#FFFFFF", "plate": "#FFFFFF", "text": "#D8171F" }
+    { "match": "avia", "band": "#D8171F", "stripe": "#FFFFFF", "plate": "#FFFFFF", "text": "#D8171F" },
+    { "match": "norma", "band": "#D8171F", "stripe": "#FFD500", "plate": "#FFFFFF", "text": "#D8171F" },
+    { "match": "lidl", "band": "#0050AA", "stripe": "#FFF000", "plate": "#FFF000", "text": "#0050AA" },
+    { "match": "edeka", "band": "#1C61A6", "stripe": "#FCE531", "plate": "#FCE531", "text": "#1C61A6" }
   ],
   // Schilder an Kreuzungen und Ausfahrten (Signage.cs): sign_model wie in den deutschen Sektoren der SCS-Karte. Weglassen
   // oder null = dieses Schild nicht setzen. derive: true = „Vorfahrt achten“ auch nach der Straßenklasse, wo OSM an der

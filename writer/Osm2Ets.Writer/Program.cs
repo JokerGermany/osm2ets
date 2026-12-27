@@ -214,7 +214,7 @@ public static class Program
                 logos = Logos.Load(path);
             }
             foreach (var note in FuelBrand.Write(modRoot, defDir, FuelRoofs.Shapes, logos, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "osm2ets", "logos")))
-                Console.WriteLine($"Tankstelle: {note}");
+                Console.WriteLine($"Marke:    {note}");
         }
         {
             // Firmen je Stadt: def/company/<firma>/editor/<stadt>.sii (Fracht und Firmen selbst kommen aus dem Spiel).

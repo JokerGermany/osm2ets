@@ -486,7 +486,7 @@ class _Reader(osmium.SimpleHandler):
             return
         if b is not None:
             self.buildings.append((oid, {k: t.get(k) for k in ("building", "height", "building:levels", "shop",
-                                                                "amenity", "office", "name")}, ll))
+                                                                "amenity", "office", "name", "brand")}, ll))
         else:
             self.landuse.append((lu, ll, oid))
 
@@ -498,6 +498,8 @@ class _MarketNodes(osmium.SimpleHandler):
         super().__init__()
         self.entrances: list[tuple[bool, tuple[float, float]]] = []
         self.shops: list[tuple[float, float]] = []
+        self.shop_names: list[str | None] = []
+        self.fuel: list[tuple[float, float]] = []
         self.dealers: list[tuple[float, float]] = []
 
     def node(self, n):
@@ -506,6 +508,9 @@ class _MarketNodes(osmium.SimpleHandler):
             self.entrances.append((e == "main", (n.location.lon, n.location.lat)))
         if n.tags.get("shop") == "supermarket":
             self.shops.append((n.location.lon, n.location.lat))
+            self.shop_names.append(n.tags.get("brand") or n.tags.get("name"))
+        if n.tags.get("amenity") == "fuel":
+            self.fuel.append((n.location.lon, n.location.lat))
         if n.tags.get("shop") == "car":
             self.dealers.append((n.location.lon, n.location.lat))
 
@@ -527,8 +532,8 @@ class _AreaReader(_Reader):
 
 
 def building_entries(input_path: str, profile, roads: list[dict], projector, bbox=None) -> tuple[list, dict]:
-    """Gebäude bis ``buildings.near_m`` neben den befahrbaren Straßen der Karte (``roads`` in Spielkoordinaten), Kirchen bis
-    ``buildings.landmark_m``.
+    """Gebäude bis ``buildings.near_m`` neben den befahrbaren Straßen der Karte (``roads`` in Spielkoordinaten), Supermärkte bis
+    ``buildings.market_m``, Kirchen bis ``buildings.landmark_m``.
     Rückgabe: (Einträge fürs Zwischenformat, Kennzahlen)."""
     cfg = getattr(profile, "buildings", None) or {}
     stats = {"read": 0, "near": 0, "by_kind": {}}
@@ -557,6 +562,7 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
 
     # befahrbare Straßen in ein Raster (Zellen near_m)
     near = float(cfg["near_m"])
+    market_near = max(near, float(cfg.get("market_m", 0.0)))
     landmark = max(near, float(cfg.get("landmark_m", 0.0)))
     cell = max(near, 50.0)
     grid: dict[tuple[int, int], list] = {}
@@ -615,6 +621,7 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
     mk = _MarketNodes()
     mk.apply_file(input_path)
     shops = to_game(mk.shops) if mk.shops else np.empty((0, 2))
+    fuel = to_game(mk.fuel) if mk.fuel else np.empty((0, 2))
     dealers = to_game(mk.dealers) if mk.dealers else np.empty((0, 2))
     doors = to_game([p for _, p in mk.entrances]) if mk.entrances else np.empty((0, 2))
     main = np.array([m for m, _ in mk.entrances], dtype=bool)
@@ -641,7 +648,10 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
         if length < 2.0 or width < 1.5:
             continue
         church = KIND_BY_BUILDING.get(tags.get("building", "")) in LANDMARK_KINDS or tags.get("amenity") == "place_of_worship"
-        if dist(cx, cz) - length / 2 > near and not (church and far_dist(cx, cz) <= landmark):
+        inner = [] if tags.get("shop") else [k for k, q in enumerate(shops) if _inside(q[0], q[1], g)]
+        market = tags.get("shop") == "supermarket" or tags.get("building") == "supermarket" or bool(inner)
+        if dist(cx, cz) - length / 2 > near and not (church and far_dist(cx, cz) <= landmark) \
+                and not (market and far_dist(cx, cz) - length / 2 <= market_near):
             continue
         area = _polygon_area(g)
         # kleinste umgebende landuse-Fläche
@@ -656,9 +666,7 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
         shapes = [(oid, cx, cz, length, width, ang, area)]
         parts = []
         body = None
-        if kind in ("retail", "commercial", "industrial") and (
-                tags.get("shop") == "supermarket" or tags.get("building") == "supermarket"
-                or not tags.get("shop") and any(_inside(q[0], q[1], g) for q in shops)):
+        if kind in ("retail", "commercial", "industrial") and market:
             body = market_body(g, scale)
         dealer = None
         if body is None and kind in ("retail", "commercial", "industrial") and (
@@ -690,7 +698,14 @@ def building_entries(input_path: str, profile, roads: list[dict], projector, bbo
                 out[-1].update(market=True, entrance=entrance(g), site=site)
             if dealer is not None:
                 out[-1].update(dealer=True)
+            if tags.get("amenity") == "fuel" or any(_inside(q[0], q[1], g) for q in fuel):
+                out[-1].update(fuel_shop=True)
             by_kind[kind] = by_kind.get(kind, 0) + 1
+        if market and kind in ("retail", "commercial", "industrial"):
+            # Marke für den Mast davor, nur am ersten Teil
+            name = tags.get("brand") or tags.get("name") if tags.get("shop") == "supermarket" else mk.shop_names[inner[0]] if inner else None
+            if name:
+                out[-len(shapes)]["brand"] = name
     # Gewächshausflächen ohne erfasste Gebäude: Reihen von Gewächshäusern
     centers = [to_game(ll).mean(axis=0) for _oid, _tags, ll in rd.buildings]
     synthetic = 0

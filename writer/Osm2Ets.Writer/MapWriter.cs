@@ -1070,6 +1070,7 @@ public static class MapWriter
         PrefabFootprint.FixPitch(map);
         if (prefabs is not null) Junctions.FinishDepots(map, prefabs.Get, junctionPlans, warnings);
         Time("Straßen gesetzt");
+        FuelRoofs.Clear();
         // Tankstellen ohne ganze Anlage: Dach mit Zapfsäulen, vor Gebäuden, Parkplätzen und Gelände
         if (prefabs is not null && FuelRoofs.Enabled && input.FuelRoofs.Count > 0)
         {
@@ -1184,6 +1185,7 @@ public static class MapWriter
             Time("Gebäude");
             if (Pitches.Docks(map, input, valid, styles, (x, z) => tg2.HeightAt(x, z)) is { } dk && dk.Docks + dk.Blocked.Count > 0)
                 warnings.Add($"Info: Laderampen (amenity=loading_dock): {dk.Docks} mit abgestelltem Auflieger{(dk.Blocked.Count > 0 ? "; ohne: " + string.Join("; ", dk.Blocked) : "")}");
+            if (FuelRoofs.MarketMasts(map, input, valid, styles, mapping.FuelBrands, (x, z) => tg2.HeightAt(x, z)) is > 0 and var masts) warnings.Add($"Info: {masts} Supermärkte mit Mast ihrer Marke");
             if (OsmBuildings.PaveCourts(input) is > 0 and var courts) warnings.Add($"Info: {courts} asphaltierte Flächen um Supermärkte");
             if (RestParking.Pave(input) is > 0 and var restPaved) warnings.Add($"Info: Rastplätze: {restPaved} gepflasterte Flächen um WC-Häuser");
             // Firmenhöfe: eben, Zufahrt als Rampe – als letzte Nachbearbeitung, damit keine Böschung o. Ä. die Ebene

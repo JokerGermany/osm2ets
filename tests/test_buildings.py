@@ -293,3 +293,20 @@ def test_car_dealer(tmp_path, profile):
     nodes[7039] = (*_pt(155, 100), {"shop": "car_repair", "name": "Autohaus X", "email": "info@autohaus-x.de"})
     b = {e["osm"]: e for e in build(str(write_osm(tmp_path / "d.osm", nodes, ways)), profile, "L1")["buildings"]}
     assert b["w701"]["dealer"] and "dealer" not in b["w702"]
+
+
+def test_markets_and_fuel_shops(tmp_path, profile):
+    """Supermärkte bis market_m mit ihrer Marke, andere Läden so weit weg nicht; Tankstellen-Shop über Tag oder Punkt darin."""
+    nodes, ways = {}, []
+    _motorway(nodes, ways)
+    _box(nodes, ways, 60, 0, 450, 40, 25, tags={"building": "retail", "shop": "supermarket", "brand": "Norma"})
+    _box(nodes, ways, 61, 100, 450, 40, 25, tags={"building": "retail"})
+    _box(nodes, ways, 62, 200, 450, 40, 25, tags={"building": "retail"})
+    nodes[9001] = (*_pt(200, 450), {"shop": "supermarket", "name": "Dorfladen"})
+    _box(nodes, ways, 63, 0, 900, 40, 25, tags={"building": "retail", "shop": "supermarket", "brand": "Lidl"})
+    _box(nodes, ways, 64, 0, 100, 16, 8, tags={"building": "commercial", "amenity": "fuel"})
+    _box(nodes, ways, 65, 100, 100, 16, 8, tags={"building": "yes"})
+    nodes[9002] = (*_pt(100, 100), {"amenity": "fuel"})
+    doc = build(str(write_osm(tmp_path / "m.osm", nodes, ways)), profile, "L1")
+    got = {b["osm"].split("/")[0]: (b.get("brand"), b.get("fuel_shop")) for b in doc["buildings"]}
+    assert got == {"w60": ("Norma", None), "w62": ("Dorfladen", None), "w64": (None, True), "w65": (None, True)}

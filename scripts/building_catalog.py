@@ -67,6 +67,9 @@ US_FILE = re.compile(r"^(al|ak|az|ar|ca|co|ct|fl|ga|hi|id|il|in|ia|ks|ky|la|me|m
 EXTRA = [
     {"token": "dlc_fr_139", "variant": "var_2", "looks": ["default"], "kind": "toilets", "country": "de",
      "min": [-5.23, -1.32, -7.35], "max": [4.62, 4.66, 3.16], "model": "/prefab2/gas_station/gas_wc_01_fr.pmd"},
+    # Tankstellen-Shop (eigene Art): so steht er in der Originalkarte an deutschen Tankstellen; Maße aus der .pmg und den Hüllen der Karte.
+    {"token": "blkw_3v00l", "variant": "var1", "looks": ["default"], "kind": "fuel_shop", "country": "-",
+     "min": [-14.0, -1.0, -5.6], "max": [5.3, 4.2, 5.1], "model": "/model2/building/shop/gas_shop_02_blkw.pmd"},
     # Autohäuser (eigene Art, nur für erkannte Autohäuser): Varianten und Looks, wie SCS sie in der Originalkarte verwendet; Maße aus der .pmg,
     # bei car_dealer_01_de aus den Hüllen der Karte.
     {"token": "0u00n", "variant": "var1", "looks": ["default"], "kind": "dealer", "country": "de",

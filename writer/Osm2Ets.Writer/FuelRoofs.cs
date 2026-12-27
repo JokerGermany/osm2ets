@@ -75,7 +75,7 @@ internal static class FuelRoofs
         IReadOnlyDictionary<RoadEntry, ResolvedStyle[]> styles, Func<string, PrefabDescriptor> ppds,
         IReadOnlyList<FuelBrandSpec>? brands = null)
     {
-        Sites.Clear(); Items.Clear(); Shapes.Clear(); var blocked = new List<string>(); int placed = 0;
+        Clear(); var blocked = new List<string>(); int placed = 0;
         if (input.TerrainGrid is not { Nx: > 1, Nz: > 1 } grid) return (0, blocked);
         var around = Pitches.Surroundings(map, roads, styles);
         foreach (var f in input.FuelRoofs.Where(f => !Junctions.FuelPlaced.Contains(f.OsmWay)))
@@ -138,13 +138,70 @@ internal static class FuelRoofs
                 Set(map, FuelBrand.Totem(spec), mast.C, mast.U, level);
                 List<Vector2> own2 = [.. mast.Corners()]; Junctions.DepotZones.Add(own2); around.Zones.Add([.. own2]);
             }
-            placed++;
+            Centres.Add(box.C); placed++;
         }
         return (placed, blocked);
     }
 
     /// <summary>Stützen so weit (m) vor dem Ende der Zapfsäulen-Reihe, auf deren Mittellinie: zwischen den Spuren.</summary>
     const float PostInset = 1.4f;
+
+    /// <summary>Vor jedem Lauf.</summary>
+    public static void Clear() { Sites.Clear(); Items.Clear(); Shapes.Clear(); Centres.Clear(); }
+
+    static readonly List<Vector2> Centres = [];
+    /// <summary>Richtung zu den Zapfsäulen, wenn welche in der Nähe stehen.</summary>
+    internal static Vector2? Nearest(Vector2 p) => Centres.Where(c => Vector2.Distance(c, p) is > 1 and < 60).OrderBy(c => Vector2.Distance(c, p)).Select(c => (Vector2?)Vector2.Normalize(c - p)).FirstOrDefault();
+
+    /// <summary>Mast mit der Marke neben jedem Supermarkt (nach Gebäuden und Parkplätzen, vor Bäumen): auf freier Fläche nah an der Straße,
+    /// Bildseiten längs zu ihr; ist sie weit weg, zu ihr hin. Aus: OSM2ETS_NO_MARKET_MASTS=1.</summary>
+    public static int MarketMasts(Map map, IntermediateFile input, List<RoadEntry> roads, IReadOnlyDictionary<RoadEntry, ResolvedStyle[]> styles,
+        IReadOnlyList<FuelBrandSpec>? brands, Func<float, float, float> height)
+    {
+        if (Environment.GetEnvironmentVariable("OSM2ETS_NO_MARKET_MASTS") == "1") return 0;
+        var todo = input.Buildings.Where(b => b.Brand is not null).ToList(); if (todo.Count == 0) return 0;
+        var around = Pitches.Surroundings(map, roads, styles); int n = 0;
+        var boxes = OsmBuildings.Boxes.Values.Select(b => b.Area).ToList();
+        var things = map.MapItems.Values.OfType<Model>().Select(m => new Vector2(m.Node.Position.X, m.Node.Position.Z)).ToList();
+        foreach (var b in todo)
+        {
+            var own = OsmBuildings.Boxes.Where(k => k.Key == b.Osm || k.Key.StartsWith(b.Osm + "/")).Select(k => k.Value.Area).ToList();
+            if (own.Count == 0) continue;
+            var c = new Vector2((float)b.Center[0], (float)b.Center[1]); float r = (float)b.Length / 2 + MarketFar;
+            var near = things.Where(q => Vector2.Distance(q, c) < r + 5).ToList(); var walls = boxes.Where(x => x.Distance(c) < r + 5).ToList();
+            (Yards.Box Box, float Cost)? best = null;
+            for (float x = -r; x <= r; x += 1) for (float z = -r; z <= r; z += 1)
+            {
+                var p = c + new Vector2(x, z); float wall = own.Min(o => o.Distance(p));
+                if (wall is < 2.5f or > MarketFar) continue;
+                var (d, at, t) = Road(around, p); if (d < MastClear) continue;
+                float cost = d + 0.5f * wall; if (best is { } o1 && cost >= o1.Cost) continue;
+                var normal = d < 40 ? t : Vector2.Normalize(at - p);
+                var box = new Yards.Box(p, new(-normal.Y, normal.X), FuelBrand.TotemWidth / 2 + 0.3f, 0.6f);
+                if (!around.Free(box) || walls.Any(w => w.Overlaps(box, 1)) || near.Any(q => box.Distance(q) < 3) || float.IsNaN(height(p.X, p.Y))) continue;
+                best = (box, cost);
+            }
+            if (best is not { } mast) continue;
+            Set(map, FuelBrand.Totem(FuelBrand.Find(brands, b.Brand)), mast.Box.C, mast.Box.U, mast.Box.Corners().Append(mast.Box.C).Min(q => height(q.X, q.Y) is var h && float.IsNaN(h) ? float.MaxValue : h) + TerrainFill.FillDrop);
+            List<Vector2> zone = [.. mast.Box.Corners()]; Junctions.DepotZones.Add(zone); around.Zones.Add([.. zone]);
+            n++;
+        }
+        return n;
+    }
+    const float MarketFar = 15f;
+
+    /// <summary>Nächste Fahrbahn: Abstand vom Rand, Punkt auf der Achse, Richtung.</summary>
+    static (float D, Vector2 At, Vector2 T) Road(Pitches.Around around, Vector2 p)
+    {
+        (float D, Vector2 At, Vector2 T) near = (float.PositiveInfinity, p, Vector2.UnitX);
+        foreach (var (a, b, half) in around.Roads)
+        {
+            var ab = b - a; float l2 = ab.LengthSquared(); if (l2 < 1e-4f) continue;
+            var q = a + ab * Math.Clamp(Vector2.Dot(p - a, ab) / l2, 0, 1); float d = Vector2.Distance(p, q) - half;
+            if (d < near.D) near = (d, q, ab / MathF.Sqrt(l2));
+        }
+        return near;
+    }
 
     static void Set(Map map, FuelBrand.Shape shape, Vector2 at, Vector2 u, float level)
     {
@@ -163,13 +220,7 @@ internal static class FuelRoofs
         {
             var p = new Vector2(x, z);
             if (!Pitches.InRing([.. yard], p)) continue;
-            (float D, Vector2 T) near = (float.PositiveInfinity, Vector2.UnitX);
-            foreach (var (a, b, half) in around.Roads)
-            {
-                var ab = b - a; float l2 = ab.LengthSquared(); if (l2 < 1e-4f) continue;
-                float d = Vector2.Distance(p, a + ab * Math.Clamp(Vector2.Dot(p - a, ab) / l2, 0, 1)) - half;
-                if (d < near.D) near = (d, ab / MathF.Sqrt(l2));
-            }
+            var near = Road(around, p);
             float c = near.D + 0.15f * Vector2.Distance(p, lanes.C);
             if (near.D < MastClear || c >= cost) continue;
             var box = new Yards.Box(p, new(-near.T.Y, near.T.X), FuelBrand.TotemWidth / 2 + 0.3f, 0.6f);

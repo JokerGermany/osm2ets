@@ -397,7 +397,7 @@ static void RailWrittenAsTrack()
 static void BuildingCatalogShipped()
 {
     var cat = BuildingCatalog.Load(ShippedBuildings());
-    var kinds = new HashSet<string> { "house", "apartments", "garage", "shed", "industrial", "commercial", "retail", "farm", "church", "silo", "greenhouse", "toilets", "dealer" };
+    var kinds = new HashSet<string> { "house", "apartments", "garage", "shed", "industrial", "commercial", "retail", "farm", "church", "silo", "greenhouse", "toilets", "dealer", "fuel_shop" };
     Check(cat.Models.Count > 100, $"nur {cat.Models.Count} Modelle");
     Check(cat.Models.All(m => kinds.Contains(m.Kind)), "unbekannte Art");
     Check(cat.Models.Select(m => (m.Token, m.Variant)).Distinct().Count() == cat.Models.Count, "doppelte Modell/Variante");
@@ -7080,6 +7080,10 @@ static void MarketModel()
     var d = OsmBuildings.ChooseDealer(cat, B(57.8, 25.6), new(0, -1));
     Check(d is { Model.Token: "4s00e", Model.Variant: "left" } && Vector3.Transform(Vector3.UnitZ, OsmBuildings.Facing(d.NegZ)).Z < -0.99f, $"Autohaus {d?.Model.Token} {d?.Model.Variant} {d?.NegZ}");
     Check(OsmBuildings.ChooseDealer(cat, B(90, 60), null) is null, "zu großes Autohaus");
+    // Tankstellen-Shop: Front (+z) zu den Zapfsäulen im Westen; nur für erkannte Shops
+    var p = OsmBuildings.ChooseFuelShop(cat, B(15.9, 8.4, 90), new(-1, 0));
+    Check(p is { Model.Kind: "fuel_shop" } && Vector3.Transform(Vector3.UnitZ, OsmBuildings.Facing(p.NegZ)).X < -0.99f && MathF.Abs(p.ScaleX * p.Model.SizeX - 15.9f) < 0.1f, $"Shop {p}");
+    Check(OsmBuildings.ChooseFuelShop(cat, B(60, 20), null) is null && OsmBuildings.Choose(cat, "commercial", 19, 10, null, "w1")?.Model.Kind != "fuel_shop", "Shop-Modell am falschen Haus");
     Check(OsmBuildings.Choose(cat, "commercial", 55, 29, null, "w1")?.Model.Kind != "dealer", "Autohaus-Modell für ein Büro");
 }
 
