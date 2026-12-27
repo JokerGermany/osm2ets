@@ -1169,7 +1169,8 @@ dort nach dem Fußweg, wenn so mindestens zwei Autos mehr passen (`FootRows`). D
 (`ParkEdges.Attach`), und jedes Geländeviereck unter Stellplätzen wird als Parkplatz bemalt (`Landcover.RowFloors`). Ein Viereck wird immer ganz
 bemalt: Rasterpunkte neben dem Umriss rücken auf ihn, und wo eines noch auf beiden Seiten liegt, geht sein freier Punkt dorthin, wo am wenigsten falsch bemalt ist
 (`ParkEdges.Polish`). Fehlt in einer Lücke zwischen zwei Reihen oder an einer Ecke nur ein Stück für den nächsten Platz, rücken die Reihen daneben auf ihrer Linie um bis zu
-3 m und schieben die nächsten an, wenn dadurch Platz wird (`CloseUp`; aus: `OSM2ETS_NO_SLIDE=1`). Plätze ab 6000 m² bekommen zwischen parallelen Fahrgassen schräge Stände für Lkw, jeder vierte nur
+3 m und schieben die nächsten an, wenn dadurch Platz wird (`CloseUp`; aus: `OSM2ETS_NO_SLIDE=1`). Ragt eine Kreuzung in einen
+schmalen Streifen an der Straße, rücken seine Reihen bis zu 2,25 m nach hinten ins Gras, der Asphalt wächst mit (`BackRows`). Plätze ab 6000 m² bekommen zwischen parallelen Fahrgassen schräge Stände für Lkw, jeder vierte nur
 mit einem Auflieger – nicht auf Plätzen für Kunden oder mit Berechtigung.
 
 Ungeprüft: wie das Gebäude je Ausbaustufe aussieht.

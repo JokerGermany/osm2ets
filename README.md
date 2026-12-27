@@ -1168,7 +1168,8 @@ an edge, a short row there lines up with the footway instead if at least two mor
 (`ParkEdges.Attach`), and every terrain quad under a parking row is painted as car park (`Landcover.RowFloors`). A quad is
 painted as a whole: grid points beside the outline move onto it, and where a quad still lies on both sides, its free point goes to the spot that leaves the least area
 painted wrong (`ParkEdges.Polish`). Where a gap between two rows, or at a corner, is just too short for another stall, the rows beside it move along their line by up to 3 m and
-push the next ones, if that makes room (`CloseUp`; off: `OSM2ETS_NO_SLIDE=1`). Car parks of 6000 m² or more get slanted bays for trucks between parallel aisles, every fourth with only a trailer – not
+push the next ones, if that makes room (`CloseUp`; off: `OSM2ETS_NO_SLIDE=1`). Where a junction reaches
+into a narrow strip beside a road, its rows move back into the grass by up to 2.25 m and the asphalt with them (`BackRows`). Car parks of 6000 m² or more get slanted bays for trucks between parallel aisles, every fourth with only a trailer – not
 those for customers or permit holders.
 
 Unchecked: what the building looks like per upgrade level.

@@ -149,6 +149,10 @@ public static class CarParks
     /// sie hinausreichen darf, größte Abweichung von einer Geraden, Gasse davor (nur an der engsten Stelle), so viele Plätze müssen dazukommen.</summary>
     public const float FootHalf = 1.5f, FootEdge = 0.2f, FootBehind = 5f, FootSpan = 9f, FootBow = 0.6f, FootAisle = 3.4f;
     public const int FootGain = 2;
+    /// <summary>So weit (m) rücken Reihen eines schmalen Streifens hinter eine Kante zurück, wenn vorn eine Kreuzung hineinragt
+    /// (<c>BackRows</c>), und so schmal (m, im Mittel) ist ein solcher Streifen höchstens; Abstand (m) zu abbiegenden Spuren daneben;
+    /// so weit (m) hinter den Plätzen darf das Gelände höchstens so viel (m) von der Fläche abweichen.</summary>
+    public const float BackMost = 2.25f, BackWidth = 6f, BackMouth = 2.5f, BackFlat = 1.5f, BackEarth = 0.7f;
     /// <summary>So viel (m) darf eine Reihe um die Ecke neben der Ausfahrt des äußersten Platzes stehen.</summary>
     public const float FootTurn = 0.6f;
     /// <summary>Abstand (m) einer Reihe am Fußweg zu den Reihen daneben: Die Plätze haben selbst Luft.</summary>
@@ -1046,6 +1050,7 @@ public static class CarParks
                         if (Vector2.Distance(q0, q1) > 1e-3f && !Built(q0, q1)) aisleSegs.Add((q0, q1));
                     }
                 }
+            float mouthNow = MouthClear;
             Yards.Box? footStrip = null; var footGround = new List<Vector2[]>();      // Streifen zwischen der Fläche und einem Fußweg, für FootRows
             bool On(Vector2 q) => InRing(ring, q) || footStrip is { } more && more.Contains(q);
             bool Free(Yards.Box b, float edge = EdgeClear, float lane = AisleHalf, Vector2? ahead = null)
@@ -1061,7 +1066,7 @@ public static class CarParks
                 // Reihe am Rand eines Platzes: neben einer Einfahrt viel Abstand, zu einer Spur, die nur davor (ahead: Ausfahrt der Reihe) vorbeiführt, wenig
                 if (depot is null && edge < 0 && lane > NarrowLine && ahead is { } fw)
                 {
-                    foreach (var q in nl) { var l = b.Local(q); if (MathF.Abs(l.X) <= b.HL + MouthClear && MathF.Abs(l.Y) <= b.HW + (Vector2.Dot(q - b.C, fw) > 0 ? MouthFront : MouthClear)) return false; }
+                    foreach (var q in nl) { var l = b.Local(q); if (MathF.Abs(l.X) <= b.HL + mouthNow && MathF.Abs(l.Y) <= b.HW + (Vector2.Dot(q - b.C, fw) > 0 ? MouthFront : mouthNow)) return false; }
                 }
                 else foreach (var q in nl) if (b.Contains(q, lane <= NarrowLine ? RoadClear : depot is null ? MouthClear : edge < 0 ? AisleLaneClear : LaneClear)) return false;
                 foreach (var zn in nz)
@@ -1692,6 +1697,44 @@ public static class CarParks
                         footStrip = null; narrowNow = before;
                     }
                 }
+                // Schmaler Streifen an einer Straße, in den eine Kreuzung hineinragt: Die Reihen rücken nach hinten ins Gras, der Asphalt wächst mit
+                void BackRows()
+                {
+                    mouthNow = BackMouth;
+                    for (int i = 0; i < ring.Length; i++)
+                    {
+                        var a = ring[i]; var b = ring[(i + 1) % ring.Length]; float len = Vector2.Distance(a, b); if (len < RowLen(MinStalls)) continue;
+                        var u = (b - a) / len; var n = new Vector2(-u.Y, u.X); if (!InRing(ring, (a + b) / 2 + n * 0.5f)) n = -n;
+                        footStrip = new Yards.Box((a + b) / 2 - n * (BackMost / 2), u, len / 2, BackMost / 2 + 0.05f);
+                        bool Put(float s0, int st, float off, bool commit)
+                        {
+                            float rl = RowLen(st); if (s0 + rl > len) return false;
+                            var c = a + u * (s0 + rl / 2) + n * (RowDepth / 2 - off);
+                            // davor fährt jemand: Spur einer Kreuzung oder Zufahrt über die ganze Länge
+                            foreach (float t in new[] { -rl / 2, 0, rl / 2 })
+                            {
+                                var ahead = new Yards.Box(c + u * t + n * (RowDepth + NarrowAisle) / 2, u, 1.5f, NarrowAisle / 2);
+                                if (!nl.Any(q => ahead.Contains(q)) && !ns.Any(g => g.Minor && g.Half > 1 && !g.Elevated && ahead.Hits(g.A, g.B, 0))) return false;
+                            }
+                            // kein Fußweg vor den Plätzen und keine Böschung unter oder hinter ihnen
+                            var front = new Yards.Box(c + n * (RowDepth + NarrowAisle) / 2, u, rl / 2, NarrowAisle / 2);
+                            if (ns.Any(g => g.Minor && g.Half <= FootwayRowHalf && front.Hits(g.A, g.B, 0))) return false;
+                            for (float t = -rl / 2; t <= rl / 2 + 0.01f; t += rl / 4)
+                                for (float d = -RowDepth / 2 - BackFlat; d <= RowDepth / 2; d += 1)
+                                    if (c + u * t + n * d is var q && MathF.Abs(grid.HeightAt(q.X, q.Y) - level.At(q)) is var h && !(h <= BackEarth)) return false;
+                            return PlaceRow(c, u, n, false, $"hinten {i} n{st} s={s0:0.0} um {off:0.00}", st, commit, tightEdge: PackEdge, narrow: true, line: -LineInRow);
+                        }
+                        for (float s0 = 0; s0 + RowLen(1) <= len; )
+                        {
+                            int k = 0; float at = 0;
+                            for (int st = RowStalls; st >= 1 && k == 0; st--) for (float off = 0; off <= BackMost + 0.01f && k == 0; off += 0.25f) if (Put(s0, st, off, false)) (k, at) = (st, off);
+                            if (k == 0) { s0 += 0.1f; continue; }
+                            Put(s0, k, at, true); s0 += RowLen(k) + PackGap;
+                        }
+                        footStrip = null;
+                    }
+                    mouthNow = MouthClear;
+                }
                 if (park.Company == 0) EdgeRows(true);
                 // Gerade Außenkante mit schmaler Zufahrt davor: durchgehend an der Kante packen. Reihen, die der Straße
                 // folgen, klaffen an der Außenseite ihrer Knicke auseinander.
@@ -1768,6 +1811,7 @@ public static class CarParks
                 }
                 FootRows();
                 if (SlideEnabled) { narrowNow = GapAisle; CloseUp(); narrowNow = NarrowAisle; }
+                if (park.Company == 0 && 2 * lotArea / ring.Select((q, i) => Vector2.Distance(q, ring[(i + 1) % ring.Length])).Sum() <= BackWidth) BackRows();
                 // freies Inneres: Doppelreihen mit Fahrgassen dazwischen, längs oder quer zur Fläche, in der Lage mit den meisten Plätzen
                 if (lotArea >= FillArea)
                 {

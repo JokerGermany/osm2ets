@@ -7215,6 +7215,22 @@ static void RowsAtEdges()
     var (open, full) = (Lot(cut, loop, false), Lot(cut, loop, true));
     static bool Slant((Vector3 At, Vector3 Dir) p) => p.Dir.X is > 0.6f and < 0.8f && p.At.X > 33 && p.At.Z > 32;
     Check(!open.Any(Slant) && full.Any(Slant) && full.Count >= open.Count + 2, $"Schräge: {open.Count} und {full.Count} Autos, an der Ecke {full.Count(Slant)}");
+    // Schmaler Streifen: vorn liegt der Rand der Zufahrt 1,2 m auf der Fläche, die Plätze rücken nach hinten; auf einem breiten Platz bleibt die Kante, wo sie ist
+    List<Vector3> Strip(double deep)
+    {
+        var lane2 = MakeRoad("s", [[-20, 100, 6.2], [20, 100, 6.2], [60, 100, 6.2]], new RunEntry { From = 0, To = 2, Highway = "service", Role = MappingConfig.VisibleRole });
+        input.CarParks = [new CarParkEntry { OsmWay = 11, Surface = "asphalt", Points = [[0, 0], [40, 0], [40, deep], [0, deep], [0, 0]] }];
+        try
+        {
+            Junctions.DepotPlans.Clear(); Yards.Flats.Clear(); CarParks.Placed.Clear(); ParkEdges.Shapes.Clear();
+            var map = new Map(); CarParks.Plan(map, input, [lane2], new Dictionary<RoadEntry, ResolvedStyle[]> { [lane2] = Enumerable.Repeat(MappingConfig.Load(ShippedMapping()).Resolve(lane2.Runs[0]), 2).ToArray() }, []);
+            Check(deep > 6 || ParkEdges.Shapes[^1].Min(q => q.Y) < -1, "Asphalt nicht hinter den Plätzen");
+            return [.. map.MapItems.Values.OfType<Hookup>().Select(h => h.Node.Position)];
+        }
+        finally { Yards.Flats.Clear(); CarParks.Placed.Clear(); Junctions.DepotZones.Clear(); ParkEdges.Shapes.Clear(); }
+    }
+    var narrow = Strip(5.1);
+    Check(narrow.Count >= 11 && narrow.All(p => p.Z is > -2.1f and < 0), $"Streifen: {string.Join(" ", narrow.Select(p => $"{p.X:0.0}/{p.Z:0.0}"))}");
     // Großer öffentlicher Parkplatz (auch Auslöser für Lkw): Schotter nur, wo kein Pkw-Parkplatz schon seinen Belag gelegt hat
     var near = MakeRoad("n", [[0, 100, -5], [40, 100, -5]], new RunEntry { From = 0, To = 1, Highway = "residential" }); var area = new AreaEntry { OsmWay = 10, Kind = "parking", Points = [[0, 0], [40, 0], [40, 30], [0, 30], [0, 0]] };
     List<LandcoverEntry> bare = [], laid = [new() { Osm = "carpark10", Kind = "carpark_asphalt", Outer = area.Points }];
