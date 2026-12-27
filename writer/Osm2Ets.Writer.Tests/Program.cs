@@ -411,15 +411,16 @@ static void LevelCrossingsPlaced()
     static Vector3 Dir(double deg) => new((float)Math.Sin(deg * Math.PI / 180), 0, -(float)Math.Cos(deg * Math.PI / 180));
     using var src = FakePrefabs(
         (Junctions.RAIL1.Prefab, [(new(0, 0.34f, 7.5f), Dir(0)), (new(-8.75f, 0, 2.75f), Dir(90)), (new(0, 0.34f, -7.5f), Dir(180)), (new(8.75f, 0, 2.75f), Dir(-90))]),
+        (Junctions.RAIL1N.Prefab, [(new(-2.35f, 0.34f, 0), Dir(0)), (new(-8.25f, 0, -4.75f), Dir(90)), (new(-2.35f, 0.34f, -15), Dir(180)), (new(3.55f, 0, -4.75f), Dir(-90))]),
         (Junctions.RAIL1Y.Prefab, [(new(0, 0.34f, 0), Dir(0)), (new(-11.29f, 0, -14.7f), Dir(60)), (new(0, 0.34f, -22.74f), Dir(180)), (new(8.54f, 0, -3.28f), Dir(-120))]),
         (Junctions.RAIL2.Prefab, [(new(0, 0.34f, 0), Dir(0)), (new(-8.75f, 0, -10.5f), Dir(90)), (new(0, 0.34f, -21), Dir(180)), (new(8.75f, 0, -10.5f), Dir(-90))]),
         (Junctions.RAIL2Y.Prefab, [(new(0, 0.34f, 0), Dir(0)), (new(-12.16f, 0.03f, -30.21f), Dir(135)), (new(0, 0.34f, -36.11f), Dir(180)), (new(12.16f, 0.03f, -5.91f), Dir(-45))]),
         (Junctions.RAIL2M.Prefab, [(new(0, 0.34f, 0), Dir(0)), (new(-12.16f, 0.03f, -5.91f), Dir(45)), (new(0, 0.34f, -36.11f), Dir(180)), (new(12.16f, 0.03f, -30.21f), Dir(-135))]));
     EndInfo Cut() => new() { Kind = "cut" };
     // Straße nach Osten durch den Ursprung; Gleis in Richtung deg (0 = Norden, im Uhrzeigersinn), beiderseits gap m unterbrochen (0: läuft durch)
-    (List<RoadEntry> Roads, List<Junctions.Plan> Plans, int Set, List<string> Skipped) Run(double deg, int lanes, double gap, double[] at, string hw = "tertiary", double east = 200)
+    (List<RoadEntry> Roads, List<Junctions.Plan> Plans, int Set, List<string> Skipped) Run(double deg, int lanes, double gap, double[] at, string hw = "tertiary", double east = 200, bool narrow = false)
     {
-        var road = MakeRoad("s", [[-200.0, 0, 0], [0.0, 0, 0], [east, 0, 0]], new RunEntry { From = 0, To = 2, Highway = hw, Role = "core", Lanes = 2 });
+        var road = MakeRoad("s", [[-200.0, 0, 0], [0.0, 0, 0], [east, 0, 0]], new RunEntry { From = 0, To = 2, Highway = hw, Role = "core", Lanes = 2, Narrow = narrow });
         road.Start = Cut(); road.End = Cut();
         var roads = new List<RoadEntry> { road }; var d = Dir(deg); double off = lanes > 1 ? 0 : 2.75;
         double[] Pt(double x, double s) => [x + d.X * s - d.Z * off, 0.2, d.Z * s + d.X * off];
@@ -429,7 +430,7 @@ static void LevelCrossingsPlaced()
             if (gap > 0) roads.AddRange([T("a", -200, -gap), T("b", gap, 200)]); else roads.Add(T("a", -200, 230));
         }
         Junctions.Reset(); var plans = new List<Junctions.Plan>();
-        var (set, skipped) = Junctions.LevelCrossings(roads, plans, x => cfg.Resolve(x).Offset, src);
+        var (set, skipped) = Junctions.LevelCrossings(roads, plans, x => cfg.Resolve(x).Offset, x => x.Narrow ? "ger4" : cfg.Resolve(x).RoadType, src);
         return (roads, plans, set, skipped);
     }
     static float Flat(Vector3 a, double[] b) => Vector2.Distance(new(a.X, a.Z), new((float)b[0], (float)b[2]));
@@ -453,6 +454,15 @@ static void LevelCrossingsPlaced()
                 if (p.NodeOf[i] == p.Origin) Check(!st, $"{what}: Straße beginnt am Ursprung");
             }
         }
+    // schmale Straße: das schmale Prefab, bei zwei Gleisen und spitzem Winkel das breite (dessen Straßenknoten einen Übergang bekommen)
+    foreach (var (deg, lanes, want) in new[] { (0.0, 1, Junctions.RAIL1N), (180, 1, Junctions.RAIL1N), (25, 1, Junctions.RAIL1N), (-40, 1, Junctions.RAIL1Y), (0, 2, Junctions.RAIL2) })
+    {
+        var n = Run(deg, lanes, 15, [0], narrow: true);
+        if (n.Set == 0 && deg == -40) n = Run(40, lanes, 15, [0], narrow: true);      // das schräge gibt es nur in eine Richtung
+        Check(n.Set == 1 && n.Plans[0].Def == want, $"schmale Straße {deg}°, {lanes} Gleise: {n.Plans.FirstOrDefault()?.Def.Prefab.Unit} {string.Join(", ", n.Skipped)}");
+        var c = (n.Plans[0].NodePos[0] + n.Plans[0].NodePos[2]) / 2; Check(MathF.Abs(c.X) < 0.3f && MathF.Abs(c.Z) < 0.3f, $"schmales Prefab nicht mittig: {c}");
+        Check(Junctions.WideArm(want, 0) == (want != Junctions.RAIL1N) && !Junctions.WideArm(want, 1), "Übergang am falschen Arm");
+    }
     // zwei einzelne Gleise nebeneinander: ein zweigleisiges Prefab, jedes Gleis endet an seinen Schienen
     var two = Run(0, 1, 15, [-2.3, 2.3]);
     Check(two.Set == 1 && two.Plans[0].Def == Junctions.RAIL2 && two.Plans[0].Arms.Length == 2, $"Gleispaar: {string.Join(", ", two.Skipped)}");

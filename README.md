@@ -459,7 +459,8 @@ In addition, in every level (`extras` and `industry` in the profile):
    - Lanes without overhead wire: diesel trains only; osm2ets places no overhead wires.
    - **Level crossings** (at visible pieces too; off: `OSM2ETS_NO_LEVELCROSSINGS=1`): prefab by number of tracks and angle –
      one track square `at_2i04h` or 60° skewed `ch_2y00a`, two tracks square `ger_2i03j` or 45° skewed `2i039`/`ger_2i03l`
-     (mirrored). It brings its own barriers and lights. Road and track share a deviation of up to 32° from the prefab. Two single
+     (mirrored). On narrow roads (`ger4`) the 4.8 m wide `un_14083` (one track, square); with two tracks or a skewed track the
+     wide one with the transition `ch_4203b` on both sides if there are 25 m of road up to the next junction, otherwise 35 m. It brings its own barriers and lights. Road and track share a deviation of up to 32° from the prefab. Two single
      tracks up to 9 m apart get the double-track prefab; they end at it unconnected (a node holds one road only), so trains do not
      run across. No prefab at farm tracks, one-way roads, roads with more than two lanes, from three tracks on, at sharper angles or too
      close to a junction or bridge: there the track stays interrupted 15 m on both sides at drivable roads

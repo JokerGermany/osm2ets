@@ -453,7 +453,7 @@ public static class PrefabFootprint
         // Bahnübergang: Geländepunkte nur an den Ecken (die Teile liegen getrennt) – Streifen der Straße von Knoten 0 bis 2
         if (Junctions.IsLevelCrossing(pf.Model.ToString()) && ppd.Nodes.Count >= 3)
         {
-            Vector3 a = ppd.Nodes[0].Position, b = ppd.Nodes[2].Position; var d = Vector2.Normalize(new Vector2(b.X - a.X, b.Z - a.Z)); var n = new Vector2(-d.Y, d.X) * Junctions.CrossingHalf;
+            Vector3 a = ppd.Nodes[0].Position, b = ppd.Nodes[2].Position; var d = Vector2.Normalize(new Vector2(b.X - a.X, b.Z - a.Z)); var n = new Vector2(-d.Y, d.X) * Junctions.CrossingHalf(pf.Model.ToString());
             Vector2 p = new(a.X, a.Z), q = new(b.X, b.Z);
             return ToWorld(pf, ppd, [p - n, p + n, q + n, q - n]);
         }
