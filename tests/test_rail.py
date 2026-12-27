@@ -70,7 +70,7 @@ def test_far_rail_and_sidings_are_left_out(tmp_path, profile):
 
 def test_rail_is_cut_at_level_crossing_with_map_road(tmp_path, profile):
     """Ein Gleis neben der Autobahn kreuzt eine Straße der Karte ebenerdig (gemeinsamer OSM-Knoten):
-    Prefabs für Bahnübergänge gibt es noch nicht, das Gleis endet beiderseits davor
+    Platz für das Bahnübergangs-Prefab des Writers, das Gleis endet beiderseits davor
     (level_crossing_gap_m) – und teilt keinen Knoten mit der Straße."""
     mw = {"highway": "motorway", "ref": "A 1", "oneway": "yes", "lanes": "2"}
     nodes = {1: _pt(-800, 0), 5: _pt(60, 0), 4: _pt(800, 0), 11: _pt(800, 30), 14: _pt(-800, 30),
@@ -148,3 +148,20 @@ def test_siding_beside_a_shown_rail(tmp_path, profile):
     assert model["stats"]["railway"]["sidings"] == 1
     profile.railway["sidings"] = False
     assert len(_rails(build(path, profile, "L1"))) == 1
+
+
+def test_siding_is_cut_at_a_drivable_road_too(tmp_path, profile):
+    """Überholgleis neben einem Gleis, das eine befahrbare Straße kreuzt: Beide sind am Übergang unterbrochen."""
+    mw = {"highway": "motorway", "ref": "A 1", "oneway": "yes", "lanes": "2"}
+    nodes = {1: _pt(-800, 0), 5: _pt(60, 0), 4: _pt(800, 0), 11: _pt(800, 30), 14: _pt(-800, 30),
+             31: _pt(-500, -80), 32: _pt(0, -80), 33: _pt(500, -80), 41: _pt(-20, -300),
+             51: _pt(-400, -85), 52: _pt(-1, -85), 53: _pt(400, -85)}
+    ways = [(1, [1, 5, 4], mw), (11, [11, 14], mw), (31, [31, 32, 33], {"railway": "rail"}),
+            (51, [51, 52, 53], {"railway": "rail", "service": "siding"}),
+            (41, [41, 52, 32, 5], {"highway": "motorway_link", "oneway": "yes"})]
+    model = build(str(write_osm(tmp_path / "x.osm", nodes, ways)), profile, "L1")
+    side = [r for r in _rails(model) if r["runs"][0]["osm_ways"] == [51]]
+    assert len(side) == 2
+    a, b = sorted(side, key=lambda r: min(p[0] for p in r["points"]))
+    gap = min(p[0] for p in b["points"]) - max(p[0] for p in a["points"])
+    assert 29 < gap < 42

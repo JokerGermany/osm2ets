@@ -450,6 +450,13 @@ public static class PrefabFootprint
     public static List<Vector2>? Outline(Prefab pf)
     {
         if (Descriptor(pf) is not { } ppd) return null;
+        // Bahnübergang: Geländepunkte nur an den Ecken (die Teile liegen getrennt) – Streifen der Straße von Knoten 0 bis 2
+        if (Junctions.IsLevelCrossing(pf.Model.ToString()) && ppd.Nodes.Count >= 3)
+        {
+            Vector3 a = ppd.Nodes[0].Position, b = ppd.Nodes[2].Position; var d = Vector2.Normalize(new Vector2(b.X - a.X, b.Z - a.Z)); var n = new Vector2(-d.Y, d.X) * Junctions.CrossingHalf;
+            Vector2 p = new(a.X, a.Z), q = new(b.X, b.Z);
+            return ToWorld(pf, ppd, [p - n, p + n, q + n, q - n]);
+        }
         var parts = ppd.Nodes.Select(n => n.TerrainPoints.Values.FirstOrDefault(l => l.Count > 1)?.Select(p => new Vector2(p.Position.X, p.Position.Z)).ToList())
             .Where(l => l is not null).Select(l => l!).ToList();
         if (parts.Count < 2) return null;

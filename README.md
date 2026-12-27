@@ -37,7 +37,7 @@ v1–v46 (see commits).
 | Underpasses: open terrain under bridges over roads, stone slopes, bridge railings | implemented, not yet checked in game |
 | Bridge bodies (deck, abutments, parapets) for all bridges: SCS bridge models per road type | implemented, not yet checked in game |
 | Visible pieces: roads of higher levels under/over bridges and right next to the route | implemented, not yet checked in game |
-| Railways: tracks near the route with AI trains (no level crossings, switches, overhead wires) | implemented, not yet checked in game |
+| Railways: tracks near the route with AI trains and level crossings (no switches, overhead wires) | implemented, not yet checked in game |
 | Lane markings and turn arrows from OSM; bus stops, street lamps, post boxes, containers, hydrants, emergency phones | implemented, not yet checked in game |
 | Buildings: OSM `building=*` near the route as SCS models (base game, German models preferred) | implemented, not yet checked in game |
 | Forests as tree walls (edges up to 300 m from the route, roads through forests), tree rows | implemented, not yet checked in game |
@@ -445,22 +445,27 @@ In addition, in every level (`extras` and `industry` in the profile):
    with it (`railway.crossing_m`). Gaps up to 300 m are closed, free-standing pieces under 200 m
    are dropped. Only `railway=rail` without `service=*` (sidings, spurs and yards would need switch
    prefabs). Passing loops (`service=siding`) are added
-   where they lie within 8 m of a shown track (`railway.sidings`): at its height, without trains (`template11` "rail1 temp"), both running into
+   where they lie within 8 m of a shown track (`railway.sidings`): at its height, without trains (`blke31` "rail blke temp"), both running into
    each other at the switch. Tracks form their own network without connection to the roads; in the intermediate
    format they run as the pseudo class `highway=railway` with the number of tracks (`tracks`) as
    `lanes`. Heights: smoothing window 400 m, at most 2.5 % grade (also at structures and underpasses;
    `railway.smoothing_window_m`, `railway.max_grade`); railway bridges are not raised across the
    board, under a motorway the track is lowered, under other roads the road is raised, over a road
-   (not a motorway) the road is lowered. In the game: SCS templates `template99` "rail AI 01 tmpl"
-   (one track) or `template98` "rail double AI 01 tmpl" (`tracks` ≥ 2) with AI trains, not on the
+   (not a motorway) the road is lowered. In the game: SCS templates `blke34` "rail blke AI 01 tmpl"
+   (one track) or `blke33` "rail blke double AI 01 tmpl" (`tracks` ≥ 2) with AI trains, not on the
    map/GPS. Limits:
    - Single-track templates have one lane only: AI trains run in line direction (following
      `railway:preferred_direction`, otherwise the OSM direction).
    - Lanes without overhead wire: diesel trains only; osm2ets places no overhead wires.
-   - Level crossings with a drivable road of the map have no prefab yet: the track ends 15 m before on
-     both sides (`railway.level_crossing_gap_m`, counted in the report). At visible pieces it runs through. At switches
+   - **Level crossings** (at visible pieces too; off: `OSM2ETS_NO_LEVELCROSSINGS=1`): prefab by number of tracks and angle –
+     one track square `at_2i04h` or 60° skewed `ch_2y00a`, two tracks square `ger_2i03j` or 45° skewed `2i039`/`ger_2i03l`
+     (mirrored). It brings its own barriers and lights. Road and track share a deviation of up to 32° from the prefab. Two single
+     tracks up to 9 m apart get the double-track prefab; they end at it unconnected (a node holds one road only), so trains do not
+     run across. No prefab at farm tracks, one-way roads, roads with more than two lanes, from three tracks on, at sharper angles or too
+     close to a junction or bridge: there the track stays interrupted 15 m on both sides at drivable roads
+     (`railway.level_crossing_gap_m`), at visible pieces it runs through. At switches
      between lines only the straightest pair runs through.
-   - Model widths (5 m and 8 m) estimated, shoulder edge `shldr_rail` not set; whether AI trains
+   - Model widths (5 m and 11 m) estimated, shoulder edge `shldr_rail` not set; whether AI trains
      disappear cleanly at the open track ends is untested.
    - Farm tracks and footpaths are never pushed across a railway track to its other side.
 
@@ -1629,8 +1634,7 @@ anywhere (crests, bridges, free camera).
 ## Roadmap
 
 1. Close remaining terrain gaps (gores, prefab edges), cut slopes next to lowered roads.
-2. Remaining junctions: Y prefabs; level crossings (e.g. `ger rail1 x r1 y v01`,
-   `ger rail2 x road1 narrow 01`) and switches, overhead wires, sidings.
+2. Remaining junctions: Y prefabs; switches, level crossings at farm tracks, overhead wires, sidings.
 3. 3-lane interchanges, left-hand ramps, motorway interchanges.
 4. Bridge models, terrain material/vegetation from OSM land use, higher-resolution DGM1;
    buildings: garages/sheds, check the front side.

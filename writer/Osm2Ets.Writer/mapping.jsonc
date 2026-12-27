@@ -32,24 +32,23 @@
   "default": { "road_type": "ger1", "width": 8, "boundary": false,
                "terrain_left": 20, "terrain_right": 20, "resolution": "HighPoly" },
   "rules": [
-    // Gleise (Pseudo-Klasse "railway" aus dem Zwischenformat: OSM railway=rail, lanes = Gleiszahl laut
-    // tracks). SCS-Vorlagen aus road_look.template.sii (ETS2 1.61):
-    //   template98 = "rail double AI 01 tmpl": zwei Gleise (rail1_double.pmd links und rechts,
-    //                road_offset 1), je Seite eine Spur – KI-Züge in beide Richtungen
-    //   template99 = "rail AI 01 tmpl": ein Gleis (rail1.pmd), nur rechts eine Spur – KI-Züge fahren nur
-    //                in Linienrichtung (osm2ets legt sie nach railway:preferred_direction, sonst OSM-Richtung)
+    // Gleise (Pseudo-Klasse "railway" aus dem Zwischenformat: OSM railway=rail, lanes = Gleiszahl laut tracks). Die Gleise, die die SCS-Karte in
+    // Deutschland meist benutzt; an ihre Lage schließen die Bahnübergangs-Prefabs genau an:
+    //   blke33 = "rail blke double AI 01 tmpl": zwei Gleise (Mitten 3 m neben der Linie), je Seite eine Spur – KI-Züge in beide Richtungen
+    //   blke34 = "rail blke AI 01 tmpl": ein Gleis, nur rechts eine Spur – KI-Züge fahren nur in Linienrichtung (osm2ets legt sie nach
+    //            railway:preferred_direction, sonst OSM-Richtung)
+    //   blke31 = "rail blke temp": dasselbe Gleis ohne Spur – Überholgleise, an deren Weichen Züge ineinanderführen
     // Spuren traffic_lane.rail.train ohne Oberleitung: nur Dieselzüge (Oberleitungen setzt osm2ets nicht).
-    // Einzelgleise liegen im Modell 2,25 m links der Straßenlinie (Fahrtrichtung; am Editor-Bild gemessen): offset gleicht das aus.
-    //   template11 = "rail1 temp": dasselbe Gleis ohne Spur – Überholgleise, an deren Weichen Züge ineinanderführen
-    // Breiten geschätzt (Modelle nicht vermessen). Nicht auf Karte/Navi, Navi meidet.
+    // Einzelgleise liegen im Modell 2,75 m links der Straßenlinie (Fahrtrichtung; so liegen die Schienen in den Prefabs neben ihren Knoten):
+    // offset gleicht das aus. Breiten geschätzt (Modelle nicht vermessen). Nicht auf Karte/Navi, Navi meidet.
     { "name": "Gleis zweigleisig", "match": { "highway": ["railway"], "lanes_min": 2 },
-      "road_type": "template98", "width": 8, "terrain_left": 20, "terrain_right": 20,
+      "road_type": "blke33", "width": 11, "terrain_left": 20, "terrain_right": 20,
       "show_in_ui_map": false, "gps_avoid": true, "ai_vehicles": true },
     { "name": "Überholgleis", "match": { "highway": ["railway"], "service": ["siding"] },
-      "road_type": "template11", "width": 5, "model_center": -2.25, "offset": 2.25, "edge_left": 2.5, "terrain_left": 20, "terrain_right": 20,
+      "road_type": "blke31", "width": 5, "model_center": -2.75, "offset": 2.75, "edge_left": 2.5, "terrain_left": 20, "terrain_right": 20,
       "show_in_ui_map": false, "gps_avoid": true, "ai_vehicles": false },
     { "name": "Gleis", "match": { "highway": ["railway"] },
-      "road_type": "template99", "width": 5, "model_center": -2.25, "offset": 2.25, "edge_left": 2.5, "terrain_left": 20, "terrain_right": 20,
+      "road_type": "blke34", "width": 5, "model_center": -2.75, "offset": 2.75, "edge_left": 2.5, "terrain_left": 20, "terrain_right": 20,
       "show_in_ui_map": false, "gps_avoid": true, "ai_vehicles": true },
     // Nur in L5: Wege, die kein Lkw befahren soll. Breite geschätzt (Modelle nicht vermessen).
     //   blke27 = "blke road 1 dirt minim tmpl" mit Look 2_blke/no_lanes (Feld-/Waldweg wie in der

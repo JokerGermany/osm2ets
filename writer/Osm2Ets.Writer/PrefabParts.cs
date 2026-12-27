@@ -107,6 +107,7 @@ internal static class PrefabParts
         foreach (var p in map.MapItems.Values.OfType<Prefab>())
         {
             if (trackOnly?.Contains(p) == true && !Near(p, mp)) { Bare++; continue; }
+            if (Junctions.IsLevelCrossing(p.Model.ToString())) continue;   // Teile gesetzt (Junctions.DressCrossing)
             string[]? parts = null;
             (string[] Plain, string[] Signals)? arm = null;
             if (src is not null && PrefabFootprint.Descriptor(p) is { } ppd && src.PathOf(ppd) is { } pp)

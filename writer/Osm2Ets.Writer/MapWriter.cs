@@ -295,6 +295,8 @@ public static class MapWriter
                     .Where(q => !Junctions.Yielding.Contains(q)).ToHashSet() is { Count: > 0 } more) throw new Junctions.Replan(more);
             if (Junctions.SurfaceChanges(valid, junctionPlans, run => mapping.Resolve(run).RoadType, prefabs) is var (sc, noTrans) && sc + noTrans.Count > 0)
                 warnings.Add($"Info: {sc} Wechsel zwischen Asphalt und Schotter mit Übergang, {noTrans.Count} ohne: {string.Join(", ", noTrans)}");
+            if (Junctions.LevelCrossings(valid, junctionPlans, run => mapping.Resolve(run).Offset, prefabs) is var (railSet, railSkipped) && railSet + railSkipped.Count > 0)
+                warnings.Add($"Info: {railSet} Bahnübergänge als Prefab gebaut, {railSkipped.Count} ohne: {string.Join(", ", railSkipped)}");
             foreach (var (jp, reason) in lastReason.Where(kv => !junctionPlans.Contains(kv.Key)))
             {
                 warnings.Add($"Knoten {jp.OsmNode} (Kreuzung): kein Prefab – {reason}");

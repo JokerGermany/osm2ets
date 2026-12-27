@@ -9,8 +9,8 @@ freistehende Stücke unter ``min_m`` entfallen.
 
 Gleise sind ein eigenes Netz ohne Verbindung zu den Straßen. Wo ein Gleis eine Straße der Karte
 ebenerdig kreuzt (Bahnübergang, gemeinsamer OSM-Knoten), wird es beiderseits
-``level_crossing_gap_m`` unterbrochen – Bahnübergangs-Prefabs setzt osm2ets noch nicht. Nicht an Sichtstücken: Auf ihnen
-fährt niemand, das Gleis läuft durch (von der Strecke aus fiele die Lücke auf).
+``level_crossing_gap_m`` unterbrochen. In die Lücke setzt der Writer ein Bahnübergangs-Prefab, wenn eins passt; sonst bleibt sie. Nicht an
+Sichtstücken: Auf ihnen fährt niemand, das Gleis läuft durch (von der Strecke aus fiele die Lücke auf), bis der Writer es dort teilt.
 
 Überholgleise (``service=siding``) kommen dazu, wo sie dicht neben einem gezeigten Gleis liegen (``sidings``): als eigenes Netz ohne
 Weichen-Prefabs, auf der Höhe des Gleises daneben. An der Weiche laufen beide ineinander.
@@ -86,7 +86,7 @@ def rail_sections(input_path: str, profile, selected: list, ways=None, sidings=N
     if cfg.get("sidings", True) and edges:
         own = [w for w in read_railways(input_path, cfg["kinds"]) if w.tags.get("service") == "siding"] if sidings is None else sidings
         loc.update(read_node_locations(input_path, {n for w in own for n in w.nodes} - set(loc)))
-        more, at = siding_edges(own, edges, {**loc, **stats["locations"]}, profile, scale)
+        more, at = siding_edges(own, edges, {**loc, **stats["locations"]}, profile, scale, drive_nodes, float(cfg["level_crossing_gap_m"]) * scale)
         stats["sidings"] = len(more)
         stats["locations"].update(at)
         edges += more
@@ -112,9 +112,10 @@ def _foot(p, line):
     return best
 
 
-def siding_edges(ways: list, edges: list, loc: dict, profile, scale: float) -> tuple[list, dict]:
+def siding_edges(ways: list, edges: list, loc: dict, profile, scale: float, drive_nodes=frozenset(), gap: float = 0.0) -> tuple[list, dict]:
     """Stücke der Überholgleise ``ways``, die höchstens SIDING_BESIDE_M neben einem Gleis der Karte (``edges``) liegen. Alle Knoten sind
     eigene (an derselben Stelle): Sonst wäre die Weiche ein Ende beider Gleise, und eines würde davor gekürzt.
+    An befahrbaren Straßen (``drive_nodes``) bleibt beiderseits ``gap`` frei wie am Gleis daneben.
     Rückgabe: (Kanten, {Knoten: Lage})."""
     from array import array
 
@@ -145,9 +146,10 @@ def siding_edges(ways: list, edges: list, loc: dict, profile, scale: float) -> t
             n = max(1, math.ceil(math.dist(to_xy(loc[a]), to_xy(loc[b])) / (SIDING_STEP_M * scale)))
             pts += [((a,) if k == 0 else (w.id, i, k), tuple(la + (lb - la) * k / n)) for k in range(n)]
         pts.append(((w.nodes[-1],), tuple(loc[w.nodes[-1]])))
+        roads = [to_xy(loc[n]) for n in w.nodes if n in drive_nodes]
         run: list = []
         for key, ll in pts + [(None, None)]:
-            if key is not None and any((f := _foot(to_xy(ll), line)) and f[0] <= SIDING_BESIDE_M * scale for line in lines):
+            if key is not None and all(math.dist(to_xy(ll), c) >= gap for c in roads) and any((f := _foot(to_xy(ll), line)) and f[0] <= SIDING_BESIDE_M * scale for line in lines):
                 run.append((key, ll))
                 continue
             keep = [q for j, q in enumerate(run) if len(q[0]) == 1 or j in (0, len(run) - 1)]

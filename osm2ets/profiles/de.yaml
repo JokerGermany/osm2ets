@@ -187,8 +187,8 @@ railway:
   # Lücken bis zu dieser Länge schließen; freistehende Stücke unter min_m weglassen (Spielmeter)
   gap_m: 300
   min_m: 200
-  # Bahnübergang mit einer befahrbaren Straße der Karte: Gleis beiderseits so weit unterbrochen – Prefabs für
-  # Bahnübergänge setzt osm2ets noch nicht (Spielmeter). An Sichtstücken läuft es durch.
+  # Bahnübergang mit einer befahrbaren Straße der Karte: Gleis beiderseits so weit unterbrochen (Spielmeter).
+  # In die Lücke setzt der Writer ein Bahnübergangs-Prefab; passt keins, bleibt sie. An Sichtstücken läuft das Gleis durch.
   level_crossing_gap_m: 15
   # Glättungsfenster der Geländehöhe längs des Gleises (Echtmeter) und größte Längsneigung
   # (Hauptbahnen meist höchstens 1,25 %, Nebenbahnen selten über 4 %)

@@ -2894,7 +2894,7 @@ public static partial class Junctions
     public static Interchanges.PrefabDef Plain(Interchanges.PrefabDef d) => d == MinimTrans || d == XMM.Prefab || SmallRounds.WideFirst(d) ? d with { Variant = "no_lines" } : d;
     public static bool UseMinimTrans = Environment.GetEnvironmentVariable("OSM2ETS_NO_MINIM_TRANS") != "1";
     /// <summary>Ist der Arm am Prefab-Knoten <paramref name="node"/> so breit wie eine Landstraße?</summary>
-    public static bool WideArm(Def d, ushort node) => RestAreas.IsTee(d) && node == d.Side[0] || d == SmallRounds.Tee || d == TR2 && node == d.Side[0] || d == TR1 || d == XR1 || d == XDIRT || d == TENTER
+    public static bool WideArm(Def d, ushort node) => IsLevelCrossing(d) && d.Through.Contains(node) || RestAreas.IsTee(d) && node == d.Side[0] || d == SmallRounds.Tee || d == TR2 && node == d.Side[0] || d == TR1 || d == XR1 || d == XDIRT || d == TENTER
         || (d == TMINIM || d == XMINIM || FieldT is not null && d == FieldT) && d.Through.Contains(node)
         || (d == UNTL || d == UNTR || d == T21L || d == T21R) && d.Side.Contains(node);
     public const float CrossTransMinimLength = 5f;
@@ -4742,6 +4742,7 @@ public static partial class Junctions
         // Länge der Randstücke wie in der Prefab-Definition vorgesehen (1,5 m an den geschwungenen Rändern der Verbreiterung)
         if ((p.Def == B2BX || IsSide50(p.Def)) && pf.PrefabNodes is { Length: >= 2 } px)
             for (int k = 0; k < 2; k++) (px[k].Model, px[k].Look, px[k].Variant) = (p.Def == B2BX ? "ungcw3m" : "ungcw1_5m", "01a", "default");
+        if (IsLevelCrossing(p.Def)) DressCrossing(p, pf);
         if ((p.Def == UNTL || p.Def == UNTR || p.Def == T21L || p.Def == T21R || p.Def == B2BT) && pf.PrefabNodes is { } pn)
             for (int k = 0; k < Math.Min(pn.Length, 3); k++)
             {

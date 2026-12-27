@@ -103,6 +103,7 @@ var tests = new List<(string Name, Action Body)>
     ("Ampel: Profil aus der .ppd und Prefab-Flag „Ampeln“, bleibt nach Speichern erhalten", TrafficSignalSwitchesSemaphoresOn),
     ("Land: Knoten von Straßen und Prefabs ja, Gelände und Gebäude nein", CountryOnNetworkNodesOnly),
     ("Gleis: Schienenvorlage mit KI-Zügen, nicht im Navi, ohne Sperrbaken, Land gesetzt", RailWrittenAsTrack),
+    ("Bahnübergänge: Prefab quer und schräg, ein und zwei Gleise, sonst unverändert", LevelCrossingsPlaced),
     ("Gebäudekatalog: mitgelieferte buildings.jsonc gültig, Haus bekommt deutsches Modell (±15 %)", BuildingCatalogShipped),
     ("Gebäude: Modell auf dem OSM-Rechteck, Vorderseite zur Straße; auf der Fahrbahn weggelassen", BuildingPlacedFacingStreet),
     ("Gebäude: lange Halle aus mehreren gleichen Modellen längs", LongHallTiled),
@@ -378,8 +379,8 @@ static void TrafficSignalSwitchesSemaphoresOn()
 
 static void RailWrittenAsTrack()
 {
-    // Gleis (Pseudo-Klasse railway, Rolle rail) neben der Autobahn: eingleisig template99, zweigleisig
-    // template98 (lanes = Gleiszahl); nicht auf Karte/Navi, KI-Verkehr (Züge) an, an den abgeschnittenen
+    // Gleis (Pseudo-Klasse railway, Rolle rail) neben der Autobahn: eingleisig blke34, zweigleisig
+    // blke33 (lanes = Gleiszahl); nicht auf Karte/Navi, KI-Verkehr (Züge) an, an den abgeschnittenen
     // Enden keine Sperrbaken; Gleisknoten tragen das Land.
     var cfg = MappingConfig.Load(ShippedMapping());
     var input = Sample();
@@ -387,19 +388,82 @@ static void RailWrittenAsTrack()
     RunEntry Rail(int from, int to, int tracks) => new() { From = from, To = to, Highway = MapWriter.RailClass, Role = "rail", Lanes = tracks };
     var one = MakeRoad("r1", [[1100.0, 0, 2000], [1100.0, 0, 1700], [1100.0, 0, 1400]], Rail(0, 2, 1));
     var two = MakeRoad("r2", [[1200.0, 0, 2000], [1200.0, 0, 1600]], Rail(0, 1, 2));
-    // Überholgleis: dasselbe Modell ohne Züge; Einzelgleise 2,25 m rechts der OSM-Linie (nach Norden: Osten), weil das Modell links davon liegt
+    // Überholgleis: dasselbe Modell ohne Züge; Einzelgleise 2,75 m rechts der OSM-Linie (nach Norden: Osten), weil das Modell links davon liegt
     var side = MakeRoad("r3", [[1105.5, 0, 2000], [1105.5, 0, 1400]], Rail(0, 1, 1)); side.Runs[0].Service = "siding";
     foreach (var r in new[] { one, two, side }) { r.Role = "rail"; r.Start = new EndInfo { Kind = "cut", Open = true }; r.End = new EndInfo { Kind = "cut", Open = true }; }
     input.Roads.AddRange([one, two, side]);
     var (map, _) = MapWriter.Build(input, cfg);
-    var loop = map.MapItems.Values.OfType<Road>().Where(r => r.RoadType.ToString() == "template11").ToList();
-    Check(loop.Count > 0 && loop.All(r => !r.AiVehicles && !r.ShowInUiMap && MathF.Abs(r.Node.Position.X - 1107.75f) < 0.1f), $"Überholgleis: {loop.Count} Stücke bei {loop.FirstOrDefault()?.Node.Position.X}");
-    var rails = map.MapItems.Values.OfType<Road>().Where(r => r.RoadType.ToString() is "template99" or "template98").ToList();
-    Check(rails.Any(r => r.RoadType.ToString() == "template99") && rails.Any(r => r.RoadType.ToString() == "template98"),
+    var loop = map.MapItems.Values.OfType<Road>().Where(r => r.RoadType.ToString() == "blke31").ToList();
+    Check(loop.Count > 0 && loop.All(r => !r.AiVehicles && !r.ShowInUiMap && MathF.Abs(r.Node.Position.X - 1108.25f) < 0.1f), $"Überholgleis: {loop.Count} Stücke bei {loop.FirstOrDefault()?.Node.Position.X}");
+    var rails = map.MapItems.Values.OfType<Road>().Where(r => r.RoadType.ToString() is "blke34" or "blke33").ToList();
+    Check(rails.Any(r => r.RoadType.ToString() == "blke34") && rails.Any(r => r.RoadType.ToString() == "blke33"),
           "Gleisstücke: " + string.Join(", ", rails.Select(r => r.RoadType.ToString())));
     Check(rails.All(r => !r.ShowInUiMap && r.GpsAvoid && r.AiVehicles && !r.Secret), "Flags der Gleise");
     Check(!map.MapItems.Values.OfType<Buildings>().Any(), "Sperrbaken an Gleisenden");
     Check(rails.All(r => r.Node.ForwardCountry == 5 && r.ForwardNode.BackwardCountry == 5), "Land an Gleisknoten");
+}
+
+static void LevelCrossingsPlaced()
+{
+    // Bahnübergänge: Gleis mit Lücke an der befahrbaren Straße, quer, schräg, zweigleisig und als zwei einzelne Gleise; am Feldweg und bei zu
+    // wenig Platz bleibt alles, wie es war
+    var cfg = MappingConfig.Load(ShippedMapping());
+    static Vector3 Dir(double deg) => new((float)Math.Sin(deg * Math.PI / 180), 0, -(float)Math.Cos(deg * Math.PI / 180));
+    using var src = FakePrefabs(
+        (Junctions.RAIL1.Prefab, [(new(0, 0.34f, 7.5f), Dir(0)), (new(-8.75f, 0, 2.75f), Dir(90)), (new(0, 0.34f, -7.5f), Dir(180)), (new(8.75f, 0, 2.75f), Dir(-90))]),
+        (Junctions.RAIL1Y.Prefab, [(new(0, 0.34f, 0), Dir(0)), (new(-11.29f, 0, -14.7f), Dir(60)), (new(0, 0.34f, -22.74f), Dir(180)), (new(8.54f, 0, -3.28f), Dir(-120))]),
+        (Junctions.RAIL2.Prefab, [(new(0, 0.34f, 0), Dir(0)), (new(-8.75f, 0, -10.5f), Dir(90)), (new(0, 0.34f, -21), Dir(180)), (new(8.75f, 0, -10.5f), Dir(-90))]),
+        (Junctions.RAIL2Y.Prefab, [(new(0, 0.34f, 0), Dir(0)), (new(-12.16f, 0.03f, -30.21f), Dir(135)), (new(0, 0.34f, -36.11f), Dir(180)), (new(12.16f, 0.03f, -5.91f), Dir(-45))]),
+        (Junctions.RAIL2M.Prefab, [(new(0, 0.34f, 0), Dir(0)), (new(-12.16f, 0.03f, -5.91f), Dir(45)), (new(0, 0.34f, -36.11f), Dir(180)), (new(12.16f, 0.03f, -30.21f), Dir(-135))]));
+    EndInfo Cut() => new() { Kind = "cut" };
+    // Straße nach Osten durch den Ursprung; Gleis in Richtung deg (0 = Norden, im Uhrzeigersinn), beiderseits gap m unterbrochen (0: läuft durch)
+    (List<RoadEntry> Roads, List<Junctions.Plan> Plans, int Set, List<string> Skipped) Run(double deg, int lanes, double gap, double[] at, string hw = "tertiary", double east = 200)
+    {
+        var road = MakeRoad("s", [[-200.0, 0, 0], [0.0, 0, 0], [east, 0, 0]], new RunEntry { From = 0, To = 2, Highway = hw, Role = "core", Lanes = 2 });
+        road.Start = Cut(); road.End = Cut();
+        var roads = new List<RoadEntry> { road }; var d = Dir(deg); double off = lanes > 1 ? 0 : 2.75;
+        double[] Pt(double x, double s) => [x + d.X * s - d.Z * off, 0.2, d.Z * s + d.X * off];
+        foreach (double x in at)
+        {
+            RoadEntry T(string id, double a, double b) { var t = MakeRoad(id + x, [Pt(x, a), Pt(x, (a + b) / 2), Pt(x, b)], new RunEntry { From = 0, To = 2, Highway = MapWriter.RailClass, Role = "rail", Lanes = lanes }); t.Role = "rail"; t.Start = Cut(); t.End = Cut(); return t; }
+            if (gap > 0) roads.AddRange([T("a", -200, -gap), T("b", gap, 200)]); else roads.Add(T("a", -200, 230));
+        }
+        Junctions.Reset(); var plans = new List<Junctions.Plan>();
+        var (set, skipped) = Junctions.LevelCrossings(roads, plans, x => cfg.Resolve(x).Offset, src);
+        return (roads, plans, set, skipped);
+    }
+    static float Flat(Vector3 a, double[] b) => Vector2.Distance(new(a.X, a.Z), new((float)b[0], (float)b[2]));
+    foreach (double gap in new[] { 15.0, 0 })
+        foreach (var (deg, lanes, want) in new[] { (0.0, 1, Junctions.RAIL1), (180, 1, Junctions.RAIL1), (10, 1, Junctions.RAIL1), (0, 2, Junctions.RAIL2), (180, 2, Junctions.RAIL2), (45, 2, null), (-45, 2, null), (30, 1, null), (-30, 1, null) })
+        {
+            var (roads, plans, set, skipped) = Run(deg, lanes, gap, [0]); string what = $"Gleis {deg}°, {lanes} Gleise, Lücke {gap}";
+            Check(set == 1 && plans.Count == 1 && skipped.Count == 0, $"{what}: {set} gesetzt, {string.Join(", ", skipped)}");
+            var p = plans[0]; Check(want is null || p.Def == want, $"{what}: {p.Def.Prefab.Unit}");
+            var roadMid = (p.NodePos[0] + p.NodePos[2]) / 2; Check(MathF.Abs(roadMid.X) < 0.3f && MathF.Abs(roadMid.Z) < 0.3f, $"{what}: Mitte {roadMid}");
+            // jeder Arm endet genau an seinem Knoten und läuft in dessen Richtung; das Gleis hinein an 1, heraus an 3
+            Check(p.Arms.Length == 4 && roads.Count == 4, $"{what}: {p.Arms.Length} Arme, {roads.Count} Straßen");
+            for (int i = 0; i < 4; i++)
+            {
+                var r = p.Arms[i].Road; var n = p.NodePos[p.NodeOf[i]]; bool st = Flat(n, r.Points[0]) < 0.01f; var inw = p.Inward[p.NodeOf[i]];
+                Check(st || Flat(n, r.Points[^1]) < 0.01f, $"{what}: Arm {i} hängt nicht am Knoten");
+                var a = MapWriter.ToVector(r.Points[st ? 1 : ^2]) - n; a.Y = 0;
+                Check(Vector3.Dot(Vector3.Normalize(a), -inw) > 0.98f, $"{what}: Arm {i} läuft schräg weg ({Vector3.Dot(Vector3.Normalize(a), -inw):0.00})");
+                Check((st ? r.Start : r.End)!.Kind == "prefab" && MathF.Abs((float)r.Points[st ? 0 : ^1][1] - n.Y) < 0.01f, $"{what}: Arm {i} Ende");
+                if (i >= 2 && lanes == 1) Check(p.NodeOf[i] == (st ? 3 : 1), $"{what}: Zug fährt falsch herum hinein");
+                if (p.NodeOf[i] == p.Origin) Check(!st, $"{what}: Straße beginnt am Ursprung");
+            }
+        }
+    // zwei einzelne Gleise nebeneinander: ein zweigleisiges Prefab, jedes Gleis endet an seinen Schienen
+    var two = Run(0, 1, 15, [-2.3, 2.3]);
+    Check(two.Set == 1 && two.Plans[0].Def == Junctions.RAIL2 && two.Plans[0].Arms.Length == 2, $"Gleispaar: {string.Join(", ", two.Skipped)}");
+    foreach (var (id, x) in new[] { ("a-2.3", -3.0), ("a2.3", 3.0) })
+        Check(two.Roads.Single(r => r.Id == id.Replace(".", 2.3.ToString().Substring(1, 1))) is var t && Math.Abs(t.Points[^1][0] - x - 2.75) < 0.05 && Math.Abs(t.Points[^1][2] - 8.75) < 0.05, $"Gleis {id} endet bei {t.Points[^1][0]:0.00}, {t.Points[^1][2]:0.00}");
+    foreach (var (deg, hw, east, why) in new[] { (0.0, "track", 200.0, "unbefestigt"), (0, "tertiary", 8, "zu nah"), (65, "tertiary", 200, "Winkel") })
+    {
+        var r = Run(deg, 1, 15, [0], hw, east);
+        Check(r.Set == 0 && r.Skipped.Count == 1 && r.Skipped[0].Contains(why) && r.Roads.Count == 3 && r.Roads[0].Points.Count == 3, $"{why}: {r.Set}, {string.Join(", ", r.Skipped)}");
+    }
+    Junctions.Reset();
 }
 
 static void BuildingCatalogShipped()

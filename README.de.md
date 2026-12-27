@@ -37,7 +37,7 @@ v1–v46 (siehe Commits).
 | Unterführungen: offenes Gelände unter Brücken über Straßen, Steinböschungen, Brückengeländer | umgesetzt, im Spiel noch nicht geprüft |
 | Brückenkörper (Überbau, Widerlager, Brüstung) für alle Brücken: SCS-Brückenmodelle je Straßentyp | umgesetzt, im Spiel noch nicht geprüft |
 | Sichtstücke: Straßen höherer Stufen unter/über Brücken und unmittelbar neben der Strecke | umgesetzt, im Spiel noch nicht geprüft |
-| Eisenbahn: Gleise nahe der Strecke mit KI-Zügen (ohne Bahnübergänge, Weichen, Oberleitung) | umgesetzt, im Spiel noch nicht geprüft |
+| Eisenbahn: Gleise nahe der Strecke mit KI-Zügen und Bahnübergängen (ohne Weichen, Oberleitung) | umgesetzt, im Spiel noch nicht geprüft |
 | Fahrbahnmarkierungen und Richtungspfeile nach OSM; Haltestellen, Laternen, Briefkästen, Container, Hydranten, Notrufsäulen | umgesetzt, im Spiel noch nicht geprüft |
 | Gebäude: OSM-`building=*` nahe der Strecke als SCS-Modelle (Grundspiel, deutsche bevorzugt) | umgesetzt, im Spiel noch nicht geprüft |
 | Wälder als Waldwände (Ränder bis 300 m neben der Strecke, Straßen durch Wald), Baumreihen | umgesetzt, im Spiel noch nicht geprüft |
@@ -453,21 +453,26 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
    mit ihr (`railway.crossing_m`). Lücken bis 300 m werden geschlossen, freistehende Stücke unter
    200 m entfallen. Nur `railway=rail` ohne `service=*` (Anschluss-, Abstell-, Rangiergleise
    bräuchten Weichen-Prefabs); Überholgleise (`service=siding`) kommen dazu, wo sie höchstens 8 m neben einem gezeigten Gleis
-   liegen (`railway.sidings`): auf dessen Höhe, ohne Züge (`template11` „rail1 temp“), an der Weiche laufen beide ineinander. Gleise sind ein eigenes Netz ohne Verbindung zu den Straßen; im
+   liegen (`railway.sidings`): auf dessen Höhe, ohne Züge (`blke31` „rail blke temp“), an der Weiche laufen beide ineinander. Gleise sind ein eigenes Netz ohne Verbindung zu den Straßen; im
    Zwischenformat laufen sie als Pseudo-Klasse `highway=railway` mit der Gleiszahl (`tracks`) als
    `lanes`. Höhen: Glättungsfenster 400 m, höchstens 2,5 % Steigung (auch an Bauwerken und
    Unterführungen; `railway.smoothing_window_m`, `railway.max_grade`); Gleisbrücken werden nicht
    pauschal angehoben, unter einer Autobahn wird das Gleis abgesenkt, unter anderen Straßen die
    Straße angehoben, über einer Straße (nicht Autobahn) die Straße abgesenkt. Im Spiel: SCS-Vorlagen
-   `template99` „rail AI 01 tmpl“ (ein Gleis) bzw. `template98` „rail double AI 01 tmpl“
+   `blke34` „rail blke AI 01 tmpl“ (ein Gleis) bzw. `blke33` „rail blke double AI 01 tmpl“
    (`tracks` ≥ 2) mit KI-Zügen, nicht auf Karte/Navi. Grenzen:
    - Eingleisige Vorlagen haben nur eine Fahrspur: KI-Züge fahren in Linienrichtung (nach
      `railway:preferred_direction`, sonst in OSM-Richtung).
    - Spuren ohne Oberleitung: nur Dieselzüge; Oberleitungen setzt osm2ets nicht.
-   - Bahnübergänge mit einer befahrbaren Straße der Karte haben noch kein Prefab: das Gleis endet beiderseits
-     15 m davor (`railway.level_crossing_gap_m`, im Bericht gezählt). An Sichtstücken läuft es durch. An Weichen
+   - **Bahnübergänge** (auch an Sichtstücken; aus: `OSM2ETS_NO_LEVELCROSSINGS=1`): Prefab je nach Gleiszahl und Winkel –
+     eingleisig quer `at_2i04h` oder 60° schräg `ch_2y00a`, zweigleisig quer `ger_2i03j` oder 45° schräg `2i039`/`ger_2i03l`
+     (gespiegelt). Schranken und Lichter bringt es selbst mit. Bis 32° Abweichung vom Prefab teilen sich Straße und Gleis. Zwei
+     einzelne Gleise bis 9 m nebeneinander bekommen das zweigleisige Prefab; daran hängen sie ohne Verbindung (ein Knoten
+     fasst nur eine Straße), Züge fahren dort nicht hinüber. Kein Prefab an Feldwegen, Einbahnstraßen, Straßen
+     mit mehr als zwei Spuren, ab drei Gleisen, bei spitzerem Winkel oder zu nah an einer Kreuzung oder Brücke: Dort bleibt das Gleis an befahrbaren
+     Straßen beiderseits 15 m unterbrochen (`railway.level_crossing_gap_m`), an Sichtstücken läuft es durch. An Weichen
      zwischen Strecken läuft nur das geradeste Paar durch.
-   - Modellbreiten (5 m bzw. 8 m) geschätzt, Randstreifen `shldr_rail` nicht gesetzt; ob KI-Züge an
+   - Modellbreiten (5 m bzw. 11 m) geschätzt, Randstreifen `shldr_rail` nicht gesetzt; ob KI-Züge an
      den offenen Gleisenden sauber verschwinden, ist ungeprüft.
    - Feld-/Fußwege werden nie über ein Gleis hinweg auf dessen andere Seite geschoben.
 
@@ -1649,8 +1654,7 @@ Straßen), Karte 62 MB. `OSM2ETS_FILL_ALL=1` füllt wieder alles und löscht nic
 ## Nächste Ausbaustufen
 
 1. Restliche Geländelücken schließen (Zwickel, Prefab-Ränder), Einschnittsböschungen neben abgesenkten Straßen.
-2. Restliche Kreuzungen: Y-Prefabs; Bahnübergänge (z. B. `ger rail1 x r1 y v01`,
-   `ger rail2 x road1 narrow 01`) und Weichen, Oberleitungen, Anschlussgleise.
+2. Restliche Kreuzungen: Y-Prefabs; Weichen, Bahnübergänge an Feldwegen, Oberleitungen, Anschlussgleise.
 3. 3-spurige Anschlussstellen, Rampen links, Autobahnkreuze.
 4. Brückenmodelle, Geländematerial/Bewuchs aus OSM-Landnutzung, höher aufgelöstes DGM1;
    Gebäude: Garagen/Schuppen, Vorderseite prüfen.
