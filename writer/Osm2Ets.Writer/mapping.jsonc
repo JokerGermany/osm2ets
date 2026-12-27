@@ -39,12 +39,17 @@
     //   template99 = "rail AI 01 tmpl": ein Gleis (rail1.pmd), nur rechts eine Spur – KI-Züge fahren nur
     //                in Linienrichtung (osm2ets legt sie nach railway:preferred_direction, sonst OSM-Richtung)
     // Spuren traffic_lane.rail.train ohne Oberleitung: nur Dieselzüge (Oberleitungen setzt osm2ets nicht).
+    // Einzelgleise liegen im Modell 2,25 m links der Straßenlinie (Fahrtrichtung; am Editor-Bild gemessen): offset gleicht das aus.
+    //   template11 = "rail1 temp": dasselbe Gleis ohne Spur – Überholgleise, an deren Weichen Züge ineinanderführen
     // Breiten geschätzt (Modelle nicht vermessen). Nicht auf Karte/Navi, Navi meidet.
     { "name": "Gleis zweigleisig", "match": { "highway": ["railway"], "lanes_min": 2 },
       "road_type": "template98", "width": 8, "terrain_left": 20, "terrain_right": 20,
       "show_in_ui_map": false, "gps_avoid": true, "ai_vehicles": true },
+    { "name": "Überholgleis", "match": { "highway": ["railway"], "service": ["siding"] },
+      "road_type": "template11", "width": 5, "model_center": -2.25, "offset": 2.25, "edge_left": 2.5, "terrain_left": 20, "terrain_right": 20,
+      "show_in_ui_map": false, "gps_avoid": true, "ai_vehicles": false },
     { "name": "Gleis", "match": { "highway": ["railway"] },
-      "road_type": "template99", "width": 5, "terrain_left": 20, "terrain_right": 20,
+      "road_type": "template99", "width": 5, "model_center": -2.25, "offset": 2.25, "edge_left": 2.5, "terrain_left": 20, "terrain_right": 20,
       "show_in_ui_map": false, "gps_avoid": true, "ai_vehicles": true },
     // Nur in L5: Wege, die kein Lkw befahren soll. Breite geschätzt (Modelle nicht vermessen).
     //   blke27 = "blke road 1 dirt minim tmpl" mit Look 2_blke/no_lanes (Feld-/Waldweg wie in der

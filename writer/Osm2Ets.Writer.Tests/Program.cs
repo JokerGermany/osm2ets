@@ -387,9 +387,13 @@ static void RailWrittenAsTrack()
     RunEntry Rail(int from, int to, int tracks) => new() { From = from, To = to, Highway = MapWriter.RailClass, Role = "rail", Lanes = tracks };
     var one = MakeRoad("r1", [[1100.0, 0, 2000], [1100.0, 0, 1700], [1100.0, 0, 1400]], Rail(0, 2, 1));
     var two = MakeRoad("r2", [[1200.0, 0, 2000], [1200.0, 0, 1600]], Rail(0, 1, 2));
-    foreach (var r in new[] { one, two }) { r.Role = "rail"; r.Start = new EndInfo { Kind = "cut", Open = true }; r.End = new EndInfo { Kind = "cut", Open = true }; }
-    input.Roads.AddRange([one, two]);
+    // Überholgleis: dasselbe Modell ohne Züge; Einzelgleise 2,25 m rechts der OSM-Linie (nach Norden: Osten), weil das Modell links davon liegt
+    var side = MakeRoad("r3", [[1105.5, 0, 2000], [1105.5, 0, 1400]], Rail(0, 1, 1)); side.Runs[0].Service = "siding";
+    foreach (var r in new[] { one, two, side }) { r.Role = "rail"; r.Start = new EndInfo { Kind = "cut", Open = true }; r.End = new EndInfo { Kind = "cut", Open = true }; }
+    input.Roads.AddRange([one, two, side]);
     var (map, _) = MapWriter.Build(input, cfg);
+    var loop = map.MapItems.Values.OfType<Road>().Where(r => r.RoadType.ToString() == "template11").ToList();
+    Check(loop.Count > 0 && loop.All(r => !r.AiVehicles && !r.ShowInUiMap && MathF.Abs(r.Node.Position.X - 1107.75f) < 0.1f), $"Überholgleis: {loop.Count} Stücke bei {loop.FirstOrDefault()?.Node.Position.X}");
     var rails = map.MapItems.Values.OfType<Road>().Where(r => r.RoadType.ToString() is "template99" or "template98").ToList();
     Check(rails.Any(r => r.RoadType.ToString() == "template99") && rails.Any(r => r.RoadType.ToString() == "template98"),
           "Gleisstücke: " + string.Join(", ", rails.Select(r => r.RoadType.ToString())));

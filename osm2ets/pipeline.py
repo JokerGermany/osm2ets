@@ -621,6 +621,9 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
 
     shared = _shared_cuts(kept)
     roads = [_road_dict(p, shared) for p in kept]
+    if rail_stats and rail_stats.get("sidings"):
+        from .rail import level_sidings
+        level_sidings(roads)
     open_ends = mark_open_ends(roads, input_path, excl_access, excl_service)
     implicit = implicit_bridges(roads)
     terrain_grid = None

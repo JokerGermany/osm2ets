@@ -444,7 +444,9 @@ In addition, in every level (`extras` and `industry` in the profile):
    roads or visible pieces; `railway.near_m`) and 300 m on both sides of a grade-separated crossing
    with it (`railway.crossing_m`). Gaps up to 300 m are closed, free-standing pieces under 200 m
    are dropped. Only `railway=rail` without `service=*` (sidings, spurs and yards would need switch
-   prefabs). Tracks form their own network without connection to the roads; in the intermediate
+   prefabs). Passing loops (`service=siding`) are added
+   where they lie within 8 m of a shown track (`railway.sidings`): at its height, without trains (`template11` "rail1 temp"), both running into
+   each other at the switch. Tracks form their own network without connection to the roads; in the intermediate
    format they run as the pseudo class `highway=railway` with the number of tracks (`tracks`) as
    `lanes`. Heights: smoothing window 400 m, at most 2.5 % grade (also at structures and underpasses;
    `railway.smoothing_window_m`, `railway.max_grade`); railway bridges are not raised across the

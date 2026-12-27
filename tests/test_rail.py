@@ -128,3 +128,23 @@ def test_rail_tags_tracks_and_direction():
     assert t["lanes"] == "1" and t["oneway"] == "-1"
     t = rail_tags({"railway": "rail", "railway:preferred_direction": "both"})
     assert "oneway" not in t
+
+
+def test_siding_beside_a_shown_rail(tmp_path, profile):
+    """Ein Überholgleis 5 m neben einem gezeigten Gleis kommt so weit in die Karte wie dieses, mit eigenen Knoten und auf derselben Höhe; ein
+    Abstellgleis (spur) nicht, und abgeschaltet keins."""
+    nodes = {31: _pt(-900, -60), 32: _pt(-300, -60), 33: _pt(300, -60), 34: _pt(900, -60), 41: _pt(-200, -65), 42: _pt(200, -65), 43: _pt(0, -300)}
+    ways = [(31, [31, 32, 33, 34], {"railway": "rail"}), (41, [32, 41, 42, 33], {"railway": "rail", "service": "siding"}),
+            (43, [33, 43], {"railway": "rail", "service": "spur"})]
+    _motorway(nodes, ways)
+    path = str(write_osm(tmp_path / "s.osm", nodes, ways))
+    model = build(path, profile, "L1")
+    side = [r for r in _rails(model) if r["runs"][0]["osm_ways"] == [41]]
+    main = [r for r in _rails(model) if r not in side]
+    assert len(side) == 1 and len(main) == 1 and 598 < side[0]["length_m"] < 604
+    assert not {side[0][k].get("osm_node") for k in ("start", "end")} & {32, 33}
+    line = [(p[0], p[1]) for p in main[0]["points"]]
+    assert min(y for _, y in line) - 0.01 <= side[0]["points"][0][1] <= max(y for _, y in line) + 0.01
+    assert model["stats"]["railway"]["sidings"] == 1
+    profile.railway["sidings"] = False
+    assert len(_rails(build(path, profile, "L1"))) == 1

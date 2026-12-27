@@ -452,7 +452,8 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
    Zufahrten oder Sichtstücke; `railway.near_m`) und 300 m beiderseits einer höhenfreien Kreuzung
    mit ihr (`railway.crossing_m`). Lücken bis 300 m werden geschlossen, freistehende Stücke unter
    200 m entfallen. Nur `railway=rail` ohne `service=*` (Anschluss-, Abstell-, Rangiergleise
-   bräuchten Weichen-Prefabs). Gleise sind ein eigenes Netz ohne Verbindung zu den Straßen; im
+   bräuchten Weichen-Prefabs); Überholgleise (`service=siding`) kommen dazu, wo sie höchstens 8 m neben einem gezeigten Gleis
+   liegen (`railway.sidings`): auf dessen Höhe, ohne Züge (`template11` „rail1 temp“), an der Weiche laufen beide ineinander. Gleise sind ein eigenes Netz ohne Verbindung zu den Straßen; im
    Zwischenformat laufen sie als Pseudo-Klasse `highway=railway` mit der Gleiszahl (`tracks`) als
    `lanes`. Höhen: Glättungsfenster 400 m, höchstens 2,5 % Steigung (auch an Bauwerken und
    Unterführungen; `railway.smoothing_window_m`, `railway.max_grade`); Gleisbrücken werden nicht

@@ -12,12 +12,16 @@ ebenerdig kreuzt (Bahnübergang, gemeinsamer OSM-Knoten), wird es beiderseits
 ``level_crossing_gap_m`` unterbrochen – Bahnübergangs-Prefabs setzt osm2ets noch nicht. Nicht an Sichtstücken: Auf ihnen
 fährt niemand, das Gleis läuft durch (von der Strecke aus fiele die Lücke auf).
 
+Überholgleise (``service=siding``) kommen dazu, wo sie dicht neben einem gezeigten Gleis liegen (``sidings``): als eigenes Netz ohne
+Weichen-Prefabs, auf der Höhe des Gleises daneben. An der Weiche laufen beide ineinander.
+
 Intern laufen Gleise als Pseudo-Straßenklasse ``railway`` (osmread.RAIL_CLASS), mit der Gleiszahl
 als ``lanes``. Alle Abstände in Echtmetern.
 """
 from __future__ import annotations
 
 import logging
+import math
 
 from .extras import local_xy, visible_roads
 from .network import ROLE_CORE, ROLE_LINK, ROLE_RAIL, ROLE_VISIBLE, Network
@@ -27,13 +31,17 @@ log = logging.getLogger(__name__)
 
 RAIL_ID_START = -2_100_000_000   # berechnete Endknoten (Sichtstücke: ab -2_000_000_000)
 CROSS_ID_START = -2_200_000_000  # eigene Gleisknoten an Übergängen mit Sichtstücken
+SIDING_ID_START = -2_300_000_000  # Knoten der Überholgleise
+SIDING_BESIDE_M = 8.0   # so nah (Spielmeter) neben einem gezeigten Gleis
+SIDING_MIN_M = 60.0     # kürzere Stücke (Spielmeter) entfallen
+SIDING_STEP_M = 5.0
 
 
-def rail_sections(input_path: str, profile, selected: list, ways=None) -> tuple[list, dict]:
+def rail_sections(input_path: str, profile, selected: list, ways=None, sidings=None) -> tuple[list, dict]:
     """Gleiskanten nahe den Straßen der Stufe (Rolle ``rail``) und Kennzahlen.
 
     ``selected``: Kanten der Karte (alle Rollen); Kern und Rampen sind die Bezugsstraßen, alle
-    zusammen bestimmen die Bahnübergänge. ``ways``: Gleise (Vorgabe: aus ``input_path`` lesen).
+    zusammen bestimmen die Bahnübergänge. ``ways``, ``sidings``: Gleise, Überholgleise (Vorgabe: aus ``input_path`` lesen).
     Rückgabe: (Kanten, {"ways", "crossings", "near_ways", "edges", "partial", "dropped",
     "level_crossings", "open_crossings", "locations"}).
     """
@@ -74,7 +82,109 @@ def rail_sections(input_path: str, profile, selected: list, ways=None) -> tuple[
                  partial=len(st["partial"]), dropped=st["dropped"], level_crossings=st["cut_points"],
                  locations={**st["locations"], **{t: loc[t] for t in twin.values()}},
                  open_crossings=len(set(twin.values()) & {n for e in edges for n in e.node_ids()}))
+    stats["sidings"] = 0
+    if cfg.get("sidings", True) and edges:
+        own = [w for w in read_railways(input_path, cfg["kinds"]) if w.tags.get("service") == "siding"] if sidings is None else sidings
+        loc.update(read_node_locations(input_path, {n for w in own for n in w.nodes} - set(loc)))
+        more, at = siding_edges(own, edges, {**loc, **stats["locations"]}, profile, scale)
+        stats["sidings"] = len(more)
+        stats["locations"].update(at)
+        edges += more
     log.info("Gleise: %d Wege gelesen, %d höhenfreie Kreuzungen, %d ganze Kanten, %d angeschnitten, "
              "%d Bahnübergänge unterbrochen, %d mit Sichtstücken durchgehend", len(ways), stats["crossings"], stats["edges"],
              stats["partial"], stats["level_crossings"], stats["open_crossings"])
     return edges, stats
+
+
+def _foot(p, line):
+    """(Abstand, Segment, Anteil) des Punkts zur Linie; None, wenn er vor ihrem Anfang oder hinter ihrem Ende liegt."""
+    best = None
+    for i, (a, b) in enumerate(zip(line, line[1:])):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        q = dx * dx + dy * dy
+        t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / q if q > 0 else 0.0
+        if i == 0 and t < -1e-6 or i == len(line) - 2 and t > 1 + 1e-6:
+            continue
+        t = min(1.0, max(0.0, t))
+        d = math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+        if best is None or d < best[0]:
+            best = d, i, t
+    return best
+
+
+def siding_edges(ways: list, edges: list, loc: dict, profile, scale: float) -> tuple[list, dict]:
+    """Stücke der Überholgleise ``ways``, die höchstens SIDING_BESIDE_M neben einem Gleis der Karte (``edges``) liegen. Alle Knoten sind
+    eigene (an derselben Stelle): Sonst wäre die Weiche ein Ende beider Gleise, und eines würde davor gekürzt.
+    Rückgabe: (Kanten, {Knoten: Lage})."""
+    from array import array
+
+    import numpy as np
+    ways = [w for w in ways if all(n in loc for n in w.nodes)]
+    if not ways:
+        return [], {}
+    lat0 = loc[ways[0].nodes[0]][1]
+    kx, ky = 111320.0 * math.cos(math.radians(lat0)), 111320.0
+
+    def to_xy(ll):
+        return ll[0] * kx, ll[1] * ky
+    lines = [[to_xy(loc[n]) for n in e.node_ids()] for e in edges]
+    ids: dict = {}
+    at: dict = {}
+
+    def node(key, ll):
+        if key not in ids:
+            ids[key] = SIDING_ID_START - len(ids)
+            at[ids[key]] = ll
+        return ids[key]
+    pieces = []
+    for w in ways:
+        # Punkte alle paar Meter; die OSM-Knoten bleiben, die Schnittstellen dazwischen sind Zwischenpunkte
+        pts = []
+        for i, (a, b) in enumerate(zip(w.nodes, w.nodes[1:])):
+            la, lb = np.array(loc[a], float), np.array(loc[b], float)
+            n = max(1, math.ceil(math.dist(to_xy(loc[a]), to_xy(loc[b])) / (SIDING_STEP_M * scale)))
+            pts += [((a,) if k == 0 else (w.id, i, k), tuple(la + (lb - la) * k / n)) for k in range(n)]
+        pts.append(((w.nodes[-1],), tuple(loc[w.nodes[-1]])))
+        run: list = []
+        for key, ll in pts + [(None, None)]:
+            if key is not None and any((f := _foot(to_xy(ll), line)) and f[0] <= SIDING_BESIDE_M * scale for line in lines):
+                run.append((key, ll))
+                continue
+            keep = [q for j, q in enumerate(run) if len(q[0]) == 1 or j in (0, len(run) - 1)]
+            if len(keep) > 1:
+                pieces.append(Way(id=w.id, nodes=array("q", [node(*q) for q in keep]), tags=w.tags))
+            run = []
+    # aneinandergrenzende Wege zählen zusammen
+    net = Network(pieces, profile).edges if pieces else []
+    group = {n: n for e in net for n in (e.u, e.v)}
+
+    def root(n):
+        while group[n] != n:
+            n = group[n]
+        return n
+    for e in net:
+        group[root(e.u)] = root(e.v)
+    length: dict = {}
+    for e in net:
+        p = [to_xy(at[n]) for n in e.node_ids()]
+        length[root(e.u)] = length.get(root(e.u), 0.0) + sum(math.dist(a, b) for a, b in zip(p, p[1:]))
+    out = [e for e in net if length[root(e.u)] >= SIDING_MIN_M * scale]
+    for e in out:
+        e.role = ROLE_RAIL
+    used = {n for e in out for n in e.node_ids()}
+    return out, {n: ll for n, ll in at.items() if n in used}
+
+
+def level_sidings(roads: list) -> int:
+    """Überholgleise auf die Höhe des Gleises daneben legen: Einzeln geglättet lägen beide an der Weiche verschieden hoch."""
+    rails = [r for r in roads if r["role"] == ROLE_RAIL]
+    side = [r for r in rails if all(run.get("service") == "siding" for run in r["runs"])]
+    mains = [(r["points"], [(p[0], p[2]) for p in r["points"]]) for r in rails if r not in side]
+    for r in side:
+        for p in r["points"]:
+            hits = [(f, pts) for pts, line in mains if (f := _foot((p[0], p[2]), line))]
+            if hits:
+                (d, i, t), pts = min(hits, key=lambda h: h[0][0])
+                if d <= 2 * SIDING_BESIDE_M:
+                    p[1] = round(pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t, 3)
+    return len(side)

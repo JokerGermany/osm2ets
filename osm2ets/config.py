@@ -251,6 +251,7 @@ def parse_profile(data: dict, source: str = "<profil>") -> Profile:
         "kinds": _str_set(rw.get("kinds", ["rail"]), "railway.kinds"),
         "exclude_service": _str_set(rw.get("exclude_service", ["siding", "spur", "yard", "crossover"]),
                                     "railway.exclude_service"),
+        "sidings": bool(rw.get("sidings", True)),
         "near_m": _float(rw, "near_m", "railway", default=300.0, positive=False),
         "crossing_m": _float(rw, "crossing_m", "railway", default=300.0, positive=False),
         "gap_m": _float(rw, "gap_m", "railway", default=300.0, positive=False),
