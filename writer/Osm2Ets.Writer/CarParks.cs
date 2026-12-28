@@ -798,7 +798,7 @@ public static class CarParks
             if (p.Def.Through.Length != 2 || p.Def.Through.Any(t => t >= p.NodePos.Length) || Junctions.IsDepot(p.Def)) continue;
             int i = Enumerable.Range(0, Math.Min(p.Arms.Length, p.NodeOf.Length)).FirstOrDefault(i => p.Def.Through.Contains(p.NodeOf[i]) && styles.ContainsKey(p.Arms[i].Road), -1); if (i < 0) continue;
             var road = p.Arms[i].Road; var run = Junctions.StartsAt(road, p.NodePos[p.NodeOf[i]]) ? road.Runs[0] : road.Runs[^1]; if (Overlaps.IsFoot(run) || run.Highway is "track" or "steps") continue;
-            var (l, rt) = TerrainClearance.Paved(styles[road][run == road.Runs[0] ? 0 : ^1]); float half = MathF.Max(l, rt);
+            var (l, rt) = TerrainClearance.Paved(styles[road][run == road.Runs[0] ? 0 : ^1]); float half = MathF.Min(l, rt);     // die Kreuzung hat keinen Gehweg am Rand
             lines.Add((p.NodePos[p.Def.Through[0]], p.NodePos[p.Def.Through[1]], half, half));
         }
         foreach (var park in parks)

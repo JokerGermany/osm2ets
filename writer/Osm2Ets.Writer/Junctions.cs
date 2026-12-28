@@ -889,6 +889,9 @@ public static partial class Junctions
     /// </summary>
     /// <summary>Von Kreuzungen gelöste Feld-/Fußwege (Ende am Knoten), für <see cref="ReachPrefabs"/>.</summary>
     public static readonly List<(RoadEntry R, bool AtStart)> Detached = [];
+    /// <summary>Zufahrten, die neben einem freien Rechtsabbieger am Fahrbahnrand enden (<see cref="YardsBesideSlips"/>).</summary>
+    static readonly HashSet<RoadEntry> SlipYards = [];
+    static Vector2 P2(Vector3 v) => new(v.X, v.Z);
     /// <summary>Halbe Breite der Prefab-Fahrbahn der schmalen T-/X-Prefabs bis zum Rand (m).</summary>
     private const float PrefabRoadHalf = 4.5f;
     /// <summary>So weit (m) läuft der Höhenunterschied zwischen dem Ende eines gelösten Wegs und dem Prefab aus.</summary>
@@ -907,12 +910,13 @@ public static partial class Junctions
     /// </summary>
     public static int ReachPrefabs(List<Plan> plans, Func<RunEntry, float> halfWidth)
     {
-        var segs = new List<(Vector2 A, Vector2 B, float Ya, float Yb)>();
+        List<(Vector2 A, Vector2 B, float Ya, float Yb)> star = [], axes = [];
         foreach (var p in plans)
         {
             if (p.NodePos is not { Length: > 0 } np) continue;
+            if (p.Def.Through is { Length: 2 } th && th.All(t => t < np.Length)) axes.Add((P2(np[th[0]]), P2(np[th[1]]), np[th[0]].Y, np[th[1]].Y));
             var c = np.Aggregate(Vector3.Zero, (a, b) => a + b) / np.Length;
-            foreach (var n in np) segs.Add((new(c.X, c.Z), new(n.X, n.Z), c.Y, n.Y));
+            foreach (var n in np) star.Add((new(c.X, c.Z), new(n.X, n.Z), c.Y, n.Y));
         }
         static float Dist(Vector2 q, Vector2 a, Vector2 b) { var ab = b - a; float l2 = ab.LengthSquared(); float t = l2 < 1e-6f ? 0 : Math.Clamp(Vector2.Dot(q - a, ab) / l2, 0, 1); return Vector2.Distance(q, a + ab * t); }
         int n0 = 0;
@@ -922,9 +926,12 @@ public static partial class Junctions
             if (r.Points.Count < 2) continue;
             var e = atStart ? r.Points[0] : r.Points[^1]; var f = atStart ? r.Points[1] : r.Points[^2];
             var end = new Vector2((float)e[0], (float)e[2]); var d = end - new Vector2((float)f[0], (float)f[2]);
-            if (d.LengthSquared() < 1e-6f || segs.Count == 0) continue;
+            if (d.LengthSquared() < 1e-6f || star.Count == 0) continue;
             d = Vector2.Normalize(d);
             float half = halfWidth(atStart ? r.Runs[0] : r.Runs[^1]);
+            // Zufahrt neben einem Rechtsabbieger: bis an seine durchgehende Fahrbahn. Die Striche von der Mitte des Prefabs zu seinen Knoten liegen auf der anderen Seite
+            var segs = SlipYards.Contains(r) ? axes : star;
+            if (segs.Count == 0) continue;
             float D(Vector2 q) => segs.Min(sg => Dist(q, sg.A, sg.B));
             if (D(end) > PrefabRoadHalf + half + 25) continue;   // kein Prefab in der Nähe
             // nur Wege, die auf das Prefab zulaufen (mindestens 30° zum Rand): ein am Rand entlang laufender
@@ -1108,7 +1115,7 @@ public static partial class Junctions
         // auch Kreuzungen aus Sichtstücken: Die kleinen Prefabs passen dort, und ein Fußweg am Knoten soll sie nicht verhindern
         static bool Real(List<(RoadEntry R, bool AtStart)> major) => major.Count(e => UseVisibleDetach || RunAt(e).Role != MappingConfig.VisibleRole) >= 3;
         int detached = 0, joined = 0, removed = 0; var corners = new List<long>(); var apart = new List<string>(); var single = new List<string>();
-        Detached.Clear();
+        Detached.Clear(); SlipYards.Clear();
         bool Detach((RoadEntry R, bool AtStart) m, List<RoadEntry> others, long node)
         {
             if (!roads.Contains(m.R)) return true;   // als kurzes Stück schon entfernt (an seinem anderen Ende)

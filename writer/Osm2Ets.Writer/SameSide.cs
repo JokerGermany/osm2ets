@@ -205,6 +205,7 @@ public static partial class Junctions
             foreach (var (r, st) in l)
             {
                 float len = (float)Interchanges.ArcLengthOf(r); var x = RunAt(r, st); var far = st ? r.End : r.Start;
+                if (far?.Kind == "trimmed") continue;       // endet am Fahrbahnrand einer Straße: Verlängert läge er quer über ihr
                 if (r.Role != MappingConfig.VisibleRole || len is < 4 or >= StubShort || r.Runs.Any(q => q.Oneway || q.Bridge || q.Tunnel)) continue;
                 Vector2 end = P(r.Points[st ? ^1 : 0]), d = end - P(r.Points[st ? ^2 : 1]); if (d.LengthSquared() < 0.01f) continue;
                 d = Vector2.Normalize(d); var to = end + d * (StubLong - len);
@@ -298,7 +299,7 @@ public static partial class Junctions
     public static int YardsBesideSlips(List<RoadEntry> roads, Func<RunEntry, float> halfWidth, List<string> warnings)
     {
         if (!UseSameSide || !UseSlipJoints) return 0;
-        var log = new List<string>();
+        var log = new List<string>(); var moved = new List<string>();
         foreach (var slip in roads.Where(r => !r.Closed && r.Runs.All(x => x.Oneway && x.Highway.EndsWith("_link"))).ToList())
             foreach (bool st in new[] { true, false })
             {
@@ -315,16 +316,55 @@ public static partial class Junctions
                         var others = ends[yard].Where(e => e.R != main.R).ToList(); var way = others.Where(e => e.R.Role == MappingConfig.VisibleRole && RunAt(e.R, e.AtStart) is { Highway: "service", Oneway: false, Bridge: false, Tunnel: false }).ToList();
                         if (others.Count != 2 || way.Count != 1 || others.Any(e => e.R.Closed)) break;
                         var (r, rs) = way[0]; var on = others.Single(e => e != way[0]); if (on.R == r || RunAt(on.R, on.AtStart) is { Oneway: true } or { Highway: "service" } || l.Any(e => e.R == on.R)) break;
+                        if (back && MoveYard(roads, ends, way[0], on, (main.R, !main.AtStart), UnForkLen - (float)Interchanges.ArcLengthOf(main.R)) is { } by) { moved.Add($"{r.Id} an {yard} ({by:0} m)"); break; }
                         float need = MathF.Max(Overlaps.TrimNeeded(r, rs, main.R, halfWidth), Overlaps.TrimNeeded(r, rs, on.R, halfWidth)); if (need > Overlaps.MaxTrim || Interchanges.ArcLengthOf(r) < need + StubMin) break;
                         if (need > Overlaps.Tolerance) Overlaps.CutEnd(r, rs, need);
                         // das Prefab ist breiter als die Straße: ihr Ende knapp darunter, damit nichts flimmert
                         (rs ? r.Points[0] : r.Points[^1])[1] -= TwinDriveSink;
                         var cut = new EndInfo { Kind = "trimmed", OsmNode = yard }; if (rs) r.Start = cut; else r.End = cut;
-                        r.LengthM = Interchanges.ArcLengthOf(r); Detached.Add((r, rs)); JoinPair(roads, on, (main.R, !main.AtStart)); log.Add($"{r.Id} an {yard}");
+                        r.LengthM = Interchanges.ArcLengthOf(r); Detached.Add((r, rs)); SlipYards.Add(r); JoinPair(roads, on, (main.R, !main.AtStart)); log.Add($"{r.Id} an {yard}");
                     }
             }
         if (log.Count > 0) warnings.Add($"Info: {log.Count} Zufahrten dicht neben einem freien Rechtsabbieger enden am Fahrbahnrand, er behält seine Einmündung: {string.Join(", ", log)}");
-        return log.Count;
+        if (moved.Count > 0) warnings.Add($"Info: {moved.Count} Zufahrten neben einem freien Rechtsabbieger hinter dessen Prefab verlegt: {string.Join(", ", moved)}");
+        return log.Count + moved.Count;
+    }
+
+    /// <summary>Verlegte Zufahrt (<see cref="MoveYard"/>): so weit (m) hinter dem Prefab des Rechtsabbiegers liegt ihr Knoten mindestens, so weit höchstens neben dem
+    /// alten; so lang ist sie mindestens (die Arme beider Einmündungen); so weit (m) laufen Hofweg und Straße dahinter noch weiter.</summary>
+    const float YardBehind = 8f, YardMost = 40f, YardLink = 14f, YardOn = 20f;
+
+    /// <summary>
+    /// Kurze Zufahrt <paramref name="d"/> zu einem Hofweg, der neben der Straße herläuft, im Prefab eines freien Rechtsabbiegers: Sie rückt dahinter und trifft dort
+    /// quer auf Straße (<paramref name="on"/>) und Hofweg, mit einer richtigen Einmündung. Die alte Stelle entfällt. Zurück: so weit (m), null = passt nicht.
+    /// </summary>
+    static float? MoveYard(List<RoadEntry> roads, Dictionary<long, List<(RoadEntry R, bool AtStart)>> ends, (RoadEntry R, bool AtStart) d, (RoadEntry R, bool AtStart) on, (RoadEntry R, bool AtStart) main, float inside)
+    {
+        if (d.R.Points.Count < 2 || Interchanges.ArcLengthOf(d.R) > DriveBlend || d.R.Runs.Count > 1 && d.R.Runs.Any(x => x.Highway != "service")) return null;
+        if ((d.AtStart ? d.R.Start : d.R.End) is not { OsmNode: long street } || (d.AtStart ? d.R.End : d.R.Start) is not { Kind: "node", OsmNode: long yard } || yard == street || ends[yard].Count != 3) return null;
+        var rest = ends[yard].Where(e => e.R != d.R).ToList();
+        if (rest.Count != 2 || rest[0].R == rest[1].R || rest.Any(e => e.R.Closed || e.R == on.R || e.R == main.R || e.R.Role != MappingConfig.VisibleRole || RunAt(e.R, e.AtStart) is not { Highway: "service", Oneway: false, Bridge: false, Tunnel: false })) return null;
+        var u = AwayWithin(on.R, on.AtStart, DriveBlend); var along = rest.MaxBy(e => Vector2.Dot(AwayWithin(e.R, e.AtStart, DriveBlend), u)); var other = rest.First(e => e != along);
+        if (Vector2.Dot(AwayWithin(along.R, along.AtStart, DriveBlend), u) < 0.85f || on.R.Runs.Any(x => x.Bridge || x.Tunnel || x.Oneway)) return null;
+        float road = (float)Interchanges.ArcLengthOf(on.R) - YardOn, way = (float)Interchanges.ArcLengthOf(along.R) - YardOn;
+        for (float a = MathF.Max(inside, 0) + YardBehind; a <= MathF.Min(YardMost, road); a += 1)
+        {
+            var s = PointAlong(on.R, on.AtStart, a); float b = Enumerable.Range(0, (int)MathF.Max(MathF.Min(way, 2 * YardMost), 0) + 1).MinBy(k => Vector2.DistanceSquared(PointAlong(along.R, along.AtStart, k), s));
+            var y = PointAlong(along.R, along.AtStart, b); float len = Vector2.Distance(s, y);
+            if (b < 1 || b >= way || len < YardLink || len > DriveBlend + YardLink || MathF.Abs(Vector2.Dot((y - s) / len, u)) > 0.35f) continue;
+            double hs = HeightAt(on.R, on.AtStart, a), hy = HeightAt(along.R, along.AtStart, b);
+            if (Driveways.HousesHit([[s.X, hs, s.Y], [y.X, hy, y.Y]], true, len) > 0) continue;
+            if (!on.AtStart) Connector.Reverse(on.R); if (!along.AtStart) Connector.Reverse(along.R);
+            InsertPoint(on.R, a); InsertPoint(along.R, b);
+            if (SplitAtArc(on.R, a, street) is not { } far) return null;
+            if (SplitAtArc(along.R, b, yard) is not { } beyond) { JoinPair(roads, (on.R, false), (far, true)); return null; }
+            roads.Add(far); roads.Add(beyond); JoinPair(roads, (on.R, true), main); JoinPair(roads, (along.R, true), other);
+            var p = (S: far.Points[0], Y: beyond.Points[0]); d.R.Points = [[.. p.S], [.. p.Y]]; d.R.Runs = [d.R.Runs[0].Span(0, 1)];
+            d.R.Start = new EndInfo { Kind = "node", OsmNode = street }; d.R.End = new EndInfo { Kind = "node", OsmNode = yard };
+            foreach (var r in new[] { d.R, far, beyond }) r.LengthM = Interchanges.ArcLengthOf(r);
+            return a;
+        }
+        return null;
     }
 
     /// <summary>

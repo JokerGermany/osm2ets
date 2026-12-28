@@ -865,6 +865,8 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   Straßen nach höchstens 300 m an seinen Anfang kommt; dann übernimmt die Kreuzung das Abbiegen, und man sieht ihn nur noch. An einer
   2+1-Straße gilt das auch ohne weitere Straße (dafür gibt es kein Prefab); ein an beiden Enden gelöster entfällt. Münden neben einem auf dem Stück, das seine
   Einmündung braucht (40 m), Grundstückszufahrten, die man nur sieht, enden stattdessen sie am Fahrbahnrand, und er behält sein Prefab.
+  Führt so eine kurze Zufahrt zu einem Hofweg, der neben der Straße weiterläuft, rückt sie hinter das Prefab (höchstens 40 m) und bekommt dort auf beiden Seiten
+  eine Einmündung, wenn kein Haus im Weg steht.
 - Zwei Zufahrten weniger als 10 m nebeneinander auf derselben Seite einer Straße rücken auseinander, bis ihre Einmündungen direkt
   aneinander passen (15,2 m, jede höchstens 5,5 m; aus: `OSM2ETS_NO_DRIVESPREAD=1`). Kommt gleich hinter einer die nächste Kreuzung, rückt sie weniger;
   läge diese Kreuzung danach mehr als 4 m neben ihrer Stelle, läuft die Zufahrt dort durch, und der dritte Weg endet an ihrem Rand. Fehlt der Platz

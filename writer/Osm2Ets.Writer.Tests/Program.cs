@@ -7392,6 +7392,24 @@ static void DriveableSlipEnds()
                 && l.Count(r => r.Start?.OsmNode == 1 || r.End?.OsmNode == 1) == 3 && Junctions.FreeSlips(l, _ => 3, w) == 0, "Rechtsabbieger ohne Einmündung");
         Junctions.Detached.Clear();
     }
+    // Zufahrt gegenüber dem Rechtsabbieger zu einem Hofweg, der neben der Straße herläuft: rückt hinter das Prefab und behält beide Einmündungen. Endet der Hofweg
+    // vorher, bleibt nur der Fahrbahnrand; so ein Ende wird danach nicht über die Straße verlängert
+    foreach (float yard in new[] { 100f, 25f })
+    {
+        var slip = NodeRoad("x", "tertiary_link", "visible", 1, 7, [0, 5, 0], [-40, 5, -12], [-60, 5, -60]); slip.Runs[0].Oneway = true; slip.Runs[0].Lanes = 1;
+        l = [slip, NodeRoad("w", "tertiary", "visible", 2, 1, [-150, 5, 0], [0, 5, 0]), NodeRoad("k", "tertiary", "visible", 1, 11, [0, 5, 0], [30, 5, 0]), NodeRoad("e", "tertiary", "visible", 11, 3, [30, 5, 0], [180, 5, 0]),
+             NodeRoad("d", "service", "visible", 11, 21, [30, 5, 0], [30, 5, 18]), NodeRoad("h1", "service", "visible", 21, 22, [30, 5, 18], [30 + yard, 5, 18]), NodeRoad("h2", "service", "visible", 21, 23, [30, 5, 18], [-20, 5, 18])];
+        Check(Junctions.YardsBesideSlips(l, _ => 3, w) == 1, "Zufahrt nicht erkannt"); var d = l.Single(r => r.Id == "d"); double x = d.Points[0][0];
+        if (yard > 50)
+            Check(d is { Start: { Kind: "node", OsmNode: 11 }, End: { Kind: "node", OsmNode: 21 } } && x is > 35 and < 71 && Math.Abs(d.Points[^1][0] - x) < 1.1 && Math.Abs(LenOf(d) - 18) < 0.2
+                && new long[] { 11, 21 }.All(n => l.Count(r => r.Start?.OsmNode == n || r.End?.OsmNode == n) == 3) && Math.Abs(l.Sum(LenOf) - LenOf(slip) - 330 - 150 - 18) < 1, $"Zufahrt bei {x:0.0}, {string.Join(", ", l.Select(r => $"{r.Id} {LenOf(r):0} m"))}");
+        else
+        {
+            double len = LenOf(d); Check(d.Start!.Kind == "trimmed" && Math.Abs(x - 30) < 0.1, $"{d.Start!.Kind} bei {x:0.0}");
+            Junctions.ExtendStubs(l, w); Check(Math.Abs(LenOf(d) - len) < 0.01, $"über die Straße verlängert: {len:0.0} -> {LenOf(d):0.0} m");
+        }
+        Junctions.Detached.Clear();
+    }
 }
 
 static void LooseEndTrimmed()
