@@ -113,7 +113,8 @@ public static class SpeedLimits
         foreach (var dead in info.Keys.Where(r => !live.Contains(r)).ToList()) info.Remove(dead);
         var prefabLanes = PrefabFootprint.Centres3(map).Select(v => new Vector2(v.X, v.Z)).ToList();
         var bands = new RoadBands(info);
-        bool Free(Vector2 p) => !bands.On(p, Margin) && !prefabLanes.Any(q => Vector2.DistanceSquared(q, p) < PrefabGap * PrefabGap);
+        // auch nicht in einer Parkbucht am Fahrbahnrand oder auf einem Firmenhof
+        bool Free(Vector2 p) => !bands.On(p, Margin) && !Junctions.InDepot(p, 0.3f) && !CarParks.InBay(p) && !prefabLanes.Any(q => Vector2.DistanceSquared(q, p) < PrefabGap * PrefabGap);
 
         string? Model(int v) => spec.Signs.TryGetValue(v == 0 ? "end" : v.ToString(), out var m) ? m : null;
 

@@ -586,7 +586,7 @@ internal static class OsmBuildings
         return good[(int)(StableHash(b.Osm) % (uint)good.Count)].MinBy(t => t.Cost).Fit;
     }
     /// <summary>Ohne Eingang in OSM: zum nächsten Parkplatz hin (bis 60 m), sonst zur Straße.</summary>
-    static Vector2? MarketDoorOf(BuildingEntry b, List<CarParkEntry> parks)
+    internal static Vector2? MarketDoorOf(BuildingEntry b, List<CarParkEntry> parks)
     {
         if (b.Entrance is { Length: 2 } e) return new((float)e[0], (float)e[1]);
         var c = new Vector2((float)b.Center[0], (float)b.Center[1]); (Vector2 P, float D) best = (c, 60 + (float)b.Length / 2);

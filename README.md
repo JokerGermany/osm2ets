@@ -349,7 +349,11 @@ In addition, in every level (`extras` and `industry` in the profile):
    places a depot there (see below). In an estate with several named company buildings of at least
    `industry.company_site_m2` (1500 m² footprint, 0 = off) each of them gets a site of its own: 50 m around the
    building, at most halfway to other buildings, not across public streets; at most `industry.company_sites_max`
-   (4) per estate, the largest first.
+   (4) per estate, the largest first. Furniture stores and foundries, whose building the writer replaces with a depot that has a
+   house of its own (`industry.company_far_kinds`: OSM keys or name), may be up to `industry.company_far_m` (2000 m by road, 0 = off) away
+   if they can be seen from the route: building of at least `industry.company_far_m2` (4000 m²), at most `industry.company_far_near_m`
+   (300 m) beside it. If no other road leads in, the aisle around their building (`service=parking_aisle` beside the car parks) counts as the
+   access, with its piece up to the next road.
 2. **Short links within the level**: a path over other roads, at most 500 m long, that
    connects two roads of the level – e.g. the piece of federal road between two motorway
    ramps in L1. Loops attached to a motorway or expressway carriageway at both ends are
@@ -469,6 +473,8 @@ In addition, in every level (`extras` and `industry` in the profile):
    - **Platforms** (`railway=platform`, `railway.platforms`; area, multipolygon or line, not underground): if one lies within 4 m of a track that is shown
      anyway at most 300 m further along, the track runs on along it and up to 30 m beyond, before the next level crossing only up to 15 m from
      the road; passing loops come along. Platforms without a shown track are left out. How they are built: see "Platforms".
+     Foot and cycle ways that end at most 1.5 m beside its outline are included up to the next way of the map (at most 150 m): a platform is not a
+     node of the road network, so its access looks like a dead end otherwise.
    - Model widths (5 m and 11 m) estimated, shoulder edge `shldr_rail` not set; whether AI trains
      disappear cleanly at the open track ends is untested.
    - Farm tracks and footpaths are never pushed across a railway track to its other side.
@@ -494,7 +500,8 @@ Two-way service roads have no lane markings (variant `no_lanes`). The writer set
 The writer places no junction prefabs on tracks, foot and cycle paths or parking aisles.
 Exception: the start of an aisle that leads from a road into a car park (also through a `service=driveway` that ends at the aisle, and to a car park beside it) is built as its entrance (`service: parking_entry`), with a
 junction. An aisle that comes in from a road at both ends gets two entrances; of two, one at a track or one that leaves its road at
-less than 45° is left out.
+less than 45° is left out. The road ends just behind the edge of the car park, the rest is its asphalt; if the aisle branches off a driveway right at the car
+park, there is no piece of road at all.
 The model width of `ger4` and `blke27` (4.5 m) is estimated, not measured. Never included:
 steps, construction, proposed roads, raceways, busways; in L1–L4 also parking aisles,
 driveways and ways without motor vehicle access.
@@ -578,7 +585,7 @@ This is an approximation from OSM tags, not a survey.
   `operator`, `source` = `area`|`building`|`poi`, the object's `tags`), `tags` (category key → values,
   `;`-separated), `reach_m` (length of the access) and `buildings[]` (`center`, `area`, `building`) – see Companies.
 - `car_parks[]`: ground-level car parks on those areas, with an entrance of the map, or beside a visible aisle (within 5 m for 10 m), with `osm_way`, `company` (OSM way of the company area),
-  `points` [x, z], `surface`, `access`, `aisles` [x, z] – see Car parks on company areas.
+  `points` [x, z], `surface`, `access`, `parking` (bays beside a road only: `street_side` …), `aisles` [x, z] – see Car parks on company areas.
 - `rest_areas[]`: rest areas with `osm_way`, `name`, `points` [x, z], `parking[]` (`osm_way`, `points`, `hgv`, `capacity`, `capacity_hgv`,
   `surface`) and `furniture[]` (`osm_node`, `kind` = `picnic_table`|`bench`, `position` [x, z]) – see Rest areas.
 - `signs`: signage from OSM (positions [x, z]): `priority[]` (`traffic_sign=DE:301`), `right_of_way[]` (`highway=give_way|stop`: `osm`, `kind`, `position`, `heading` = travel
@@ -819,8 +826,11 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - Roads moved sideways next to a motorway or ramp keep their ends at prefabs; the shift fades out over 25 m there (`OSM2ETS_PUSH_PREFABENDS=0`: as
   before). An S-bend of 14° or more left at a prefab becomes a curve of up to 45 m (off: `OSM2ETS_NO_ENDCURVES=1`). Where a road between two
   close prefabs (up to 70 m) bends by more than 60°, one curve runs from prefab to prefab (off: `OSM2ETS_NO_PLAINSMOOTH=1`).
-  Ways only move to the other side of a road if it is less tight there and at least a
-  quarter of the stretch beside the road is tight (not because of a single narrow spot).
+- Tracks and footways beside a road keep 2.5 m of grass to it. If the room up to the next road or driveway is too small for that, they run in the middle between
+  both, as long as at least 0.3 m is left. In front of a car park that the way passes in OSM the strip gets narrower instead of leading the way across the parking
+  spaces. They only move to the other side of a road if at least a quarter of the stretch beside it is too tight (not because of a single narrow spot) and clearly
+  less of the way disappears under a carriageway there; beside a junction prefab they stay on the same side of all its lanes if that is better than giving way to
+  each one separately (`MinorPush.cs`).
 - Foot and cycle ways lie below the road, never on it: where one ends in the middle of a road or crosses it, it is interrupted between the edges;
   its ends reach 0.5 m under the edge and 12 cm lower. If the road itself ends at a way that
   continues, it turns square to it over the last metres and only reaches under its edge, the way runs through unchanged (off: `OSM2ETS_NO_FOOT_TEES=1`; stubs
@@ -843,8 +853,9 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   the place of a building of 200 m² or more (off: `OSM2ETS_NO_YIELD=1`). Where a visible road leads through a building, it ends in front of either wall.
 - A slip road that runs into a junction of three other roads at a sharp angle ends at the road edge. A drivable one only if its start can be
   reached over the other roads within 300 m; the junction then takes over the turn and the slip road is only visible. On a 2+1 road the same
-  holds without a further side road (there is no prefab for it); a slip road cut off at both ends is dropped.
-- Two drives less than 10 m apart on the same side of a sight-only road move apart until their junctions fit side by side (15.2 m, each by at most
+  holds without a further side road (there is no prefab for it); a slip road cut off at both ends is dropped. If drives that are only visible join
+  the road on the stretch its junction needs (40 m), they end at the road edge instead, and the slip road keeps its prefab.
+- Two drives less than 10 m apart on the same side of a road move apart until their junctions fit side by side (15.2 m, each by at most
   5.5 m; off: `OSM2ETS_NO_DRIVESPREAD=1`). If the next junction follows right behind one of them, that one moves less; if this junction then lay more
   than 4 m off its place, the drive runs through there and the third way ends at its edge. Without room, or if they are less than 6.5 m apart, one
   keeps the junction and the shorter one ends in front of it. A corner
@@ -990,7 +1001,13 @@ company item, so cargo can be picked up and delivered there:
   `at_0j005` (60 × 80 m), supermarket `at_0j00a`/`at_0j00a1` (60 × 67 m, entrance on different sides), heavy
   machinery service `at_0j00c`/`at_0j00c1` (76 × 129 m), construction site `d_con_1a001` (86 × 90 m), chemical
   plant `d_che_plant3` (105 × 94 m), Krone factory `07005`, Feldbinder factories `de_2x003`/`de_2x004`, dealers
-  `dealer3`/`dealer27`/`dealer29`. The prefab variant carries the company's signs.
+  `dealer3`/`dealer27`/`dealer29`, furniture store `at_0j00e` (IKA, 68 × 120 m), foundry `at_0j006` (ITCC, 98 × 125 m) and factory `at_0j008`
+  (95 × 91 m). The prefab variant carries the company's signs.
+- **Depots with a house of their own** (`HouseDepots.cs`): furniture stores (`shop=furniture` on a building of at least 4000 m²) and foundries, steel and iron
+  works (`industrial=foundry|steelmaking|…` or by name; at least 3000 m²) get a depot whose house takes the place of the building from OSM: in line with it, at
+  most 40 m beside it, the furniture store with its front to the car park. The building itself is dropped, and with it the outbuildings under the yard. The access
+  leads from a road on the area (junction) or from the road leading in to one of the gates, in bends of at least 12 m radius; a ring road it is attached to stays complete. If none
+  fits, a place beside the building is looked for as for the other companies.
 - **Position:** a T junction (as for the fuel station) on a two-way 1+1 road of the navigation network in front of
   or on the area – service roads only as yard roads (junction on or within 15 m of the area); never on railways,
   sight-only pieces (role `visible`: GPS avoids them, often unconnected – v341 hung EuroGoodies and the garage on
@@ -1008,7 +1025,8 @@ company item, so cargo can be picked up and delivered there:
   It keeps off car parks (the covered share costs up to 60 m of score): of one with 1000 m² or more, two thirds or 2000 m² remain, otherwise there is no depot.
   Service ways of the plot between the road and the depot are cut back in front of the access; if that would cut off the access itself, another place is taken.
 - **Surroundings:** OSM buildings (3 m margin), trees and parking triggers inside the depot are dropped; the
-  terrain meets the yard with banks (the depot area counts like prefab lanes). The depot is a destination for the
+  terrain meets the yard with banks (the depot area counts like prefab lanes). Where the yard lies lower than its gates in front of loading docks
+  (`DepotDef.Ground`, up to 1.5 m), so does the terrain below it; grass would stand in it otherwise. The depot is a destination for the
   dead-end barriers (like a fuel station).
 - **Company and city:** TruckLib creates the company item with the prefab (CompanyPoint of the `.ppd`); the writer
   sets company and city once the cities exist: the nearest city of the map where the company and the depot prefab
@@ -1184,7 +1202,13 @@ edge is a curve of short segments, each gets one or two stalls. The last stall o
 (`SwapGain`), and extended rows keep the exit of rows at the edge clear.
 Rows also stand along an entrance that is built as a road. If two parallel aisles are up to 1 m too close for two rows back to back, both
 get narrower, down to 6 m between the cars. If the OSM lines are even closer, the rows still go between them back to back, as near as 1.75 m to
-the line, provided that the aisle stays at least 4.5 m wide up to the row opposite.
+the line, provided that the aisle stays at least 4.5 m wide up to the row opposite. On a narrow car park an aisle of 4.2 m in front of a row at the edge is
+enough; a house or yard behind it does not matter.
+
+Parking bays beside a road (`parking=street_side|on_kerb|half_on_kerb|layby`, at most 7 m from its centre) are included beside every road of the map, not only
+beside aisles. One at most 4 m deep moves to the edge of the road as built, which is often wider than in OSM and may run a few metres beside its line behind a
+junction (`KerbBays`), follows its curve and ends with it. The cars stand in it one behind the other in driving direction, level with the road beside them; speed
+limit signs stay out of it.
 
 Car parks without a depot beside them follow the slope of the ground. The whole area is used: rows on both sides of the aisles from OSM (including plain service
 roads on the car park) and along a one-way loop, the inside of large car parks filled up, cars parked parallel to the kerb in strips about 4 m wide. Every seventh
@@ -1452,8 +1476,9 @@ the platform lies more than 3 m away in OSM, the distance from OSM counts. With 
 rail. It gets narrower beside roads, and there is a gap where a footway of the map crosses the track. Buildings, trees and terrain keep clear.
 
 Paving follows `surface=*` (`platforms.surfaces`), paving stones if untagged. Equipment follows the OSM tags of the platform: `shelter=yes` a shelter, `bench=yes` a bench every 60 m, `bin=yes` a bin beside each, `lit=yes` a lamp every 25 m (unless street lamps
-are mapped there). The shelter stands in the bay of the outline; a narrow platform without one gets a bay behind it. Each platform has one width, and its ends are vertical, without
-ramps. The log lists what was left out; `OSM2ETS_PLATFORMDBG=1` lists every piece. Off: `OSM2ETS_NO_PLATFORMS=1`.
+are mapped there). The shelter stands in the bay of the outline; a narrow platform without one gets a bay behind it. Each platform has one width, and its ends are
+vertical. Footways that end at it lead right up to it (from the front to the middle of its end, from the side to its rear edge) and rise to its height before it, at
+8 % where the way is long enough (`Platforms.Reach`). The log lists what was left out; `OSM2ETS_PLATFORMDBG=1` lists every piece. Off: `OSM2ETS_NO_PLATFORMS=1`.
 
 ## Walls
 

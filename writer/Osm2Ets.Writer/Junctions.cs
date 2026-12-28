@@ -1119,7 +1119,7 @@ public static partial class Junctions
                 warnings.Add($"Info: Knoten {node}: Weg {m.R.Id} lässt sich nicht vom Knoten lösen ({len:0} m, nötig {need + 10:0} m) – dort kein Kreuzungs-Prefab");
                 return false;
             }
-            if (len < need + 10)
+            if (len < need + (Platforms.Ways.Contains(m.R) ? 2 : 10))
             {
                 // kurzes Stück (Feldweg-Stummel bis zum nächsten Wegeknoten): gekürzt bliebe kaum etwas – ganz weg. Sonst
                 // gäbe es an der Kreuzung kein Prefab, die Straßen dort hingen nicht zusammen (Navi-Weg unterbrochen).
@@ -1160,7 +1160,8 @@ public static partial class Junctions
                 int a = At(r.Start), b = At(r.End);
                 if (Math.Min(a, b) == 0 && Math.Max(a, b) >= 2) { roads.Remove(r); removed++; }
             }
-            foreach (var k in roads.Where(r => r.Role == MappingConfig.VisibleRole && !r.Closed && !IsMinorWay(r.Runs[0]) && Interchanges.ArcLengthOf(r) < TwinDriveGap).ToList())
+            bool Street(RoadEntry r) => r.Role == MappingConfig.VisibleRole || !MapWriter.IsRail(r) && r.Runs.All(x => !x.Oneway && x.Highway is not ("motorway" or "motorway_link" or "trunk" or "trunk_link"));
+            foreach (var k in roads.Where(r => Street(r) && !r.Closed && !IsMinorWay(r.Runs[0]) && Interchanges.ArcLengthOf(r) < TwinDriveGap).ToList())
             {
                 if (!roads.Contains(k)) continue;
                 var ends = Ends();

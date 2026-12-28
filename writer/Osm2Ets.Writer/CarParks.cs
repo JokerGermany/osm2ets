@@ -49,6 +49,11 @@ public static class CarParks
     public const int TrailerEvery = 4, VanEvery = 7, TruckRow = 4;
     /// <summary>Schmale Streifen neben der Straße (im Mittel höchstens so breit, m): Autos längs, je so viel m.</summary>
     public const float KerbWidth = 4f, KerbSlot = 6f, KerbCarL = 4.6f, KerbCarW = 1.8f;
+    /// <summary>Parkbucht am Fahrbahnrand: Abstand der Autos zur Fahrbahn; so weit (m) neben dem Rand des Asphalts gehört sie zur Straße; so weit seitlich der Autos
+    /// führen die Spuren einer Kreuzung vorbei; so weit ragen sie höchstens aus ihr heraus; bis zu dieser Breite (m) stehen die Autos nur längs.</summary>
+    public const float KerbClear = 0.2f, KerbFollow = 5f, KerbLane = 2.1f, KerbOver = 0.3f, KerbParallel = 3.2f;
+    /// <summary>So weit (m) reicht die Bucht unter den Asphalt, so weit über das Ende der Straße hinaus; so weit darf ihr Umriss neben deren Bogen liegen.</summary>
+    const float KerbLap = 0.4f, KerbEnd = 2f, KerbBend = 0.15f;
     /// <summary>Kontext-Fläche über dem Parkplatz: „[context][zone] Commercial zone - small (car parks at shops, offices,...)“.</summary>
     public const string ContextRule = "commerce_s";
     /// <summary>Stellplätze im Block: 2 Reihen à 16, 2,5 m breit (Linien bei z = −20 … 20), Reihen x ±0,18…5,1 (aus der
@@ -555,19 +560,30 @@ public static class CarParks
         return n;
     }
 
+    /// <summary>Gelände auf der freien Fläche alle 4 m; auf einem Streifen, der dafür zu schmal ist, jeden Meter.</summary>
+    static List<(Vector2 P, float H)> Heights(Vector2[] ring, TerrainGridEntry grid, List<Vector2[]> zones)
+    {
+        var min = new Vector2(ring.Min(p => p.X), ring.Min(p => p.Y)); var max = new Vector2(ring.Max(p => p.X), ring.Max(p => p.Y));
+        var res = new List<(Vector2, float)>();
+        foreach (var (step, from) in new[] { (4f, 0f), (1f, 0.5f) })
+        {
+            for (float x = min.X + from; x <= max.X; x += step)
+                for (float z = min.Y + from; z <= max.Y; z += step)
+                {
+                    var q = new Vector2(x, z);
+                    if (!InRing(ring, q) || zones.Any(zn => InRing(zn, q))) continue;
+                    float h = grid.HeightAt(x, z);
+                    if (!float.IsNaN(h)) res.Add((q, h));
+                }
+            if (res.Count > 0) break;
+        }
+        return res;
+    }
+
     /// <summary>Höhe des Platzes: Median des Geländes auf der freien Fläche, nahe der Depothöhe deren Höhe.</summary>
     static float? LevelOf(Vector2[] ring, TerrainGridEntry grid, List<Vector2[]> zones, float depotY)
     {
-        var min = new Vector2(ring.Min(p => p.X), ring.Min(p => p.Y)); var max = new Vector2(ring.Max(p => p.X), ring.Max(p => p.Y));
-        var hs = new List<float>();
-        for (float x = min.X; x <= max.X; x += 4)
-            for (float z = min.Y; z <= max.Y; z += 4)
-            {
-                var q = new Vector2(x, z);
-                if (!InRing(ring, q) || zones.Any(zn => InRing(zn, q))) continue;
-                float h = grid.HeightAt(x, z);
-                if (!float.IsNaN(h)) hs.Add(h);
-            }
+        var hs = Heights(ring, grid, zones).Select(q => q.H).ToList();
         if (hs.Count == 0) return null;
         hs.Sort();
         float level = hs[hs.Count / 2];
@@ -580,16 +596,7 @@ public static class CarParks
     static Yards.Flat? PlaneOf(Vector2[] ring, TerrainGridEntry grid, List<Vector2[]> zones, List<(Vector2 P, float H)> edges)
     {
         if (LevelOf(ring, grid, zones, float.NaN) is not { } med) return null;
-        var min = new Vector2(ring.Min(p => p.X), ring.Min(p => p.Y)); var max = new Vector2(ring.Max(p => p.X), ring.Max(p => p.Y));
-        var q = new List<(Vector2 P, float H, float W)>();
-        for (float x = min.X; x <= max.X; x += 4)
-            for (float z = min.Y; z <= max.Y; z += 4)
-            {
-                var v = new Vector2(x, z);
-                if (!InRing(ring, v) || zones.Any(zn => InRing(zn, v))) continue;
-                float h = grid.HeightAt(x, z);
-                if (!float.IsNaN(h)) q.Add((v, h, 1));
-            }
+        var q = Heights(ring, grid, zones).Select(e => (e.P, e.H, W: 1f)).ToList();
         q.AddRange(edges.Select(e => (e.P, e.H, EdgeWeight)));
         float sum = q.Sum(b => b.W);
         var c = q.Aggregate(Vector2.Zero, (a, b) => a + b.P * b.W) / sum;
@@ -748,6 +755,136 @@ public static class CarParks
     /// <summary>Weggelassene Stücke gekürzter Einfahrten: die Gasse bleibt für die Reihen frei und wird eben.</summary>
     static readonly List<(Vector2 A, Vector2 B, float Half)> CutLanes = [];
 
+    /// <summary>Liegt ein Punkt auf einem der Parkplätze?</summary>
+    public static Func<Vector2, bool> OnPark(List<CarParkEntry> parks)
+    {
+        var rings = parks.Where(p => p.Points.Count > 3).Select(p => p.Points.Select(q => new Vector2((float)q[0], (float)q[1])).ToArray()).Select(r => (Ring: r, Lo: r.Aggregate(Vector2.Min), Hi: r.Aggregate(Vector2.Max))).ToList();
+        return p => rings.Any(r => p.X >= r.Lo.X && p.Y >= r.Lo.Y && p.X <= r.Hi.X && p.Y <= r.Hi.Y && InRing(r.Ring, p));
+    }
+
+    /// <summary>Umrisse der Parkbuchten am Fahrbahnrand und die Höhe der Straße daneben (Stellen längs ihrer Achse), aus <see cref="KerbBays"/>.</summary>
+    static readonly List<Vector2[]> Bays = [];
+    static readonly Dictionary<long, (Vector2 U, List<(float T, float Y)> Line, bool Parallel)> Kerbs = [];
+    /// <summary>Liegt der Punkt in einer Parkbucht am Fahrbahnrand? Dort steht kein Schild.</summary>
+    public static bool InBay(Vector2 p) => Bays.Any(b => InRing(b, p));
+
+    /// <summary>Parkbuchten (<see cref="CarParkEntry.Parking"/>, höchstens <see cref="KerbWidth"/> breit) an den Rand des Asphalts ihrer Straße rücken, auch
+    /// neben der durchgehenden Fahrbahn einer Kreuzung (<paramref name="plans"/>): Die Fahrbahn ist in der Karte oft breiter und läge sonst über einem Teil der
+    /// Bucht, oder sie läuft hinter einer Kreuzung ein paar Meter neben ihrer Linie, und dazwischen bliebe Gras. Der Streifen folgt ihr und endet, wo sie in der
+    /// Karte endet. Vor <see cref="ShortenEntries"/>; gibt die Zahl der gerückten zurück.</summary>
+    public static int KerbBays(List<CarParkEntry> parks, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles, IReadOnlyList<Junctions.Plan>? plans = null)
+    {
+        Bays.Clear(); Kerbs.Clear(); int n = 0;
+        var lines = new List<(Vector3 A, Vector3 B, float Left, float Right)>();
+        foreach (var r in roads)
+        {
+            if (r.Closed || MapWriter.IsRail(r) || !styles.TryGetValue(r, out var st)) continue;
+            for (int k = 0; k + 1 < r.Points.Count && k < st.Length; k++)
+                if (r.Runs.FirstOrDefault(x => x.From <= k && k < x.To) is { Bridge: false, Tunnel: false } run && !Overlaps.IsFoot(run) && run.Highway is not ("track" or "steps") && TerrainClearance.Paved(st[k]) is var (l, rt))
+                    lines.Add((MapWriter.ToVector(r.Points[k]), MapWriter.ToVector(r.Points[k + 1]), l, rt));
+        }
+        foreach (var p in plans ?? [])
+        {
+            if (p.Def.Through.Length != 2 || p.Def.Through.Any(t => t >= p.NodePos.Length) || Junctions.IsDepot(p.Def)) continue;
+            int i = Enumerable.Range(0, Math.Min(p.Arms.Length, p.NodeOf.Length)).FirstOrDefault(i => p.Def.Through.Contains(p.NodeOf[i]) && styles.ContainsKey(p.Arms[i].Road), -1); if (i < 0) continue;
+            var road = p.Arms[i].Road; var run = Junctions.StartsAt(road, p.NodePos[p.NodeOf[i]]) ? road.Runs[0] : road.Runs[^1]; if (Overlaps.IsFoot(run) || run.Highway is "track" or "steps") continue;
+            var (l, rt) = TerrainClearance.Paved(styles[road][run == road.Runs[0] ? 0 : ^1]); float half = MathF.Max(l, rt);
+            lines.Add((p.NodePos[p.Def.Through[0]], p.NodePos[p.Def.Through[1]], half, half));
+        }
+        foreach (var park in parks)
+        {
+            var ring = park.Points.Select(p => new Vector2((float)p[0], (float)p[1])).ToArray();
+            if (ring.Length > 1 && Vector2.Distance(ring[0], ring[^1]) < 0.01f) ring = ring[..^1];
+            if (park.Parking is null || ring.Length < 3) continue;
+            Vector2 min = ring.Aggregate(Vector2.Min) - new Vector2(12), max = ring.Aggregate(Vector2.Max) + new Vector2(12), u = Vector2.Zero;
+            foreach (var a in ring) foreach (var b in ring) if ((b - a).LengthSquared() > u.LengthSquared()) u = b - a;
+            // wie tief sie im Mittel ist; auf einer tieferen stehen die Autos quer
+            float around = ring.Select((q, i) => Vector2.Distance(q, ring[(i + 1) % ring.Length])).Sum(), deep = MeanWidth(ring) * around / 2 / u.Length(); if (deep is not (> 0 and <= KerbWidth)) continue;
+            u = Vector2.Normalize(u); var v = new Vector2(-u.Y, u.X); var edges = ring.Select((a, i) => (A: a, B: ring[(i + 1) % ring.Length])).Where(e => Vector2.Distance(e.A, e.B) > KerbWidth / 2).ToList();
+            // je Meter der Straßen daneben: Mitte, Richtung zur Bucht, deren nahe Kante, ihr Abstand zum Rand des Asphalts, Höhe; getrennt nach den beiden Seiten
+            var at = new[] { new List<(Vector2 On, Vector2 N, float Off, float T, float Y)>(), new List<(Vector2 On, Vector2 N, float Off, float T, float Y)>() };
+            foreach (var (a, b, left, right) in lines)
+            {
+                Vector2 p = new(a.X, a.Z), d = new Vector2(b.X, b.Z) - p; float len = d.Length();
+                if (len < 0.05f || MathF.Max(a.X, b.X) < min.X || MathF.Min(a.X, b.X) > max.X || MathF.Max(a.Z, b.Z) < min.Y || MathF.Min(a.Z, b.Z) > max.Y) continue;
+                d /= len; int m = Math.Max(1, (int)MathF.Round(len));
+                for (int i = 0; i <= m; i++)
+                {
+                    var s = new Platforms.Station(p + d * (len * i / m), 0, d);
+                    if (Platforms.Cut(ring, s) is not { } c) continue;
+                    var side = s.Right * c.Side; float edge = c.Side > 0 ? right : left; var on = s.P + side * c.Near;
+                    if (c.Near >= edge + KerbFollow || edges.Count == 0) continue;
+                    // nur eine Straße, die an ihr entlangführt, keine, die sie kreuzt
+                    var beside = edges.MinBy(e => Distance(on, e.A, e.B)); if (MathF.Abs(Vector2.Dot(Vector2.Normalize(beside.B - beside.A), d)) < 0.9f) continue;
+                    at[Vector2.Dot(side, v) > 0 ? 1 : 0].Add((on, side, c.Near - edge, Vector2.Dot(on, u), a.Y + (b.Y - a.Y) * i / m));
+                }
+            }
+            if (at.Where(l => l.Count >= KerbSlot).OrderBy(l => l.Select(q => MathF.Abs(q.Off)).Order().ElementAt(l.Count / 2)).FirstOrDefault() is not { } near) continue;
+            near = [.. near.OrderBy(q => q.T)];
+            // sie endet mit der Straße
+            var cut = Clip(Clip([.. ring], u, near[0].T - KerbEnd), -u, -near[^1].T - KerbEnd); if (cut.Count < 3) continue;
+            Vector2 Move(Vector2 p)
+            {
+                var l = near.OrderBy(q => Vector2.DistanceSquared(q.On, p)).Take(5).ToList();
+                // die Kante an der Straße reicht ein Stück unter den Asphalt
+                return p - l[0].N * (l.Average(q => q.Off) + (Vector2.Dot(p - l[0].On, l[0].N) < 0.3f ? KerbLap : 0));
+            }
+            var moved = new List<Vector2>();
+            for (int i = 0; i < cut.Count; i++)
+            {
+                var (a, b) = (cut[i], cut[(i + 1) % cut.Count]); int m = Math.Max(1, (int)MathF.Ceiling(Vector2.Distance(a, b) / 3));
+                moved.AddRange(Thin([.. Enumerable.Range(0, m + 1).Select(k => Move(Vector2.Lerp(a, b, (float)k / m)))], KerbBend).SkipLast(1));
+            }
+            Kerbs[park.OsmWay] = (u, [.. near.Select(q => (q.T, q.Y))], deep <= KerbParallel); Bays.Add([.. moved]);
+            park.Points = [.. moved.Append(moved[0]).Select(q => new double[] { q.X, q.Y })]; n++;
+        }
+        return n;
+    }
+
+    /// <summary>Teil der Fläche, der in Richtung <paramref name="u"/> hinter <paramref name="from"/> liegt.</summary>
+    static List<Vector2> Clip(List<Vector2> ring, Vector2 u, float from)
+    {
+        var res = new List<Vector2>();
+        for (int i = 0; i < ring.Count; i++)
+        {
+            Vector2 a = ring[i], b = ring[(i + 1) % ring.Count]; float ta = Vector2.Dot(a, u) - from, tb = Vector2.Dot(b, u) - from;
+            if (ta >= 0) res.Add(a);
+            if (ta >= 0 != tb >= 0) res.Add(Vector2.Lerp(a, b, ta / (ta - tb)));
+        }
+        return res;
+    }
+    static float Distance(Vector2 p, Vector2 a, Vector2 b) { var d = b - a; return Vector2.Distance(p, a + d * Math.Clamp(Vector2.Dot(p - a, d) / MathF.Max(d.LengthSquared(), 1e-6f), 0, 1)); }
+
+    /// <summary>Von einer Punktfolge die Enden und, was mehr als <paramref name="tol"/> m neben der Geraden dazwischen liegt.</summary>
+    static List<Vector2> Thin(List<Vector2> l, float tol)
+    {
+        if (l.Count < 3) return l;
+        var u = l[^1] - l[0]; float len = MathF.Max(u.Length(), 1e-3f); int at = 0; float worst = 0;
+        for (int i = 1; i + 1 < l.Count; i++) if (MathF.Abs((l[i].X - l[0].X) * u.Y - (l[i].Y - l[0].Y) * u.X) / len is var e && e > worst) (worst, at) = (e, i);
+        return worst <= tol ? [l[0], l[^1]] : [.. Thin(l[..(at + 1)], tol), .. Thin(l[at..], tol).Skip(1)];
+    }
+
+    /// <summary>Eben unter einem Auto in einer Parkbucht: so hoch und geneigt wie die Straße daneben; null ohne Straße.</summary>
+    static Yards.Flat? KerbFlat(long osmWay, Yards.Box box)
+    {
+        if (!Kerbs.TryGetValue(osmWay, out var kerb) || kerb.Line.Count == 0) return null;
+        float Y(Vector2 p)
+        {
+            float t = Vector2.Dot(p, kerb.U); var l = kerb.Line; int i = l.FindIndex(q => q.T >= t);
+            return i < 0 ? l[^1].Y : i == 0 || l[i].T - l[i - 1].T < 1e-3f ? l[i].Y : l[i - 1].Y + (l[i].Y - l[i - 1].Y) * (t - l[i - 1].T) / (l[i].T - l[i - 1].T);
+        }
+        float a = Y(box.C - box.U * box.HL), b = Y(box.C + box.U * box.HL);
+        return new(box, (a + b) / 2, box.U * ((b - a) / (2 * box.HL)));
+    }
+
+    /// <summary>Mittlere Breite einer länglichen Fläche: Inhalt durch halben Umfang.</summary>
+    static float MeanWidth(Vector2[] ring)
+    {
+        float area = 0, around = 0;
+        for (int i = 0, j = ring.Length - 1; i < ring.Length; j = i++) { area += ring[j].X * ring[i].Y - ring[i].X * ring[j].Y; around += Vector2.Distance(ring[i], ring[j]); }
+        return around > 0 ? MathF.Abs(area) / around : 0;
+    }
+
     /// <summary>Parkplatzeinfahrten kurz hinter dem Rand der Fläche enden lassen, als Rampe auf die Höhe des Platzes; der
     /// Rest ist Asphalt wie die übrigen Gassen. Vor dem Schreiben der Straßen, nach allen Änderungen ihrer Lage.
     /// Aus: OSM2ETS_FULL_ENTRY=1.</summary>
@@ -757,7 +894,7 @@ public static class CarParks
         if (!Enabled || input.TerrainGrid is not { Nx: > 1, Nz: > 1 } grid || Environment.GetEnvironmentVariable("OSM2ETS_FULL_ENTRY") == "1") return 0;
         // die Prefabs stehen noch nicht: Depots in ihrer geplanten Lage
         var zones = Junctions.DepotPlans.Where(d => d.Zone.Length >= 3).Select(d => d.Zone).ToList();
-        int n = 0;
+        int n = 0; var gone = new HashSet<RoadEntry>();
         foreach (var park in input.CarParks)
         {
             var depot = park.Company == 0 ? null : Junctions.DepotPlans.FirstOrDefault(d => !d.IsGarage && d.Site.OsmWay == park.Company);
@@ -769,23 +906,33 @@ public static class CarParks
             var strip = StripLane(ring);
             foreach (var r in roads)
             {
-                if (r.Runs.Count != 1 || r.Runs[0].Service != "parking_entry" || r.Points.Count < 2 || !styles.TryGetValue(r, out var st) || st.Length != r.Points.Count - 1) continue;
+                if (gone.Contains(r) || r.Runs.Count != 1 || r.Runs[0].Service != "parking_entry" || r.Points.Count < 2 || !styles.TryGetValue(r, out var st) || st.Length != r.Points.Count - 1) continue;
                 Vector2 V(int k) => new((float)r.Points[k][0], (float)r.Points[k][2]);
                 int last = r.Points.Count - 1;
                 // genau ein Ende auf dem Platz, und dort hängt nichts anderes
                 bool in0 = InRing(ring, V(0)), in1 = InRing(ring, V(last));
-                bool rev = in0 && !in1;
+                bool rev = in0 && !in1, whole = false;
                 if (!in0 && !in1) continue;
-                if (in0 && in1)     // der Arm des Kreuzungs-Prefabs reicht schon auf die Fläche
+                if (in0 && in1)     // der Arm des Kreuzungs-Prefabs oder der Rand der Zufahrt, von der sie abzweigt, reicht schon auf die Fläche
                 {
-                    bool p0 = r.Start?.Kind == "prefab", p1 = r.End?.Kind == "prefab";
+                    bool p0 = r.Start?.Kind is "prefab" or "trimmed", p1 = r.End?.Kind is "prefab" or "trimmed";
                     if (p0 == p1) continue;
-                    rev = p1;
+                    rev = p1; whole = (rev ? r.End : r.Start)!.Kind == "trimmed";
                 }
                 int free = rev ? 0 : last;
                 if (roads.Any(o => o != r && !o.Runs.All(x => x.Highway is "track" or "footway" or "path" or "cycleway") && o.Points.Any(q => Vector2.Distance(new((float)q[0], (float)q[2]), V(free)) < 0.5f))) continue;
                 var pts = rev ? Enumerable.Reverse(r.Points).ToList() : r.Points.ToList();
                 var sty = rev ? Enumerable.Reverse(st).ToArray() : st;
+                // Neben der Zufahrt braucht es keinen Stummel: Er läge als Rechteck für sich auf dem Platz
+                if (whole)
+                {
+                    for (int k = 1; k < pts.Count; k++)
+                    {
+                        var (a, b) = (new Vector2((float)pts[k - 1][0], (float)pts[k - 1][2]), new Vector2((float)pts[k][0], (float)pts[k][2]));
+                        if (Vector2.Distance(a, b) > 0.05f) { CutLanes.Add((a, b, MathF.Min(ParkRoadHalf, sty[k - 1].Width / 2 + MathF.Abs(sty[k - 1].Offset)))); FlatLanes.Add((a, b)); }
+                    }
+                    gone.Add(r); n++; continue;
+                }
                 // Länge bis zum Rand der Fläche
                 var arc = new float[pts.Count]; float cross = 0; bool seen = false;
                 Vector2 W(int k) => new((float)pts[k][0], (float)pts[k][2]);
@@ -836,6 +983,7 @@ public static class CarParks
                 n++;
             }
         }
+        roads.RemoveAll(gone.Contains); foreach (var r in gone) styles.Remove(r);
         return n;
     }
     /// <summary>So viel (m) liegt das Ende einer Einfahrt über dem Asphalt des Platzes (Fahrbahn sichtbar, keine Kante).</summary>
@@ -1055,7 +1203,7 @@ public static class CarParks
             float mouthNow = MouthClear;
             Yards.Box? footStrip = null; var footGround = new List<Vector2[]>();      // Streifen zwischen der Fläche und einem Fußweg, für FootRows
             bool On(Vector2 q) => InRing(ring, q) || footStrip is { } more && more.Contains(q);
-            bool Free(Yards.Box b, float edge = EdgeClear, float lane = AisleHalf, Vector2? ahead = null)
+            bool Free(Yards.Box b, float edge = EdgeClear, float lane = AisleHalf, Vector2? ahead = null, bool kerb = false)
             {
                 if (AislesEnabled) foreach (var sg in aisleSegs) if (b.Hits(sg.A, sg.B, lane)) return false;
                 // ganz auf der Fläche (Rand und Inneres im 2-m-Raster)
@@ -1066,7 +1214,8 @@ public static class CarParks
                 foreach (var o in nb) if (b.Overlaps(o, BuildingClear)) return false;
                 if (nw.Count > 0 && b.Corners().Append(b.C + b.V * b.HW).Append(b.C - b.V * b.HW).Any(q => OnWalk(q, nw).Deep > WalkLap)) return false;
                 // Reihe am Rand eines Platzes: neben einer Einfahrt viel Abstand, zu einer Spur, die nur davor (ahead: Ausfahrt der Reihe) vorbeiführt, wenig
-                if (depot is null && edge < 0 && lane > NarrowLine && ahead is { } fw)
+                if (kerb) { foreach (var q in nl) if (b.Local(q) is var l && MathF.Abs(l.X) <= b.HL + MouthClear && MathF.Abs(l.Y) <= b.HW + KerbLane) return false; }
+                else if (depot is null && edge < 0 && lane > NarrowLine && ahead is { } fw)
                 {
                     foreach (var q in nl) { var l = b.Local(q); if (MathF.Abs(l.X) <= b.HL + mouthNow && MathF.Abs(l.Y) <= b.HW + (Vector2.Dot(q - b.C, fw) > 0 ? MouthFront : mouthNow)) return false; }
                 }
@@ -1089,7 +1238,9 @@ public static class CarParks
                     // Fußweg (Half 0): längs neben der Reihe bis FootwayAlong an die Achse, quer dazu die ganze Wegbreite frei
                     bool foot = s.Half <= FootwayRowHalf && s.Minor, across = foot && Vector2.Distance(s.A, s.B) > 0.1f
                         && MathF.Abs(Vector2.Dot(Vector2.Normalize(s.B - s.A), b.U)) < 0.7f;
-                    float clear = across ? FootwayCross : foot ? FootwayAlong : s.Minor ? edge < 0 ? AisleRowClear : 0.5f : RoadClear;
+                    // in einer Parkbucht stehen die Autos dicht neben der Straße, an der sie liegt
+                    bool beside = kerb && !foot && Vector2.Distance(s.A, s.B) > 0.1f && MathF.Abs(Vector2.Dot(Vector2.Normalize(s.B - s.A), b.U)) > 0.9f;
+                    float clear = beside ? KerbClear : across ? FootwayCross : foot ? FootwayAlong : s.Minor ? edge < 0 ? AisleRowClear : 0.5f : RoadClear;
                     if (b.Near(s.A, s.B, s.Half + clear)) return false;
                 }
                 return true;
@@ -1222,6 +1373,7 @@ public static class CarParks
                 var pinned = new HashSet<Yards.Box>();     // Reihen mit Ausfahrt nach außen: bleiben, wo sie stehen
                 bool PlaceRow(Vector2 c, Vector2 u, Vector2 n, bool roadAisle, string label, int stalls = RowStalls, bool commit = true, bool tight = false, float tightEdge = RoadRowEdge, bool narrow = false, float line = NarrowLine)
                 {
+                        if (Kerbs.TryGetValue(park.OsmWay, out var kerb) && kerb.Parallel) return false;     // schmale Parkbucht: Autos längs, keine Querreihen bis ins Gras dahinter
                         float depth = RowDepth, rl = RowLen(stalls);
                         var box = new Yards.Box(c, u, rl / 2, depth / 2);
                         var aisle = new Yards.Box(c + n * (depth / 2 + Aisle / 2), u, rl / 2, Aisle / 2);
@@ -1233,8 +1385,8 @@ public static class CarParks
                         string? why = taken.Any(o => box.Overlaps(o, footStrip is null ? RowGap / 2 : FootGap) || !roadAisle && need.Overlaps(o, 0)) || kept.Any(o => box.Overlaps(o, 0)) || corner.Any(o => box.Overlaps(o, 0)) || narrow && exits.Any(p => box.Contains(p, ExitClear)) ? "belegt"
                             : !Free(box, tight || narrow ? tightEdge : roadAisle ? RoadRowEdge : EdgeClear, narrow ? line : AisleHalf, n) ? "nicht frei" : !Ground(box) ? "Gelände"
                             : roadAisle || tight ? null
-                            : nb.Any(o => aisle.Overlaps(o, 0)) || nz.Any(zn => aisle.Corners().Any(q => InRing(zn, q)) || zn.Any(q => aisle.Contains(q))) ? "Gasse blockiert"
-                            : aisle.Corners().Count(q => InRing(ring, q)) < 2 ? "Gasse außerhalb" : null;
+                            : nb.Any(o => need.Overlaps(o, 0)) || nz.Any(zn => need.Corners().Any(q => InRing(zn, q)) || zn.Any(q => need.Contains(q))) ? "Gasse blockiert"
+                            : need.Corners().Count(q => InRing(ring, q)) < 2 ? "Gasse außerhalb" : null;
                         if (why is not null) { if (RowDebug && commit) Console.Error.WriteLine($"ROWDBG w{park.OsmWay} {label}: {why}"); return false; }
                         if (!commit) return true;
                         taken.Add(box); placedRows.Add((c, u, n, stalls));
@@ -1868,28 +2020,40 @@ public static class CarParks
                         }
                     foreach (var (c, u, n, st) in fill) PlaceRow(c, u, n, false, "innen", st);
                 }
-                // schmaler Streifen neben der Straße, zu flach für Querreihen: Autos längs hintereinander
-                if (rows == 0 && best.Count == 0 && HookupsEnabled && 2 * lotArea / ring.Select((q, i) => Vector2.Distance(q, ring[(i + 1) % ring.Length])).Sum() <= KerbWidth)
-                    for (int i = 0; i < ring.Length; i++)
+                // schmaler Streifen neben der Straße, zu flach für Querreihen: Autos längs hintereinander, am Umriss entlang auch um flache Knicke
+                if (rows == 0 && best.Count == 0 && HookupsEnabled && (Kerbs.ContainsKey(park.OsmWay) || MeanWidth(ring) <= KerbWidth))
+                {
+                    var along = new float[ring.Length + 1]; for (int i = 0; i < ring.Length; i++) along[i + 1] = along[i] + Vector2.Distance(ring[i], ring[(i + 1) % ring.Length]);
+                    Vector2 Rim(float s)
                     {
-                        var a = ring[i]; var b = ring[(i + 1) % ring.Length]; float len = Vector2.Distance(a, b);
-                        if (len < KerbSlot) continue;
-                        var u = (b - a) / len; var n = area2 > 0 ? new Vector2(-u.Y, u.X) : new Vector2(u.Y, -u.X);
-                        for (float t = KerbSlot / 2; t + KerbSlot / 2 <= len; )
-                        {
-                            // Mitte zwischen dieser und der gegenüberliegenden Kante
-                            var e = a + u * t; float wide = RayToRing(ring, e + n * 0.05f, n);
-                            var box = new Yards.Box(e + n * (MathF.Min(wide, KerbWidth) / 2), u, KerbCarL / 2, KerbCarW / 2);
-                            if (wide > KerbWidth + 1 || !InRing(ring, box.C) || taken.Any(o => box.Overlaps(o, 0.5f)) || !Free(box, -KerbCarL) || !Ground(box)) { t += 0.5f; continue; }
-                            taken.Add(box); t += KerbSlot;
-                            List<Vector2> zone = [.. box.Corners()];
-                            Junctions.DepotZones.Add(zone); Junctions.ParkRowZones.Add(zone);
-                            var front = box.C + u * (KerbCarL / 2);
-                            Junctions.ParkRowItems[zone] = [AddCar(map, front, u, level.At(front), CarPool, level.Grad)];
-                            Yards.Flats.Add(new(box, level.At(box.C), level.Grad));
-                            kerbs++; cars++;
-                        }
+                        s = (s + along[^1]) % along[^1]; int i = 0; while (i + 1 < ring.Length && along[i + 1] <= s) i++;
+                        return Vector2.Lerp(ring[i], ring[(i + 1) % ring.Length], (s - along[i]) / MathF.Max(along[i + 1] - along[i], 1e-3f));
                     }
+                    for (float t = 0; t < along[^1]; )
+                    {
+                        Vector2 a = Rim(t - KerbCarL / 2), b = Rim(t + KerbCarL / 2), u = b - a; if (u.Length() < KerbCarL - 0.1f) { t += 0.5f; continue; }      // Ecke
+                        u = Vector2.Normalize(u); var n = area2 > 0 ? new Vector2(-u.Y, u.X) : new Vector2(u.Y, -u.X);
+                        // Mitte zwischen dieser und der gegenüberliegenden Kante
+                        var e = (a + b) / 2; float wide = 0.3f + RayToRing(ring, e + n * 0.3f, n);
+                        var box = new Yards.Box(e + n * (MathF.Min(wide, KerbWidth) / 2), u, KerbCarL / 2, KerbCarW / 2);
+                        // auf der Höhe der Straße daneben; die Ebene durch den ganzen Streifen läge an einem Knick im Gefälle darunter oder darüber
+                        var flat = KerbFlat(park.OsmWay, box);
+                        if (wide > KerbWidth + 1 || !InRing(ring, box.C) || taken.Any(o => box.Overlaps(o, 0.5f)) || !Free(box, -KerbOver, kerb: true)
+                            || (flat is { } on ? !(MathF.Abs(grid.HeightAt(box.C.X, box.C.Y) - on.At(box.C)) <= MaxEarth) : !Ground(box))) { t += 0.5f; continue; }
+                        var floor = flat ?? new(box, level.At(box.C), level.Grad);
+                        taken.Add(box); t += KerbSlot;
+                        // in Fahrtrichtung der Straße daneben: Sie liegt links vom Auto
+                        var road = ns.Where(s => !s.Elevated && s.Half > 1 && Vector2.Distance(s.A, s.B) > 0.1f).Select(s => { var d = s.B - s.A; var q = s.A + d * Math.Clamp(Vector2.Dot(box.C - s.A, d) / d.LengthSquared(), 0, 1); return q - box.C; })
+                            .Where(d => MathF.Abs(Vector2.Dot(d, u)) < 0.5f * d.Length()).DefaultIfEmpty(Vector2.Zero).MinBy(d => d.LengthSquared());
+                        var ahead = Vector2.Dot(road, new(u.Y, -u.X)) < 0 ? -u : u;
+                        List<Vector2> zone = [.. box.Corners()];
+                        Junctions.DepotZones.Add(zone); Junctions.ParkRowZones.Add(zone);
+                        var front = box.C + ahead * (KerbCarL / 2);
+                        Junctions.ParkRowItems[zone] = [AddCar(map, front, ahead, floor.At(front), CarPool, floor.Grad)];
+                        Yards.Flats.Add(floor);
+                        kerbs++; cars++;
+                    }
+                }
             }
             foreach (var (la, lb) in FlatLanes)      // Gasse in Fortsetzung einer gekürzten Einfahrt eben
                 if (InRing(ring, (la + lb) / 2))

@@ -91,7 +91,14 @@ public static class TerrainFill
     private static RoadCap? Cap;
     /// <summary>Obergrenze aus den geschriebenen Fahrbahnen und dem Straßengelände (siehe <see cref="CoverCap"/>).</summary>
     private static CoverCap? CoverLimit;
+    /// <summary>Höchste Höhe des Füllgeländes unter einem Hof, der stellenweise tiefer liegt (<see cref="PrefabFootprint.Pocket"/>); gilt zuletzt.</summary>
+    public static Func<float, float, float>? Pocket;
     private static float FH(TerrainGridEntry grid, float x, float z)
+    {
+        float h = FH0(grid, x, z);
+        return Pocket is null || float.IsNaN(h) ? h : MathF.Min(h, Pocket(x, z) + FillDrop);
+    }
+    private static float FH0(TerrainGridEntry grid, float x, float z)
     {
         if (CoverLimit is null) return Cap is null ? grid.HeightAt(x, z) : Cap.Height(grid, x, z);
         // Raster (Prefab-Boden), dann Fahrbahnen/Straßengelände (CoverCap), zuletzt Brücken- und

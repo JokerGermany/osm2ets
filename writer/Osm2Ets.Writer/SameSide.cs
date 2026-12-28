@@ -291,6 +291,43 @@ public static partial class Junctions
     }
 
     /// <summary>
+    /// Freier Rechtsabbieger, und auf dem Stück der Straße, das seine Einmündung braucht (<see cref="ATDIV"/>, 45 m), münden Grundstückszufahrten, die man
+    /// nur sieht: Für alle ist kein Platz, er fiele weg oder liefe ohne Prefab in die Straße. Stattdessen enden die Zufahrten am Fahrbahnrand, und die
+    /// Straße läuft dort durch. Vor <see cref="CollapseShortLinks"/>.
+    /// </summary>
+    public static int YardsBesideSlips(List<RoadEntry> roads, Func<RunEntry, float> halfWidth, List<string> warnings)
+    {
+        if (!UseSameSide || !UseSlipJoints) return 0;
+        var log = new List<string>();
+        foreach (var slip in roads.Where(r => !r.Closed && r.Runs.All(x => x.Oneway && x.Highway.EndsWith("_link"))).ToList())
+            foreach (bool st in new[] { true, false })
+            {
+                if ((st ? slip.Start : slip.End) is not { Kind: "node", OsmNode: long node }) continue;
+                // beide Seiten der Straße: hinter dem Rechtsabbieger die lange des Prefabs
+                foreach (bool back in new[] { true, false })
+                    for (int guard = 0; guard < 4; guard++)
+                    {
+                        var ends = EndsOf(roads); var l = ends.GetValueOrDefault(node, []); if (l.Count != 3) break;
+                        var mains = l.Where(e => e.R != slip).ToList(); if (mains.Count != 2 || mains[0].R == mains[1].R || mains.Any(e => e.R.Closed || RunAt(e.R, e.AtStart) is var x && (x.Oneway || Class21(x) != 1 || x.Highway == "service" || IsMinorWay(x)))) break;
+                        var away = AwayWithin(slip, st, 15); var main = mains.MinBy(e => (back ? 1 : -1) * Vector2.Dot(away, AwayWithin(e.R, e.AtStart, 5)));
+                        if (Interchanges.ArcLengthOf(main.R) >= (back ? UnForkLen : UnForkShort)) break;
+                        if ((main.AtStart ? main.R.End : main.R.Start) is not { Kind: "node", OsmNode: long yard } || yard == node || ends[yard].Count != 3) break;
+                        var others = ends[yard].Where(e => e.R != main.R).ToList(); var way = others.Where(e => e.R.Role == MappingConfig.VisibleRole && RunAt(e.R, e.AtStart) is { Highway: "service", Oneway: false, Bridge: false, Tunnel: false }).ToList();
+                        if (others.Count != 2 || way.Count != 1 || others.Any(e => e.R.Closed)) break;
+                        var (r, rs) = way[0]; var on = others.Single(e => e != way[0]); if (on.R == r || RunAt(on.R, on.AtStart) is { Oneway: true } or { Highway: "service" } || l.Any(e => e.R == on.R)) break;
+                        float need = MathF.Max(Overlaps.TrimNeeded(r, rs, main.R, halfWidth), Overlaps.TrimNeeded(r, rs, on.R, halfWidth)); if (need > Overlaps.MaxTrim || Interchanges.ArcLengthOf(r) < need + StubMin) break;
+                        if (need > Overlaps.Tolerance) Overlaps.CutEnd(r, rs, need);
+                        // das Prefab ist breiter als die Straße: ihr Ende knapp darunter, damit nichts flimmert
+                        (rs ? r.Points[0] : r.Points[^1])[1] -= TwinDriveSink;
+                        var cut = new EndInfo { Kind = "trimmed", OsmNode = yard }; if (rs) r.Start = cut; else r.End = cut;
+                        r.LengthM = Interchanges.ArcLengthOf(r); Detached.Add((r, rs)); JoinPair(roads, on, (main.R, !main.AtStart)); log.Add($"{r.Id} an {yard}");
+                    }
+            }
+        if (log.Count > 0) warnings.Add($"Info: {log.Count} Zufahrten dicht neben einem freien Rechtsabbieger enden am Fahrbahnrand, er behält seine Einmündung: {string.Join(", ", log)}");
+        return log.Count;
+    }
+
+    /// <summary>
     /// Freier Rechtsabbieger, der spitz in eine Kreuzung mit drei anderen Straßen läuft: Für vier Arme in diesem Winkel gibt es kein
     /// Prefab, ebenso an einer 2+1-Straße. Er endet am Fahrbahnrand, die übrigen drei bekommen ihre Einmündung. Ein befahrbarer nur, wenn man ohne ihn auf den anderen Straßen
     /// an sein Ende kommt (höchstens <see cref="SlipDetour"/> m): Die Kreuzung daneben übernimmt das Abbiegen, er ist nur noch zu sehen.

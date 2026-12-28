@@ -125,6 +125,18 @@ def _float(d: dict, key: str, ctx: str, default=None, positive=True) -> float:
     return value
 
 
+def _company_kinds(value, ctx: str) -> dict:
+    """Art von Firmen: OSM-Schlüssel → Werte, dazu ``name`` als Muster für Name, Marke oder Betreiber."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigError(f"{ctx}: Zuordnung erwartet, bekommen {value!r}")
+    try:
+        return {k: re.compile(str(v), re.IGNORECASE) if k == "name" else _str_set(v, f"{ctx}.{k}") for k, v in value.items()}
+    except re.error as ex:
+        raise ConfigError(f"{ctx}.name: kein gültiges Muster ({ex})") from ex
+
+
 def _str_set(value, ctx: str) -> frozenset:
     if value is None:
         return frozenset()
@@ -358,6 +370,10 @@ def parse_profile(data: dict, source: str = "<profil>") -> Profile:
             "inside_m": float((data.get("industry") or {}).get("inside_m", 150.0)),
             "parking_max_m": float((data.get("industry") or {}).get("parking_max_m", 500.0)),
             "company_max_m": float((data.get("industry") or {}).get("company_max_m", 500.0)),
+            "company_far_m": float((data.get("industry") or {}).get("company_far_m", 0.0)),
+            "company_far_m2": float((data.get("industry") or {}).get("company_far_m2", 4000.0)),
+            "company_far_near_m": float((data.get("industry") or {}).get("company_far_near_m", 300.0)),
+            "company_far_kinds": _company_kinds((data.get("industry") or {}).get("company_far_kinds"), "industry.company_far_kinds"),
             "company_site_m2": float((data.get("industry") or {}).get("company_site_m2", 1500.0)),
             "company_sites_max": int((data.get("industry") or {}).get("company_sites_max", 4)),
         },

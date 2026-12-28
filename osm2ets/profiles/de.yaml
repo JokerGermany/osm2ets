@@ -278,6 +278,17 @@ industry:
   # einem Gebäude (kein Wohnhaus/Nebengebäude) bis zu dieser Weglänge (Echtmeter) von der Strecke werden
   # samt Zufahrt aufgenommen; der Writer setzt dort ein SCS-Depot mit Firma (Aufträge). 0 = aus.
   company_max_m: 1000
+  # Große Firmen, deren Gebäude der Writer durch ein Depot mit eigenem Haus ersetzt (company_far_kinds: Möbelhäuser, Gießereien), bis
+  # zu dieser Weglänge (0 = aus), wenn man sie von der Strecke aus sieht: benannte Flächen mit einem Gebäude ab company_far_m2
+  # (m² Grundfläche), höchstens company_far_near_m (Luftlinie) neben einer Straße der Stufe. Führt keine Straße hinein, zählt bei
+  # ihnen auch die Fahrgasse um das Gebäude.
+  company_far_m: 2000
+  company_far_m2: 4000
+  company_far_near_m: 300
+  company_far_kinds:              # OSM-Schlüssel an der Fläche oder einem Gebäude darauf; name: Muster für Name, Marke, Betreiber
+    shop: [furniture]
+    industrial: [foundry, steel, steelmaking, steel_mill, ironworks, rolling_mill, smelter, metallurgy]
+    name: '\bguss\b|guss(werk|st(ä|ae)hl|teile)|gie(ß|ss)erei|(stahl|walz|h(ü|ue)tten|hammer|eisen|aluminium)werk'
   # Gewerbegebiete, in denen mehrere benannte Firmengebäude mit mindestens so viel Grundfläche (m²) stehen: jede dieser
   # Firmen bekommt ein eigenes Grundstück und damit ein eigenes Depot, höchstens company_sites_max je Gebiet, die größten
   # zuerst. 0 = ein Depot je Gebiet.

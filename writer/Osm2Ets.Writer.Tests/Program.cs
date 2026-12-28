@@ -32,12 +32,16 @@ var tests = new List<(string Name, Action Body)>
     ("Sichtstück durch ein Gebäude: davor und dahinter getrennt, befahrbare Straße, Dach und Feldweg bleiben", SightRoadThroughBuilding),
     ("Kein Platz für die Kreuzung: der Weg daneben, den man nur sieht, endet am Fahrbahnrand, die Straße läuft durch", SightYieldsToJunction),
     ("Straßendreieck um eine Insel: eine Einmündung statt drei; Sichtstücke bleiben", StreetTriangleToOne),
-    ("Freier Rechtsabbieger an einer befahrbaren Kreuzung: endet am Rand und ist nur noch zu sehen, ohne Umweg bleibt er", DriveableSlipEnds),
+    ("Freier Rechtsabbieger an einer befahrbaren Kreuzung: endet am Rand und ist nur noch zu sehen, ohne Umweg bleibt er; Zufahrten neben ihm enden am Rand", DriveableSlipEnds),
     ("Offenes Wegende auf einem Weg daneben: zurückgenommen, bis nichts mehr übereinanderliegt", LooseEndTrimmed),
     ("Feldweg im Spalt: wechselt nicht auf die andere Straßenseite, wenn nur der Grünstreifen fehlt", NarrowGapKeepsSide),
     ("Asphaltrand der Landstraße: 5 m, Böschungen und Füllgelände bleiben davor", SkirtEndsBeforeAsphalt),
     ("Fußballplatz und Laderampe: Modell nach Größe, Straße daneben macht ihn kleiner, Auflieger an der Wand", PitchesAndDocks),
     ("Depot neben den Wegen der Firma: Rest einer Halle bleibt stehen, Werkstatt bekommt keine Baustelle", HallBesideDepot),
+    ("Möbelhaus und Gießerei: Depot mit eigenem Haus an der Stelle des Gebäudes, Ladenfront zum Parkplatz, Zufahrt im Bogen", HouseDepot),
+    ("Hof mit Laderampen: Das Gelände unter ihm liegt dort tiefer, daneben nicht", SunkenYard),
+    ("Parkbucht: am Rand der Straße, auch im Bogen hinter einer Kreuzung; Autos hintereinander in Fahrtrichtung auf ihrer Höhe", KerbBay),
+    ("Fußweg zum Bahnsteig: bis an ihn heran und auf seine Höhe", WayToPlatform),
     ("Gebäude: Abstand zur Fläche einer Kreuzung, sonst zur Seite; am Ende einer Straße bleibt das Haus stehen", BuildingsBesideJunction),
     ("Fußweg quert dicht vor der Einmündung: Nebenstraße bleibt ein Stück; Fußwege reichen bis unter den Fahrbahnrand", RoadJoinedAcrossFootway),
     ("Straßenende neben einer tieferen oder höheren Fahrbahn: für die Böschung gekürzt", EndsBesideStep),
@@ -2509,6 +2513,11 @@ static void DepotKinds()
     Check(Junctions.KindOf(C("industrial", "Müller Bau GmbH")).Kind == "construction", "Baufirma nicht erkannt");
     Check(Junctions.KindOf(C("commercial", "OBI Baumarkt", ("shop", "doityourself"))).Kind == "retail", "Baumarkt als Baufirma");
     Check(Junctions.KindOf(C("industrial", "Basell Polyolefine GmbH")).Kind == "chemical", "Chemiewerk nicht erkannt");
+    foreach (var n in new[] { "Trompetter Guss", "Gießerei Huber", "Stahlwerk Thüringen", "Eisenwerk Martinlamitz GmbH" }) Check(Junctions.KindOf(C("industrial", n)).Kind == "steel", $"{n}: keine Gießerei");
+    Check(Junctions.KindOf(C("industrial", "Huber", ("industrial", "foundry"))).Kind == "steel" && Junctions.KindOf(C("industrial", "Stahlbau Meier")).Kind == "construction", "industrial=foundry, Stahlbau");
+    CompanyEntry Shop(string source, string shop) { var c = C("retail", "Möbel Huber", ("shop", shop)); c.Named = [new() { Name = "Möbel Huber", Source = source, Tags = new() { ["shop"] = shop } }]; return c; }
+    Check(Junctions.KindOf(Shop("building", "furniture")).Kind == "furniture" && Junctions.KindOf(Shop("poi", "furniture")).Kind == "retail" && Junctions.KindOf(Shop("building", "clothes")).Kind == "retail", "Möbelhaus");
+    Check(Junctions.RealName(Shop("building", "furniture"), "furniture", "")?.Name == "Möbel Huber", "Name des Möbelhauses");
     var food = Junctions.KindOf(C("industrial", "Molkerei Weiß"));
     Check(food.Kind == "warehouse" && food.Flavor == "food", $"Molkerei: {food}");
     Check(Junctions.KindOf(C("commercial", "Spedition Huber")).Flavor == "logistics", "Spedition nicht als Logistik");
@@ -3356,6 +3365,10 @@ static void StripCarPark()
         Check(cars.Count(p => p.Z < 8) >= 15 && cars.Count(p => p.Z > 8) >= 20, $"Reihen nicht an beiden Seiten ({string.Join(" | ", w)})");
         Check(cars.All(p => MathF.Abs(p.Y - (100 + 0.02f * p.X - TerrainFill.FillDrop)) < 0.1f), "Autos folgen dem Hang nicht");
         Check(!map.MapItems.Values.OfType<Curve>().Any(), "Stellplatzlinien auf Schotter");
+        // Die Gasse zweigt am Rand des Platzes von einer Zufahrt ab und beginnt schon auf ihm: kein Stummel Straße, nur Asphalt
+        var aisle = MakeRoad("a", [[30, 100, 4], [80, 100, 4]], new RunEntry { From = 0, To = 1, Highway = "service", Service = "parking_entry", Role = "visible" }); aisle.Start = new() { Kind = "trimmed" }; aisle.End = TNode(3);
+        List<RoadEntry> only = [aisle];
+        Check(CarParks.ShortenEntries(input, only, new() { [aisle] = [MappingConfig.Load(ShippedMapping()).Resolve(aisle.Runs[0])] }) == 1 && only.Count == 0, "Stummel auf dem Platz");
     }
     finally { Yards.Flats.Clear(); CarParks.Placed.Clear(); Junctions.DepotZones.Clear(); CarParks.ShortenEntries(new IntermediateFile(), [], []); }
 }
@@ -5417,9 +5430,12 @@ static void PushStaysOnItsSide()
     // zweite Fahrbahn bei z = 12: drüben wäre es auf ganzer Länge eng – der Weg bleibt, wo er ist
     var two = Push(Line("a", "secondary", 0, -100, 100), Line("b", "secondary", 12, -100, 100), Line("c", "service", -16, -10, 10));
     Check(two.Max() < -8, $"Weg auf der anderen Seite (z bis {two.Max():0.0})");
-    // nur eine Fahrbahn, dahinter auf ganzer Länge ein Weg: die andere Seite ist frei
-    var one = Push(Line("a", "secondary", 0, -100, 100), Line("c", "service", -16, -100, 100));
-    Check(one.Min() > 8, $"Weg nicht auf die freie Seite gewechselt (z ab {one.Min():0.0})");
+    // nur eine Fahrbahn, dahinter auf ganzer Länge ein Weg, dazwischen ist es zu eng: jenseits einer der beiden ist Platz
+    var one = Push(Line("a", "secondary", 0, -100, 100), Line("c", "service", -12, -100, 100));
+    Check(one.Min() > 8 || one.Max() < -16.5, $"Weg nicht auf eine freie Seite gewechselt (z {one.Min():0.0} … {one.Max():0.0})");
+    // … ist dazwischen Platz für ihn, bleibt er dort, in der Mitte
+    var gap = Push(Line("a", "secondary", 0, -100, 100), Line("c", "service", -16, -100, 100));
+    Check(gap.All(z => Math.Abs(z + 9.6) < 0.15), $"Weg nicht in der Mitte zwischen beiden (z {gap.Min():0.0} … {gap.Max():0.0})");
     // nur eine kurze Engstelle: der Weg bleibt auf seiner Seite
     var spot = Push(Line("a", "secondary", 0, -100, 100), Line("c", "service", -16, -10, 10));
     Check(spot.Max() < -8, $"Weg wegen einer Engstelle auf der anderen Seite (z bis {spot.Max():0.0})");
@@ -6323,6 +6339,20 @@ static void FootWaysGiveWay()
     var arm = Walk("a", null); var before = Flat2(arm);
     MinorPush.Apply([arm], Style, [], [], tracks: true, junctions: [new(lane, 3, [arm])]);
     Check(Flat2(arm).SequenceEqual(before), "Arm der Kreuzung verschoben");
+    // Weg neben einer Abfahrt: Ihre Spur liegt im Prefab anfangs weiter außen als er. Er bleibt an allen Spuren auf derselben Seite, statt an ihr auf die Fahrbahn zu wechseln
+    RoadEntry Line(string id, double za, double zb) => NodeRoad(id, "tertiary", "visible", null, null, [-50, 0, za], [50, 0, zb]);
+    HashSet<RoadEntry> arms = [NodeRoad("x", "tertiary", "visible", null, null, [-90, 0, 0], [-50, 0, 0])]; var path = Walk("p", null); foreach (var q in path.Points) q[2] = 6;
+    MinorPush.Apply([path], Style, [], [], tracks: true, junctions: [new(Line("h", 2.25, 2.25), 3, arms), new(Line("g", -2.25, -2.25), 3, arms), new(Line("a", 10, 4), 3, arms)]);
+    Check(path.Points.Where(p => Math.Abs(p[0]) <= 45).All(p => p[2] > 10 - 0.06 * (p[0] + 50) + 4.4), $"Weg neben der Abfahrt: {string.Join(" ", path.Points.Select(p => $"{p[2]:0.0}"))}");
+    // Zwischen zwei Straßen, 6,5 m Platz: in der Mitte, nicht auf der anderen Seite der zweiten. Die Einfahrt eines Parkplatzes ist auf ihm nur noch Asphalt: Der Weg
+    // bleibt neben dem Platz, mit schmalerem Grünstreifen; liegt zur Straße hin noch eine Parkbucht, bleibt deren Platz frei
+    foreach (var (z, what, park) in new (double, string, Func<Vector2, bool>)[] { (7.25, "zwei Straßen", _ => false), (6.5, "Straße und Parkplatz", p => p.Y > 8), (8, "Parkbucht und Parkplatz", p => p.Y > 8 || p.Y is > 3 and < 4.6f) })
+    {
+        var between = Walk("z", null); foreach (var q in between.Points) q[2] = 5;
+        var second = NodeRoad("k", "service", "visible", null, null, [-200, 0, 12], [200, 0, 12]); second.Runs[0].Service = "parking_entry";
+        MinorPush.Apply([main, between, second], Style, [], [], tracks: true, onPark: park);
+        Check(between.Points.All(p => Math.Abs(p[2] - z) < 0.15), $"Weg zwischen {what}: {between.Points[10][2]:0.00}");
+    }
 }
 
 static void LeadPastHouse()
@@ -6684,6 +6714,12 @@ static void ShortStubsAtJunction()
     var south = Seen(TwoWay("s", "tertiary", 2, 3, 3, (0, 0), (0, 44))); south.End = new() { Kind = "cut", Open = true }; l = [.. Build().Where(r => r.Id != "s"), south];
     Check(MapWriter.TurnLaneRuns(l) == 1 && south.Runs[0].Lanes == 2, "Rest bleibt dreispurig");
     south.Role = "core"; south.Runs[0].Lanes = 3; Check(MapWriter.TurnLaneRuns(l) == 0, "befahrbarer Abschnitt verschmälert");
+    // davor ein schmalerer Abschnitt: an einem Sichtstück auch 150 m Abbiegespur, an einer befahrbaren Straße nur 100 m
+    foreach (var (role, len, want) in new[] { ("visible", 150, 1), ("visible", 250, 0), ("core", 150, 0), ("core", 90, 1) })
+    {
+        south = TwoWay("s", "tertiary", 2, 3, 3, (0, 0), (0, len), (0, len + 60)); south.Runs = [south.Runs[0].Span(0, 1), south.Runs[0].Span(1, 2)]; south.Runs[1].Lanes = 2; south.Role = role;
+        Check(MapWriter.TurnLaneRuns([.. Build().Where(r => r.Id != "s"), south]) == want && south.Runs[0].Lanes == 3 - want, $"{role}, {len} m: {south.Runs[0].Lanes} Spuren");
+    }
 }
 
 static void CornerBesidePath()
@@ -6760,6 +6796,12 @@ static void DrivesSpread()
     foreach (var (id, z) in new[] { ("a", 0), ("b", 8.5) })
         Check(l.Single(r => r.Id == id).Points is var p && p.Count == 3 && p.Skip(1).All(q => Math.Abs(q[2] - z) < 0.01) && Math.Abs(p[1][0] - 25) < 0.01 && l.Single(r => r.Id == id).Runs[^1].To == 2, $"{id} kommt nicht auf ihre Linie zurück");
     Check(Math.Abs(LenOf(l.Single(r => r.Id == "k")) - 15.2) < 0.05 && Math.Abs(l.Single(r => r.Id == "n").Points[^1][2] - At(l, "a")) < 0.01, "Straße nicht geteilt, wo die Zufahrten abgehen");
+    // an einer Straße, auf der man fährt, ebenso; an einer Einbahnstraße nicht
+    foreach (bool oneway in new[] { false, true })
+    {
+        l = Net(8.5); foreach (var r in l.Where(r => r.Id is "n" or "k" or "s")) { r.Role = r.Runs[0].Role = "connector"; r.Runs[0].Oneway = oneway; }
+        Junctions.DetachMinorWays(l, _ => 2.5f, []); Check(Math.Abs(At(l, "b") - At(l, "a") - (oneway ? 8.5 : 15.2)) < 0.05, $"befahrene Straße: {At(l, "b") - At(l, "a"):0.0} m");
+    }
     // nach Süden nur 16 m bis zur nächsten Kreuzung: Dann müsste die andere 6,7 m weit rücken – eine hört am Rand auf
     l = Net(8.5, 16); l.AddRange([TwoWay("x", "tertiary", 4, 9, null, (0, 24.5), (0, 90)), TwoWay("y", "tertiary", 4, 10, null, (0, 24.5), (-60, 24.5))]); Junctions.DetachMinorWays(l, _ => 2.5f, []);
     Check(l.Single(r => r.Id == "b").Start!.Kind == "trimmed" && l.Single(r => r.Id == "a").Points[0][2] == 0, "ohne Platz gerückt");
@@ -7329,6 +7371,20 @@ static void DriveableSlipEnds()
     Check(Junctions.FreeSlips(l, _ => 3, w) == 2 && l.All(r => r.Id != "x") && l.Count == 2 && l.Any(r => Math.Abs(LenOf(r) - 210) < 0.1), $"{l.Count} Straßen: {string.Join(", ", l.Select(r => $"{r.Id} {LenOf(r):0} m"))}");
     Junctions.Detached.Clear(); l = Two(false);
     Check(Junctions.FreeSlips(l, _ => 3, w) == 0 && l.Count == 5, "Einmündung an der Landstraße gelöst"); Junctions.Detached.Clear();
+    // 6 und 30 m neben ihm Grundstückszufahrten: Zu einer Kreuzung zusammengefasst fiele er weg, vor der zweiten wäre zu wenig Platz für sein Prefab. Stattdessen
+    // enden sie am Rand, und die Straße läuft dort durch; wer dort fahren kann, behält seine Einmündung
+    foreach (string role in new[] { "visible", "connector" })
+    {
+        // der Rechtsabbieger zweigt bei 0 nach Nordosten ab, die Zufahrten münden westlich davon
+        var slip = NodeRoad("x", "tertiary_link", "visible", 1, 7, [0, 5, 0], [40, 5, -12], [60, 5, -60]); slip.Runs[0].Oneway = true; slip.Runs[0].Lanes = 1;
+        l = [slip, NodeRoad("e", "tertiary", "visible", 1, 3, [0, 5, 0], [120, 5, 0]), NodeRoad("k", "tertiary", "visible", 11, 1, [-6, 5, 0], [0, 5, 0]), NodeRoad("m", "tertiary", "visible", 12, 11, [-30, 5, 0], [-6, 5, 0]), NodeRoad("w", "tertiary", "visible", 2, 12, [-150, 5, 0], [-30, 5, 0]),
+             NodeRoad("y1", "service", role, 11, 21, [-6, 5, 0], [-6, 5, 60]), NodeRoad("y2", "service", role, 22, 12, [-30, 5, 60], [-30, 5, 0])];
+        bool seen = role == "visible"; Check(Junctions.YardsBesideSlips(l, _ => 3, w) == (seen ? 2 : 0) && Junctions.CollapseShortLinks(l) == (seen ? 0 : 1), string.Join(", ", l.Select(r => $"{r.Id} {LenOf(r):0} m")));
+        if (seen)
+            Check(l.Count == 5 && l.Single(r => r.Id == "y1") is { Start.Kind: "trimmed" } y1 && y1.Points[0][2] is > 5 and < 9 && y1.Points[0][1] is < 5 and > 4.9 && l.Single(r => r.Id == "y2").End!.Kind == "trimmed" && l.Any(r => r.Id == "w" && Math.Abs(LenOf(r) - 150) < 0.1)
+                && l.Count(r => r.Start?.OsmNode == 1 || r.End?.OsmNode == 1) == 3 && Junctions.FreeSlips(l, _ => 3, w) == 0, "Rechtsabbieger ohne Einmündung");
+        Junctions.Detached.Clear();
+    }
 }
 
 static void LooseEndTrimmed()
@@ -7545,6 +7601,10 @@ static void RowsAtEdges()
     var (loose, tight) = (Lot(strip, lanes, false).Where(p => p.At.Z > 9 && p.Dir.Z > 0.9f).ToList(), Lot(strip, lanes, true).Where(p => p.At.Z > 9 && p.Dir.Z > 0.9f).ToList());
     Check(loose.Count == 15 && tight.Count == 16 && tight.Zip(tight.Skip(1)).All(p => p.Second.At.X - p.First.At.X > 3) && tight.Max(p => p.At.Z) - tight.Min(p => p.At.Z) < 0.1f,
           $"Zusammenrücken: {string.Join(" ", loose.Select(p => $"{p.At.X:0.0}"))} | {string.Join(" ", tight.Select(p => $"{p.At.X:0.0}"))}");
+    // schmaler Platz neben einem Hof: Vor der Reihe reicht die schmale Gasse, der Hof beginnt erst dahinter
+    Junctions.DepotZones.Add([new(-10, -5), new(-1, -5), new(-1, 25), new(-10, 25)]);
+    var beside = Lot([[0, 0], [8.7, 0], [8.7, 19], [0, 19]], [[[4.3, -4], [4.3, 18]]], true);
+    Check(beside.Count >= 4 && beside.All(p => p.At.X > 7 && p.Dir.X > 0.9f), $"schmaler Platz: {beside.Count} Autos");
     // abgeschrägte Ecke: Die Reihe daneben rückt weg, an der Schräge steht dann ein Auto
     double[][] cut = [[0, 0], [41, 0], [41, 32], [33, 40], [0, 40]]; double[][][] loop = [[[8.7, 8.7], [32.3, 8.7], [32.3, 31.3], [8.7, 31.3], [8.7, 8.7]]];
     var (open, full) = (Lot(cut, loop, false), Lot(cut, loop, true));
@@ -7718,4 +7778,197 @@ static void WalkBesidePrefab()
     Check(re is { Start: false, Kept: 2 } && re.Value.Points.Count == 5 && re.Value.Points[^1][0] == 0 && re.Value.Points[2][0] == -20, "Fußweg nicht auf den Gehweg gelegt");
     var back = WalksBeside.Reroute([.. Enumerable.Reverse(way)], walk, south, west);
     Check(back is { Start: true, Kept: 2 } && back.Value.Points[0][0] == 0 && back.Value.Points[^1][0] == -60, "Fußweg in Gegenrichtung falsch gelegt");
+}
+
+// Depot-.ppd aus Umriss (Rechteck x0, z0, x1, z1) und Knoten (Lage, Richtung ins Depot)
+static TruckLib.Models.Ppd.PrefabDescriptor BoxPpd(float x0, float z0, float x1, float z1, params (Vector3 At, Vector3 Dir)[] nodes)
+{
+    var ppd = new TruckLib.Models.Ppd.PrefabDescriptor();
+    foreach (var (at, dir) in nodes) ppd.Nodes.Add(new TruckLib.Models.Ppd.ControlNode { Position = at, Direction = dir });
+    Vector3[] c = [new(x0, 0, z0), new(x1, 0, z0), new(x1, 0, z1), new(x0, 0, z1)];
+    for (int i = 0; i < 4; i++)
+    {
+        var mp = new TruckLib.Models.Ppd.MapPoint { Position = c[i], RoadSize = TruckLib.Models.Ppd.RoadSize.Polygon };
+        mp.Neighbors.Add((i + 1) % 4); mp.Neighbors.Add((i + 3) % 4); ppd.MapPoints.Add(mp);
+    }
+    return ppd;
+}
+static TruckLib.Models.Ppd.PrefabDescriptor StorePpd() => BoxPpd(-119.4f, -90.5f, -51, 29.5f, (new(-104.4f, 1, 29.5f), -Vector3.UnitZ), (new(-104.4f, 1, -90.5f), Vector3.UnitZ), (new(-119.4f, 1, -75.5f), Vector3.UnitX));
+
+static void HouseDepot()
+{
+    static float Bend(IReadOnlyList<double[]> p)      // kleinster Radius
+    {
+        float r = float.MaxValue;
+        for (int i = 1; i + 1 < p.Count; i++)
+        {
+            Vector2 a = new((float)(p[i][0] - p[i - 1][0]), (float)(p[i][2] - p[i - 1][2])), b = new((float)(p[i + 1][0] - p[i][0]), (float)(p[i + 1][2] - p[i][2]));
+            float turn = MathF.Acos(Math.Clamp(Vector2.Dot(a, b) / a.Length() / b.Length(), -1, 1)); if (turn > 0.02f) r = MathF.Min(r, (a.Length() + b.Length()) / 2 / turn);
+        }
+        return r;
+    }
+    // Weg zum Tor: gerade, im S-Bogen, zu eng
+    Check(Junctions.PathToGate(new(0, 0), new(1, 0), 12, new(30, 0), new(-1, 0)) is { Path.Length: 1, Length: 30, Turn: 0 }, "gerader Weg");
+    var s = Junctions.PathToGate(new(0, 0), new(1, 0), 12, new(45, 8), new(-1, 0));
+    Check(s is { } p && p.Path[^1] == new Vector2(45, 8) && p.Path[^2] == new Vector2(37, 8) && p.Turn is > 0.5f and < 0.8f && p.Path.All(q => q.Y is >= 0 and <= 8.01f), $"S-Bogen: {(s is null ? "keiner" : string.Join(" ", s.Value.Path))}");
+    Check(Junctions.PathToGate(new(0, 0), new(1, 0), 12, new(28, 25), new(-1, 0)) is null && Junctions.PathToGate(new(0, 0), new(1, 0), 12, new(25, 30), new(0, 1)) is null, "zu enger Weg");
+
+    static BuildingEntry House(string osm, double x, double z, double l, double w, double angle = 0) => new() { Osm = osm, Kind = "retail", Center = [x, z], Length = l, Width = w, Angle = angle, Area = l * w, Fill = 1 };
+    static CarParkEntry Lot(double x0, double x1, double z0, double z1) => new() { OsmWay = 9, Points = [[x0, z0], [x1, z0], [x1, z1], [x0, z1], [x0, z0]] };
+    try
+    {
+        // Straße bei x 160, Umfahrung um das Möbelhaus (126 × 92 m), Parkplatz im Osten; dasselbe gespiegelt mit Parkplatz im Westen
+        foreach (int side in new[] { 1, -1 })
+        {
+            RoadEntry R(string id, long a, long b, string hw, params double[][] pts) { var r = MakeRoad(id, [.. pts.Select(q => new[] { side * q[0], q[1], q[2] })], MakeRun(0, pts.Length - 1, hw, "connector")); r.Start = TNode(a); r.End = TNode(b); return r; }
+            List<RoadEntry> roads = [R("n", 1, 2, "tertiary", [160, 0, -300], [160, 0, -72]), R("m", 2, 3, "tertiary", [160, 0, -72], [160, 0, 72]), R("s", 3, 4, "tertiary", [160, 0, 72], [160, 0, 300]),
+                R("ring", 2, 3, "service", [160, 0, -72], [-60, 0, -72], [-72, 0, -60], [-72, 0, 60], [-60, 0, 72], [160, 0, 72])];
+            var big = House("w5", 0, 0, 126, 92, 90); var small = House("w6", side * 100, -100, 12, 10);
+            Junctions.Reset(); Junctions.Stations = []; Junctions.GarageBuildings = [big, small]; Junctions.CarParkAreas = [Lot(side * 55, side * 145, -60, 60)];
+            var site = DepotSite(-85, 85, -85, 85, (0, 0)); site.Gated = true; site.Landuse = "retail"; site.Tags = new() { ["shop"] = "furniture" };
+            site.Named = [new() { Name = "Möbel Huber", Source = "building", Tags = new() { ["shop"] = "furniture" } }]; Junctions.CompanySites = [site];
+            var w = new List<string>();
+            int n = Junctions.PrepareDepots(roads, path => path.Contains("ika_01_de") ? StorePpd() : DepotPpdOf(path), null, w);
+            Check(n == 1 && Junctions.DepotPlans.Single().Def is { Kind: "furniture", Entrance: 2 or 1 or 0 }, string.Join(" | ", w));
+            var d = Junctions.DepotPlans.Single();
+            float front = side > 0 ? d.Zone.Max(v => v.X) : -d.Zone.Min(v => v.X), back = side > 0 ? d.Zone.Min(v => v.X) : -d.Zone.Max(v => v.X);
+            Check(front is > 43 and < 49 && MathF.Abs(front - back - 68.4f) < 0.1f && MathF.Abs(d.Zone.Average(v => v.Y)) < 4, $"Laden nicht vorn am Gebäude: {back:0.0}…{front:0.0}");
+            Check(d.Replaced.Count == 1 && Junctions.GarageBuildings.Count == 1 && Junctions.GarageBuildings[0] == small, "ersetztes Gebäude nicht entfernt");
+            // die Umfahrung bleibt ganz, an ihr eine Einmündung; die Zufahrt endet am Tor und ist nirgends enger als ein Lkw kurvt
+            Check(d.Access is { } acc && roads.Contains(acc) && acc.End!.OsmNode == d.Node && Bend(acc.Points) > 11, "Zufahrt");
+            var parts = roads.Where(r => r.Id.StartsWith("ring")).ToList();
+            Check(parts.Count == 2 && Math.Abs(parts.Sum(Interchanges.ArcLengthOf) - 594) < 6 && parts.All(r => new[] { r.Start, r.End }.Any(e => e!.OsmNode == d.Access!.Start!.OsmNode)), $"Umfahrung: {string.Join(", ", parts.Select(r => $"{r.Id} {Interchanges.ArcLengthOf(r):0}"))}");
+            Check(d.Zone.All(v => parts.Concat([roads[0]]).SelectMany(r => r.Points.Zip(r.Points.Skip(1))).All(q => { Vector2 a = new((float)q.First[0], (float)q.First[2]), b = new((float)q.Second[0], (float)q.Second[2]), e = b - a;
+                return Vector2.Distance(v, a + e * Math.Clamp(Vector2.Dot(v - a, e) / e.LengthSquared(), 0, 1)) >= Junctions.DepotRoadClear - 0.1f; })), "Depot zu nah an der Straße");
+        }
+
+        // Gießerei: nur 15 m Straße hinein bis zur ersten Gabelung auf dem Grundstück. Sie geht zum Tor weiter, die übrigen Wege entfallen
+        {
+            RoadEntry R(string id, long a, long b, string hw, params double[][] pts) { var r = MakeRoad(id, pts, MakeRun(0, pts.Length - 1, hw, "connector")); r.Start = TNode(a); r.End = TNode(b); return r; }
+            List<RoadEntry> roads = [R("n", 1, 2, "tertiary", [0, 0, -300], [0, 0, 0]), R("s", 2, 3, "tertiary", [0, 0, 0], [0, 0, 300]), R("in", 2, 4, "service", [0, 0, 0], [-15, 0, 0]),
+                R("hof", 4, 5, "service", [-15, 0, 0], [-75, 0, 2]), R("quer", 4, 6, "service", [-15, 0, 0], [-15, 0, 20])];
+            Junctions.Reset(); Junctions.Stations = []; Junctions.CarParkAreas = []; Junctions.GarageBuildings = [House("w7/0", -98, 13, 67, 60), House("w7/1", -56, 18, 28, 18)];
+            var site = DepotSite(-150, -8, -60, 100, (-98, 13), "Huber Guss"); site.Gated = true; site.Landuse = "industrial"; Junctions.CompanySites = [site];
+            var w = new List<string>();
+            var fab = BoxPpd(-108, -42, -13.1f, 49.3f, (new(-28.1f, 0, 48.7f), -Vector3.UnitZ), (new(-28.1f, 0, -42), Vector3.UnitZ), (new(-13.1f, 0, -27), -Vector3.UnitX), (new(-13.1f, 0, 33), -Vector3.UnitX));
+            int n = Junctions.PrepareDepots(roads, path => path.Contains("light_factory") ? fab : DepotPpdOf(path), null, w);
+            var d = Junctions.DepotPlans.SingleOrDefault();
+            Check(n == 1 && d?.Def.Prefab.Unit == "at_0j008" && d.Replaced.Count == 2, string.Join(" | ", w));
+            Check(d!.Access!.Id == "in" && d.Access.End!.OsmNode == d.Node && Interchanges.ArcLengthOf(d.Access) >= Junctions.DepotAccess - 0.5 && roads.Count == 3, $"Zufahrt {d.Access.Id}: {Interchanges.ArcLengthOf(d.Access):0} m, {string.Join(",", roads.Select(r => r.Id))}");
+            Check(d.Side.X < -0.99f && Vector2.Distance(new((float)d.Access.Points[^1][0], (float)d.Access.Points[^1][2]), d.Zone.MinBy(v => Vector2.Distance(v, new((float)d.Access.Points[^1][0], (float)d.Access.Points[^1][2])))) < 20, "nicht mit dem Tor zur Straße");
+        }
+    }
+    finally { Junctions.CompanySites = []; Junctions.DepotPlans.Clear(); Junctions.GarageBuildings = []; Junctions.CarParkAreas = []; }
+}
+
+static void SunkenYard()
+{
+    var def = Junctions.DepotCatalog.First(d => d.Kind == "furniture"); var ground = def.Ground!;
+    Check(ground(new(-100, 0)) is > -1.1f and < -1 && ground(new(-100, -80)) == 0 && ground(new(-100, -51)) is > -0.7f and < -0.3f && ground(new(-52, 0)) == 0 && ground(new(-94, 28)) < -1 && ground(new(-105, 29)) > -0.1f, "Hof des Möbelhauses");
+    var hall = Junctions.DepotCatalog.First(d => d.Prefab.Unit == "at_0j004").Ground!;
+    Check(hall(new(-45, 5)) is > -1.1f and < -1 && hall(new(-60, 5)) == 0 && hall(new(-45, 30)) == 0, "Rampe am Lager");
+    PrefabFootprint.Reset();
+    try
+    {
+        var ppd = StorePpd(); var map = new Map(); var pf = Prefab.Add(map, new Vector3(300, 50, 400), "at_0j00e", ppd); PrefabFootprint.Register(pf, ppd);
+        var zone = PrefabFootprint.ToWorld(pf, ppd, [new(-119.4f, -90.5f), new(-51, -90.5f), new(-51, 29.5f), new(-119.4f, 29.5f)])!;
+        PrefabFootprint.RegisterArea(pf, zone, ground);
+        float At(float x, float z) { var q = PrefabFootprint.ToWorld(pf, ppd, [new(x, z)])![0]; return PrefabFootprint.Pocket(map, q.X, q.Y); }
+        float gate = pf.Nodes.Average(n => n.Position.Y);
+        Check(MathF.Abs(At(-100, 0) - (gate - 1.02f - PrefabFootprint.JunctionDrop)) < 0.01f && float.IsPositiveInfinity(At(-100, -80)) && float.IsPositiveInfinity(At(-125, 0)) && float.IsPositiveInfinity(At(-50.5f, 0)), $"{At(-100, 0)} {At(-100, -80)} {At(-125, 0)}");
+        Check(At(-120, 0) < gate - 1, "am Fuß der Mauer steht Gras");
+        map.Delete(pf);
+        Check(float.IsPositiveInfinity(PrefabFootprint.Pocket(map, 300, 400)), "Prefab gelöscht, Mulde geblieben");
+    }
+    finally { PrefabFootprint.Reset(); TerrainFill.FineAreas.Clear(); }
+}
+
+static void KerbBay()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    RoadEntry Street(string id, params double[][] pts) => MakeRoad(id, pts, new RunEntry { From = 0, To = pts.Length - 1, Highway = "tertiary", Role = "core", Lanes = 2, Width = 6 });
+    Dictionary<RoadEntry, ResolvedStyle[]> Styles(params RoadEntry[] l) => l.ToDictionary(r => r, r => Enumerable.Range(0, r.Points.Count - 1).Select(_ => cfg.Resolve(r.Runs[0])).ToArray());
+    CarParkEntry Lot(long id, string? parking, int side, double near, double far, double z0, double z1) =>
+        new() { OsmWay = id, Surface = "paving_stones", Parking = parking, Points = [.. new[] { (near, z0), (far, z0 + 2), (far, z1 - 2), (near, z1), (near, z0) }.Select(q => new[] { side * q.Item1, q.Item2 })] };
+    // Abstand von der Straßenmitte x bei der Höhe z: kleinster und größter
+    static (double Near, double Far) At(CarParkEntry p, int side, double z, double x = 0)
+    {
+        var hits = p.Points.Zip(p.Points.Skip(1)).Where(e => (e.First[1] - z) * (e.Second[1] - z) < 0).Select(e => side * (e.First[0] + (e.Second[0] - e.First[0]) * (z - e.First[1]) / (e.Second[1] - e.First[1]) - x)).ToList();
+        return (hits.Min(), hits.Max());
+    }
+    foreach (int side in new[] { 1, -1 })
+    {
+        // Straße nach Süden, 10 m breit gebaut; in OSM beginnt die Bucht 3,2 m neben ihrer Mitte (Straße 6 m) und ist 2,5 m tief. Bei z = 0 fällt die Straße ab
+        var road = Street("s", [0, 100, -100], [0, 100, 0], [0, 94, 100]); var styles = Styles(road);
+        var (l, r) = TerrainClearance.Paved(styles[road][0]); float edge = side > 0 ? r : l;
+        var bay = Lot(1, "street_side", side, 3.2, 5.7, -20, 20); var apart = Lot(2, null, side, edge + 2, edge + 4.5, 40, 80); var field = Lot(3, "street_side", side, 3.2, 9.2, -80, -40); double[][] was = [.. apart.Points], wide = [.. field.Points];
+        Check(CarParks.KerbBays([bay, apart, field], [road], styles) == 1 && apart.Points.SequenceEqual(was) && field.Points.SequenceEqual(wide), "nur die Bucht am Rand rückt");
+        Check(At(bay, side, 1) is var (n, f) && n < edge && n > edge - 0.6 && Math.Abs(f - edge - 2.5) < 0.1, $"Bucht {At(bay, side, 1)}, Rand {edge:0.0}");
+        // sie endet mit der Straße; eine Straße, die sie kreuzt, zählt nicht
+        var past = Lot(5, "on_kerb", side, 3.2, 5.7, 40, 160); var cross = Street("q", [-40, 100, 70], [40, 100, 70]); Check(CarParks.KerbBays([past], [road, cross], Styles(road, cross)) == 1 && past.Points.Max(q => q[1]) is > 98 and < 103 && Math.Abs(At(past, side, 70).Far - edge - 2.5) < 0.1, $"Ende bei {past.Points.Max(q => q[1]):0.0}");
+        apart.Parking = "layby"; Check(CarParks.KerbBays([apart], [road], styles) == 1 && Math.Abs(At(apart, side, 60).Far - edge - 2.5) < 0.1, $"Parkbucht mit Abstand zur Straße: {At(apart, side, 60)}");
+        // hinter einer Kreuzung läuft die Straße 3 m neben ihrer Linie: die Bucht folgt ihr im Bogen; an der Kreuzung selbst der durchgehenden Fahrbahn des Prefabs
+        var bend = Street("b", [0, 100, 12], [0.6 * side, 100, 22], [2 * side, 100, 34], [2.8 * side, 100, 46], [3 * side, 100, 58], [3 * side, 100, 100]); var before = Street("a", [0, 100, -100], [0, 100, -12]); var both = Styles(bend, before);
+        var tee = new Junctions.Plan { OsmNode = 5, Anchor = new(0, 100, 0), Def = Junctions.TR1, Arms = [new(before, new(0, -1)), new(bend, new(0, 1))], NodeOf = [Junctions.TR1.Through[0], Junctions.TR1.Through[1]], NodePos = [.. Enumerable.Range(0, 3).Select(k => new Vector3(k == Junctions.TR1.Side[0] ? -18 : 0, 100, k == Junctions.TR1.Through[0] ? -12 : k == Junctions.TR1.Through[1] ? 12 : 0))] };
+        var curved = Lot(4, "street_side", side, 3.2, 5.7, -30, 60); Check(CarParks.KerbBays([curved], [bend, before], both, [tee]) == 1, "Bucht im Bogen");
+        foreach (var (z, x) in new[] { (-25.0, 0.0), (0, 0), (22, 0.6), (34, 2), (46, 2.8), (56, 3) })
+            Check(At(curved, side, z, side * x) is var (cn, cf) && cn < edge && cn > edge - 0.8 && Math.Abs(cf - edge - 2.5) < 0.35, $"bei {z} m {At(curved, side, z, side * x)}, Rand {edge:0.0}");
+        try
+        {
+            Junctions.DepotPlans.Clear(); Junctions.DepotZones.Clear(); Junctions.ParkRowZones.Clear(); Junctions.ParkRowItems.Clear(); Yards.Flats.Clear(); CarParks.Placed.Clear();
+            // auf einem 2,5 m tiefen Streifen auch dann keine Querreihen, wenn dahinter Platz wäre; Gelände wie die Straße
+            CarParks.KerbBays([bay], [road], styles);
+            var grid = new TerrainGridEntry { Origin = [-300.5, -300], Cell = 5, Nx = 121, Nz = 121, Heights = [.. Enumerable.Range(0, 121 * 121).Select(k => 100 - 0.06f * MathF.Max(0, k / 121 * 5 - 300))] }; var map = new Map(); var w = new List<string>();
+            CarParks.Plan(map, new IntermediateFile { TerrainGrid = grid, CarParks = [bay] }, [road], styles, w);
+            var cars = map.MapItems.Values.OfType<Hookup>().Where(h => h.Name == CarParks.CarPool).ToList();
+            Check(cars.Count >= 5 && !map.MapItems.Values.OfType<Curve>().Any(), $"{cars.Count} Autos ({string.Join(" | ", w)})");
+            foreach (var h in cars)
+            {
+                var fw = Vector3.Transform(-Vector3.UnitZ, h.Node.Rotation); var p = h.Node.Position;
+                // Rechtsverkehr: östlich der Straße nach Norden; so hoch wie die Straße daneben, auch hinter dem Knick
+                Check(fw.Z * side < -0.98f && side * p.X - CarParks.KerbCarW / 2 > edge - 0.1f && side * p.X < edge + 2.5f, $"Auto bei {p}, Blick {fw}");
+                Check(MathF.Abs(p.Y + TerrainFill.FillDrop - (100 - 0.06f * MathF.Max(0, p.Z))) < 0.1f, $"Auto bei z = {p.Z:0.0} auf {p.Y:0.00}");
+            }
+            Check(cars.Select(h => h.Node.Position.Z).Order().ToList() is var zs && zs.Zip(zs.Skip(1)).All(q => q.Second - q.First >= CarParks.KerbSlot - 0.1f), "Autos zu dicht");
+            Check(CarParks.InBay(new(side * (edge + 1), 0)) && !CarParks.InBay(new(side * (edge + 3), 0)) && !CarParks.InBay(new(-side * (edge + 1), 0)), "Umriss der Bucht");
+        }
+        finally { Junctions.DepotZones.Clear(); Junctions.ParkRowZones.Clear(); Junctions.ParkRowItems.Clear(); Yards.Flats.Clear(); TerrainFill.FineAreas.Clear(); ParkEdges.Shapes.Clear(); CarParks.KerbBays([], [], []); }
+    }
+}
+
+static void WayToPlatform()
+{
+    var cfg = MappingConfig.Load(ShippedMapping()); var spec = cfg.Platforms!;
+    // Gleis nach Süden bei x = 0 (gebaut neben seiner Linie), Bahnsteig östlich daneben, z 50 bis 150; Boden wie das Gleis auf 10 m
+    var rail = MakeRoad("g", [.. Enumerable.Range(0, 21).Select(k => new[] { 0.0, 10, k * 10 })], new RunEntry { From = 0, To = 20, Highway = MapWriter.RailClass, Role = "rail", Lanes = 1 }); rail.Role = "rail";
+    float mid = cfg.Resolve(rail.Runs[0]).ModelCenter * -1; double E(double off) => mid + off;       // östlich = links der Richtung nach Süden
+    var plat = new PlatformEntry { Osm = "w1", Height = 0.55, Ring = [[E(1.8), 50], [E(4.8), 50], [E(4.8), 150], [E(1.8), 150]] };
+    RoadEntry Way(string id, EndInfo? start, EndInfo? end, params double[][] pts) { var r = MakeRoad(id, pts, MakeRun(0, pts.Length - 1, "footway", "visible")); r.Start = start; r.End = end; return r; }
+    // von Norden an sein Ende (mit einem Stützpunkt dicht davor), von Osten an die Rückseite, einer daneben vorbei, einer an einem Knoten mit anderen
+    var front = Way("a", TNode(1), TNode(2), [E(4), 10, 10], [E(4.6), 10, 49], [E(3.6), 10, 50]); var side = Way("b", TNode(3), TNode(4), [E(4.8), 10, 100], [E(24), 10, 100]);
+    var past = Way("c", TNode(5), TNode(6), [E(40), 10, 20], [E(40), 10, 180]); var joined = Way("d", TNode(7), TNode(8), [E(30), 10, 120], [E(4.9), 10, 120]); var next = Way("e", TNode(8), TNode(9), [E(4.9), 10, 120], [E(4.9), 10, 40]);
+    List<RoadEntry> roads = [rail, front, side, past, joined, next]; var styles = roads.ToDictionary(r => r, r => Enumerable.Range(0, r.Points.Count - 1).Select(_ => cfg.Resolve(r.Runs[0])).ToArray());
+    Check(Platforms.Reach([plat], spec, roads, styles) == 2 && Platforms.Slabs.Count == 0, "zwei Wege enden am Bahnsteig");
+    float top = 10 + spec.RailTop + 0.55f;
+    foreach (var (r, atStart) in new[] { (front, false), (side, true) })
+    {
+        var p = atStart ? r.Points : [.. Enumerable.Reverse(r.Points)]; float along = 0; bool done = false;
+        Check(Math.Abs(p[0][1] - (top - Platforms.AccessSink)) < 0.02 && p[^1][1] == 10 && styles[r].Length == r.Points.Count - 1 && r.Runs[0].To == r.Points.Count - 1, $"{r.Id}: {string.Join(" ", p.Select(q => $"({q[0]:0.0},{q[1]:0.00},{q[2]:0.0})"))}");
+        for (int k = 0; k + 1 < p.Count; k++)
+        {
+            float l = MathF.Sqrt((float)(Math.Pow(p[k + 1][0] - p[k][0], 2) + Math.Pow(p[k + 1][2] - p[k][2], 2))), fall = (float)(p[k][1] - p[k + 1][1]) / l; along += l;
+            Check(fall is >= -0.001f and <= 0.085f && !(done && fall > 0.001f), $"{r.Id}: Gefälle {fall:P0} bei {along:0} m"); if (fall < 0.001f) done = true;
+        }
+    }
+    Check(Math.Abs(front.Points[^1][0] - (mid + spec.Gap + 1.5)) < 0.1 && front.Points[^1][2] is > 50.2 and < 51.6 && front.Points.Count == 3, $"von vorn auf seine Mitte: {front.Points[^1][0] - mid:0.00} / {front.Points[^1][2]:0.0}, {front.Points.Count} Punkte");
+    Check(Math.Abs(side.Points[0][0] - (mid + spec.Gap + 3 - Platforms.AccessIn)) < 0.1 && Math.Abs(side.Points[0][2] - 100) < 0.6, $"an die Rückseite: {side.Points[0][0] - mid:0.00}");
+    Check(past.Points.All(q => q[1] == 10) && joined.Points.All(q => q[1] == 10) && next.Points.All(q => q[1] == 10), "andere Wege verändert");
+    // an der Einmündung einer Straße bleibt er auch, wenn er nur 9 m lang ist; ein anderer so kurzer macht dem Prefab Platz
+    foreach (bool leads in new[] { true, false })
+    {
+        List<RoadEntry> l = [TwoWay("n", "residential", 1, 2, null, (0, -60), (0, 0)), TwoWay("s", "residential", 2, 3, null, (0, 0), (0, 60)), TwoWay("y", "service", 2, 4, null, (0, 0), (-60, 0)), TwoWay("f", "footway", 2, 5, null, (0, 0), (9, 0))];
+        Platforms.MarkWays(leads ? [new() { Osm = "w2", Ring = [[9, -5], [12, -5], [12, 40], [9, 40]] }] : [], l); Junctions.DetachMinorWays(l, _ => 2.5f, []);
+        Check(l.Count == (leads ? 4 : 3) && (!leads || l.Single(r => r.Id == "f") is { Start.Kind: "trimmed" } f && f.Points[0][0] is > 2 and < 7 && f.Points[^1][0] == 9), $"Fußweg von der Einmündung: {string.Join(", ", l.Select(r => $"{r.Id} {LenOf(r):0.0} m"))}");
+    }
+    Platforms.MarkWays([], []); Junctions.Detached.Clear();
 }

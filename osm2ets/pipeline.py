@@ -18,7 +18,7 @@ from .config import Profile, validate_geometry
 from .elevation import UNDERPASS_MAX_TUNNEL_M, align_partner_points, apply_elevation, dem_label, open_dem
 from .fuel import fuel_lanes, fuel_roofs
 from .geometry import NO_NODE, Projector, build_runs, chain_pieces, clip_piece, densify, finalize_piece
-from .network import Network, build_chains
+from .network import FOOT_ONLY as FOOT_WAYS, Network, build_chains
 from .osmread import STATION_KINDS, Way, read_areas, read_car_parks, read_node_locations, read_rest_areas, read_stations, read_ways
 from .qa import crossing_clearances
 
@@ -185,7 +185,9 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         if use_ind and float(ind.get("company_max_m", 0)) > 0:
             from .industry import read_company_areas
             company_areas = read_company_areas(input_path, entrance_classes=ind["highway"],
-                                               site_m2=float(ind.get("company_site_m2", 0)), max_sites=int(ind.get("company_sites_max", 4)))
+                                               site_m2=float(ind.get("company_site_m2", 0)), max_sites=int(ind.get("company_sites_max", 4)),
+                                               aisle_m2=float(ind.get("company_far_m2", 0)) if float(ind.get("company_far_m", 0)) > 0 else None,
+                                               aisle_kinds=ind.get("company_far_kinds"))
             # Firmenflächen, in die nur gesperrte Wege führen (access=private|no, service=driveway): sie sind
             # die Werkszufahrt – ohne Sperre ins Netz, damit die Firma über sie erreichbar ist (nicht die an
             # Autobahn/Rampe hängenden, siehe Stummel). Führt auch eine offene Straße hinein, bleibt alles gesperrt.
@@ -196,14 +198,17 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
             for ca in company_areas:
                 ca.target.gated = ca.gated
                 if ca.gated and not any(w.id in have and d >= GATE_DEPTH_M for w, d in ca.area_ways):
-                    for w, _ in ca.area_ways:
+                    for w in [w for w, _ in ca.area_ways] + ca.aisles:
                         if w.id not in have and not any(n in mw_nodes for n in w.nodes):
                             # als gewöhnlicher Service-Weg (service=driveway wäre im Writer ein Nebenweg ohne Depot)
                             tags = {k: v for k, v in w.tags.items() if not (k == "service" and v in excl_service)}
-                            gate_ways[w.id] = Way(id=w.id, nodes=w.nodes, tags=tags)
+                            gate_ways[w.id, w.nodes[0], w.nodes[-1]] = Way(id=w.id, nodes=w.nodes, tags=tags)
             if gate_ways:
                 log.info("Werkszufahrten (gesperrt, nur für Firmen in Firmenflächenn): %d Wege", len(gate_ways))
-                all_ways = all_ways + list(gate_ways.values())
+                # eine Parkplatzeinfahrt über dieselbe Zufahrt beginnt erst dahinter, sonst lägen beide übereinander
+                drawn = {frozenset(p) for w in gate_ways.values() for p in zip(w.nodes, w.nodes[1:])}
+                taken = {e.way.id for e in selected}
+                all_ways = [w if w.id in taken else q for w in all_ways if w.id in taken or (q := _entry_rest(w, drawn)) is not None] + list(gate_ways.values())
         # alle Wege, damit an Einmündungen ins Netz geteilt wird; Netzwege selbst sind gesperrt
         # gesperrte Zufahrten nicht in diesem Netz: sonst würden ihre Anschlussknoten andere Wege
         # teilen und die übrigen Regeln dort neue Enden/Starts sehen (Unterführung verschwand).
@@ -284,6 +289,11 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
             # Firmen (Gewerbe-/Industrie-/Handelsfläche mit Gebäude) bis company_max_m von der Strecke samt
             # Zufahrt; der Writer setzt dort ein Depot-Prefab mit Firmen-Item
             co_m = float(ind.get("company_max_m", 0))
+            if (far_m := float(ind.get("company_far_m", 0))) > co_m > 0:
+                from .industry import far_companies
+                n_far = far_companies(company_areas, [[loc[n] for n in e.node_ids() if n in loc] for e in selected], far_m,
+                                      float(ind.get("company_far_m2", 0)), float(ind.get("company_far_near_m", 0)), ind.get("company_far_kinds"))
+                log.info("%d große Firmen in Sicht der Strecke: bis %.0f m Weg", n_far, far_m)
             if co_m > 0 and company_areas:
                 industry_stats["companies"] = connect(net2, starts, [ca.target for ca in company_areas], loc,
                                                       ind["highway"], co_m, 0.0, edge_tol=15.0, no_start=on_major,
@@ -531,6 +541,20 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
             for k, e in enumerate(rail_edges):
                 e.idx = top + k
             selected = selected + rail_edges
+        # 6a. Fußwege zu den Bahnsteigen
+        foot = [w for w in all_ways if w.tags.get("highway") in FOOT_WAYS & (vis_classes | lod.all_classes)] if rail_stats["platforms"] else []
+        if foot:
+            from .extras import split_edges
+            from .platforms import platform_ways
+            fnodes = {n for w in foot for n in w.nodes}
+            fnodes |= {n for e in selected if e.role == "rail" or not fnodes.isdisjoint(e.node_ids()) for n in e.node_ids() if n > 0}
+            flat = read_node_locations(input_path, {sw_detach.get(n, n) for n in fnodes})
+            floc = {n: flat[o] for n in fnodes if (o := sw_detach.get(n, n)) in flat} | rail_stats["locations"]
+            fpr = Projector(profile.crs, profile.origin_lonlat)
+            to_platform = platform_ways(rail_stats["platforms"], foot, selected, floc, profile, lambda ll: fpr.forward(ll[:, 0], ll[:, 1]))
+            if to_platform:
+                log.info("%d Fußwege zu Bahnsteigen", len(to_platform))
+                selected = split_edges(selected + to_platform, {n for e in to_platform for n in (e.u, e.v)}, to_platform)
     chains = build_chains(selected)
     log.info("%d durchgehende Ketten", len(chains))
 
@@ -658,7 +682,11 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
                            grounds=[_game_line(ca.ring, projector, profile.scale_h) for ca in split.values()],
                            drawn={w for r in roads for run in r["runs"] for w in run["osm_ways"]},
                            lanes=[[[p[0], p[2]] for p in r["points"][run["from"]:run["to"] + 1]] for r in roads for run in r["runs"]
-                                  if run["highway"] == "service" and run["role"] == "visible"])
+                                  if run["highway"] == "service" and run["role"] == "visible"],
+                           streets=[[[p[0], p[2]] for p in r["points"][run["from"]:run["to"] + 1]] for r in roads for run in r["runs"]
+                                    if run["role"] not in ("rail", "blocked") and run["highway"] not in FOOT_WAYS and run["highway"] != "track"
+                                    and not run.get("bridge") and not run.get("tunnel")],
+                           joints={n for e in selected if e.role not in ("visible", "rail", "blocked") and e.highway not in FOOT_WAYS for n in e.node_ids()})
     _dealer_yards(buildings, car_parks, roads)
     sidewalks = []
     for w, ll in sidewalk_raw:
@@ -871,10 +899,13 @@ def _dealer_yards(buildings: list[dict], car_parks: list[dict], roads: list[dict
 
 
 CAR_PARK_LANE_M, CAR_PARK_LANE_LEAST = 5.0, 10.0     # so nah am Parkplatz und dort so lang ist eine Fahrgasse „daneben“
+# Parkbuchten längs einer Straße (parking=street_side …): so nah (m) an der Mitte irgendeiner Straße der Karte
+STREET_PARKING, STREET_PARKING_M = frozenset({"street_side", "on_kerb", "half_on_kerb", "layby"}), 7.0
 
 
 def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict],
-               entries: frozenset | set = frozenset(), grounds: list = (), drawn: set | None = None, lanes: list = ()) -> list[dict]:
+               entries: frozenset | set = frozenset(), grounds: list = (), drawn: set | None = None, lanes: list = (),
+               streets: list = (), joints: frozenset | set = frozenset()) -> list[dict]:
     """Ebenerdige Parkplätze, die zu mindestens CAR_PARK_ON_COMPANY auf einer angebundenen Firmenfläche liegen, als
     Umriss [x, z] (z = Süden) mit surface/access und der Firmenfläche (company: deren OSM-Weg) – der Writer legt dort
     den Untergrund nach surface an und setzt Stellplatz-Markierungen. Dazu Parkplätze ohne Firmenfläche (ohne
@@ -882,8 +913,10 @@ def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict]
     Grundstücke geteilten Gewerbegebiet liegen (grounds: dessen Umriss [x, z]). Ohne surface am Parkplatz gilt die
     seiner Fahrgassen. Fahrgassen (aisles) sind auch gewöhnliche Service-Wege auf dem Platz, die keine Straße der Karte sind
     (drawn: deren OSM-Wege; None = nur service=parking_aisle). Ebenso Parkplätze, neben denen eine sichtbare Fahrgasse der Karte
-    herführt (lanes: Linien [x, z]), ohne auf ihnen zu liegen: Stellplätze längs der Gasse sind oft als eigene Streifen erfasst."""
-    if not companies and not entries and not lanes:
+    herführt (lanes: Linien [x, z]), ohne auf ihnen zu liegen: Stellplätze längs der Gasse sind oft als eigene Streifen erfasst. Parkbuchten
+    (STREET_PARKING) stehen auch neben jeder anderen Straße der Karte (streets), und ein Parkplatz, dessen Fahrgasse an einer
+    befahrbaren Straße beginnt (joints: deren OSM-Knoten), gehört dazu, auch wenn das keine Einfahrt im Sinn von entries ist."""
+    if not companies and not entries and not lanes and not streets and not joints:
         return []
     from shapely.geometry import Polygon
     from shapely.validation import make_valid
@@ -895,7 +928,7 @@ def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict]
     sites = [(c["osm_way"], poly(c["points"])) for c in companies if len(c["points"]) >= 4]
     grounds = [poly(p) for p in grounds]
     raw = read_car_parks(input_path)
-    if not raw or not sites and not entries and not lanes:
+    if not raw or not sites and not entries and not lanes and not streets and not joints:
         return []
     # Fahrgassen (service=parking_aisle) – der Writer setzt beiderseits Stellplatz-Reihen
     aisle_ways = [w for w in read_ways(input_path, frozenset({"service"}), frozenset(), frozenset())
@@ -909,7 +942,7 @@ def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict]
         xy = projector.forward(np.array([p[0] for p in ll]), np.array([p[1] for p in ll])) / scale_h
         aisle_lines.append((w, [[round(float(x), 2), round(float(-y), 2)] for x, y in xy]))
     from shapely.geometry import LineString
-    lanes = [LineString(a) for a in lanes if len(a) > 1]
+    lanes, streets = ([LineString(a) for a in q if len(a) > 1] for q in (lanes, streets))
     out = []
     for wid, refs, tags in raw:
         ll = [loc[n] for n in refs if n in loc]
@@ -934,13 +967,14 @@ def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict]
                 own.append((w, a))
         if best is None or share < CAR_PARK_ON_COMPANY:
             best = None
-            if not any(w.id in entries for w, _ in own) \
+            if not any(w.id in entries or w.nodes[0] in joints or w.nodes[-1] in joints for w, _ in own) \
                     and not any(sp.intersection(g).area >= CAR_PARK_ON_COMPANY * g.area for sp in grounds):
-                near = g.buffer(CAR_PARK_LANE_M)
-                if not any(ls.intersects(near) and ls.intersection(near).length >= CAR_PARK_LANE_LEAST for ls in lanes):
+                beside = [(CAR_PARK_LANE_M, lanes)] + ([(STREET_PARKING_M, streets)] if tags.get("parking") in STREET_PARKING else [])
+                if not any(ls.intersects(near) and ls.intersection(near).length >= CAR_PARK_LANE_LEAST
+                           for m, lines in beside for near in (g.buffer(m),) for ls in lines):
                     continue
         entry = {"osm_way": wid} | ({"company": best} if best is not None else {}) | {"points": pts} \
-            | {k: v for k, v in tags.items() if k in ("surface", "access")}
+            | {k: v for k, v in tags.items() if k in ("surface", "access") or k == "parking" and v in STREET_PARKING}
         surfaces = {w.tags["surface"] for w, _ in own if w.tags.get("surface") and w.tags.get("service") == "parking_aisle"}
         if "surface" not in entry and len(surfaces) == 1:
             entry["surface"] = surfaces.pop()
@@ -1064,6 +1098,16 @@ PARKING_ENTRY_MAX_M = 60.0
 PARKING_ENTRY_ARM_M = 28.0
 PARKING_ENTRY_MIN_M = 5.0
 PARKING_ENTRY_ANGLE = 45.0
+
+
+def _entry_rest(way, drawn: set):
+    """Parkplatzeinfahrt (_parking_entries) ohne ihren Anfang, den andere Wege schon zeichnen (drawn: deren Knotenpaare); None, wenn nichts bleibt."""
+    if way.tags.get("parking_entry") != "yes":
+        return way
+    k = 0
+    while k + 1 < len(way.nodes) and frozenset(way.nodes[k:k + 2]) in drawn:
+        k += 1
+    return way if k == 0 else Way(id=way.id, nodes=way.nodes[k:], tags=way.tags) if k + 1 < len(way.nodes) else None
 
 
 def _parking_entries(input_path: str, ways: list, excl_access: frozenset) -> list:

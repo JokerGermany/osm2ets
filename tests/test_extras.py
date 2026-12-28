@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Zusätze je Detailstufe: kurze Verbindungen gleicher Stufe, Notfallbuchten, Zufahrten."""
 import numpy as np
+import pytest
 
 from osm2ets.pipeline import build
 
@@ -435,6 +436,105 @@ def test_car_park_strips_beside_an_aisle(tmp_path, profile):
     house.pop("site")
     _dealer_yards([house], parks, [street(-165)])
     assert "site" not in house
+
+
+def test_parking_bays_and_a_lot_behind_an_aisle(tmp_path, profile):
+    """Parkbucht (parking=street_side) neben einer Straße der Karte kommt ins Zwischenformat, ein gewöhnlicher Parkplatz dort nicht. Beginnt die
+    Fahrgasse eines Parkplatzes an einer befahrbaren Straße, gehört er dazu."""
+    from osm2ets.geometry import Projector
+    from osm2ets.pipeline import _car_parks
+    nodes = {40: _pt(220, -154), 41: _pt(260, -154), 42: _pt(260, -156.5), 43: _pt(220, -156.5),
+             50: _pt(300, -154), 51: _pt(340, -154), 52: _pt(340, -156.5), 53: _pt(300, -156.5),
+             60: _pt(500, -200), 61: _pt(560, -200), 62: _pt(560, -260), 63: _pt(500, -260), 64: _pt(530, -190), 65: _pt(530, -250)}
+    ways = [(10, [40, 41, 42, 43, 40], {"amenity": "parking", "parking": "street_side", "surface": "paving_stones"}),
+            (11, [50, 51, 52, 53, 50], {"amenity": "parking", "parking": "surface"}),
+            (12, [60, 61, 62, 63, 60], {"amenity": "parking"}), (13, [64, 65], {"highway": "service", "service": "parking_aisle"})]
+    path = str(write_osm(tmp_path / "bay.osm", nodes, ways)); projector = Projector(profile.crs, (11.5, LAT))
+
+    def street(y):
+        ll = [_pt(200, y), _pt(400, y)]
+        xy = projector.forward(np.array([p[0] for p in ll]), np.array([p[1] for p in ll]))
+        return [[[float(x), float(-y)] for x, y in xy]]
+    assert [(p["osm_way"], p.get("surface"), p.get("parking")) for p in _car_parks(path, projector, 1.0, [], streets=street(-150))] == [(10, "paving_stones", "street_side")]
+    assert _car_parks(path, projector, 1.0, [], streets=street(-140)) == []
+    (lot,) = _car_parks(path, projector, 1.0, [], joints={64})
+    assert lot["osm_way"] == 12 and len(lot["aisles"]) == 1 and _car_parks(path, projector, 1.0, [], joints={99}) == []
+
+
+def test_big_company_in_sight_reached_over_a_longer_way(tmp_path, profile):
+    """Eine benannte Firma mit großem Gebäude neben der Strecke darf weiter weg sein (Weg) als andere; ohne Namen oder mit kleinem Gebäude nicht."""
+    nodes = {1: _pt(-3000, 0), 2: _pt(-200, 0), 3: _pt(3000, 0), 21: _pt(0, -150), 31: _pt(0, -1400), 32: _pt(150, -1400), 33: _pt(150, -400),
+             40: _pt(160, -400), 41: _pt(360, -400), 42: _pt(360, -200), 43: _pt(160, -200),
+             44: _pt(200, -300), 45: _pt(300, -300), 46: _pt(300, -250), 47: _pt(200, -250)}
+    kinds = profile.industry["company_far_kinds"]
+
+    def reach(name, building, **conf):
+        ways = [(1, [1, 2, 3], {"highway": "motorway", "oneway": "no", "ref": "A 9"}), (2, [2, 21], {"highway": "motorway_link", "oneway": "no"}),
+                (3, [21, 31, 32, 33], {"highway": "unclassified"}), (4, [40, 41, 42, 43, 40], {"landuse": "industrial"}), (5, [44, 45, 46, 47, 44], building)]
+        profile.industry.update({"company_max_m": 1000.0, "company_far_m": 3000.0, "company_far_m2": 4000.0, "company_far_near_m": 300.0, "company_far_kinds": kinds} | conf)
+        return [round(c["reach_m"], -2) for c in build(str(write_osm(tmp_path / f"{name}.osm", nodes, ways)), profile, "L1")["companies"]]
+    named = {"building": "industrial", "name": "Gießerei Huber"}
+    assert reach("a", named) == [2400]
+    assert reach("b", {"building": "industrial"}) == [] and reach("c", named, company_far_m2=6000.0) == []
+    assert reach("d", named, company_far_near_m=100.0) == [] and reach("e", named, company_far_m=0.0) == []
+    # nur Firmen, für die es ein Depot mit eigenem Haus gibt (Profil: company_far_kinds)
+    assert reach("f", named | {"name": "Logistik Huber"}) == [] and reach("g", named | {"name": "Logistik Huber"}, company_far_kinds={}) == [2400]
+    assert reach("h", {"building": "retail", "name": "Huber", "shop": "furniture"}) == [2400] and reach("i", {"building": "retail", "name": "Huber", "shop": "doityourself"}) == []
+
+
+def test_company_kinds():
+    """Art einer Firma nach OSM-Schlüssel oder Namen an der Fläche oder einem Gebäude; ein Laden darin zählt nicht."""
+    from osm2ets.config import ConfigError, load_profile
+    from osm2ets.industry import CompanyArea, Target, _big
+    kinds = load_profile("de").industry["company_far_kinds"]
+
+    def big(source="building", m2=5000.0, tags=None, **name):
+        return _big(CompanyArea(Target("w1", "company", []), "industrial", [], names=list(name.values()), named=[{**name, "source": source, "tags": tags or {}}],
+                                buildings=[(0, 0, m2, "industrial")]), 4000.0, kinds)
+    assert big(name="Trompetter Guss") and big(operator="Eisenwerk Martinlamitz") and big(name="Huber", tags={"industrial": "foundry;machine_shop"})
+    assert big(name="Möbel Huber", tags={"shop": "furniture"}) and not big("poi", name="Möbel Huber", tags={"shop": "furniture"})
+    assert not big(name="Guss Huber", m2=900.0) and not big(name="Gussenstadt Logistik") and not big(name="Basell Bayreuth Chemie GmbH")
+    from osm2ets.config import _company_kinds
+    with pytest.raises(ConfigError):
+        _company_kinds({"name": "("}, "industry.company_far_kinds")
+
+
+def test_company_reached_over_the_aisle_around_it(tmp_path, profile):
+    """Um einen Markt führt nur eine Fahrgasse (service=parking_aisle, Einbahn), an ihr hängt seine Rampe: Sie wird zur Straße hinein, die Gasse auf dem
+    Parkplatz nicht. Zwischen ihr und der Straße liegt eine weitere kurze Gasse."""
+    from osm2ets.industry import aisle_rests, read_company_areas
+    nodes = {1: _pt(-3000, 0), 2: _pt(-200, 0), 3: _pt(3000, 0), 21: _pt(0, -150), 31: _pt(60, -150), 32: _pt(400, -150),
+             40: _pt(160, -300), 41: _pt(360, -300), 42: _pt(360, -180), 43: _pt(160, -180), 44: _pt(200, -270), 45: _pt(300, -270), 46: _pt(300, -220), 47: _pt(200, -220),
+             50: _pt(200, -150), 51: _pt(200, -175), 52: _pt(180, -200), 53: _pt(180, -285), 54: _pt(320, -285), 60: _pt(205, -152), 61: _pt(350, -152), 62: _pt(350, -178), 63: _pt(205, -178),
+             64: _pt(340, -175)}
+    aisle = {"highway": "service", "service": "parking_aisle", "oneway": "yes"}
+    ways = [(1, [1, 2, 3], {"highway": "motorway", "oneway": "no", "ref": "A 9"}), (2, [2, 21], {"highway": "motorway_link", "oneway": "no"}),
+            (3, [21, 31, 50, 32], {"highway": "unclassified"}), (4, [40, 41, 42, 43, 40], {"landuse": "retail"}),
+            (5, [44, 45, 46, 47, 44], {"building": "retail", "name": "Möbel Huber", "shop": "furniture"}),
+            (6, [50, 51], aisle), (7, [51, 52, 53, 54], aisle), (8, [51, 64], aisle), (9, [60, 61, 62, 63, 60], {"amenity": "parking"})]
+    path = str(write_osm(tmp_path / "ring.osm", nodes, ways)); classes = frozenset({"unclassified", "service"})
+    assert [(w.id, w.tags) for w, _ in aisle_rests(path, classes)] == [(6, {"highway": "service"}), (7, {"highway": "service"})]
+    (ca,) = read_company_areas(path, classes, aisle_m2=4000.0)
+    assert ca.gated and ca.entrances == [7] and [w.id for w in ca.aisles] == [6]
+    assert not any(c.gated or c.aisles for m2 in (None, 6000.0) for c in read_company_areas(path, classes, aisle_m2=m2))
+    model = build(path, profile, "L1")
+    (c,) = model["companies"]
+    assert c["gated"] and c["entrances"] == [7]
+    runs = [(w, run["role"], run["oneway"]) for r in model["roads"] for run in r["runs"] for w in run["osm_ways"] or [] if w in (6, 7, 8)]
+    assert {w for w, _, _ in runs} == {6, 7} and all(role == "connector" and not one for _, role, one in runs)
+
+
+def test_parking_entry_starts_behind_a_works_road():
+    """Führt eine Werkszufahrt über dieselbe Einfahrt wie eine Parkplatzeinfahrt, beginnt diese erst hinter ihr."""
+    from osm2ets.osmread import Way
+    from osm2ets.pipeline import _entry_rest
+    way = Way(id=1, nodes=[1, 2, 3, 4], tags={"highway": "service", "parking_entry": "yes"})
+
+    def rest(*pairs, w=way):
+        return _entry_rest(w, {frozenset(p) for p in pairs})
+    assert rest((9, 1), (3, 4)) is way and rest((2, 1), (2, 3)).nodes == [3, 4] and rest((1, 2), (2, 3), (3, 4)) is None
+    other = Way(id=2, nodes=[1, 2], tags={"highway": "service"})
+    assert rest((1, 2), w=other) is other
 
 
 def test_transport_company_tag_and_own_area(tmp_path, profile):

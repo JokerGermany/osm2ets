@@ -17,7 +17,7 @@ public static class PrefabFootprint
     public static int Unfitted;
 
     public static void Register(Prefab pf, PrefabDescriptor ppd) => Ppd[pf] = ppd;
-    public static void Reset() { Ppd.Clear(); Areas.Clear(); Tilted.Clear(); Flush.Clear(); Unfitted = 0; }
+    public static void Reset() { Ppd.Clear(); Areas.Clear(); Pockets.Clear(); Tilted.Clear(); Flush.Clear(); Unfitted = 0; }
 
     /// <summary>
     /// Flächen-Prefabs ohne Fahrspuren in der .ppd (Firmen-Depots): Umriss in der Welt. Ihr Inneres zählt
@@ -26,7 +26,53 @@ public static class PrefabFootprint
     /// </summary>
     private static readonly List<(Prefab Pf, List<Vector2> Zone)> Areas = [];
     public const float AreaStep = 4f;
-    public static void RegisterArea(Prefab pf, List<Vector2> zone) => Areas.Add((pf, zone));
+    public static void RegisterArea(Prefab pf, List<Vector2> zone, Func<Vector2, float>? ground = null)
+    {
+        Areas.Add((pf, zone));
+        if (ground is null || Descriptor(pf) is not { } ppd || !Fit(pf, ppd, out var rot, out var tr)) return;
+        Pockets.Add((pf, zone, p => ground(Rot(-rot, p - tr)), new(zone.Min(v => v.X), zone.Min(v => v.Y)), new(zone.Max(v => v.X), zone.Max(v => v.Y))));
+        TerrainFill.FineAreas.Add([.. zone]);
+    }
+    /// <summary>Höfe, die stellenweise tiefer liegen als ihre Tore (Laderampen).</summary>
+    private static readonly List<(Prefab Pf, List<Vector2> Zone, Func<Vector2, float> Ground, Vector2 Min, Vector2 Max)> Pockets = [];
+    /// <summary>So weit (m) neben dem Umriss liegt das Gelände schon unten: Der Rand des Hofs ist eine Mauer, davor bliebe sonst Gras auf dem Asphalt.</summary>
+    public const float PocketRim = 1f, PocketReach = 2f;
+
+    /// <summary>Höchste Geländehöhe an einer Stelle, an der ein Hof tiefer liegt als seine Tore; +∞ sonst. Sonst gilt unter ihm die Höhe der Tore
+    /// (<see cref="AreaPoints"/>), und das Gras stünde vor den Rampen bis 1,5 m hoch auf dem Hof.</summary>
+    public static float Pocket(Map map, float x, float z)
+    {
+        float h = float.PositiveInfinity; var p = new Vector2(x, z);
+        foreach (var (pf, zone, ground, min, max) in Pockets)
+        {
+            if (x < min.X - PocketRim || x > max.X + PocketRim || z < min.Y - PocketRim || z > max.Y + PocketRim || !map.MapItems.ContainsKey(pf.Uid)) continue;
+            var q = p;
+            if (!InPoly(p, zone))
+            {
+                q = Nearest(p, zone);
+                if (Vector2.Distance(p, q) > PocketRim) continue;
+            }
+            // tiefer als alles bis PocketReach m daneben: Die Eckpunkte des Geländes liegen 1–2 m auseinander, der Asphalt darüber deckt es zu
+            float g = 0;
+            for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) { var n = q + new Vector2(i, j) * PocketReach; if (i == 0 && j == 0 || InPoly(n, zone)) g = MathF.Min(g, ground(n)); }
+            if (g > -0.05f) continue;
+            var (h0, slope, o) = Plane(pf);
+            h = MathF.Min(h, h0 + Vector2.Dot(slope, p - o) + g - JunctionDrop);
+        }
+        return h;
+
+        static Vector2 Nearest(Vector2 p, List<Vector2> zone)
+        {
+            var best = zone[0];
+            for (int i = 0; i < zone.Count; i++)
+            {
+                var a = zone[i]; var ab = zone[(i + 1) % zone.Count] - a; float l2 = ab.LengthSquared();
+                var q = a + ab * (l2 < 1e-6f ? 0 : Math.Clamp(Vector2.Dot(p - a, ab) / l2, 0, 1));
+                if (Vector2.DistanceSquared(p, q) < Vector2.DistanceSquared(p, best)) best = q;
+            }
+            return best;
+        }
+    }
 
     private static List<Vector3> AreaPoints(Map map)
     {

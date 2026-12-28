@@ -351,7 +351,11 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
    ein Depot (siehe unten). Stehen in einem Gewerbegebiet mehrere benannte Firmengebäude mit mindestens
    `industry.company_site_m2` (1500 m² Grundfläche, 0 = aus), bekommt jedes ein eigenes Grundstück: 50 m um das
    Gebäude, höchstens halb bis zu anderen Gebäuden, nicht über öffentliche Straßen; je Gebiet höchstens
-   `industry.company_sites_max` (4), die größten zuerst.
+   `industry.company_sites_max` (4), die größten zuerst. Möbelhäuser und Gießereien, deren Gebäude der Writer
+   durch ein Depot mit eigenem Haus ersetzt (`industry.company_far_kinds`: OSM-Schlüssel oder Name), dürfen bis `industry.company_far_m`
+   (2000 m Weg, 0 = aus) entfernt sein, wenn man sie von der Strecke aus sieht: Gebäude ab `industry.company_far_m2` (4000 m²), höchstens
+   `industry.company_far_near_m` (300 m) neben ihr. Führt keine andere Straße hinein, zählt bei ihnen auch die Fahrgasse um das Gebäude
+   (`service=parking_aisle` neben den Parkplätzen) als Zufahrt, samt ihrem Stück bis zur nächsten Straße.
 2. **Kurze Verbindungen gleicher Stufe**: ein Weg über andere Straßen, höchstens 500 m
    lang, der zwei Straßen der Stufe verbindet, z. B. das Stück Bundesstraße zwischen zwei
    Autobahnrampen in L1. Schleifen, die an beiden Enden an einer Autobahn- oder
@@ -476,6 +480,8 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
    - **Bahnsteige** (`railway=platform`, `railway.platforms`; Fläche, Multipolygon oder Linie, nicht unterirdisch): Liegt einer höchstens 4 m
      neben einem Gleis, das höchstens 300 m weiter ohnehin gezeigt wird, läuft es an ihm entlang und bis 30 m dahinter, vor dem nächsten Bahnübergang
      nur bis 15 m an die Straße; Überholgleise kommen mit. Bahnsteige ohne gezeigtes Gleis entfallen. Aufbau im Writer: siehe „Bahnsteige“.
+     Fuß- und Radwege, die höchstens 1,5 m neben seinem Umriss enden, kommen bis zum nächsten Weg der Karte dazu (höchstens 150 m): Ein Bahnsteig
+     ist kein Knoten des Wegenetzes, sein Zugang sieht sonst wie eine Sackgasse aus.
    - Modellbreiten (5 m bzw. 11 m) geschätzt, Randstreifen `shldr_rail` nicht gesetzt; ob KI-Züge an
      den offenen Gleisenden sauber verschwinden, ist ungeprüft.
    - Feld-/Fußwege werden nie über ein Gleis hinweg auf dessen andere Seite geschoben.
@@ -500,6 +506,9 @@ Service-Wege in beide Richtungen haben keine Fahrbahnmarkierung (Variante `no_la
 keiner Straße.
 
 An Feld-, Fuß- und Radwegen sowie Parkplatzgassen setzt der Writer keine Kreuzungs-Prefabs.
+Ausnahme: Der Anfang einer Gasse, die von einer Straße auf einen Parkplatz führt, wird als dessen Einfahrt gebaut (`service: parking_entry`), mit Kreuzung.
+Die Straße endet kurz hinter dem Rand des Platzes, der Rest ist sein Asphalt; zweigt die Gasse direkt am Platz von einer Zufahrt ab, gibt es gar kein Stück
+Straße.
 Die Modellbreite von `ger4` und `blke27` (4,5 m) ist geschätzt, nicht vermessen. Nie dabei:
 Treppen, Baustellen, geplante Straßen, Rennstrecken, Busspuren; in L1–L4 außerdem
 Parkplatzgassen, Grundstückszufahrten und Wege ohne Kfz-Zugang.
@@ -584,7 +593,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
   `source` = `area`|`building`|`poi`, `tags` des Objekts), `tags` (Kategorie-Schlüssel → Werte, `;`-getrennt),
   `reach_m` (Weglänge der Zufahrt) und `buildings[]` (`center`, `area`, `building`) – siehe Firmen.
 - `car_parks[]`: ebenerdige Parkplätze auf diesen Flächen mit `osm_way`, `company` (OSM-Weg der Firmenfläche),
-  `points` [x, z], `surface`, `access`, `aisles` [x, z] – siehe Parkplätze auf Firmenflächen.
+  `points` [x, z], `surface`, `access`, `parking` (nur Parkbuchten an einer Straße: `street_side` …), `aisles` [x, z] – siehe Parkplätze auf Firmenflächen.
 - `rest_areas[]`: Rastplätze mit `osm_way`, `name`, `points` [x, z], `parking[]` (`osm_way`, `points`, `hgv`, `capacity`, `capacity_hgv`,
   `surface`) und `furniture[]` (`osm_node`, `kind` = `picnic_table`|`bench`, `position` [x, z]) – siehe Rastplätze.
 - `signs`: Beschilderung aus OSM (Positionen [x, z]): `priority[]` (`traffic_sign=DE:301`), `right_of_way[]` (`highway=give_way|stop`: `osm`, `kind`, `position`, `heading`
@@ -824,8 +833,11 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
 - Straßen, die neben einer Autobahn oder Rampe zur Seite rücken, behalten ihre Enden an Prefabs; die Verschiebung läuft dort auf 25 m aus
   (`OSM2ETS_PUSH_PREFABENDS=0`: wie früher). Bleibt am Prefab ein S-Knick ab 14°, wird er ein Bogen bis 45 m Länge (aus: `OSM2ETS_NO_ENDCURVES=1`).
   Knickt eine Straße zwischen zwei nahen Prefabs (bis 70 m) über 60° ab, liegt dort ein Bogen von Prefab zu Prefab (aus: `OSM2ETS_NO_PLAINSMOOTH=1`).
-  Wege weichen auf die andere Seite einer Straße nur aus, wenn es dort weniger eng ist und mindestens ein
-  Viertel der Strecke daneben eingeengt ist (nicht wegen einer einzelnen Engstelle).
+- Feld- und Fußwege neben einer Straße halten 2,5 m Grün zu ihr. Reicht der Platz bis zur nächsten Straße oder Zufahrt dafür nicht, laufen sie in der Mitte
+  dazwischen, solange mindestens 0,3 m Luft bleiben. Vor einem Parkplatz, neben dem der Weg in OSM läuft, wird der Streifen schmaler, statt dass der Weg über
+  die Stellplätze führt. Auf die andere Seite einer Straße wechseln sie nur, wenn mindestens ein Viertel der Strecke daneben zu eng ist (nicht wegen einer
+  einzelnen Engstelle) und dort deutlich weniger vom Weg unter einer Fahrbahn verschwindet; neben einem Kreuzungs-Prefab bleiben sie an allen Spuren auf
+  derselben Seite, wenn das besser ist, als jeder einzeln auszuweichen (`MinorPush.cs`).
 - Fuß- und Radwege liegen unter der Straße, nie darauf: Wo einer mitten auf ihr endet oder sie quert, ist er zwischen den Rändern unterbrochen;
   seine Enden reichen 0,5 m weit und 12 cm tiefer unter den Fahrbahnrand. Endet die Straße selbst an einem Weg, der weiterläuft, biegt sie auf den
   letzten Metern rechtwinklig ein und reicht nur unter dessen Rand, der Weg läuft unverändert durch (aus: `OSM2ETS_NO_FOOT_TEES=1`; Stichwege unter 30 m bleiben,
@@ -849,8 +861,9 @@ sich mit `osm2ets-writer extract --game … --paths liste.txt --out …` aus den
   seinen Wänden.
 - Ein freier Rechtsabbieger, der spitz in eine Kreuzung mit drei anderen Straßen läuft, endet am Fahrbahnrand. Ein befahrbarer nur, wenn man auf den anderen
   Straßen nach höchstens 300 m an seinen Anfang kommt; dann übernimmt die Kreuzung das Abbiegen, und man sieht ihn nur noch. An einer
-  2+1-Straße gilt das auch ohne weitere Straße (dafür gibt es kein Prefab); ein an beiden Enden gelöster entfällt.
-- Zwei Zufahrten weniger als 10 m nebeneinander auf derselben Seite einer nur sichtbaren Straße rücken auseinander, bis ihre Einmündungen direkt
+  2+1-Straße gilt das auch ohne weitere Straße (dafür gibt es kein Prefab); ein an beiden Enden gelöster entfällt. Münden neben einem auf dem Stück, das seine
+  Einmündung braucht (40 m), Grundstückszufahrten, die man nur sieht, enden stattdessen sie am Fahrbahnrand, und er behält sein Prefab.
+- Zwei Zufahrten weniger als 10 m nebeneinander auf derselben Seite einer Straße rücken auseinander, bis ihre Einmündungen direkt
   aneinander passen (15,2 m, jede höchstens 5,5 m; aus: `OSM2ETS_NO_DRIVESPREAD=1`). Kommt gleich hinter einer die nächste Kreuzung, rückt sie weniger;
   läge diese Kreuzung danach mehr als 4 m neben ihrer Stelle, läuft die Zufahrt dort durch, und der dritte Weg endet an ihrem Rand. Fehlt der Platz
   oder liegen sie unter 6,5 m auseinander, behält eine die Einmündung, die kürzere endet davor.
@@ -990,7 +1003,13 @@ Firmen-Item, damit dort Fracht abgeholt und abgeliefert werden kann:
   Großhandelslager `at_0j005` (60 × 80 m), Supermarkt `at_0j00a`/`at_0j00a1` (60 × 67 m, Eingang auf
   verschiedenen Seiten), Baumaschinen-Service `at_0j00c`/`at_0j00c1` (76 × 129 m), Baustelle `d_con_1a001`
   (86 × 90 m), Chemiewerk `d_che_plant3` (105 × 94 m), Krone-Werk `07005`, Feldbinder-Werke `de_2x003`/`de_2x004`,
-  Händler `dealer3`/`dealer27`/`dealer29`. Die Prefab-Variante bringt die Schilder der Firma.
+  Händler `dealer3`/`dealer27`/`dealer29`, Möbelhaus `at_0j00e` (IKA, 68 × 120 m), Gießerei `at_0j006` (ITCC, 98 × 125 m) und Fabrik `at_0j008`
+  (95 × 91 m). Die Prefab-Variante bringt die Schilder der Firma.
+- **Depots mit eigenem Haus** (`HouseDepots.cs`): Möbelhäuser (`shop=furniture` an einem Gebäude ab 4000 m²) und Gießereien, Stahl- und Eisenwerke
+  (`industrial=foundry|steelmaking|…` oder am Namen: Guss, Gießerei, Stahlwerk …; ab 3000 m²) bekommen ein Depot, dessen Haus an die Stelle des Gebäudes aus OSM
+  kommt: gerade zu ihm, höchstens 40 m daneben, das Möbelhaus mit der Ladenfront zum Parkplatz. Das Gebäude selbst entfällt, mit ihm die Nebengebäude unter dem
+  Hof. Die Zufahrt führt von einer Straße auf der Fläche (Einmündung) oder über die Straße hinein zu einem der Tore, in Bögen ab 12 m Radius; eine
+  Umfahrung, an der sie hängt, bleibt ganz. Passt keines, wird wie bei den übrigen Firmen ein Platz daneben gesucht.
 - **Lage:** Einmündung (T-Prefab wie bei der Tankstelle) an einer Zweirichtungsstraße 1+1 des Navi-Netzes vor
   oder auf der Fläche – Service-Wege nur als Hofstraße (Einmündung auf oder bis 15 m an der Fläche); nie an
   Gleisen, Sichtstücken (Rolle `visible`: GPS meidet sie, oft ohne Anschluss – v341 hängte EuroGoodies und die
@@ -1010,7 +1029,8 @@ Firmen-Item, damit dort Fracht abgeholt und abgeliefert werden kann:
   Parkplätze lässt es möglichst frei (der überdeckte Anteil kostet bis 60 m Wertung): Von einem ab 1000 m² bleiben zwei Drittel oder 2000 m², sonst gibt es kein Depot.
   Service-Wege des Grundstücks zwischen Straße und Depot enden vor der Zufahrt; verlöre sie dadurch selbst ihren Anschluss, wird eine andere Stelle genommen.
 - **Umgebung:** OSM-Gebäude (3 m Abstand), Bäume und Parkplatz-Auslöser im Depot entfallen; das Gelände
-  schließt mit Böschungen an den Hof an (Depotfläche zählt wie Prefab-Spuren). Das Depot ist für die
+  schließt mit Böschungen an den Hof an (Depotfläche zählt wie Prefab-Spuren). Wo der Hof vor Laderampen tiefer liegt als seine Tore
+  (`DepotDef.Ground`, bis 1,5 m), liegt auch das Gelände darunter tiefer, sonst stünde Gras darin. Das Depot ist für die
   Sperrbaken ein Ziel (wie eine Tankstelle).
 - **Firma und Stadt:** TruckLib legt das Firmen-Item mit dem Prefab an (CompanyPoint der `.ppd`); Firma und
   Stadt setzt der Writer, sobald die Städte stehen: nächste Stadt der Karte, in der die Firma und das
@@ -1186,10 +1206,16 @@ Parkplatz liegt die Kontextfläche `commerce_s` („[context][zone] Commercial z
 tagsüber mehr Autos als nachts.
 Ungeprüft im Spiel: Aussehen der Markierung und der Untergründe, Richtung der Autos, ob der Pool ohne Landesangabe am Ort Autos liefert.
 
+Parkbuchten an einer Straße (`parking=street_side|on_kerb|half_on_kerb|layby`, höchstens 7 m neben ihrer Mitte) kommen neben jeder Straße der Karte dazu,
+nicht nur neben Fahrgassen. Eine höchstens 4 m tiefe rückt an den Rand der gebauten Straße, die oft breiter ist als in OSM und hinter einer Kreuzung ein paar Meter
+neben ihrer Linie laufen kann (`KerbBays`), folgt ihr im Bogen und endet mit ihr. Die Autos stehen darin hintereinander in Fahrtrichtung, auf der Höhe der Straße
+daneben; Tempolimit-Schilder stehen nicht darin.
+
 Parkplätze ohne Depot daneben folgen der Neigung des Geländes. Belegt wird die ganze Fläche: Reihen beiderseits der Fahrgassen aus OSM (auch gewöhnlicher
 Service-Wege auf dem Platz) und entlang einer Einbahn-Schleife, das Innere großer Plätze aufgefüllt, in rund 4 m breiten Streifen Autos längs am Bordstein.
 Liegen zwei parallele Fahrgassen in OSM etwas zu dicht für zwei Reihen Rücken an Rücken, rücken diese bis auf 1,75 m an die Linien heran, solange jede
-Gasse bis zur Reihe gegenüber mindestens 4,5 m breit bleibt (`LaneFor`).
+Gasse bis zur Reihe gegenüber mindestens 4,5 m breit bleibt (`LaneFor`). Auf einem schmalen Platz genügt vor einer Reihe am Rand eine Gasse von 4,2 m; ein Haus
+oder Hof dahinter stört nicht.
 Auf jedem siebten Platz steht ein Transporter (`traffic.parked.van`). Läuft hinter einer Kante ein Fußweg schräg weg, richtet sich eine kurze Reihe
 dort nach dem Fußweg, wenn so mindestens zwei Autos mehr passen (`FootRows`). Der Asphalt reicht bis unter die ganze Reihe
 (`ParkEdges.Attach`), und jedes Geländeviereck unter Stellplätzen wird als Parkplatz bemalt (`Landcover.RowFloors`). Ein Viereck wird immer ganz
@@ -1470,7 +1496,8 @@ auf Säulen und italienische Bahnsteige mit Dach auf ganzer Länge); wie an Bahn
 
 Belag nach `surface=*` (`platforms.surfaces`), ohne Angabe Pflaster. Ausstattung nach den OSM-Merkmalen des Bahnsteigs: `shelter=yes` ein Wartehäuschen, `bench=yes` alle 60 m eine Bank, `bin=yes` daneben je ein Abfalleimer, `lit=yes` alle 25 m eine Lampe
 (außer dort sind schon Laternen gemappt). Das Häuschen steht in der Ausbuchtung des Umrisses; hat ein schmaler Bahnsteig keine, bekommt er dahinter eine. Breiten sind je Bahnsteig
-gleichbleibend, Enden senkrecht, ohne Rampen. Das Protokoll nennt weggelassene; `OSM2ETS_PLATFORMDBG=1` nennt jedes Stück. Aus: `OSM2ETS_NO_PLATFORMS=1`.
+gleichbleibend, Enden senkrecht. Fußwege, die an ihm enden, führen bis an ihn heran (von vorn auf die Mitte seines Endes, von der Seite an die Hinterkante) und
+steigen davor auf seine Höhe, mit 8 % Neigung, wo der Weg lang genug ist (`Platforms.Reach`). Das Protokoll nennt weggelassene; `OSM2ETS_PLATFORMDBG=1` nennt jedes Stück. Aus: `OSM2ETS_NO_PLATFORMS=1`.
 
 ## Mauern
 

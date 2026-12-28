@@ -68,6 +68,8 @@ public static partial class Junctions
             {
                 ("retail", "grocery") => Vals("shop").Any(s => s is "supermarket" or "convenience" or "grocery") || MarketRe.IsMatch(all) ? 0 : -1,
                 ("retail", _) => shop ? 0 : Vals("building").Contains("retail") ? 1 : -1,
+                ("furniture", _) => Vals("shop").Contains("furniture") ? 0 : shop ? 1 : -1,
+                ("steel", _) => SteelRe.IsMatch(all) || Vals("industrial").Any(SteelIndustry.Contains) ? 0 : generic ? 1 : -1,
                 ("construction", _) => BauRe.IsMatch(all) || Vals("craft").Any(c => c is "builder" or "construction" or "roofer" or "carpenter")
                                        || Vals("industrial").Any(i => i is "construction" or "building_materials") ? 0 : generic ? 1 : -1,
                 ("chemical", _) => ChemRe.IsMatch(all) || Vals("industrial").Any(i => i is "chemical" or "oil" or "refinery") ? 0 : generic ? 1 : -1,

@@ -149,6 +149,7 @@ public static class MapWriter
         }
         else { RestAreas.Tees.Clear(); RestAreas.Transitions.Clear(); OneWayForks.Nodes.Clear(); SmallRounds.Nodes.Clear(); TwinMerge.Splits.Clear(); TwinMerge.Tight.Clear(); TwinMerge.Changes.Clear(); }
         Time("vor Depots");
+        int culverts = Junctions.Culverts(valid);       // vor den Depots: An einer Straße mit Brücke bekommen sie keine Einmündung
         if (prefabs is not null) { Junctions.PrepareSlips(valid, warnings); Junctions.PrepareFuel(valid, warnings); Junctions.PrepareDepots(valid, prefabs.Get, input.TerrainGrid, warnings); }
         RProbe("Depots", valid);
         if (OsmBuildings.EndsBeforeWalls(valid, input.Buildings) is var (wallEnds, wallDrops) && wallEnds + wallDrops > 0)
@@ -157,7 +158,7 @@ public static class MapWriter
         Junctions.JoinSight(valid);
         if (Junctions.JoinAcrossFoot(valid) is > 0 and var footJoins)
             warnings.Add($"Info: {footJoins} kurze Straßenstücke zwischen Kreuzung und querendem Fuß-/Radweg mit der Straße dahinter verbunden");
-        if (Junctions.Culverts(valid) is > 0 and var culverts)
+        if ((culverts += Junctions.Culverts(valid)) > 0)
             warnings.Add($"Info: {culverts} Brücken bis {Junctions.CulvertMax:0} m über Bäche dicht an einer Kreuzung als Durchlass gebaut (Straße auf dem Boden)");
         if (Driveways.NarrowMinor(valid, input.Companies) is > 0 and var minorKm)
             warnings.Add($"Info: {minorKm:0.0} km Wohn- und Nebenstraßen ohne Markierung, die nur Sichtstück sind, schmal gebaut");
@@ -179,6 +180,7 @@ public static class MapWriter
             Driveways.InNetwork.Clear();
             if (input.TerrainGrid is { Nx: > 1, Nz: > 1 } tge && Driveways.Join(input, valid, mapping.Resolve, (x, z) => tge.HeightAt(x, z)) > 0)
                 warnings.Add($"Info: Grundstückszufahrten im Straßennetz: {Driveways.NetBuilt} Wege, {Driveways.Joined} Einmündungen/Gabelungen, {Driveways.Merged} als vierter Arm einer nahen Kreuzung");
+            Platforms.MarkWays(input.Platforms, valid);
             Junctions.DetachMinorWays(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.Detached.AddRange(SmallRounds.Rest.Where(e => valid.Contains(e.R))); Junctions.PrepareFork21(valid, warnings); int lc = Junctions.SplitLaneChanges21(valid); if (lc > 0) warnings.Add($"Info: {lc} Wechsel 2+1 ↔ Landstraße innerhalb einer OSM-Linie geteilt (Übergangs-Prefab)"); Junctions.PrepareUnT(valid, warnings); Junctions.PrepareT12(valid); plain21 = Junctions.PlainLaneChanges(valid, warnings); int s50 = Junctions.PrepareSide50(valid); if (s50 > 0) warnings.Add($"Info: {s50} kurze 2+1-Abschnitte vor einer Kreuzung: Übergang (50 m) liegt ganz auf der Landstraße davor"); }
         if (Environment.GetEnvironmentVariable("OSM2ETS_NOCENTER") is null) LaneCentering.Apply(valid, mapping.Resolve, plain21);
         if (LaneCentering.Shifted > 0) warnings.Add($"Info: {LaneCentering.Shifted} Straßen seitlich versetzt (Modell mittig auf OSM-Linie)");
@@ -260,6 +262,7 @@ public static class MapWriter
             if (ForkSpread.Apply(valid, run => mapping.Resolve(run).Width) is { Count: > 0 } spread)
                 warnings.Add($"Info: {spread.Count} Gabelungen dicht neben ihrer Straße in zwei Einmündungen aufgeteilt: Knoten {string.Join(", ", spread)}");
             Junctions.YieldVisible(valid, run => mapping.Resolve(run).Width / 2, warnings);
+            Junctions.YardsBesideSlips(valid, run => mapping.Resolve(run).Width / 2, warnings);
             int collapsed = Junctions.CollapseShortLinks(valid); Junctions.SpreadShortLinks(valid);
             if (collapsed > 0) warnings.Add($"Info: {collapsed} Kreuzungen dicht nebeneinander (Verbindung unter {Junctions.CollapseMax:0} m) zu einer zusammengefasst");
             Junctions.MergeSameSide(valid, run => mapping.Resolve(run).Width / 2, warnings);
@@ -518,7 +521,7 @@ public static class MapWriter
                     if (!e.Runs.Any(x => x.Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link")) SubdivideLinear(e, MinorPush.Sample);
             MinorPush.Apply(valid, run => { var st = mapping.Resolve(run); return (st.Width / 2, st.ModelCenter); }, pfObs, warnings, links: true);
             MinorPush.Apply(valid, run => { var st = mapping.Resolve(run); return (st.Width / 2, st.ModelCenter); }, pfObs, warnings);
-            MinorPush.Apply(valid, run => { var st = mapping.Resolve(run); return (st.Width / 2, st.ModelCenter); }, pfObs, warnings, tracks: true, junctions: junctionLanes);
+            MinorPush.Apply(valid, run => { var st = mapping.Resolve(run); return (st.Width / 2, st.ModelCenter); }, pfObs, warnings, tracks: true, junctions: junctionLanes, onPark: CarParks.OnPark(input.CarParks));
             if (LaneGaps.Apply(valid, run => mapping.Resolve(run) is var st ? (st.Width / 2 - st.ModelCenter, st.Width / 2 + st.ModelCenter) : default) is { Count: > 0 } gaps)
                 warnings.Add($"Info: {gaps.Count} Zufahrten von einer Straße dicht daneben weggerückt, höchstens {gaps.Max(g => g.M):0.0} m: {string.Join(", ", gaps.Select(g => g.Id))}");
             RProbe("push", valid);
@@ -846,8 +849,11 @@ public static class MapWriter
                     Console.Error.WriteLine($"{e.Id}[{i}] mid {m} y {e.Points[i][1]:0.0} w {styles[e][i].Width} L {styles[e][i].TerrainLeft} R {styles[e][i].TerrainRight}");
             }
         }
+        if (CarParks.Enabled && CarParks.KerbBays(input.CarParks, valid, styles, junctionPlans) is > 0 and var bays) warnings.Add($"Info: {bays} Parkbuchten an den Rand ihrer Straße gelegt");
         int entriesCut = CarParks.ShortenEntries(input, valid, styles);
         if (entriesCut > 0) warnings.Add($"Info: {entriesCut} Parkplatzeinfahrten kurz hinter dem Rand der Fläche beendet (Rampe auf die Höhe des Platzes)");
+        if (mapping.Platforms is { } rampSpec && Platforms.Reach(input.Platforms, rampSpec, valid, styles) is > 0 and var ways)
+            warnings.Add($"Info: {ways} Fußwege zu Bahnsteigen bis auf deren Höhe geführt");
         if (Overlaps.TrimLooseEnds(valid, styles) is > 0 and var loose) warnings.Add($"Info: {loose} offene Wegenden neben einer anderen Fahrbahn gekürzt, bis sie nicht mehr übereinanderliegen");
         RProbe("final", valid);
         // Übergänge Asphalt ↔ Schotter liegen auf ihrer eigenen Straße: nur deren Anschlüsse würden gemeldet
@@ -1309,6 +1315,7 @@ public static class MapWriter
             var cover = TerrainFill.WideRoadTerrain && CoverCap.Enabled ? CoverCap.Build(valid, firstItem, lastItem, styles) : null;
             cover?.AddPrefabLanes(PrefabFootprint.Centres3(map));
             TerrainFill.FinePrefabLanes = PrefabFootprint.KitLanes(map);
+            TerrainFill.Pocket = (x, z) => PrefabFootprint.Pocket(map, x, z);
             Viewshed.Result? vs = null;
             if (Viewshed.Enabled)
             {
@@ -1953,7 +1960,7 @@ public static class MapWriter
     public const double TurnLaneMax = 100;
 
     /// <summary>Dreispurige Zweirichtungsabschnitte (lanes=3, 2+1) am Ende einer Straße, höchstens
-    /// <see cref="TurnLaneMax"/> m lang, an einer Kreuzung (≥ 3 Wegenden) und mit einem schmaleren Abschnitt
+    /// <see cref="TurnLaneMax"/> m lang (doppelt so lang an einer Straße, die man nur sieht), an einer Kreuzung (≥ 3 Wegenden) und mit einem schmaleren Abschnitt
     /// davor: in OSM eine Abbiegespur, keine 2+1-Strecke – zweispurig bauen (sonst Wechsel-Prefab und
     /// 2+1-Arm direkt an der Kreuzung, beides passt dort nicht).</summary>
     internal static int TurnLaneRuns(List<RoadEntry> roads)
@@ -1972,8 +1979,8 @@ public static class MapWriter
                 var before = r.Runs.Count < 2 ? null : atStart ? r.Runs[1] : r.Runs[^2];
                 // Sichtstück, das noch vor dem schmaleren Abschnitt abgeschnitten ist oder ganz dreispurig von Kreuzung zu Kreuzung führt: ebenso
                 // (es fährt dort niemand, und an der dreispurigen Straße fände die Kreuzung kein Prefab)
-                bool sight = before is null && r.Role == MappingConfig.VisibleRole;
-                if (run.Oneway || run.Lanes != 3 || !(sight || before is { Lanes: null or <= 2 })) continue;
+                bool sight = r.Role == MappingConfig.VisibleRole;
+                if (run.Oneway || run.Lanes != 3 || !(sight && before is null || before is { Lanes: null or <= 2 })) continue;
                 double len = 0;
                 for (int i = run.From; i < run.To; i++)
                 {

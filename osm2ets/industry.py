@@ -78,6 +78,7 @@ class Target:
     reach: float | None = None                  # Weglänge vom Netz (m), wenn angebunden (connect)
     gated: bool = False                         # nur über eine Straße tief in die Fläche erreichbar (GATE_DEPTH_M)
     site: bool = False                          # Grundstück in einem geteilten Gewerbegebiet (split_sites)
+    max_m: float | None = None                  # so weit (Weg, m) darf das Ziel entfernt sein, wenn mehr als sonst (far_companies)
 
 
 # Firmen (Writer: Depot-Prefab mit Firmen-Item): Gewerbe-, Industrie- und Handelsflächen mit mindestens einem
@@ -125,6 +126,8 @@ class CompanyArea:
     # größten Tiefe innen; Tags wie read_ways, ohne access – auch gesperrte Wege (access=private|no,
     # service=driveway): die Pipeline nimmt sie für die Firma mit, sie sind dort die Werkszufahrt
     area_ways: list = field(default_factory=list)
+    # nur über Fahrgassen erreichbar (read_company_areas): die Stücke draußen bis zur nächsten Straße [osmread.Way]
+    aisles: list = field(default_factory=list)
     # Grundstück einer Firma in einem Gewerbegebiet mit mehreren (split_sites): das ganze Gebiet; Lage der berechneten Umrisspunkte
     parent: "CompanyArea | None" = None
     locs: dict = field(default_factory=dict)
@@ -153,7 +156,8 @@ def _ring_area_m2(ll) -> float:
     return abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(xy, xy[1:]))) / 2
 
 
-def read_company_areas(path: str, entrance_classes: frozenset | None = None, site_m2: float = 0.0, max_sites: int = 4) -> list[CompanyArea]:
+def read_company_areas(path: str, entrance_classes: frozenset | None = None, site_m2: float = 0.0, max_sites: int = 4,
+                       aisle_m2: float | None = None, aisle_kinds: dict | None = None) -> list[CompanyArea]:
     """Firmenflächen (geschlossene Wege landuse=commercial|industrial|retail) mit mindestens einem
     Firmengebäude darin; dazu Namen/Marken und Kategorie-Tags der Fläche, ihrer Gebäude und der Punkte
     (shop/craft/office/company/industrial/…) darin. Geschlossene Wege mit company=transport (Speditionen)
@@ -161,7 +165,9 @@ def read_company_areas(path: str, entrance_classes: frozenset | None = None, sit
     Firmenfläche liegen. Multipolygon-Relationen werden (noch) nicht ausgewertet.
     entrance_classes: Straßenklassen, deren Wege als Straße in eine Firmenfläche zählen (CompanyArea.area_ways,
     siehe GATED_LANDUSE); None = nicht suchen. site_m2, max_sites: Gebiete mit mehreren Firmen in Grundstücke teilen
-    (split_sites; 0 = nicht teilen)."""
+    (split_sites; 0 = nicht teilen). aisle_m2, aisle_kinds: Zu einer benannten Firma dieser Art (_big) mit einem Gebäude ab so viel m² führt,
+    wenn keine Straße, vielleicht eine Fahrgasse neben den Parkplätzen (aisle_rests): die Umfahrung eines Markts mit seiner Laderampe;
+    None = nicht suchen."""
     areas, blds, pois, transport, hws = [], [], [], [], []
     road_classes = (entrance_classes or frozenset()) - NO_ENTRANCE_CLASSES
 
@@ -254,6 +260,17 @@ def read_company_areas(path: str, entrance_classes: frozenset | None = None, sit
         out.extend(split_sites(ca, [(x[5], x[4], x[6], x[2]) for x in inner], site_m2, max_sites, streets) if site_m2 > 0 else [ca])
     if hws:
         _find_entrances([ca for ca in out if ca.landuse in GATED_LANDUSE], hws)
+        rest = [ca for ca in out if aisle_m2 is not None and ca.landuse in GATED_LANDUSE and not ca.gated and _big(ca, aisle_m2, aisle_kinds)]
+        if rest and (aisles := aisle_rests(path, road_classes)):
+            before = {id(ca): ca.area_ways for ca in rest}
+            for ca in rest:
+                ca.area_ways = []
+            _find_entrances(rest, hws + [(w.id, list(w.nodes), ll, w.tags) for w, ll in aisles])
+            for ca in rest:
+                if ca.gated:
+                    ca.aisles = link_aisles(ca, [w for w, _ in aisles], {n for h in hws for n in h[1]}, {n: p for w, ll in aisles for n, p in zip(w.nodes, ll)})
+                else:
+                    ca.area_ways = before[id(ca)]
     log.info("Firmenflächen mit Gebäude: %d (von %d Flächen), davon Firmenflächen mit Straße hinein: %d",
              len(out), len(areas), sum(ca.gated for ca in out))
     return out
@@ -431,6 +448,110 @@ def _find_entrances(areas: list, hws: list) -> None:
             ca.area_ways.append((Way(id=wid, nodes=nodes, tags=dict(tags)), round(deep[k], 1)))
 
 
+#: So weit (m, Weg) führen Fahrgassen höchstens von einer Firmenfläche zur nächsten Straße (link_aisles)
+AISLE_LINK_M = 100.0
+
+
+def aisle_rests(path: str, classes: frozenset) -> list:
+    """Fahrgassen (service=parking_aisle), an Knoten mit anderen Wegen in Stücke geteilt, soweit sie zur Hälfte neben den Parkplätzen
+    liegen: [(osmread.Way ohne service und oneway, [(lon, lat)])]. So stehen in OSM oft auch die Umfahrung eines Markts und die Brücke zu
+    seinem Parkplatz. Auf dem Grundstück einer Firma fährt der Lkw in beide Richtungen."""
+    from shapely import STRtree
+    from shapely.geometry import LineString, Polygon
+
+    from .osmread import Way, read_car_parks, read_node_locations, read_ways
+
+    ways = read_ways(path, classes, frozenset(), frozenset())
+    aisles = [w for w in ways if w.tags.get("service") == "parking_aisle"]
+    if not aisles:
+        return []
+    count: dict = {}
+    for w in ways:
+        for n in w.nodes:
+            count[n] = count.get(n, 0) + 1
+    parks = read_car_parks(path)
+    loc = read_node_locations(path, {n for w in aisles for n in w.nodes} | {n for _, refs, _ in parks for n in refs})
+    lots = [Polygon([loc[n] for n in refs]).buffer(0) for _, refs, _ in parks if len(refs) >= 4 and all(n in loc for n in refs)]
+    tree = STRtree(lots)
+    out = []
+    for w in aisles:
+        cuts = [0] + [i for i in range(1, len(w.nodes) - 1) if count[w.nodes[i]] > 1] + [len(w.nodes) - 1]
+        for a, b in zip(cuts, cuts[1:]):
+            ll = [loc[n] for n in w.nodes[a:b + 1] if n in loc]
+            if len(ll) != b - a + 1:
+                continue
+            ls = LineString(ll)
+            if ls.length > 0 and sum(lots[i].intersection(ls).length for i in tree.query(ls)) < 0.5 * ls.length:
+                out.append((Way(id=w.id, nodes=w.nodes[a:b + 1], tags={k: v for k, v in w.tags.items() if k not in ("service", "oneway")}), ll))
+    return out
+
+
+def link_aisles(ca: CompanyArea, aisles: list, roads: set, loc: dict, max_m: float = AISLE_LINK_M) -> list:
+    """Stücke der Fahrgassen (aisles), über die die offenen Enden der Fahrgassen auf der Fläche (ca.area_ways) auf dem kürzesten Weg an eine
+    Straße kommen (roads: deren Knoten), höchstens max_m."""
+    own = {(w.id, w.nodes[0], w.nodes[-1]) for w, _ in ca.area_ways}
+    at: dict = {}
+    lat0 = next(iter(loc.values()))[1] if loc else 0.0
+    for w in aisles:
+        if (w.id, w.nodes[0], w.nodes[-1]) in own:
+            continue
+        pts = [_local(*loc[n], lat0) for n in w.nodes]
+        length = sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+        for a, b in ((w.nodes[0], w.nodes[-1]), (w.nodes[-1], w.nodes[0])):
+            at.setdefault(a, []).append((b, length, w))
+    ends: dict = {}
+    for w, _ in ca.area_ways:
+        for n in (w.nodes[0], w.nodes[-1]):
+            ends[n] = ends.get(n, 0) + 1
+    out: dict = {}
+    for n in sorted(k for k, c in ends.items() if c == 1 and k not in roads and k in at):
+        heap, done, k = [(0.0, 0, n, ())], set(), 0
+        while heap:
+            d, _, m, way = heapq.heappop(heap)
+            if m in done:
+                continue
+            done.add(m)
+            if m in roads:
+                out.update({(w.id, w.nodes[0], w.nodes[-1]): w for w in way})
+                break
+            for b, length, w in at.get(m, ()):
+                if b not in done and d + length <= max_m:
+                    k += 1
+                    heapq.heappush(heap, (d + length, k, b, (*way, w)))
+    return list(out.values())
+
+
+def _big(ca: CompanyArea, min_m2: float, kinds: dict | None = None) -> bool:
+    """Benannte Firma mit einem Gebäude ab min_m2. kinds (Profil: company_far_kinds): nur diese Arten, nach OSM-Schlüssel oder Namen der
+    Fläche oder eines Gebäudes darauf, nicht nach einem Laden darin; ohne Angabe jede."""
+    if not ca.names or max((b[2] for b in ca.buildings), default=0.0) < min_m2:
+        return False
+    return not kinds or any(
+        vals.search(" | ".join(n[k] for k in COMPANY_NAME_KEYS if n.get(k))) if key == "name" else vals & set((n["tags"].get(key) or "").split(";"))
+        for n in ca.named if n["source"] != "poi" for key, vals in kinds.items())
+
+
+def far_companies(areas: list, lines: list, max_m: float, min_m2: float, near_m: float, kinds: dict | None = None) -> int:
+    """Große Firmen, die man von der Strecke aus sieht, dürfen weiter weg sein (Target.max_m = max_m, Weg entlang der Straße): benannte
+    Flächen (kinds: siehe _big) mit einem Gebäude ab min_m2 höchstens near_m (Luftlinie) neben ihr. lines: die Strecke als [(lon, lat)].
+    Gibt ihre Zahl zurück."""
+    from shapely import STRtree
+    from shapely.geometry import LineString, Polygon
+
+    big = [ca for ca in areas if len(ca.ring) >= 4 and _big(ca, min_m2, kinds)]
+    lines = [ll for ll in lines if len(ll) >= 2]
+    if not big or not lines:
+        return 0
+    lat0 = big[0].ring[0][1]
+    tree = STRtree([LineString([_local(lo, la, lat0) for lo, la in ll]) for ll in lines])
+    n = 0
+    for ca in big:
+        if len(tree.query(Polygon([_local(lo, la, lat0) for lo, la in ca.ring]).buffer(0), predicate="dwithin", distance=near_m)):
+            ca.target.max_m = max_m
+            n += 1
+    return n
+
+
 def read_targets(path: str) -> tuple[list[Target], set[int]]:
     targets: list[Target] = []
     need: set[int] = set()
@@ -492,8 +613,12 @@ def connect(net, network_nodes: set[int], targets: list[Target], loc: dict, clas
             max_dist: float, inside: float, point_radius: float = 80.0, edge_tol: float = 40.0,
             no_start: set[int] | None = None, area_cap: float = 5000.0, via_roles: frozenset = frozenset()) -> dict:
     """Markiert Kanten als Zufahrt (Rolle 'connector'). Gibt Kennzahlen zurück. via_roles: Kanten mit
-    diesen Rollen (z. B. schon markierte Zufahrten) zählen für den Weg mit, ohne neu markiert zu werden."""
+    diesen Rollen (z. B. schon markierte Zufahrten) zählen für den Weg mit, ohne neu markiert zu werden.
+    Ziele mit Target.max_m dürfen so weit entfernt sein statt max_dist."""
     from .network import ROLE_CONNECTOR
+
+    def limit(t: Target) -> float:
+        return max(max_dist, t.max_m or 0.0)
 
     if not loc or not targets:
         return {"targets": len(targets), "connected": 0, "edges": 0}
@@ -591,6 +716,7 @@ def connect(net, network_nodes: set[int], targets: list[Target], loc: dict, clas
     heapq.heapify(heap)
     reached: dict = {}            # Ziel -> (Knoten, Abstand, Kante hinein bei Firmenflächenn)
     ways_in: dict = {}            # Grundstück (Target.site) -> {Kante hinein: (Abstand, Knoten)}
+    farthest = max(map(limit, targets))
     while heap:
         d, n = heapq.heappop(heap)
         if d > dist.get(n, math.inf):
@@ -611,7 +737,7 @@ def connect(net, network_nodes: set[int], targets: list[Target], loc: dict, clas
             e = net.edges[ei]
             m = net.other_end(e, end)
             nd = d + L
-            if nd > max_dist + inside:
+            if nd > farthest + inside:
                 continue
             if nd < dist.get(m, math.inf):
                 dist[m] = nd
@@ -628,7 +754,8 @@ def connect(net, network_nodes: set[int], targets: list[Target], loc: dict, clas
 
     connected = 0
     for ti, (n, d, gate) in reached.items():
-        if d > max_dist:
+        most = limit(targets[ti])
+        if d > most:
             continue
         connected += 1
         mark(n)
@@ -636,7 +763,7 @@ def connect(net, network_nodes: set[int], targets: list[Target], loc: dict, clas
             marked.add(gate)
             # Grundstück: auch die nächsten anderen Zufahrten, der Writer sucht sich die passende für das Depot aus
             for ei2, (g2, n2) in sorted(ways_in.get(ti, {}).items(), key=lambda kv: kv[1][0])[:SITE_GATES]:
-                if g2 <= min(max_dist, d + SITE_GATES_M):
+                if g2 <= min(most, d + SITE_GATES_M):
                     mark(n2)
                     marked.add(ei2)
         t = targets[ti]
@@ -676,7 +803,7 @@ def connect(net, network_nodes: set[int], targets: list[Target], loc: dict, clas
     log.info("Zufahrten: %d von %d Zielen angebunden, %d Kanten (nutzbar %d, erreicht %d Knoten, Start %d)", connected, len(targets), len(marked), len(usable), len(dist), len(network_nodes))
     out = {"targets": len(targets), "connected": connected, "edges": len(marked)}
     if gated:
-        ok = sum(1 for ti in gated if ti in reached and reached[ti][1] <= max_dist)
+        ok = sum(1 for ti in gated if ti in reached and reached[ti][1] <= limit(targets[ti]))
         log.info("Firmenflächen mit Straße hinein: %d, davon über sie angebunden: %d", len(gated), ok)
         out["gated"], out["gated_connected"] = len(gated), ok
     return out

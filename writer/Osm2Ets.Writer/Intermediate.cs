@@ -218,6 +218,8 @@ public sealed class CarParkEntry
     public List<double[]> Points { get; set; } = [];
     public string? Surface { get; set; }
     public string? Access { get; set; }
+    /// <summary>Parkbucht an einer Straße: OSM parking=street_side, on_kerb, half_on_kerb oder layby; sonst null.</summary>
+    public string? Parking { get; set; }
     /// <summary>Fahrgassen (OSM service=parking_aisle) auf der Fläche, je Linie [x, z].</summary>
     public List<List<double[]>> Aisles { get; set; } = [];
 }

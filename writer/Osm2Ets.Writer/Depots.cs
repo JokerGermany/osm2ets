@@ -26,7 +26,11 @@ public static partial class Junctions
 {
     /// <summary>Firma eines Depots: Token, Prefab-Variante mit ihren Schildern; <c>Generic</c> = auch ohne
     /// Namen in OSM wählbar (sonst nur als Originalfirma).</summary>
-    public sealed record DepotCompany(string Token, string Variant, bool Generic = true);
+    public sealed record DepotCompany(string Token, string Variant, bool Generic = true)
+    {
+        /// <summary>Heißt die Firma wie in OSM, bekommt sie Fracht und Anhänger dieser SCS-Firma (sonst die von <see cref="Token"/>).</summary>
+        public string? Cargo { get; init; }
+    }
 
     /// <summary>Depot-Prefab: Eingangsknoten (an ihm hängt die Zufahrt), Art, Firmen; <c>Dlc</c>: die Firma
     /// ist nur mit diesem DLC definiert.</summary>
@@ -35,7 +39,24 @@ public static partial class Junctions
     {
         /// <summary><see cref="Second"/>: zweites Tor am Rand (Firmenfläche mit zwei Straßen hinein: beide angeschlossen).</summary>
         public Def JDef { get; } = new(Prefab, [Entrance], Second is ushort s2 ? [s2] : []);
+        /// <summary>Das Haus im Prefab (lokal, m). Damit ersetzt das Depot das größte Gebäude der Firma und steht an dessen Stelle, statt daneben
+        /// Platz zu suchen; das Gebäude hat mindestens <see cref="Least"/> m² Grundfläche.</summary>
+        public (float X0, float Z0, float X1, float Z1)? Body { get; init; }
+        public float Least { get; init; }
+        /// <summary>Ladenfront des Hauses (lokal, nach außen): Sie kommt auf die Seite, auf der das echte seinen Parkplatz oder die Straße hat.
+        /// null: Das Haus sieht von allen Seiten ähnlich aus.</summary>
+        public Vector2? Front { get; init; }
+        /// <summary>Zusatzteile des Prefabs.</summary>
+        public string[] Parts { get; init; } = [];
+        /// <summary>Boden des Hofs gegen die Höhe der Tore (lokal, m; an den Modellen gemessen), wo er tiefer liegt: vor Laderampen bis 1,5 m. Dort
+        /// liegt auch das Gelände darunter tiefer (<see cref="PrefabFootprint.Pocket"/>). null: eben.</summary>
+        public Func<Vector2, float>? Ground { get; init; }
     }
+
+    /// <summary>Dasselbe Depot-Prefab über verschiedene Tore (Eingangsknoten).</summary>
+    private static IEnumerable<DepotDef> ThroughGates(DepotDef d, params ushort[] gates) =>
+        gates.Select(g => new DepotDef(d.Name, d.Prefab, g, d.Kind, d.Companies, d.Dlc) { Body = d.Body, Least = d.Least, Front = d.Front, Parts = d.Parts, Ground = d.Ground });
+    private static float Ramp(float v, float from, float to) => Math.Clamp((v - from) / (to - from), 0, 1);
 
     /// <summary>
     /// Depots des Grundspiels (ETS2 1.5x, .ppd/.pmd vermessen): Umriss = größtes Kartenpolygon der .ppd,
@@ -50,10 +71,12 @@ public static partial class Junctions
             [new("stokes", "at_stokes"), new("eurogoodies", "at_goodies"), new("posped", "at_posped", false)]),
         // Lager mit zwei Toren 68 × 100 m (generic_warehouse_01_at): Eingang Süd (Knoten 1, am Firmenpunkt), Tor Nord (0)
         new("Lager mit zwei Toren", new("at_0j004", "/prefab2/depot/generic_warehouse/generic_warehouse_01_at.ppd", "default", "default"), 1, "warehouse",
-            [new("stokes", "de_stokes"), new("transinet", "de_trans")], Second: 0),
+            [new("stokes", "de_stokes"), new("transinet", "de_trans")], Second: 0)
+            { Ground = p => p.X > -51 && p.Y is > -21 and < 18.5f ? -1.02f * Ramp(p.Y, -23, -8) : 0 },
         // Logistikhalle 77 × 81 m (logistic_01_at): zwei Tore an derselben Längsseite, 48 m auseinander – Eingang am Firmenpunkt (3), Tor 2
         new("Logistikhalle", new("at_0j009", "/prefab2/depot/logistic/logistic_01_at.ppd", "default", "default"), 3, "warehouse",
-            [new("lkwlog", "de_lkwlog"), new("tradeaux", "at_tradeaux")], Second: 2),
+            [new("lkwlog", "de_lkwlog"), new("tradeaux", "at_tradeaux")], Second: 2)
+            { Ground = p => p.X is > -67 and < -34 && p.Y is > -20 and < 45 ? -1.05f * Ramp(p.X, -33, -64) : 0 },
         // nicht: logistic_01_blkw (blkw_1a003) – nur der Hof; die Halle stellt SCS als eigenes Teil (Kurve blkw_1m001) an
         // Knoten 2, eine Gebäudereihe an Knoten 1 (Export Eindhoven/LKW Log) – keine Tore, allein mit Löchern im Boden
         // kleiner Supermarkt 60 × 67 m
@@ -72,6 +95,20 @@ public static partial class Junctions
         // Chemiewerk 105 × 94 m
         new("Chemiewerk", new("d_che_plant3", "/prefab2/depot/chemical_plant/chemical_plant_de.ppd", "default", "default"), 0, "chemical",
             [new("wgcc", "de_wgcc"), new("nbfc", "de_nbfc")]),
+        // Möbelhaus (IKA) 68 × 120 m: vorn der Laden (33 m tief, Front nach Osten), dahinter der Ladehof mit Toren im Westen (2), Norden (1) und Süden (0);
+        // er liegt 1 m tiefer als die Tore
+        .. ThroughGates(new("Möbelhaus", new("at_0j00e", "/prefab2/depot/supermarket/ika_01_de.ppd", "default", "default"), 2, "furniture",
+            [new("ika_bohag", "de_ika")]) { Body = (-83.9f, -90.5f, -51f, 29.5f), Least = 4000f, Front = new(1, 0),
+            // auch unter dem Haus (Durchfahrt an den Rampen), aber nicht vor der Ladenfront
+            Ground = p => p.X > -54 || p.Y > 16 && p.X > -90 ? 0 : p.Y < -36 ? -1.02f * Ramp(p.Y, -66, -37) : p.Y < 16 || p.X > -97.5f ? -1.02f : -1.02f * Ramp(p.Y, 29.5f, 18) }, 2, 1, 0),
+        // Stahlwerk 98 × 125 m (steel_works_factory_01_at): Halle 75 × 99 m, davor im Norden und Osten der Hof mit Toren im Norden (0), Osten (1),
+        // Süden (2) und Westen (3); Knoten 4 ist ein Gleis. Ohne das Teil _walls ist die Halle im Süden offen
+        .. ThroughGates(new("Stahlwerk", new("at_0j006", "/prefab2/depot/steel_works/steel_works_factory_01_at.ppd", "default", "default"), 0, "steel",
+            [new("itcc", "at_itcc")]) { Body = (20.4f, 12.9f, 95.6f, 112.2f), Least = 3000f, Parts = ["_walls"] }, 0, 1, 2, 3),
+        // Fabrik 95 × 91 m (light_factory_01_at): Hallen 42 × 76 m im Westen, der Hof davor mit Toren im Osten (2, 3), Süden (0) und Norden (1)
+        .. ThroughGates(new("Fabrik", new("at_0j008", "/prefab2/depot/light_factory/light_factory_01_at.ppd", "default", "default"), 2, "steel",
+            [new("kathode", "de_kathode") { Cargo = "itcc" }]) { Body = (-107.2f, -26.6f, -65.7f, 49.3f), Least = 3000f,
+            Ground = p => p.X is > -67 and < -25 && p.Y is > -13 and < 7 ? -1.5f * Ramp(p.X, -26, -66) : 0 }, 2, 3, 0, 1),
         // Originalfirmen (nur nach OSM-Name/-Marke)
         new("Krone-Werk", new("07005", "/prefab2/depot/krone_factory/krone_factory_01_de.ppd", "default", "default"), 0, "krone",
             [new("krone_t", "default", false)], "dlc_krone"),
@@ -216,6 +253,8 @@ public static partial class Junctions
         /// <summary>Garage statt Firmen-Depot; <see cref="PlaceName"/>: Ort, für den sie gesucht wurde.</summary>
         public bool IsGarage => Def.Kind == "garage";
         public string? PlaceName;
+        /// <summary>Teile des Gebäudes, an dessen Stelle das Depot steht (<see cref="DepotDef.Body"/>): aus der Karte genommen.</summary>
+        public List<BuildingEntry> Replaced = [];
     }
 
     public static readonly List<DepotPlan> DepotPlans = [];
@@ -323,6 +362,8 @@ public static partial class Junctions
         (R(@"\bvolvo\b.{0,40}\b(trucks?|lkw|nutzfahrzeug\w*|group)\b|\b(trucks?|lkw|nutzfahrzeug\w*)\b.{0,40}\bvolvo\b"), "volvo", "volvo_dlr"),
     ];
     private static readonly Regex ChemRe = R(@"chemi|chemical|basell|\bbasf\b|evonik|wacker|lanxess|covestro|\blinde\b|air liquide|raffinerie|refinery|mineral[öo]l|tanklager");
+    private static readonly Regex SteelRe = R(@"\bguss\b|guss(werk|st(ä|ae)hl|teile)|gie(ß|ss)erei|(stahl|walz|h(ü|ue)tten|hammer|metall|eisen|aluminium)werk|schmelzerei|foundry|(steel|iron)\s?works|steel mill");
+    private static readonly HashSet<string> SteelIndustry = ["steel", "steelmaking", "steel_mill", "foundry", "metal", "metal_processing", "metallurgy", "smelter", "ironworks", "rolling_mill"];
     private static readonly Regex WorkshopRe = R(@"(fahrzeug|karosserie|aufbauten|anh(ä|ae)nger)bau|\b(lkw|nutzfahrzeug\w*|truck)[- ]?(werkstatt|service|center)");
     private static readonly Regex BauRe = R(@"(hoch|tief|stra(ß|ss)en|ingenieur|gleis|br(ü|ue)cken|kanal|erd|holz|stahl|metall|garten|landschafts)?bau(unternehm\w*|gesellschaft|firma|betrieb|hof|stoff\w*|zentrum|\s*gmbh|\s*ag\b|\b)|\bstrabag\b|z(ü|ue)blin|hochtief|\bb(ö|oe)gl\b|\bporr\b|bilfinger|leonhard weiss|kieswerk|betonwerk|asphalt|schotterwerk");
     private static readonly Regex MarketRe = R(@"\b(aldi|lidl|rewe|edeka|e ?center|kaufland|netto|penny|norma|globus|marktkauf|tegut|famila|nahkauf|v-markt|hit|real|metro|selgros|denn'?s|alnatura)\b");
@@ -348,6 +389,7 @@ public static partial class Junctions
         var ind = Tag("industrial"); var shop = Tag("shop"); var craft = Tag("craft");
         if (ChemRe.IsMatch(text) || ind.Contains("chemical") || ind.Contains("oil") || ind.Contains("refinery"))
             return ("chemical", null, flavor, "Chemie" + Hint(text, ChemRe));
+        if (SteelRe.IsMatch(text) || ind.Split(';').Any(SteelIndustry.Contains)) return ("steel", null, flavor, "Gießerei/Stahl" + Hint(text, SteelRe));
         // Fahrzeugbau, Lkw-Werkstatt: Baumaschinen-Service, keine Baustelle
         if (WorkshopRe.IsMatch(text) || shop.Split(';').Any(t => t is "truck_repair" or "truck"))
             return ("construction", null, "workshop", "Fahrzeugbau/Werkstatt" + Hint(text, WorkshopRe));
@@ -356,6 +398,9 @@ public static partial class Junctions
         bool store = c.Landuse == "retail" || shop.Split(';').Any(RetailShops.Contains), retail = store || MarketRe.IsMatch(text) && !HubRe.IsMatch(text);
         // Supermärkte (Aldi, Lidl, Rewe, Edeka …) bekommen EuroGoodies, übriger Handel Kaarfor/Sellplan
         bool grocery = MarketRe.IsMatch(text) || shop.Split(';').Any(t => t is "supermarket" or "convenience" or "grocery");
+        // das größte Haus mit Namen ist ein Möbelhaus
+        if (retail && !grocery && c.Named.FirstOrDefault(n => n.Source == "building") is { } big && big.Tags.GetValueOrDefault("shop", "").Split(';').Contains("furniture"))
+            return ("furniture", null, "", $"Möbelhaus („{big.Brand ?? big.Name ?? big.Operator}“)");
         if (retail) return ("retail", null, grocery ? "grocery" : "", (c.Landuse == "retail" ? "landuse=retail" : "Handel" + (shop != "" ? $" (shop={shop})" : Hint(text, MarketRe))) + (grocery ? ", Supermarkt" : ""));
         return ("warehouse", null, flavor, $"landuse={c.Landuse}" + (flavor != "" ? $", {(flavor == "food" ? "Lebensmittel" : "Logistik")}" : ""));
 
@@ -372,6 +417,8 @@ public static partial class Junctions
             "retail" => ["retail", "warehouse"],
             "construction" => ["construction", "warehouse"],
             "chemical" => ["chemical", "warehouse"],
+            "steel" => ["steel", "warehouse", "retail"],
+            "furniture" => ["furniture", "retail", "warehouse"],
             // Spedition: Garage (eine je Stadt), sonst Lager (Logistik → Stokes)
             "garage" => ["garage", "warehouse", "retail"],
             // Lager passt nicht: kleinerer Supermarkt (EuroGoodies) – Eingang an anderer Stelle
@@ -431,6 +478,53 @@ public static partial class Junctions
             var tried = new List<string>();
             var rings = Snapshot(roads);
             if (site.Gated && OpenRings(roads, poly) > 0) grid = BuildGrid(roads); else rings = null;
+            // Depot an der gefundenen Stelle: Zufahrt, Tore und Wege; false: geht nicht, alles wie vorher
+            bool Place(DepotDef def, Spot spot, string lead, bool isGarage, List<BuildingEntry>? replaced = null)
+            {
+                long node = synthDepot--;
+                var before = Snapshot(roads);
+                if (MakeAccess(roads, spot, node, $"depot{site.OsmWay}", out var how) is not { } access) return false;
+                how = lead + how;
+                RoadEntry? access2 = null;
+                if (spot.Host2 is { } h2 && spot.Link2 is { } l2 && roads.Contains(h2))
+                {
+                    access2 = RouteLink(roads, h2, spot.S2, spot.AtStart2, l2, synthDepot--, spot.Y, out var how2);
+                    if (access2 is not null) how += $"; zweites Tor {how2}";
+                }
+                plan = new DepotPlan { Site = site, Def = def, Brand = def.Companies.Any(c => c.Token == brand) ? brand : null, Why = why, Flavor = flavor,
+                                       Kind = isGarage ? "garage" : kind == "garage" ? "warehouse" : kind, PlaceName = isGarage ? gcity!.Name : null,
+                                       Node = node, Access = access, Access2 = access2, Tee = !spot.End, Zone = spot.Zone, Y = spot.Y, Side = spot.Side };
+                DepotPlans.Add(plan);
+                if (isGarage) garageAt.Add(gcity!.Osm);
+                // Wege auf der Fläche, die dem Depot weichen, kürzen; Raster neu (nächste Depots halten Abstand)
+                bool out0 = LeadsOut(roads, access, poly, site.Gated); int notes = warnings.Count;
+                int trimmed = TrimAround(roads, spot, poly, access, warnings, site.Gated, access2);
+                if (out0 && !LeadsOut(roads, access, poly, site.Gated))
+                {
+                    // die gekürzten Wege waren der einzige Anschluss
+                    if (DepotDebug) Console.Error.WriteLine($"DEPOTSPOT {name} {def.Prefab.Unit}: ohne Anschluss, zurück");
+                    DepotPlans.Remove(plan); if (isGarage) garageAt.Remove(gcity!.Osm);
+                    warnings.RemoveRange(notes, warnings.Count - notes); Restore(roads, before); grid = BuildGrid(roads); plan = null;
+                    return false;
+                }
+                grid = BuildGrid(roads);
+                if (replaced is not null)
+                {
+                    plan.Replaced = replaced; GarageBuildings.RemoveAll(replaced.Contains);
+                    how = $"an der Stelle des Gebäudes {replaced[0].Osm.Split('/')[0]} {how}";
+                }
+                if (trimmed > 0) how += $", {trimmed} Wege auf der Fläche gekürzt";
+                if (site.Gated) how += $" (Firmenfläche mit Straße hinein: nur an Straßen mind. {GateDepth:0} m auf der Fläche)";
+                warnings.Add($"Info: {name} ({why}): {(isGarage ? $"Garage für {gcity!.Name}," : "Depot")} {def.Prefab.Unit} „{def.Name}“ {how}" +
+                             $" (Mitte {Vector2.Distance(Centroid(spot.Zone), main):0} m vom größten Gebäude, {spot.Inside:P0} auf der Fläche)" +
+                             (brand is not null && plan.Brand is null ? $" – Originalfirma {brand} passt nicht auf die Fläche" : "") +
+                             (def.Dlc is { } dlc ? $" – Firma setzt {dlc} voraus" : ""));
+                placed++;
+                return true;
+            }
+            // Möbelhaus, Gießerei: Depot mit eigenem Haus an der Stelle des Gebäudes
+            if (HouseSpot(roads, poly, [.. OptionsFor(kind, brand, flavor).Where(d => d.Body is not null)], shapes, grid, stations, dem, site.Gated, name) is { } house
+                && Place(house.Def, house.Spot, "", false, house.Of.Parts)) continue;
             // zwei Straßen hinein: zuerst beide auf dem Grundstück zu einer Straße verbinden und das Depot daran hängen
             // (Kreuzungen draußen wie in OSM); passt dort keins, alles zurück und wie bisher
             for (int attempt = 0; attempt < 2 && plan is null; attempt++)
@@ -450,7 +544,7 @@ public static partial class Junctions
                 bool twoGates = site.Gated && GateRoads(roads, poly).Count >= 2;
                 // Depot mit zwei Toren zuerst nur, wenn beide Tore angeschlossen werden; sonst die übrigen wie bisher (zweiter Durchgang:
                 // alles, falls sonst keins passt)
-                var opts = OptionsFor(kind, brand, flavor).Distinct().OrderBy(d => d.Second is null ? 1 : twoGates ? 0 : 2).ToList();
+                var opts = OptionsFor(kind, brand, flavor).Where(d => d.Body is null).Distinct().OrderBy(d => d.Second is null ? 1 : twoGates ? 0 : 2).ToList();
                 // zuerst jedes Depot, das weder große Hallen noch längere Wege des Geländes überdeckt, dann erst eins darauf
                 var runs = opts.Select(d => (Def: d, Pass: 0)).Concat(opts.Where(d => d.Second is not null && twoGates).Select(d => (Def: d, Pass: 1))).ToList();
                 bool halls = site.Gated || HallsNear(poly.Min(v => v.X), poly.Max(v => v.X), poly.Min(v => v.Y), poly.Max(v => v.Y)).Count > 0;
@@ -472,40 +566,7 @@ public static partial class Junctions
                             if (BestDepotSpot(roads, poly, shapes[other], main, grid, stations, dem, bound: spot.Score, yardService: true, label: $"{name} {other.Prefab.Unit}", gated: site.Gated, keepHalls: keep)
                                 is { } beside && beside.Cover < spot.Cover / 2) { spot = beside; def = other; break; }
                     if (DepotDebug) Console.Error.WriteLine(FormattableString.Invariant($"DEPOTSPOT {name} {def.Prefab.Unit} {spot.Host.Id} s={spot.S:0} Ende={spot.End} ext={spot.Ext:0} Tor=({spot.EntranceAt.X:0},{spot.EntranceAt.Y:0}) Umriss=({string.Join(" ", spot.Zone.Select(v => FormattableString.Invariant($"{v.X:0}/{v.Y:0}")))}) umgelegt={spot.Link?.Length ?? 0} Wertung={spot.Score:0} überdeckt={spot.Cover:0} sparsam={keep}"));
-                    long node = synthDepot--;
-                    var before = Snapshot(roads);
-                    if (MakeAccess(roads, spot, node, $"depot{site.OsmWay}", out var how) is not { } access) continue;
-                    if (joinedNow) how = $"{joinHow}; {how}";
-                    RoadEntry? access2 = null;
-                    if (spot.Host2 is { } h2 && spot.Link2 is { } l2 && roads.Contains(h2))
-                    {
-                        access2 = RouteLink(roads, h2, spot.S2, spot.AtStart2, l2, synthDepot--, spot.Y, out var how2);
-                        if (access2 is not null) how += $"; zweites Tor {how2}";
-                    }
-                    plan = new DepotPlan { Site = site, Def = def, Brand = def.Companies.Any(c => c.Token == brand) ? brand : null, Why = why, Flavor = flavor,
-                                           Kind = isGarage ? "garage" : kind == "garage" ? "warehouse" : kind, PlaceName = isGarage ? gcity!.Name : null,
-                                           Node = node, Access = access, Access2 = access2, Tee = !spot.End, Zone = spot.Zone, Y = spot.Y, Side = spot.Side };
-                    DepotPlans.Add(plan);
-                    if (isGarage) garageAt.Add(gcity!.Osm);
-                    // Wege auf der Fläche, die dem Depot weichen, kürzen; Raster neu (nächste Depots halten Abstand)
-                    bool out0 = LeadsOut(roads, access, poly, site.Gated); int notes = warnings.Count;
-                    int trimmed = TrimAround(roads, spot, poly, access, warnings, site.Gated, access2);
-                    if (out0 && !LeadsOut(roads, access, poly, site.Gated))
-                    {
-                        // die gekürzten Wege waren der einzige Anschluss
-                        if (DepotDebug) Console.Error.WriteLine($"DEPOTSPOT {name} {def.Prefab.Unit}: ohne Anschluss, zurück");
-                        DepotPlans.Remove(plan); if (isGarage) garageAt.Remove(gcity!.Osm);
-                        warnings.RemoveRange(notes, warnings.Count - notes); Restore(roads, before); grid = BuildGrid(roads); plan = null;
-                        continue;
-                    }
-                    grid = BuildGrid(roads);
-                    if (trimmed > 0) how += $", {trimmed} Wege auf der Fläche gekürzt";
-                    if (site.Gated) how += $" (Firmenfläche mit Straße hinein: nur an Straßen mind. {GateDepth:0} m auf der Fläche)";
-                    warnings.Add($"Info: {name} ({why}): {(isGarage ? $"Garage für {gcity!.Name}," : "Depot")} {def.Prefab.Unit} „{def.Name}“ {how}" +
-                                 $" (Mitte {Vector2.Distance(Centroid(spot.Zone), main):0} m vom größten Gebäude, {spot.Inside:P0} auf der Fläche)" +
-                                 (brand is not null && plan.Brand is null ? $" – Originalfirma {brand} passt nicht auf die Fläche" : "") +
-                                 (def.Dlc is { } dlc ? $" – Firma setzt {dlc} voraus" : ""));
-                    placed++;
+                    if (!Place(def, spot, joinedNow ? joinHow + "; " : "", isGarage)) continue;
                     break;
                 }
                 if (joinedNow && plan is null) { Restore(roads, snap!); JoinedGates.Clear(); grid = BuildGrid(roads); }
@@ -603,6 +664,11 @@ public static partial class Junctions
             Points = [[p.X, y, p.Y], [p.X + side.X * accLen / 2, y, p.Y + side.Y * accLen / 2], [p.X + side.X * accLen, y, p.Y + side.Y * accLen]],
             Runs = [run],
         };
+        if (spot.Path is { } path)
+        {
+            access.Points = [[p.X, y, p.Y], .. path.Select(q => new double[] { q.X, y, q.Y })];
+            run.To = path.Length; accLen = (float)Interchanges.ArcLengthOf(access);
+        }
         access.LengthM = accLen;
         roads.Add(access);
         how = $"mit Einmündung an {host.Id} und {accLen:0} m Zufahrt";
@@ -678,6 +744,17 @@ public static partial class Junctions
                 var a = P(acc.Points[^(lk.Length + 1)]);
                 foreach (var (p, q) in lk.Prepend(a).Zip(lk))
                     trimmed += TrimForDepot(roads, Corridor(p, q, 5f), r => r != access && r != access2 && r.Runs.All(DepotMinor), warnings);
+            }
+            return trimmed;
+        }
+        if (spot.Path is { } path)
+        {
+            var a = P(access.Points[0]); bool first = true;
+            foreach (var q in path)
+            {
+                trimmed += TrimForDepot(roads, Corridor(a, q, first ? DepotTeeHalf : 5f), r => r != access && !Touch(r, access)
+                    && (r.Runs.All(DepotMinor) || r.Runs.All(x => x.Highway == "service" || DepotMinor(x)) && Yields(r, poly, roads, gated)), warnings);
+                a = q; first = false;
             }
             return trimmed;
         }
@@ -1005,6 +1082,8 @@ public static partial class Junctions
         public double S2 { get; init; }
         public bool AtStart2 { get; init; }
         public Vector2[]? Link2 { get; init; }
+        /// <summary>Einmündung mit Zufahrt in Bögen: Punkte nach der Einmündung bis zum Tor (<see cref="HouseSpot"/>).</summary>
+        public Vector2[]? Path { get; init; }
     }
 
     /// <summary>Einmündung lieber an kleinen Straßen (m Zuschlag zur Wertung): Bundesstraße (primary) 40,
@@ -1084,12 +1163,7 @@ public static partial class Junctions
         foreach (var r in roads)
             foreach (var e in new[] { r.Start, r.End })
                 if (e?.OsmNode is long id) (ends.TryGetValue(id, out var l) ? l : ends[id] = []).Add(r);
-        float Need(EndInfo? e)
-        {
-            if (e?.OsmNode is not long id || !ends.TryGetValue(id, out var l)) return GasNeedFree;
-            int full = l.Count(r => r.Runs.All(x => !DepotMinor(x)));
-            return l.Count >= 3 && full >= 3 ? DepotNeedPrefab : GasNeedFree;
-        }
+        float Need(EndInfo? e) => NeedRoom(e, ends);
         // Fläche: Rahmen und Abtastpunkte des Depots (lokal, 6-m-Raster im Umriss)
         float px0 = poly.Min(v => v.X), px1 = poly.Max(v => v.X), pz0 = poly.Min(v => v.Y), pz1 = poly.Max(v => v.Y);
         var local = new List<Vector2>();
@@ -1438,10 +1512,11 @@ public static partial class Junctions
         string shiftNote = "";
         if (lh.Start?.OsmNode is long kn && ShiftJunction(roads, lh, kn) is float sh && sh > 0) shiftNote = $", Einmündung {sh:0} m verschoben";
         long atNode = synthDepot--;
-        var rest = SplitAtArc(lh, s, atNode);
-        if (rest is null) return null;
+        var rest = SplitAtArc(lh, s, atNode); double all = Interchanges.ArcLengthOf(lh);
+        if (rest is null && s < all - 0.5) return null;
         string restNote;
-        if (rest.Runs.All(x => x.Highway == "service") && Interchanges.ArcLengthOf(rest) > 0)
+        if (rest is null) { restNote = ""; s = all; }     // ganz am Ende: die Straße geht einfach weiter
+        else if (rest.Runs.All(x => x.Highway == "service") && Interchanges.ArcLengthOf(rest) > 0)
             restNote = $", Rest {Interchanges.ArcLengthOf(rest):0} m entfällt";
         else { rest.Id = lh.Id + "r"; rest.Start = new EndInfo { Kind = "cut" }; roads.Add(rest); restNote = $", Rest {rest.Id} endet frei"; }
         var pa = lh.Points[^1];
@@ -1771,7 +1846,7 @@ public static partial class Junctions
             d.Placed = d.Plan?.Placed;
             if (d.Placed is null || !map.MapItems.ContainsKey(d.Placed.Uid))
             {
-                d.Placed = null;
+                d.Placed = null; GarageBuildings.AddRange(d.Replaced);
                 warnings.Add((d.IsGarage ? $"Info: Garage bei {d.PlaceName}" : $"Info: Firmenfläche w{d.Site.OsmWay}: Depot {d.Def.Prefab.Unit}") +
                              " nicht gesetzt (Kreuzungs-Prefab fehlgeschlagen) – Zufahrt endet frei");
                 continue;
@@ -1780,7 +1855,14 @@ public static partial class Junctions
             if (ShapeOf(ppd, d.Def.Entrance) is { } shape && PrefabFootprint.ToWorld(d.Placed, ppd, shape.Outline) is { } world)
                 d.Zone = world.ToArray();
             DepotZones.Add(d.Zone.ToList());
-            PrefabFootprint.RegisterArea(d.Placed, d.Zone.ToList());
+            PrefabFootprint.RegisterArea(d.Placed, d.Zone.ToList(), d.Def.Ground);
+            // das ersetzte Gebäude stand eben: Was von ihm neben dem Depot liegt, auf dessen Höhe (im Geländemodell steht dort oft ein Buckel)
+            foreach (var b in d.Replaced)
+            {
+                float a = (float)(b.Angle * Math.PI / 180); var c = new Vector2((float)b.Center[0], (float)b.Center[1]); var (h0, g, o) = PrefabFootprint.Plane(d.Placed);
+                Yards.Flats.Add(new(new(c, new(MathF.Cos(a), MathF.Sin(a)), (float)b.Length / 2, (float)b.Width / 2), h0 + Vector2.Dot(g, c - o), g));
+            }
+            foreach (var x in d.Def.Parts) if (!d.Placed.AdditionalParts.Any(t => t.ToString() == x)) d.Placed.AdditionalParts.Add(x);
         }
         if (Environment.GetEnvironmentVariable("OSM2ETS_DEPOTJSON") is { } dj)
             File.WriteAllText(dj, System.Text.Json.JsonSerializer.Serialize(new
@@ -1858,8 +1940,9 @@ public static partial class Junctions
                 .OrderBy(c => Prefer(c.Token, d.Kind, d.Flavor)).ThenBy(c => count.GetValueOrDefault(c.Token)).ToList();
             // echter Name aus OSM (nicht bei Originalfirmen): eigene Firma, Fracht wie die SCS-Firma
             var real = d.Brand is null && RealNames && CompanySource is not null ? RealName(d.Site, d.Kind, d.Flavor) : null;
+            string CargoOf(DepotCompany c) => c.Cargo is { } g && CompanySource?.Has(g) == true ? g : c.Token;
             string Final(DepotCompany c) =>
-                real is { } r && CompanySource!.Has(c.Token) && RealToken(r.Name, c.Token, realTokens) is { } t ? t : c.Token;
+                real is { } r && CompanySource!.Has(CargoOf(c)) && RealToken(r.Name, CargoOf(c), realTokens) is { } t ? t : c.Token;
             (DepotCompany Co, string City)? pick = null;
             foreach (var (token, _) in placedCities.OrderBy(t => t.City.Rank(center)))
             {
@@ -1883,13 +1966,13 @@ public static partial class Junctions
                 var name = real!.Value.Name;
                 if (!realTokens.ContainsKey(final))
                 {
-                    realTokens[final] = (name, pc.Token);
-                    RealCompanies.Add(new RealCompany(final, name, Plain(name), pc.Token));
+                    realTokens[final] = (name, CargoOf(pc));
+                    RealCompanies.Add(new RealCompany(final, name, Plain(name), CargoOf(pc)));
                 }
-                realNote = $" „{name}“ (echter Name: {real.Value.Why}; Fracht und Anhänger wie {pc.Token})";
+                realNote = $" „{name}“ (echter Name: {real.Value.Why}; Fracht und Anhänger wie {CargoOf(pc)})";
             }
             else if (real is { } r0)
-                realNote = $" (echter Name „{r0.Name}“ nicht möglich: keine Fracht von {pc.Token} in den Firmen-Definitionen des Spiels)";
+                realNote = $" (echter Name „{r0.Name}“ nicht möglich: keine Fracht von {CargoOf(pc)} in den Firmen-Definitionen des Spiels)";
             usedCo.Add((final, city)); usedPf.Add((d.Def.Prefab.Unit, city));
             count[pc.Token] = count.GetValueOrDefault(pc.Token) + 1;
             item.CompanyName = new Token(final);

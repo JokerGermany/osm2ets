@@ -3,19 +3,23 @@
 
 Gemappt als Fläche (geschlossener Weg oder Multipolygon) oder als Linie in ihrer Mitte (Breite aus ``width=*``, sonst LINE_WIDTH_M).
 Unterirdische und solche in Gebäuden entfallen. ``platform_tracks`` führt die Gleise der Karte an ihnen entlang (``rail.rail_sections``),
-``platform_entries`` nimmt die Bahnsteige ins Zwischenformat, neben denen dann ein Gleis liegt. Lage, Höhe und Modell wählt der Writer."""
+``platform_entries`` nimmt die Bahnsteige ins Zwischenformat, neben denen dann ein Gleis liegt. Lage, Höhe und Modell wählt der Writer.
+``platform_ways`` holt die Fußwege zu ihnen in die Karte."""
 from __future__ import annotations
 
+import heapq
+import itertools
 import logging
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import osmium
 
 from .multipolygon import close_rings
 from .network import ROLE_RAIL, is_tunnel
+from .osmread import Way
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +31,10 @@ SEARCH_M = 12.0
 SAME_M = 3.0            # Gleise, die höchstens so viel weiter weg sind als das nächste, gehören dazu
 TAIL_M = 30.0           # so weit läuft das Gleis hinter dem Bahnsteig weiter
 STEP_M = 5.0
+# Zugänge: Fußwege, die so nah am Umriss enden, bis zum nächsten Weg der Karte, höchstens so weit (Weg)
+ACCESS_M = 1.5
+ACCESS_WAY_M = 150.0
+ACCESS_JOIN_M = 3.0     # mündet ein Zugang so dicht neben einem Straßenknoten, endet er an diesem
 
 
 @dataclass(frozen=True)
@@ -198,6 +206,83 @@ def platform_tracks(net, xy: dict, shown: list, outlines: list, gap_m: float, ta
     return out, count
 
 
+def platform_ways(platforms: list, ways: list, edges: list, loc: dict, profile, to_xy) -> list:
+    """Kanten (Rolle visible) der Fußwege ``ways``, über die die gezeigten Bahnsteige an die Karte (``edges``, mit Gleisen) kommen: von
+    jedem Ende eines Wegs am Bahnsteig der kürzeste bis zum nächsten Weg der Karte. Ein Bahnsteig ist kein Knoten des Wegenetzes, sein
+    Zugang sieht deshalb wie eine Sackgasse aus und fehlte sonst. ``loc``: (lon, lat) der Knoten, ``to_xy``: (n × 2) davon → Meter."""
+    from shapely.geometry import LineString, Point
+
+    from .extras import split_edges
+    from .network import ROLE_VISIBLE, Network, is_bridge
+
+    def line(nodes):
+        return LineString(to_xy(np.array([loc[n] for n in nodes], float)))
+
+    rails = [line(e.node_ids()) for e in edges if e.role == ROLE_RAIL and all(n in loc for n in e.node_ids())]
+    areas = []
+    for p in platforms:
+        area = outline(p, to_xy(np.array(p.line, float)))
+        if area is not None and not area.is_empty and _beside(area, rails):
+            areas.append(area)
+    known = {n for e in edges if e.role != ROLE_RAIL for n in e.node_ids()}
+    ways = [w for w in ways if not is_tunnel(w.tags) and not is_bridge(w.tags) and all(n in loc for n in w.nodes)]
+    if not areas or not ways:
+        return []
+    drawn = {frozenset(p) for e in edges for p in zip(e.node_ids(), e.node_ids()[1:])}
+    at: dict = {}                        # Knoten → [(anderer Knoten, Länge, Kante)]
+    for e in split_edges(Network(ways, profile).edges, known):
+        ids = e.node_ids()
+        if e.u == e.v or any(frozenset(p) in drawn for p in zip(ids, ids[1:])):
+            continue
+        ls = line(ids)
+        # auf dem Bahnsteig selbst liegt sein Belag
+        if any(ls.intersection(a).length > 0.5 * ls.length for a in areas):
+            continue
+        at.setdefault(e.u, []).append((e.v, ls.length, e))
+        at.setdefault(e.v, []).append((e.u, ls.length, e))
+    spots = {n: Point(to_xy(np.array([loc[n]], float))[0]) for n in at}
+    out: dict = {}
+    count = itertools.count()
+    for a in areas:
+        for start in sorted(n for n, q in spots.items() if n not in known and q.distance(a) <= ACCESS_M):
+            heap, done = [(0.0, next(count), start, ())], set()
+            while heap:
+                d, _, m, path = heapq.heappop(heap)
+                if m in done:
+                    continue
+                done.add(m)
+                if m in known:
+                    out.update({id(e): e for e in path})
+                    break
+                for o, length, e in at.get(m, ()):
+                    if o not in done and d + length <= ACCESS_WAY_M:
+                        heapq.heappush(heap, (d + length, next(count), o, (*path, e)))
+    # Dicht neben einer Einmündung bliebe von der Straße nur ein Stück, das kürzer ist als jedes im Spiel: Sie wäre dort unterbrochen
+    ends, near = {n for e in out.values() for n in (e.u, e.v)} & known, {}
+    for e in edges:
+        ids = e.node_ids()
+        for i in [i for i, n in enumerate(ids) if n in ends and e.role != ROLE_RAIL]:
+            for part, to in ((ids[:i + 1], ids[0]), (ids[i:], ids[-1])):
+                if len(part) > 1 and to not in ends and all(n in loc for n in part) and (length := line(part).length) < near.get(ids[i], (ACCESS_JOIN_M,))[0]:
+                    near[ids[i]] = (length, to)
+    near = {n: to for n, (_, to) in near.items()}
+    res = []
+    for e in out.values():
+        if e.u in near or e.v in near:
+            ids = e.node_ids()
+            ids[0], ids[-1] = near.get(ids[0], ids[0]), near.get(ids[-1], ids[-1])
+            e = replace(e, way=Way(id=e.way.id, nodes=ids, tags=e.way.tags), i0=0, i1=len(ids) - 1)
+        e.role = ROLE_VISIBLE
+        res.append(e)
+    return res
+
+
+def _beside(area, rails: list) -> bool:
+    """Liegt neben dem Bahnsteig ein Gleis (``rails`` in denselben Metern)?"""
+    near = area.buffer(BESIDE_M)
+    return max((r.intersection(near).length for r in rails), default=0.0) >= min(BESIDE_MIN_M, 0.5 * max(_sides(area)))
+
+
 def platform_entries(platforms: list, profile, projector, roads: list[dict]) -> tuple[list, dict]:
     """[{osm, ref, height, surface, shelter, bench, bin, lit, ring [[x, z], …]}] – Bahnsteige neben einem Gleis der Karte
     (``roads`` in Spielkoordinaten, z = Süden). height: Meter über Schienenoberkante oder null."""
@@ -211,11 +296,8 @@ def platform_entries(platforms: list, profile, projector, roads: list[dict]) -> 
         area = outline(p, np.column_stack([xy[:, 0], -xy[:, 1]]))
         if area is None or area.is_empty:
             continue
-        beside = area.buffer(BESIDE_M)
         # Umriss in Echtmetern (Breite einer Linie, Abstand zum Gleis), das Gleis in Spielmetern
-        along = max((_scaled(line, scale).intersection(beside).length for line in rails), default=0.0)
-        a, b = _sides(area)
-        if along < min(BESIDE_MIN_M, 0.5 * max(a, b)):
+        if not _beside(area, [_scaled(line, scale) for line in rails]):
             continue
         t = p.tags
         out.append({"osm": p.osm, "ref": t.get("ref") or t.get("local_ref"), "height": platform_height(t), "surface": t.get("surface"),

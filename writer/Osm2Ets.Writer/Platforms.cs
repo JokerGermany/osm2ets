@@ -157,6 +157,34 @@ internal static class Platforms
                 if (l.Count > 1) lines.Add(l);
             }
         }
+        return Chained(lines);
+    }
+
+    /// <summary>Dasselbe vor dem Bau, nach den Linien der Gleise.</summary>
+    static List<List<Station>> Tracks(List<RoadEntry> roads, IReadOnlyDictionary<RoadEntry, ResolvedStyle[]> styles)
+    {
+        var lines = new List<List<Station>>();
+        foreach (var r in roads.Where(MapWriter.IsRail))
+        {
+            if (r.Points.Count < 2 || !styles.TryGetValue(r, out var st) || st.Length == 0) continue;
+            foreach (float off in (r.Runs[0].Lanes ?? 1) >= 2 ? new[] { Junctions.RailPairHalf, -Junctions.RailPairHalf } : [0f])
+            {
+                var l = new List<Station>();
+                for (int i = 0; i + 1 < r.Points.Count; i++)
+                {
+                    Vector3 a = MapWriter.ToVector(r.Points[i]), b = MapWriter.ToVector(r.Points[i + 1]); var d = new Vector2(b.X - a.X, b.Z - a.Z); float len = d.Length();
+                    if (len < 0.01f) continue;
+                    d /= len; int n = Math.Max(1, (int)MathF.Round(len));
+                    for (int k = l.Count == 0 ? 0 : 1; k <= n; k++) { var p = Vector3.Lerp(a, b, k / (float)n); l.Add(new(new Vector2(p.X, p.Z) + new Vector2(-d.Y, d.X) * (st[0].ModelCenter + off), p.Y, d)); }
+                }
+                if (l.Count > 1) lines.Add(l);
+            }
+        }
+        return Chained(lines);
+    }
+
+    static List<List<Station>> Chained(List<List<Station>> lines)
+    {
         static List<Station> Turned(List<Station> l) => [.. Enumerable.Reverse(l).Select(s => s.Back)];
         for (bool again = true; again;)
         {
@@ -176,7 +204,7 @@ internal static class Platforms
     // ------------------------------------------------------------------ Planung
 
     /// <summary>Wo der Umriss quer zum Gleis liegt: Seite (1 rechts, −1 links), Abstand der nahen und der fernen Kante; null daneben.</summary>
-    static (int Side, float Near, float Far)? Cut(Vector2[] ring, Station s)
+    internal static (int Side, float Near, float Far)? Cut(Vector2[] ring, Station s)
     {
         var us = new List<float>(); var r = s.Right;
         for (int i = 0; i < ring.Length; i++)
@@ -212,12 +240,14 @@ internal static class Platforms
     }
 
     public static Result Plan(List<PlatformEntry> entries, PlatformSpec spec, List<RoadEntry> roads, IReadOnlyDictionary<RoadEntry, ResolvedStyle[]> styles,
-        IReadOnlyDictionary<RoadEntry, Road> first, IReadOnlyDictionary<RoadEntry, Road> last)
+        IReadOnlyDictionary<RoadEntry, Road> first, IReadOnlyDictionary<RoadEntry, Road> last) => Plan(entries, spec, roads, styles, () => Tracks(roads, styles, first, last));
+
+    static Result Plan(List<PlatformEntry> entries, PlatformSpec spec, List<RoadEntry> roads, IReadOnlyDictionary<RoadEntry, ResolvedStyle[]> styles, Func<List<List<Station>>> trackLines)
     {
         Reset();
         var skipped = new List<string>(); int placed = 0;
         if (!Enabled || entries.Count == 0) return new(0, 0, skipped);
-        var tracks = Tracks(roads, styles, first, last);
+        var tracks = trackLines();
         var segs = new List<(Vector2 A, Vector2 B, float Half, bool Foot)>(); var grid = new Dictionary<(int, int), List<int>>();
         foreach (var r in roads.Where(r => !MapWriter.IsRail(r) && styles.ContainsKey(r)))
             for (int i = 0; i + 1 < r.Points.Count && i < styles[r].Length; i++)
@@ -324,6 +354,87 @@ internal static class Platforms
                     (cells.TryGetValue((x, z), out var l) ? l : cells[(x, z)] = []).Add(s);
         }
         return new(placed, Slabs.Sum(s => s.Length), skipped);
+    }
+
+    // ------------------------------------------------------------------ Zugänge
+
+    /// <summary>Ein Fußweg endet am Bahnsteig, wenn sein offenes Ende höchstens so weit (m) neben ihm liegt; er reicht dann so weit in ihn hinein, knapp unter
+    /// seiner Oberfläche, und steigt davor mit <see cref="RampSlope"/>, wo der Platz reicht.</summary>
+    public const float AccessReach = 2.5f, AccessIn = 0.4f, AccessSink = 0.03f, AccessBack = 5f, RampSlope = 0.08f, RampLeast = 2f;
+
+    /// <summary>Fußwege, die an einem Bahnsteig enden (<see cref="MarkWays"/>): An der Straße gekürzt dürfen sie kurz sein, entfallen aber nicht.</summary>
+    public static readonly HashSet<RoadEntry> Ways = [];
+    public static void MarkWays(List<PlatformEntry> entries, List<RoadEntry> roads)
+    {
+        Ways.Clear(); if (!Enabled) return;
+        var rings = entries.Select(e => e.Ring.Select(q => new Vector2((float)q[0], (float)q[1])).ToArray()).Where(r => r.Length > 2).ToList(); if (rings.Count == 0) return;
+        foreach (var r in roads.Where(r => r.Points.Count > 1 && r.Runs.All(Overlaps.IsFoot)))
+            if (rings.Any(g => Distance(g, P(r.Points[0])) <= AccessReach || Distance(g, P(r.Points[^1])) <= AccessReach)) Ways.Add(r);
+    }
+
+    /// <summary>Fußwege, die an einem Bahnsteig enden (Pipeline: platform_ways), bis an ihn heran und auf seine Höhe führen: von vorn auf die Mitte seines
+    /// Endes, von der Seite an die Hinterkante. In OSM enden sie an seinem Umriss, er selbst liegt neben dem gebauten Gleis und bis 1,5 m höher als der Weg. Vor dem Schreiben der Straßen;
+    /// gibt die Zahl der Wege zurück.</summary>
+    public static int Reach(List<PlatformEntry> entries, PlatformSpec spec, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles)
+    {
+        if (!Enabled || entries.Count == 0) return 0;
+        Plan(entries, spec, roads, styles, () => Tracks(roads, styles));
+        var slabs = Slabs.ToList(); Reset();
+        if (slabs.Count == 0) return 0;
+        var use = roads.SelectMany(r => new[] { r.Start, r.End }).Where(e => e is { Kind: "node", OsmNode: not null }).GroupBy(e => e!.OsmNode!.Value).ToDictionary(g => g.Key, g => g.Count());
+        bool Open(EndInfo? e) => e is null or { Kind: "cut" } or { Kind: "node", OsmNode: null } || e is { Kind: "node", OsmNode: long id } && use.GetValueOrDefault(id) < 2;
+        int n = 0;
+        foreach (var r in roads)
+        {
+            if (r.Closed || r.Points.Count < 2 || !styles.ContainsKey(r) || !r.Runs.All(x => Overlaps.IsFoot(x) && !x.Bridge && !x.Tunnel)) continue;
+            foreach (bool atStart in new[] { true, false })
+            {
+                if (!Open(atStart ? r.Start : r.End)) continue;
+                var end = P(r.Points[atStart ? 0 : ^1]);
+                if (slabs.Select(s => (S: s, D: Distance(s.Ring, end))).MinBy(q => q.D) is not { D: <= AccessReach } hit) continue;
+                var line = hit.S.Line; int i = Enumerable.Range(0, line.Count).MinBy(k => Vector2.DistanceSquared(line[k].P, end));
+                double len = Interchanges.ArcLengthOf(r); var to = end - Junctions.PointAlong(r, true, (float)(atStart ? Math.Min(AccessBack, len) : Math.Max(0, len - AccessBack)));
+                // von vorn: Der Weg kommt am Ende des Bahnsteigs in dessen Richtung an (ein Knick auf dem letzten Meter zählt nicht)
+                bool front = (i < 2 || i > line.Count - 3) && to.LengthSquared() > 0.01f && MathF.Abs(Vector2.Dot(Vector2.Normalize(to), line[i].Dir)) > 0.7f;
+                if (front) i = i < 2 ? 0 : line.Count - 1;
+                var at = front ? line[i].At(hit.S.Near + hit.S.Width / 2) + line[i].Dir * (i == 0 ? AccessIn : -AccessIn) : line[i].At(hit.S.Rear - MathF.Min(AccessIn, hit.S.Width / 2));
+                RampTo(r, styles, atStart, new(at.X, line[i].Y + hit.S.Rise - AccessSink, at.Y), Open(atStart ? r.End : r.Start) ? 0 : RampLeast);
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /// <summary>Ende eines Wegs an diese Stelle legen und das Stück davor als Rampe; <paramref name="keep"/> m am anderen Ende bleiben, wie sie sind.</summary>
+    static void RampTo(RoadEntry r, Dictionary<RoadEntry, ResolvedStyle[]> styles, bool atStart, Vector3 to, float keep)
+    {
+        var st = styles[r].ToList(); int At(int k) => atStart ? k : r.Points.Count - 1 - k;
+        // Stützpunkte dicht vor dem Ende entfallen (nicht an einem Wechsel der Eigenschaften)
+        while (r.Points.Count > 2 && Vector2.Distance(P(r.Points[At(1)]), P(r.Points[At(0)])) < 1.5f && (atStart ? r.Runs[0].To > 1 : r.Runs[^1].From < r.Points.Count - 2))
+        {
+            int i = At(1); r.Points.RemoveAt(i); st.RemoveAt(atStart ? 0 : st.Count - 1);
+            foreach (var x in r.Runs) { if (x.From >= i) x.From--; if (x.To >= i) x.To--; }
+        }
+        r.Points[At(0)] = [to.X, to.Y, to.Z];
+        float total = 0; for (int k = 0; k + 1 < r.Points.Count; k++) total += Vector2.Distance(P(r.Points[k]), P(r.Points[k + 1]));
+        // so weit davor beginnt sie: Höhe dort und Länge passen zusammen
+        float Y(float d) { for (int k = 0; k + 1 < r.Points.Count; k++) { float l = Vector2.Distance(P(r.Points[At(k)]), P(r.Points[At(k + 1)])); if (d <= l || k + 2 == r.Points.Count) { double a = r.Points[At(k == 0 ? 1 : k)][1], b = r.Points[At(k + 1)][1]; return (float)(a + (b - a) * Math.Clamp(d / Math.Max(l, 0.01f), 0, 1)); } d -= l; } return to.Y; }
+        float most = MathF.Max(RampLeast, total - keep), len = RampLeast;
+        while (len < most && MathF.Abs(to.Y - Y(len)) > RampSlope * len) len += 0.25f;
+        len = MathF.Min(len, most); float foot = Y(len), acc = 0;
+        for (int k = 0; k + 1 < r.Points.Count; k++)
+        {
+            float l = Vector2.Distance(P(r.Points[At(k)]), P(r.Points[At(k + 1)]));
+            if (acc + l < len - 1 && k + 2 < r.Points.Count) { acc += l; r.Points[At(k + 1)][1] = to.Y + (foot - to.Y) * acc / len; continue; }
+            if (acc + l > len + 1)
+            {
+                Vector2 a = P(r.Points[At(k)]), b = P(r.Points[At(k + 1)]), q = Vector2.Lerp(a, b, (len - acc) / l); int i = atStart ? k + 1 : At(k);
+                r.Points.Insert(i, [q.X, foot, q.Y]); st.Insert(i - 1, st[i - 1]);
+                foreach (var x in r.Runs) { if (x.From >= i) x.From++; if (x.To >= i) x.To++; }
+            }
+            break;
+        }
+        styles[r] = [.. st]; r.LengthM = Interchanges.ArcLengthOf(r);
     }
 
     // ------------------------------------------------------------------ Rücksicht der anderen

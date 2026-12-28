@@ -9,7 +9,7 @@ from shapely.geometry import box
 from osm2ets.network import Network
 from osm2ets.osmread import Way
 from osm2ets.pipeline import build
-from osm2ets.platforms import platform_height, platform_tracks, read_platforms
+from osm2ets.platforms import platform_height, platform_tracks, platform_ways, read_platforms
 
 from .conftest import write_osm
 from .test_visible import _motorway, _pt
@@ -92,6 +92,45 @@ def test_short_stub_stays_as_far_as_the_platform(tmp_path, profile):
     ways.append((41, _box(nodes, 41, 20, 70, -205, -202), PLATFORM))
     got, count = length("b.osm")
     assert count == 1 and 800 < got < 812
+
+
+def test_ways_lead_to_the_platforms(tmp_path, profile):
+    """Ein Fußweg vom nächsten Weg der Karte zum Bahnsteig kommt in die Karte, auch wenn er dort in OSM als Sackgasse endet und noch 0,5 m fehlen: der
+    kürzeste, nicht der auf dem Bahnsteig, nicht der über 150 m lange, und keiner zu einem Bahnsteig ohne Gleis der Karte."""
+    import numpy as np
+
+    from osm2ets.platforms import Platform
+    xy = {1: (0, 0), 2: (0, 200), 10: (30, 0), 11: (30, 100), 12: (30, 200), 20: (6.4, 60), 21: (20, 60), 22: (30, 60), 23: (20, 90), 24: (30, 90),
+          30: (4, 60), 31: (4, 140), 40: (6, 150), 41: (6, 400), 42: (30, 400), 50: (506, 60), 51: (530, 60)}
+    rail = Network([Way(1, array("q", [1, 2]), {"highway": "railway", "railway": "rail"})], profile).edges
+    road = Network([Way(2, array("q", [10, 22, 24, 11, 12, 51]), {"highway": "residential"})], profile).edges
+    for e, role in ((rail[0], "rail"), (road[0], "visible")):
+        e.role = role
+    foot = {"highway": "footway"}
+    ways = [Way(3, array("q", [20, 21, 22]), foot), Way(4, array("q", [21, 23, 24]), foot), Way(5, array("q", [30, 31]), foot),
+            Way(6, array("q", [40, 41, 42, 12]), foot), Way(7, array("q", [50, 51]), foot)]
+    plats = [Platform("w1", {}, ((2, 50), (6, 50), (6, 150), (2, 150)), True), Platform("w2", {}, ((502, 50), (506, 50), (506, 150), (502, 150)), True)]
+    got = platform_ways(plats, ways, rail + road, xy, profile, lambda ll: np.asarray(ll, float))
+    assert sorted((e.way.id, *sorted((e.u, e.v)), e.role) for e in got) == [(3, 20, 21, "visible"), (3, 21, 22, "visible")]
+    # 1 m neben der Einmündung einer anderen Straße: er endet an deren Knoten, sonst bliebe dort ein Stück Straße, das für das Spiel zu kurz ist
+    xy |= {25: (30, 61), 26: (90, 61)}
+    streets = [Way(2, array("q", [10, 22, 25, 11, 12]), {"highway": "residential"}), Way(8, array("q", [25, 26]), {"highway": "residential"})]
+    for more in ([], ways[:1]):         # die Straße am Fußweg geteilt oder nicht
+        road = [e for e in Network(streets + more, profile).edges if e.highway == "residential"]
+        for e in road:
+            e.role = "visible"
+        got = platform_ways(plats, ways[:1], rail + road, xy, profile, lambda ll: np.asarray(ll, float))
+        assert [e.node_ids() for e in got] == [[20, 21, 25]] and list(ways[0].nodes) == [20, 21, 22]
+    # in der ganzen Kette: Den Fußweg an der Autobahn sieht man, die Sackgasse von ihm zum Bahnsteig kommt nur seinetwegen dazu
+    nodes = {21: _pt(0, -2000), 23: _pt(0, 2000), 31: _pt(60, -900), 32: _pt(60, -150), 33: _pt(60, 0), 34: _pt(5, -150)}
+    ways = [(21, [21, 23], {"railway": "rail"}), (31, [31, 32, 33], foot), (32, [34, 32], dict(foot, surface="paving_stones"))]
+    _motorway(nodes, ways, bridge_x=0)
+    ways.append((41, _box(nodes, 41, 2, 5, -110, -250), PLATFORM))
+    path = str(write_osm(tmp_path / "w.osm", nodes, sorted(ways)))
+    for on in (True, False):
+        profile.railway["platforms"] = on
+        shown = {w: run for r in build(path, profile, "L1")["roads"] for run in r["runs"] for w in run["osm_ways"]}
+        assert 31 in shown and (32 in shown) == on
 
 
 def test_track_stops_before_the_next_level_crossing(profile):
