@@ -635,9 +635,9 @@ internal static class Driveways
                 SetEnd(e, atStart, st ? r.Points[0] : r.Points[^1], n0);
                 return true;
             }
-            // Landstraße: an einer Kreuzung am Ende braucht deren Arm (18 m) zusätzlich Platz
+            // Landstraße: an einer Kreuzung am Ende braucht deren Arm (18 m) zusätzlich Platz; mündet dort nur ein Fußweg, gibt es kein Prefab
             double Room(EndInfo? end) => ArmRoom + (resolve(r.Runs[0]).RoadType is not ("ger4" or "ger5") && end is { Kind: "node", OsmNode: long id }
-                && roads.Count(o => o.Start?.OsmNode == id || o.End?.OsmNode == id) >= 3 ? JunctionArm : 0);
+                && roads.Count(o => o.Start?.OsmNode == id && !Headroom.Foot(o.Runs[0]) || o.End?.OsmNode == id && !Headroom.Foot(o.Runs[^1])) >= 3 ? JunctionArm : 0);
             if (s < Room(r.Start) || s > L - Room(r.End) || Len(e) < ArmRoom) return false;
             double acc = 0; var u = Vector2.Zero;
             for (int k = 0; k + 1 < r.Points.Count; k++) { var a = V2(r.Points[k]); var b = V2(r.Points[k + 1]); acc += Vector2.Distance(a, b); u = Vector2.Normalize(b - a); if (acc >= s) break; }
@@ -717,9 +717,9 @@ internal static class Driveways
                     Say($"{e.Id} an {t.R.Id} bei {t.S:0.0} von {Len(t.R):0.0} m");
                     if (!second) { if (Attach(e, st, t.R, t.S, roads)) { Joined++; joinedNow.Add(e); } }
                     else if (ToNeighbour(e, st, t.R, t.S)) { Merged++; joinedNow.Add(e); }
-                    else if (Target(e, !st, true) is not null && Len(e) > 2 * ArmRoom)
+                    else if ((joinedNow.Contains(e) || Target(e, !st, true) is not null) && Len(e) > 2 * ArmRoom)
                     {
-                        // hier kein Platz, am anderen Ende hängt sie an einer Zufahrt: dieses Ende nur unter den Fahrbahnrand
+                        // hier kein Platz, am anderen Ende hängt sie an einer Straße oder Zufahrt: dieses Ende nur unter den Fahrbahnrand
                         Overlaps.CutEnd(e, st, resolve(t.R.Runs[0]).Width / 2 - Tuck);
                         (st ? e.Points[0] : e.Points[^1])[1] -= Sink;
                         if (st) e.Start = new EndInfo { Kind = "trimmed" }; else e.End = new EndInfo { Kind = "trimmed" };

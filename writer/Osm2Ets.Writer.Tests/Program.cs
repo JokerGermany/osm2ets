@@ -4207,6 +4207,16 @@ static void DrivewayJunctions()
     Check(Of(4)?.Start is { Kind: "node", OsmNode: long n4 } && At(n4).Count == 3 && At(n4).All(Driveways.Is), "Gabelung der Zufahrten mit eigenem Knoten");
     Check(Of(5) is null && !Driveways.InNetwork.Contains(5), "zu nah auf der gleichen Seite: bleibt für den Bau ohne Kreuzung übrig");
     Check(roads.Where(Driveways.Is).All(r => !r.Runs.Any(Junctions.IsMinorWay)), "Zufahrten zählen an Knoten als Arm");
+    // Schleife an derselben Straße, ein Ende 25 m vor dem nächsten Knoten: mündet dort nur ein Fußweg, ist Platz für eine Einmündung; an einer
+    // Kreuzung mit Straße nicht, dann endet sie am Fahrbahnrand statt auf der Straßenmitte
+    foreach (string third in new[] { "footway", "residential" })
+    {
+        List<RoadEntry> l = [R("a", "tertiary", N(1), N(2), [0, 0, 0], [200, 0, 0]), R("b", "tertiary", N(2), N(3), [200, 0, 0], [400, 0, 0]), R("c", third, N(2), N(4), [200, 0, 0], [200, 0, 80])];
+        Driveways.Join(new IntermediateFile { Driveways = [D(9, [175, 0], [175, 30], [80, 30], [80, 0])] }, l, cfg.Resolve, (_, _) => 0f);
+        var loop = l.Single(Driveways.Is); bool foot = third == "footway";
+        Check(loop.End!.Kind == "node" && loop.Start!.Kind == (foot ? "node" : "trimmed") && (foot ? loop.Points[0][2] == 0 : loop.Points[0][2] > 2), $"Schleife neben {third}: {loop.Start.Kind}, Ende bei {loop.Points[0][2]:0.0} m");
+    }
+    Driveways.Join(input, roads = [R("w", "secondary", N(1), N(2), [-300, 0, 0], [0, 0, 0]), R("e", "secondary", N(2), N(3), [0, 0, 0], [300, 0, 0]), R("s", "residential", N(2), N(4), [0, 0, 0], [0, 0, 150])], cfg.Resolve, (_, _) => 0f);
     // Anschlussbogen: beginnt am Prefab-Knoten in dessen Richtung und endet auf der alten Linie
     var d = Of(1)!; var end = d.Points[^1];
     Check(Driveways.Lead(d, true, new Vector3(-96, 0, 9), Vector3.Normalize(new Vector3(0.5f, 0, 1))), "kein Anschlussbogen");
