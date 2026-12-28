@@ -254,7 +254,8 @@ public static class MapWriter
         PrefabTerrainPoints.Reset();
         if (prefabs is not null)
         {
-            string TypeAt(RoadEntry r, bool atStart) => mapping.Resolve(atStart ? r.Runs[0] : r.Runs[^1]).RoadType;
+            // Parkplatzeinfahrt aus Schotter: dieselbe schmale Einmündung wie aus Asphalt, der Schotter beginnt hinter ihrem Arm
+            string TypeAt(RoadEntry r, bool atStart) => (atStart ? r.Runs[0] : r.Runs[^1]) is { Service: "parking_entry", Surface: not null } ? "ger4" : mapping.Resolve(atStart ? r.Runs[0] : r.Runs[^1]).RoadType;
             // mehrere Durchgänge: eine Kreuzung, deren Arm zu kurz ist, kann im nächsten
             // Durchgang direkt an das inzwischen gesetzte Nachbar-Prefab angeschlossen werden
             // Tankstellen-Einmündungen zuerst: ihre Lage ist auf die Tankstelle abgestimmt, eine Kreuzung

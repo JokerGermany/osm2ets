@@ -390,6 +390,12 @@ def test_car_park_with_own_entry_from_the_far_end(tmp_path, profile):
     nodes[54] = _pt(190, -110)
     two = str(write_osm(tmp_path / "pe3.osm", nodes, both))
     assert [(w.id, w.nodes[0]) for w in _parking_entries(two, streets, frozenset())] == [(4, 31)]
+    # ihre unbefestigte Oberfläche steht im Zwischenformat, eine befestigte nicht
+    def entry_surfaces(p):
+        return {u["surface"] for r in build(p, profile, "L1")["roads"] for u in r["runs"] if u["service"] == "parking_entry"}
+    assert entry_surfaces(path) == {"gravel"}
+    hard = str(write_osm(tmp_path / "pe6.osm", nodes, [w if w[0] != 4 else (4, w[1], w[2] | {"surface": "asphalt"}) for w in ways]))
+    assert entry_surfaces(hard) == {None}
     # die Gasse aus mehreren OSM-Wegen, ein Stück davon eine Brücke vor dem Parkplatz: eine Einfahrt durch alle, jedes Stück mit seinen Tags
     aisle = {"highway": "service", "service": "parking_aisle"}
     split = [w for w in ways if w[0] != 4] + [(4, [51, 50], aisle), (7, [56, 50], aisle | {"bridge": "yes"}), (8, [31, 56], aisle)]

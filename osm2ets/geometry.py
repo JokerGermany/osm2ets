@@ -199,7 +199,8 @@ def run_key(part, role: str) -> tuple:
         # Oberfläche nur bei Feldwegen (asphaltierte Feldwege baut der Writer anders); sonst None, damit
         # andere Straßen nicht an Oberflächenwechseln geteilt werden
         # Fuß- und Radwege nur grob: "ground" = Erde oder Gras
-        tags.get("surface") if part.edge.highway == "track" else "ground" if part.edge.highway in FOOT_ONLY and tags.get("surface") in EARTH else None,
+        # Parkplatzeinfahrten nur, wenn unbefestigt: Schotter
+        tags.get("surface") if part.edge.highway == "track" or tags.get("parking_entry") == "yes" and tags.get("surface") in LOOSE else "ground" if part.edge.highway in FOOT_ONLY and tags.get("surface") in EARTH else None,
         way_maxheight(tags),
         parse_markings(tags, part.edge.highway),
         "no" if tags.get("overtaking") == "no" else None,
@@ -208,6 +209,9 @@ def run_key(part, role: str) -> tuple:
         True if tags.get("informal") == "yes" and part.edge.highway in FOOT_ONLY and tags.get("surface") not in PAVED else None,
     )
 
+
+#: unbefestigte Oberflächen, für die der Writer eine Parkplatzeinfahrt als Schotterweg baut (mapping.jsonc)
+LOOSE = frozenset({"gravel", "fine_gravel", "compacted", "unpaved", "ground", "dirt", "grass", "pebblestone"})
 
 RUN_FIELDS = ("highway", "role", "oneway", "lanes", "bridge", "tunnel", "layer", "ref", "maxspeed", "service",
               "access", "shoulder", "width", "lanes_forward", "lanes_backward", "sidewalk",
