@@ -6712,6 +6712,8 @@ static void TwinDrives()
     }
     var l = Net(6); Junctions.DetachMinorWays(l, _ => 2.5f, []);
     Check(l.All(r => r.Id is not ("k" or "stub")) && l.Single(r => r.Id == "b").Start!.Kind == "trimmed" && l.Single(r => r.Id == "a").Start!.Kind == "node", string.Join(", ", l.Select(r => $"{r.Id} {LenOf(r):0} m {r.Start?.Kind}")));
+    // die gekürzte reicht bis an den Fahrbahnrand und endet knapp darunter
+    var end = l.Single(r => r.Id == "b").Points[0]; Check(end[0] is > 2 and < 6 && end[1] < l.Single(r => r.Id == "b").Points[^1][1] - 0.02, $"Ende bei {end[0]:0.0} m, Höhe {end[1]:0.00}");
     l = Net(30); Junctions.DetachMinorWays(l, _ => 2.5f, []);
     Check(l.Any(r => r.Id == "k") && l.Single(r => r.Id == "b").Start!.Kind == "node", "Zufahrten mit genug Abstand gelöst");
     Junctions.Detached.Clear();

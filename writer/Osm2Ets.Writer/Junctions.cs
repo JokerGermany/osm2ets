@@ -1038,7 +1038,7 @@ public static partial class Junctions
     public static bool UseCornerJoin = Environment.GetEnvironmentVariable("OSM2ETS_NO_CORNERJOIN") != "1";
 
     /// <summary>So nah (m) beieinander passen zwei Einmündungen auf derselben Straßenseite nicht mehr.</summary>
-    const float TwinDriveGap = 10f, StubGone = 10f, TwinDriveBack = 5f;
+    const float TwinDriveGap = 10f, StubGone = 10f, TwinDriveSink = 0.03f;
 
     /// <summary>Knickt die Straße höchstens <see cref="CornerReach"/> m hinter diesem Ende um mehr als 60° ab?</summary>
     static bool CornerNear(RoadEntry r, bool atStart)
@@ -1180,8 +1180,8 @@ public static partial class Junctions
                 }
                 var gone = first ? a1 : b1; long at = first ? na : nb;
                 Detach(gone, [.. (first ? la : lb).Where(e => e != gone).Select(e => e.R), k], at);
-                // Die Einmündung daneben ist breiter als die Fahrbahn: vor ihrem Prefab aufhören
-                if (roads.Contains(gone.R) && Interchanges.ArcLengthOf(gone.R) > TwinDriveBack + 15) Overlaps.CutEnd(gone.R, gone.AtStart, TwinDriveBack);
+                // Sie reicht bis an den Fahrbahnrand. Die Einmündung daneben ist breiter als die Fahrbahn: ihr Ende knapp darunter, damit nichts flimmert
+                if (roads.Contains(gone.R)) (gone.AtStart ? gone.R.Points[0] : gone.R.Points[^1])[1] -= TwinDriveSink;
                 // die Straße läuft dort jetzt durch
                 var other = (first ? la : lb).First(e => e != gone);
                 if (roads.Contains(k) && other.R != k && !RunAt(other).Oneway && !k.Runs.Any(x => x.Oneway)) JoinPair(roads, other, (k, first));
