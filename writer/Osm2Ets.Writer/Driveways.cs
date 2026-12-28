@@ -21,7 +21,7 @@ internal static class Driveways
     const int Flat = 5;                      // Abtastschritte ohne Gefälle: unter dem Rand und auf dem ebenen Streifen daneben (3 m)
     public const float SnapGap = 8f;         // Lücke zwischen OSM-Ende und (verschobener) Straße, die geschlossen wird
     public const float MinLength = 6f, RestMax = 15f, PointGap = 4f, MaxGrade = 0.15f;
-    public const float SightRange = 150f, EyeHeight = 2.5f, EyeStep = 4f, EyeSide = 2.25f, YardStep = 8f, StationReach = 30f, CheckEvery = 5f, TargetAbove = 0.3f;
+    public const float SightRange = 150f, SightFar = 300f, EyeHeight = 2.5f, EyeStep = 4f, EyeSide = 2.25f, YardStep = 8f, StationReach = 30f, CheckEvery = 5f, TargetAbove = 0.3f;
     public const float WallGap = 0.3f, LaneHalf = 2.5f, MaxStep = 3f;
 
     /// <summary>OSM-Wege, die mit Kreuzungen im Straßennetz stehen (<see cref="Join"/>).</summary>
@@ -45,7 +45,7 @@ internal static class Driveways
 
     sealed record Seg(Vector2 A, Vector2 B, float YA, float YB, float Half);
     sealed record Box(Vector2 C, Vector2 U, float HL, float HW, float H);
-    sealed class Line { public required List<Vector2> P; public required List<long> Ways; public string? Surface; }
+    sealed class Line { public bool Far; public required List<Vector2> P; public required List<long> Ways; public string? Surface; }
 
     static Vector2 V2(double[] p) => p.Length == 3 ? new((float)p[0], (float)p[2]) : new((float)p[0], (float)p[1]);
 
@@ -75,7 +75,7 @@ internal static class Driveways
     static List<Line> Merge(List<DrivewayEntry> src)
     {
         var l = src.Where(d => d.Points.Count >= 2)
-                   .Select(d => new Line { P = d.Points.Select(V2).ToList(), Ways = [d.OsmWay], Surface = d.Surface }).ToList();
+                   .Select(d => new Line { P = d.Points.Select(V2).ToList(), Ways = [d.OsmWay], Surface = d.Surface, Far = d.Far }).ToList();
         for (bool again = true; again;)
         {
             again = false;
@@ -90,7 +90,7 @@ internal static class Driveways
                         if (l.Count(o => o.P.Any(q => Vector2.Distance(q, b[0]) < 0.05f)) != 2) continue;
                         var u = Vector2.Normalize(a[^1] - a[^2]); var v = Vector2.Normalize(b[1] - b[0]);
                         if (Vector2.Dot(u, v) < 0.5f) continue;
-                        l[i] = new Line { P = [.. a, .. b.Skip(1)], Ways = [.. l[i].Ways, .. l[j].Ways], Surface = l[i].Surface };
+                        l[i] = new Line { P = [.. a, .. b.Skip(1)], Ways = [.. l[i].Ways, .. l[j].Ways], Surface = l[i].Surface, Far = l[i].Far || l[j].Far };
                         l.RemoveAt(j); again = true;
                         break;
                     }
@@ -220,13 +220,13 @@ internal static class Driveways
             var d = q - b.C;
             return MathF.Abs(Vector2.Dot(d, b.U)) < b.HL + gap && MathF.Abs(Vector2.Dot(d, new(-b.U.Y, b.U.X))) < b.HW + gap;
         }
-        bool Seen(Vector2 q, float y, List<Box> near)
+        bool Seen(Vector2 q, float y, List<Box> near, float range)
         {
             var w = new Vector3(q.X, y + TargetAbove, q.Y);
             foreach (var e in eyes)
             {
                 float len = Vector2.Distance(new(e.X, e.Z), q);
-                if (len > SightRange) continue;
+                if (len > range) continue;
                 bool free = true;
                 for (float s = 1; s < len - 1 && free; s += 1)
                 {
@@ -285,9 +285,10 @@ internal static class Driveways
                     int along = Enumerable.Range(a, b - a + 1).Count(k => nr[k].Edge < Half);
                     if (along > 12 && along > (b - a + 1) / 2) continue;
                     if (!open && !ra && !rb || (b - a) * Step < MinLength) continue;
-                    var cand = boxes.Where(x => Vector2.Distance(x.C, s[(a + b) / 2]) < SightRange + (b - a) * Step + x.HL + x.HW).ToList();
+                    float range = line.Far ? SightFar : SightRange;      // weiter weg nur die, die deshalb dabei sind (lang und an einer Straße)
+                    var cand = boxes.Where(x => Vector2.Distance(x.C, s[(a + b) / 2]) < range + (b - a) * Step + x.HL + x.HW).ToList();
                     int every = Math.Max(1, (int)(CheckEvery / Step));
-                    var vis = Enumerable.Range(a, b - a + 1).Where(k => (k - a) % every == 0 || k == b).Where(k => Seen(s[k], y0[k], cand)).ToList();
+                    var vis = Enumerable.Range(a, b - a + 1).Where(k => (k - a) % every == 0 || k == b).Where(k => Seen(s[k], y0[k], cand, range)).ToList();
                     if (vis.Count == 0) { wasUnseen = true; continue; }
                     // vom Anschluss bis zum letzten sichtbaren Punkt; kurze Reste bis zum Ende mitnehmen
                     int from = ra ? a : vis[0], to = rb ? b : vis[^1];

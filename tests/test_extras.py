@@ -659,3 +659,27 @@ def test_driveway_going_straight_on_at_the_corner_of_a_service_road(profile):
     edges[0].role = ROLE_CONNECTOR
     assert corner_driveways(drives[::-1], edges, loc, profile)[0].role == ROLE_CONNECTOR
     assert corner_driveways([w(6, [4, 2], service="driveway")], edges, loc, profile)[0].way.id == 6
+
+
+def test_far_driveways_only_long_ones_at_a_road_of_the_map(tmp_path, monkeypatch):
+    """Bis visible_driveway_m zählt jede Zufahrt, bis visible_driveway_far_m nur eine lange an einer Straße der Karte, auch an einem Sichtstück."""
+    import numpy as np
+    from osm2ets import pipeline
+    from osm2ets.osmread import Way
+
+    class Flat:
+        def forward(self, lon, lat):
+            return np.column_stack([lon, lat])
+
+    def road(role, *pts):
+        return {"points": [[x, 0, z] for x, z in pts], "runs": [{"role": role, "highway": "tertiary", "osm_ways": [1]}]}
+    at = {1: (100, 0), 2: (100, 20), 3: (200, 100), 4: (200, 150), 5: (200, 60), 6: (230, 100), 7: (230, 150), 8: (200, 400), 9: (200, 460)}
+    ways = [Way(id=i, nodes=n, tags={"highway": "service", "service": "driveway"}) for i, n in
+            ((10, [1, 2]), (11, [3, 4]), (12, [3, 5]), (13, [6, 7]), (14, [8, 9]))]
+    ways.append(Way(id=15, nodes=[3, 6], tags={"highway": "service", "service": "driveway"}))
+    monkeypatch.setattr(pipeline, "read_ways", lambda *a: ways)
+    monkeypatch.setattr(pipeline, "read_node_locations", lambda *a: at)
+    roads = [road("core", (0, -100), (0, 200)), road("visible", (200, -100), (200, -400))]
+    ids = lambda far: [w["osm_way"] for w in pipeline._driveways("", Flat(), 1.0, roads, 150.0, far)]
+    assert [w.get("far", False) for w in pipeline._driveways("", Flat(), 1.0, roads, 150.0, 300.0)] == [False, True, True]
+    assert ids(0.0) == [10] and ids(300.0) == [10, 11, 12]      # 13 hängt an nichts, 14 ist zu weit weg, 15 zu kurz

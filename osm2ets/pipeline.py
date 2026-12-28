@@ -685,7 +685,8 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     turn_arrows = turn_entries(input_path, profile, projector, map_ways)
     stats["turn_arrows"] = len(turn_arrows)
     driveways = _driveways(input_path, projector, profile.scale_h, roads,
-                           float((profile.extras or {}).get("visible_driveway_m", 0)))
+                           float((profile.extras or {}).get("visible_driveway_m", 0)),
+                           float((profile.extras or {}).get("visible_driveway_far_m", 0)))
     stats["driveways"] = len(driveways)
     stats["elevation"] = elevation_stats
     stats["elevation"]["implicit_bridges"] = implicit
@@ -1009,14 +1010,19 @@ def _rest_areas(input_path: str, projector, scale_h: float, bbox=None) -> list[d
 FOOT_CLASSES = frozenset({"footway", "path", "cycleway", "bridleway", "pedestrian", "steps"})
 
 
-def _driveways(input_path: str, projector, scale_h: float, roads: list[dict], near_m: float) -> list[dict]:
+#: So lang (Echtmeter) ist eine Zufahrt mindestens, die weiter als visible_driveway_m entfernt noch zählt
+FAR_DRIVEWAY_MIN_M = 40.0
+
+
+def _driveways(input_path: str, projector, scale_h: float, roads: list[dict], near_m: float, far_m: float = 0.0) -> list[dict]:
     """Grundstückszufahrten (highway=service, service=driveway) höchstens near_m Spielmeter neben einer befahrbaren
     Straße der Karte, als Linie [x, z] mit surface. Wege, die schon Straße der Karte sind (L5), Flächen (area=yes),
-    Brücken und Tunnel bleiben weg. Ob man sie sieht, prüft der Writer (dort liegen die Straßen endgültig)."""
+    Brücken und Tunnel bleiben weg. Bis far_m kommen lange dazu (FAR_DRIVEWAY_MIN_M), die an einer Straße der Karte beginnen
+    oder enden, auch an einem Sichtstück. Ob man sie sieht, prüft der Writer (dort liegen die Straßen endgültig)."""
     if near_m <= 0:
         return []
     from shapely import STRtree
-    from shapely.geometry import LineString
+    from shapely.geometry import LineString, Point
     used = {i for r in roads for run in r["runs"] for i in run["osm_ways"]}
     lines = [LineString([(p[0], p[2]) for p in r["points"]]) for r in roads
              if len(r["points"]) >= 2 and r["runs"][0]["role"] != "visible"
@@ -1024,6 +1030,13 @@ def _driveways(input_path: str, projector, scale_h: float, roads: list[dict], ne
     if not lines:
         return []
     tree = STRtree(lines)
+    shown = STRtree([LineString([(p[0], p[2]) for p in r["points"]]) for r in roads
+                     if len(r["points"]) >= 2 and r["runs"][0]["highway"] != "railway" and r["runs"][0]["highway"] not in FOOT_CLASSES])
+
+    def far(ls):
+        return ls.length * scale_h >= FAR_DRIVEWAY_MIN_M and len(tree.query(ls, predicate="dwithin", distance=far_m)) > 0 \
+            and any(len(shown.query(Point(p), predicate="dwithin", distance=1.0)) for p in (ls.coords[0], ls.coords[-1]))
+
     ways = [w for w in read_ways(input_path, frozenset({"service"}), frozenset(), frozenset())
             if w.tags.get("service") == "driveway" and w.id not in used
             and w.tags.get("bridge", "no") == "no" and w.tags.get("tunnel", "no") == "no"]
@@ -1036,10 +1049,13 @@ def _driveways(input_path: str, projector, scale_h: float, roads: list[dict], ne
         xy = projector.forward(np.array([p[0] for p in ll]), np.array([p[1] for p in ll])) / scale_h
         pts = [[round(float(x), 2), round(float(-y), 2)] for x, y in xy]
         ls = LineString(pts)
-        if ls.length < 1 or not len(tree.query(ls, predicate="dwithin", distance=near_m)):
+        if ls.length < 1:
+            continue
+        near = len(tree.query(ls, predicate="dwithin", distance=near_m)) > 0
+        if not near and not far(ls):
             continue
         out.append({"osm_way": w.id, "points": pts}
-                   | ({"surface": w.tags["surface"]} if w.tags.get("surface") else {}))
+                   | ({"surface": w.tags["surface"]} if w.tags.get("surface") else {}) | ({} if near else {"far": True}))
     log.info("%d Grundstückszufahrten nahe der Strecke (von %d)", len(out), len(ways))
     return out
 

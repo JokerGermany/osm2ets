@@ -4160,6 +4160,9 @@ static void VisibleDriveways()
     var res = Driveways.Plan(input, roads, styles, [], (_, _) => 0f);
     RoadEntry? Of(long id) => res.FirstOrDefault(r => r.Runs[0].OsmWays.Contains(id));
     Check(res.Count == 3 && Driveways.Unseen == 1 && Driveways.Open == 1, $"{res.Count} gebaut, {Driveways.Unseen} verdeckt, {Driveways.Open} ohne Straße (erwartet 3, 1, 1)");
+    // weiter als SightRange weg: nur, wenn die Pipeline sie als weit entfernt nennt
+    int FarSeen(bool far) => Driveways.Plan(new IntermediateFile { Driveways = [new() { OsmWay = 9, Far = far, Points = [[0, 200], [40, 200]] }] }, roads, styles, [], (_, _) => 0f).Count;
+    Check(FarSeen(true) == 1 && FarSeen(false) == 0, "Sichtweite entfernter Zufahrten"); res = Driveways.Plan(input, roads, styles, [], (_, _) => 0f);
     var a = Of(1)!;
     double z0 = a.Points.Min(p => p[2]), z1 = a.Points.Max(p => p[2]);
     Check(z0 < half && z0 > half - 2.5 && z1 < 44 && z1 > 41, $"Zufahrt an der Straße von {z0:0.0} bis {z1:0.0} (Rand {half}, Haus ab 44)");

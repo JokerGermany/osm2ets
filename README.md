@@ -417,7 +417,7 @@ In addition, in every level (`extras` and `industry` in the profile):
    - Classes: everything L5 shows (`extras.visible_highway`). At motorway carriageways the pieces
      end 15 m before (no at-grade junction). In the game: road type as usual, but not on the
      map/GPS, GPS avoids; AI traffic as usual (`visible` in `mapping.jsonc`).
-   - Driveways (`service=driveway`) at most 150 m next to a drivable road of the level
+   - Driveways (`service=driveway`) at most 150 m next to a drivable road of the level (up to 300 m if at least 40 m long and attached to a road of the map)
      (`extras.visible_driveway_m`, 0 = off; driveways up to 90 m that link a service road of the map to a street become
      ordinary roads) are a separate list `driveways[]` in the intermediate format, not part
      of the road network. The writer builds only the parts that can be seen
@@ -597,7 +597,7 @@ This is an approximation from OSM tags, not a survey.
 - `walls[]`: walls and fences (`barrier=wall`, `retaining_wall`, `fence`) with `osm`, `barrier`, `wall` (`fence_type` for fences), `material`, `height` (m), `layer`, `points` [x, z].
 - `turn_arrows[]`: OSM ways of the map with `turn:lanes`: `way`, `points` [x, z], `forward`/`backward` (the directions of each lane, from the
   left) – see Lane markings.
-- `driveways[]`: driveways near the route with `osm_way`, `points` [x, z], `surface` – see Visible pieces.
+- `driveways[]`: driveways near the route with `osm_way`, `points` [x, z], `surface`, `far` (more than 150 m away) – see Visible pieces.
 - `junctions[]`: nodes with all adjoining road ends and their directions.
 - `qa.low_clearance_crossings`: grade-separated crossings with < 4.5 m clearance.
 

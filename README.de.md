@@ -425,7 +425,7 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
    - Klassen: alles, was L5 zeigt (`extras.visible_highway`). An Autobahnfahrbahnen enden die
      Stücke 15 m davor (keine ebenerdige Einmündung). Im Spiel: Straßentyp wie sonst, aber nicht
      auf Karte/Navi, Navi meidet; KI-Verkehr wie sonst (`visible` in `mapping.jsonc`).
-   - Grundstückszufahrten (`service=driveway`) höchstens 150 m neben einer befahrbaren Straße der Stufe
+   - Grundstückszufahrten (`service=driveway`) höchstens 150 m neben einer befahrbaren Straße der Stufe (bis 300 m, wenn sie mindestens 40 m lang sind und an einer Straße der Karte hängen)
      (`extras.visible_driveway_m`, 0 = aus; Zufahrten bis 90 m, über die ein Service-Weg der Karte erst an eine Straße kommt, werden
      gewöhnliche Straßen) stehen als eigene Liste `driveways[]` im Zwischenformat, nicht im
      Straßennetz. Der Writer baut nur die Teile, die man von
@@ -603,7 +603,7 @@ Das ist eine Näherung aus OSM-Tags, keine Vermessung.
 - `walls[]`: Mauern und Zäune (`barrier=wall`, `retaining_wall`, `fence`) mit `osm`, `barrier`, `wall` (bei Zäunen `fence_type`), `material`, `height` (m), `layer`, `points` [x, z].
 - `turn_arrows[]`: OSM-Wege der Karte mit `turn:lanes`: `way`, `points` [x, z], `forward`/`backward` (je Fahrstreifen von links seine Richtungen) –
   siehe Fahrbahnmarkierungen.
-- `driveways[]`: Grundstückszufahrten nahe der Strecke mit `osm_way`, `points` [x, z], `surface` – siehe Sichtstücke.
+- `driveways[]`: Grundstückszufahrten nahe der Strecke mit `osm_way`, `points` [x, z], `surface`, `far` (weiter als 150 m) – siehe Sichtstücke.
 - `junctions[]`: Knoten mit allen angrenzenden Straßenenden und deren Richtung –
   Grundlage für die geplanten Kreuzungs-Prefabs.
 - `qa.low_clearance_crossings`: höhenfreie Kreuzungen mit < 4,5 m Abstand.

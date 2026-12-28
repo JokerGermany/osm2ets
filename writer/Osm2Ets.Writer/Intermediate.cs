@@ -207,6 +207,8 @@ public sealed class DrivewayEntry
     /// <summary>Linie [x, z].</summary>
     public List<double[]> Points { get; set; } = [];
     public string? Surface { get; set; }
+    /// <summary>Weiter als visible_driveway_m von der Strecke entfernt: zählt bis zu dieser größeren Entfernung als sichtbar.</summary>
+    public bool Far { get; set; }
 }
 
 public sealed class CarParkEntry
