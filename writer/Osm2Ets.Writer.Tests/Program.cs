@@ -7664,6 +7664,8 @@ static void WalkBesidePrefab()
         [new(2, 0, 10), new(2, 0, -10)], [new(10, 0, -2), new(-2, 0, 10)]];
     var path = WalksBeside.LanePath(lines, new(0, 10), new(0, -1), new(10, 0), new(-1, 0));
     Check(path.Count == 5 && path[0] == new Vector2(2, 10) && path[^1] == new Vector2(10, 2), $"Rechtsabbieger nicht gefunden ({path.Count} Punkte)");
+    var lap = WalksBeside.Overlap(path, new(0, 1), null);
+    Check(lap[0] == path[0] + new Vector2(0, WalksBeside.Lap) && lap[^1] == path[^1] && lap.Count == path.Count, "Überlappung nur am Gehweg der Straße");
     // Spuren, die 1 m hinter dem Knoten beginnen oder enden: der Weg reicht trotzdem von Knoten zu Knoten
     var shortened = WalksBeside.LanePath([[new(2, 0, 9), new(2, 0, 4), new(4, 0, 2), new(9, 0, 2)]], new(0, 10), new(0, -1), new(10, 0), new(-1, 0));
     Check(shortened.Count == 6 && Vector2.Distance(shortened[0], new(2, 10)) < 0.01f && Vector2.Distance(shortened[^1], new(10, 2)) < 0.01f, "Weg endet vor dem Knoten");

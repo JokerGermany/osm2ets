@@ -78,6 +78,18 @@ internal static class WalksBeside
         return best;
     }
 
+    /// <summary>So weit (m) reicht ein Stück in den Gehweg der Straße hinein: Genau auf Kante gesetzt schaut in der Fuge das Gras durch.</summary>
+    public const float Lap = 0.3f;
+
+    /// <summary>Linie an Enden, die an den Gehweg einer Straße stoßen, um <see cref="Lap"/> nach außen verlängern (null: offenes Ende).</summary>
+    internal static List<Vector2> Overlap(List<Vector2> line, Vector2? start, Vector2? end)
+    {
+        var res = line.ToList();
+        if (start is { } a) res[0] += a * Lap;
+        if (end is { } b) res[^1] += b * Lap;
+        return res;
+    }
+
     /// <summary>Linie rechts neben einer Spur; der Abstand geht gleichmäßig von a nach b über.</summary>
     static List<Vector2> Offset(List<Vector2> path, float a, float b)
     {
@@ -275,7 +287,7 @@ internal static class WalksBeside
                         var e = new RoadEntry
                         {
                             Id = $"{(over ? Across : "wb")}{Built}", Role = MappingConfig.VisibleRole, LengthM = len, Start = new EndInfo { Kind = "cut" }, End = new EndInfo { Kind = "cut" },
-                            Points = [.. piece.Select(q => new double[] { q.X, MapWriter.PlaneHeight(p.NodePos, new(q.X, 0, q.Y)) + (over ? MathF.Max(Lift, Junctions.SidewalkLift) : Lift), q.Y })],
+                            Points = [.. Overlap(piece, first ? -In(m) : null, last ? -In(k) : null).Select(q => new double[] { q.X, MapWriter.PlaneHeight(p.NodePos, new(q.X, 0, q.Y)) + (over ? MathF.Max(Lift, Junctions.SidewalkLift) : Lift), q.Y })],
                             Runs = [new RunEntry { From = 0, To = piece.Count - 1, Highway = "footway", Service = "sidewalk", Role = MappingConfig.VisibleRole, Lanes = 1 }],
                         };
                         MapWriter.DropShort(e, MapWriter.MinSegment * 1.2f);
