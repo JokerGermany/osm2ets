@@ -17,7 +17,7 @@ var tests = new List<(string Name, Action Body)>
     ("Stützmauer: steht am tiefen Boden, Höhe und Reihen nach der Geländestufe, dicht an der Straße auf deren Höhe", RetainingWalls),
     ("Mauern: Lärmschutz neben der Autobahn, Abstand zur Fahrbahn, Lücke an kreuzender Straße, Brücke und weit weg entfallen", WallsFromOsm),
     ("Unterteilen: neben einem viel längeren Abschnitt bleiben die Punkte gleichmäßig verteilt und dicht an der Linie", SubdivideBesideLongPiece),
-    ("Bahnübergang ohne eigene Schranken: Schranken und Andreaskreuz nach OSM, richtig herum, Definition ohne Spieldateien", CrossingGuardsFromOsm),
+    ("Bahnübergänge: bewegliche Schranken nach OSM, Definition ohne Spieldateien, Andreaskreuz richtig herum", CrossingGuardsFromOsm),
     ("Bahnsteige: Kante neben dem gebauten Gleis, Körper bis in den Boden, Bucht mit Wartehäuschen, Mittelbahnsteig, Platz neben Straßen", PlatformsFromOsm),
     ("Zäune, Tore und Schranken: Lücke am Tor, geschlossen nur auf nicht befahrbaren Straßen, sonst offen", FencesAndGates),
     ("lanes=3 ohne Richtung: Aufteilung aus 2+1-Nachbar oder zwei Richtungsfahrbahnen, sonst Landstraße", LaneSplitFromNeighbours),
@@ -422,7 +422,7 @@ static void LevelCrossingsPlaced()
         (Junctions.RAIL2M.Prefab, [(new(0, 0.34f, 0), Dir(0)), (new(-12.16f, 0.03f, -5.91f), Dir(45)), (new(0, 0.34f, -36.11f), Dir(180)), (new(12.16f, 0.03f, -30.21f), Dir(-135))]));
     EndInfo Cut() => new() { Kind = "cut" };
     // Straße nach Osten durch den Ursprung; Gleis in Richtung deg (0 = Norden, im Uhrzeigersinn), beiderseits gap m unterbrochen (0: läuft durch)
-    (List<RoadEntry> Roads, List<Junctions.Plan> Plans, int Set, List<string> Skipped) Run(double deg, int lanes, double gap, double[] at, string hw = "tertiary", double east = 200, bool narrow = false, string role = "core")
+    (List<RoadEntry> Roads, List<Junctions.Plan> Plans, int Set, List<string> Skipped) Run(double deg, int lanes, double gap, double[] at, string hw = "tertiary", double east = 200, bool narrow = false, string role = "core", string? barrier = null)
     {
         var road = MakeRoad("s", [[-200.0, 0, 0], [0.0, 0, 0], [east, 0, 0]], new RunEntry { From = 0, To = 2, Highway = hw, Role = role, Lanes = 2, Narrow = narrow });
         road.Start = Cut(); road.End = Cut();
@@ -434,7 +434,7 @@ static void LevelCrossingsPlaced()
             if (gap > 0) roads.AddRange([T("a", -200, -gap), T("b", gap, 200)]); else roads.Add(T("a", -200, 230));
         }
         Junctions.Reset(); var plans = new List<Junctions.Plan>();
-        var (set, skipped) = Junctions.LevelCrossings(roads, plans, x => cfg.Resolve(x).Offset, x => x.Narrow ? "ger4" : cfg.Resolve(x).RoadType, src);
+        var (set, skipped) = Junctions.LevelCrossings(roads, plans, x => cfg.Resolve(x).Offset, x => x.Narrow ? "ger4" : cfg.Resolve(x).RoadType, src, [new() { Position = [0, 0], Barrier = barrier }]);
         return (roads, plans, set, skipped);
     }
     static float Flat(Vector3 a, double[] b) => Vector2.Distance(new(a.X, a.Z), new((float)b[0], (float)b[2]));
@@ -474,6 +474,7 @@ static void LevelCrossingsPlaced()
     // schmales Sichtstück: kurzes Prefab ohne Haltlinien, mittig, ohne Übergang breit → schmal
     var seen = Run(0, 1, 0, [0], narrow: true, role: "visible"); var sc = (seen.Plans.Single().NodePos[0] + seen.Plans[0].NodePos[2]) / 2;
     Check(seen.Plans[0].Def == Junctions.RAIL1V && !Junctions.WideArm(Junctions.RAIL1V, 0) && Junctions.IsLevelCrossing("blkw_1401b") && MathF.Abs(sc.X) < 0.3f && MathF.Abs(sc.Z) < 0.3f, $"schmales Sichtstück: {seen.Plans[0].Def.Prefab.Unit}, Mitte {sc}");
+    Check(Run(0, 1, 0, [0], narrow: true, role: "visible", barrier: "half").Plans.Single() is { Barrier: "half" } hb && hb.Def == Junctions.RAIL1N, "Halbschranke am schmalen Sichtstück: Prefab ohne Schranken");
     // zwei einzelne Gleise nebeneinander: ein zweigleisiges Prefab, jedes Gleis endet an seinen Schienen
     var two = Run(0, 1, 15, [-2.3, 2.3]);
     Check(two.Set == 1 && two.Plans[0].Def == Junctions.RAIL2 && two.Plans[0].Arms.Length == 2, $"Gleispaar: {string.Join(", ", two.Skipped)}");
@@ -6992,30 +6993,34 @@ static void SubdivideBesideLongPiece()
 static void CrossingGuardsFromOsm()
 {
     var spec = MappingConfig.Load(ShippedMapping()).LevelCrossings!; Check(spec is not null, "level_crossings in mapping.jsonc");
-    // Straße nach Norden durch (100, 50), Fahrbahn auf 10,3 m
+    LevelCrossingEntry E(string? barrier, bool saltire = false, double x = 101) => new() { Osm = "n1", Position = [x, 50], Barrier = barrier, Saltire = saltire };
+    var c = new Vector2(100, 50);
+    Check(CrossingGuards.BarrierAt([E(null), E("half", false, 104)], c) == "half" && CrossingGuards.BarrierAt([E("no")], c) == "no" && CrossingGuards.BarrierAt([E("half", false, 130)], c) is null, "Schranke aus OSM");
+    // schmales Prefab: Flag, Gruppe small_r wie vom Editor geschrieben (höchstes Bit), eigene Auswahl
+    Prefab Armed(string unit, string? barrier) { var pf = Prefab.Add(new Map(), new Vector3(100, 0, 50), unit, ThreeArmPpd()); CrossingGuards.Arm(pf, barrier); return pf; }
+    CrossingGuards.Reset(); var narrow = Armed("un_14083", "half");
+    Check(ItemFlags.Get(narrow, ItemFlags.PrefabSemaphores) && narrow.CustomSemaphores && narrow.SemaphoreProfile.Value == (new TruckLib.Token("small_r").Value | 0x8000000000000000), "Schranken am schmalen Übergang");
+    Check(CrossingGuards.GroupToken("big_r_st_d").Value == 0x8008CD327AA80C5A, "Gruppenname anders als in der SCS-Karte");
+    var dir = Directory.CreateTempSubdirectory().FullName; Directory.CreateDirectory(Path.Combine(dir, "world")); File.WriteAllText(Path.Combine(dir, "world", "model.osm2ets_crossing.sii"), "alt");
+    Check(CrossingGuards.Write(dir, spec) && !File.Exists(Path.Combine(dir, "world", "model.osm2ets_crossing.sii")), "alte Definition bleibt liegen"); var def = File.ReadAllText(Path.Combine(dir, "world", CrossingGuards.DefFile));
+    Check(def.StartsWith("SiiNunit\n{\n") && def.Count(q => q == '{') == def.Count(q => q == '}') && def.Contains("tr_semaphore_model : tr_sem_mdl.lc_s_right.germany") && def.Contains("state_anim[1]: \"/prefab/level_crossing/de_right_dwn.pma\""), def);
+    // breites Prefab: nur das Flag; barrier=no: nichts
+    CrossingGuards.Reset(); var wide = Armed("at_2i04h", null);
+    Check(ItemFlags.Get(wide, ItemFlags.PrefabSemaphores) && !wide.CustomSemaphores && wide.SemaphoreProfile.Value == 0 && !CrossingGuards.Used, "breiter Übergang");
+    Check(!ItemFlags.Get(Armed("at_2i04h", "no"), ItemFlags.PrefabSemaphores) && CrossingGuards.Open == 1, "crossing:barrier=no");
+    Check(!CrossingGuards.Write(dir, spec) && !File.Exists(Path.Combine(dir, "world", CrossingGuards.DefFile)), "ungebrauchte Definition");
+
+    // Andreaskreuz am Übergang ohne Schranke: Straße nach Norden durch (100, 50); rechts vor dem Gleis, Blickrichtung des Fahrers
     var p = new Junctions.Plan { OsmNode = 1, Anchor = new(100, 10.3f, 50), Def = Junctions.RAIL1V, NodePos = [new(100, 10.3f, 54.5f), new(94.5f, 9.85f, 52.75f), new(100, 10.3f, 45.5f), new(105.5f, 9.85f, 52.75f)],
         Inward = [new(0, 0, -1), new(1, 0, 0), new(0, 0, 1), new(-1, 0, 0)], Arms = [], NodeOf = [] };
-    List<Model> Put(string? barrier, bool light, bool saltire, out Map map, out CrossingGuards.Result r, double x = 101)
+    var map = new Map(); map.AddSector(0, 0);
+    Check(CrossingGuards.Saltires(map, [E(null, true)], spec!, [p], new Ground(map)) == 2, "Andreaskreuze");
+    foreach (var s in map.MapItems.Values.OfType<Sign>())
     {
-        map = new Map(); map.AddSector(0, 0);
-        r = CrossingGuards.Apply(map, [new() { Osm = "n1", Position = [x, 50], Barrier = barrier, Light = light, Saltire = saltire }], spec!, [p], new Ground(map));
-        return [.. map.MapItems.Values.OfType<Model>()];
+        float z = Vector3.Transform(-Vector3.UnitZ, s.Node.Rotation).Z; var at = s.Node.Position;      // nach Norden: z = −1
+        Check(MathF.Abs(z) > 0.99f && MathF.Abs(at.X - (100 - z * 3.4f)) < 0.05f && MathF.Abs(at.Z - (50 - z * 4.67f)) < 0.05f, $"Andreaskreuz {at}, Blick {z:0.0}");
     }
-    var half = Put("half", true, true, out var m, out var res);
-    Check(half.Count == 2 && res is { Barriers: 2, Saltires: 0, Lights: 0 } && half.All(q => q.Name.ToString() == CrossingGuards.RightToken), $"Halbschranken: {half.Count}");
-    foreach (var (z, heading) in new[] { (54.67f, -1f), (45.33f, 1f) })
-    {
-        // wer nach Norden (heading −1) fährt, hat die Schranke rechts (Osten) vor dem Gleis; Vorderseite (+x) ihm entgegen, Baum (+z) nach links
-        var g = half.Single(q => MathF.Abs(q.Node.Position.Z - z) < 0.05f); var front = Vector3.Transform(Vector3.UnitX, g.Node.Rotation); var bar = Vector3.Transform(Vector3.UnitZ, g.Node.Rotation);
-        Check(MathF.Abs(g.Node.Position.X - (100 - heading * 3.4f)) < 0.05f && front.Z * -heading > 0.99f && bar.X * heading > 0.99f, $"Schranke {g.Node.Position}, vorn {front}, Baum {bar}");
-    }
-    var full = Put("full", false, false, out _, out _);
-    Check(full.Count == 4 && full.Where(q => q.Name.ToString() == CrossingGuards.LeftToken).All(q => MathF.Sign(Vector3.Transform(-Vector3.UnitZ, q.Node.Rotation).X) == MathF.Sign(100 - q.Node.Position.X)), "Vollschranken: Baum links nicht über der Straße");
-    var dir = Directory.CreateTempSubdirectory().FullName; Check(CrossingGuards.Write(dir, spec), "Definition fehlt"); var def = File.ReadAllText(Path.Combine(dir, "world", CrossingGuards.DefFile));
-    Check(def.Contains("model.osm_lc_right") && def.Contains("\"/prefab/level_crossing/level_right_anim_de.pmd\""), def);
-    Check(Put("no", false, true, out m, out res).Count == 0 && res.Saltires == 2 && m.MapItems.Values.OfType<Sign>().All(s => MathF.Abs(Vector3.Transform(-Vector3.UnitZ, s.Node.Rotation).Z) > 0.99f), "Andreaskreuz ohne Schranke");
-    Check(!CrossingGuards.Write(dir, spec) && !File.Exists(Path.Combine(dir, "world", CrossingGuards.DefFile)), "alte Definition bleibt liegen");
-    Put(null, true, false, out m, out res); Check(m.MapItems.Count == 0 && res.Lights == 1, "nur Licht"); Put("half", true, true, out m, out _, 130); Check(m.MapItems.Count == 0, "fremder Übergang");
+    Check(CrossingGuards.Saltires(map, [E(null)], spec!, [p], new Ground(map)) == 0, "ohne crossing:saltire");
 }
 
 static void PlatformsFromOsm()

@@ -398,10 +398,13 @@
     ],
     "helipad": [ { "model": "blkw_1r018", "length": 14.4, "width": 16.3, "min_scale": 0.9, "max_scale": 1.3, "view_distance": 500 } ]
   },
-  // Schranken an Bahnübergängen, deren Prefab keine hat (schmale Sichtstücke), nach OSM crossing:barrier: half/yes = rechts, double_half/full = beidseitig. Die Modelle
-  // ab_right_de und ab_left_de tragen auch Lichtzeichen und Andreaskreuz. saltire: Schild „level crossing one track de“, wo es keine Schranke, aber
-  // crossing:saltire=yes gibt. before/beside = Lage vor der Gleismitte und neben der Fahrbahn (m, aus den .ppd der Übergänge).
-  "level_crossings": { "right": "/prefab/level_crossing/level_right_anim_de", "left": "/prefab/level_crossing/level_left_anim_de", "saltire": "2i000", "before": 4.67, "beside": 1.0, "view_distance": 600 },
+  // Bahnübergänge: Schranken nach OSM crossing:barrier bewegen sich, das Prefab stellt sie auf. Das schmale (un_14083) kennt keine deutsche; barrier, down, up und sound
+  // sind ihre Pfade im Spiel (ab_right_de: Halbschranke, Lichtzeichen und Andreaskreuz), daraus entsteht def/world/semaphore_model.osm2ets.sii.
+  // saltire: Schild „level crossing one track de“ an schmalen Übergängen ohne Schranke mit crossing:saltire=yes; before/beside = vor der Gleismitte und neben der Fahrbahn (m).
+  "level_crossings": {
+    "barrier": "/prefab/level_crossing/level_right_anim_de", "down": "/prefab/level_crossing/de_right_dwn", "up": "/prefab/level_crossing/de_right_up",
+    "sound": "ROY|/sound/world/semaphore_ets.bank#semaphore/train", "saltire": "2i000", "before": 4.67, "beside": 1.0, "view_distance": 600
+  },
   // Bahnsteige (railway=platform) neben den Gleisen der Karte. Ein fertiges Modell gibt es nicht: rail_platform_01_de ist nur ein Dach auf Stützen,
   // rail_platform_02_it hat eins auf ganzer Länge. SCS stapelt Bordstein-Kurven und zieht sie auf bis zum 2,5-Fachen (Bahnsteige bei Köln und in Spanien);
   // hier ebenso: oben blkw_curb_3m mit weißer Kante auf die Breite aus OSM gestreckt, darunter blkw_curb_1m bis in den Boden. left/right/up/down =

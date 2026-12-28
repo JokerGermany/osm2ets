@@ -25,7 +25,7 @@ public static partial class Junctions
     /// <summary>Schmale Straße (ger4) × ein Gleis: „un cross 1-1 minim x 0-1 rail“, am Knoten 4,80 m breit wie sie. Mehr gibt es schmal nicht: Zwei Gleise und
     /// spitzere Winkel bekommen das breite Prefab, dort setzt der Aufrufer den Übergang breit → schmal (<see cref="WideArm"/>).</summary>
     public static readonly Def RAIL1N = new(new("un_14083", "/prefab2/cross_temp/un/un_cross_1-1_minim_x_rail_0-1.ppd", "default", "asp_rough_05"), [0, 2], []);
-    /// <summary>Dasselbe an Sichtstücken: „blkw r1 minim x rail 01“, 9 statt 15 m lang, ohne Haltlinien, Schranken und Lichter – dort fährt niemand, und der Belag passt
+    /// <summary>Dasselbe an Sichtstücken, wenn OSM keine Schranke nennt: „blkw r1 minim x rail 01“, 9 statt 15 m lang, ohne Haltlinien, Schranken und Lichter – der Belag passt
     /// besser zur Straße: SCS setzt 1_blkw neben ger_1.</summary>
     public static readonly Def RAIL1V = new(new("blkw_1401b", "/prefab2/cross_temp/blkw/blkw_r1_minim_x_rail_01_tmpl.ppd", "no_lines", "1_blkw"), [0, 2], []);
     static readonly Def[] Narrow1 = [RAIL1N], NarrowVisible = [RAIL1V];
@@ -61,7 +61,8 @@ public static partial class Junctions
     sealed record Track(RoadEntry In, RoadEntry? Out, double Arc, Vector2 Mid, Vector2 Dir, float Offset, bool Double);
 
     /// <summary>Setzt die Bahnübergänge (nach den Kreuzungen, die ihre Arme in voller Länge brauchen). Rückgabe: gesetzt, Stellen ohne Prefab.</summary>
-    public static (int Set, List<string> Skipped) LevelCrossings(List<RoadEntry> roads, List<Plan> plans, Func<RunEntry, float> offsetOf, Func<RunEntry, string> typeOf, Interchanges.PpdSource src)
+    public static (int Set, List<string> Skipped) LevelCrossings(List<RoadEntry> roads, List<Plan> plans, Func<RunEntry, float> offsetOf, Func<RunEntry, string> typeOf, Interchanges.PpdSource src,
+        List<LevelCrossingEntry>? osm = null)
     {
         int set = 0; var skipped = new List<string>();
         if (!UseLevelCrossings) return (0, skipped);
@@ -69,7 +70,7 @@ public static partial class Junctions
         while (NextCrossing(roads, offsetOf, tried) is var (road, arc, tracks))
         {
             var mid = tracks.Aggregate(Vector2.Zero, (s, t) => s + t.Mid) / tracks.Count;
-            if (PlaceCrossing(roads, plans, road, arc, mid, tracks, typeOf, src, RailNode - set) is { } reason) skipped.Add(FormattableString.Invariant($"({mid.X:0}, {mid.Y:0}) {reason}"));
+            if (PlaceCrossing(roads, plans, road, arc, mid, tracks, typeOf, src, RailNode - set, CrossingGuards.BarrierAt(osm, mid)) is { } reason) skipped.Add(FormattableString.Invariant($"({mid.X:0}, {mid.Y:0}) {reason}"));
             else set++;
         }
         return (set, skipped);
@@ -151,7 +152,7 @@ public static partial class Junctions
     }
 
     /// <summary>Setzt ein Prefab und schließt Straße und Gleise an; null = gesetzt, sonst der Grund (dann ist nichts verändert).</summary>
-    static string? PlaceCrossing(List<RoadEntry> roads, List<Plan> plans, RoadEntry road, double arc, Vector2 mid, List<Track> tracks, Func<RunEntry, string> typeOf, Interchanges.PpdSource src, long node)
+    static string? PlaceCrossing(List<RoadEntry> roads, List<Plan> plans, RoadEntry road, double arc, Vector2 mid, List<Track> tracks, Func<RunEntry, string> typeOf, Interchanges.PpdSource src, long node, string? barrier)
     {
         double acc = 0; int seg = 0;
         for (; seg + 2 < road.Points.Count && acc + Dist(road.Points[seg], road.Points[seg + 1]) < arc; seg++) acc += Dist(road.Points[seg], road.Points[seg + 1]);
@@ -171,7 +172,7 @@ public static partial class Junctions
         // Prefab mit dem passendsten Winkel; near = Knoten, an dem das vordere Straßenstück endet, ein = Knoten, an dem das Gleis hineinläuft
         (Def D, ushort Near, ushort In, float Rot, float Dev)? best = null;
         // schmale Straße: erst das schmale Prefab, das breite nur, wenn dessen Winkel nicht passt
-        foreach (var set in new[] { !two && typeOf(run) == "ger4" ? run.Role == MappingConfig.VisibleRole ? NarrowVisible : Narrow1 : [], two ? TwoTracks : OneTrack })
+        foreach (var set in new[] { !two && typeOf(run) == "ger4" ? run.Role == MappingConfig.VisibleRole && !CrossingGuards.HasBarrier(barrier) ? NarrowVisible : Narrow1 : [], two ? TwoTracks : OneTrack })
         if (best is null || MathF.Abs(best.Value.Dev) * 180 / MathF.PI > RailMaxDeg)
         foreach (var d in set)
         {
@@ -213,7 +214,7 @@ public static partial class Junctions
         foreach (var t in tracks)
             if (t.Arc < side + RailLead || (t.Out is null ? Interchanges.ArcLengthOf(t.In) - t.Arc : Interchanges.ArcLengthOf(t.Out)) < side + RailLead) return "Gleisstück zu kurz";
 
-        var p = new Plan { OsmNode = node, Anchor = new(mid.X, h, mid.Y), Def = def, Arms = [], Rotation = turn, NodePos = pos, Position = pos[0], Inward = dirs, Origin = n0, NoLines = run.Markings == false };
+        var p = new Plan { OsmNode = node, Anchor = new(mid.X, h, mid.Y), Def = def, Arms = [], Rotation = turn, NodePos = pos, Position = pos[0], Inward = dirs, Origin = n0, NoLines = run.Markings == false, Barrier = barrier };
         // Straße teilen: das vordere Stück endet am Ursprungsknoten
         if (SplitCrossed(roads, plans, road, arc, node) is not { } far) return "nicht teilbar";
         foreach (var (r, atStart, k) in new[] { (road, false, n0), (far, true, n1) })
@@ -285,6 +286,7 @@ public static partial class Junctions
     {
         var (parts, even, odd, variant) = RailLook(p.Def);
         foreach (var x in parts) pf.AdditionalParts.Add(x);
+        CrossingGuards.Arm(pf, p.Barrier);
         if (pf.PrefabNodes is { Length: >= 4 } c)
             for (int k = 0; k < 4; k++) (c[k].Model, c[k].Variant, c[k].Look) = (k % 2 == 0 ? even : odd, variant, p.Def.Prefab.Look);
     }

@@ -88,7 +88,7 @@ public static class MapWriter
 
         var warnings = new List<string>();
         OneWayRoads.Clear();
-        Kdop.Reset(); Platforms.Reset();
+        Kdop.Reset(); Platforms.Reset(); CrossingGuards.Reset();
         int written = 0, skipped = 0, items = 0, styleChanges = 0;
         // Wasserflächen nur mit Geländeraster (Becken und Wasserspiegel kommen aus den Rasterhöhen)
         TerrainFill.ExtraZoneRects = null;
@@ -295,7 +295,7 @@ public static class MapWriter
                     .Where(q => !Junctions.Yielding.Contains(q)).ToHashSet() is { Count: > 0 } more) throw new Junctions.Replan(more);
             if (Junctions.SurfaceChanges(valid, junctionPlans, run => mapping.Resolve(run).RoadType, prefabs) is var (sc, noTrans) && sc + noTrans.Count > 0)
                 warnings.Add($"Info: {sc} Wechsel zwischen Asphalt und Schotter mit Übergang, {noTrans.Count} ohne: {string.Join(", ", noTrans)}");
-            if (Junctions.LevelCrossings(valid, junctionPlans, run => mapping.Resolve(run).Offset, run => mapping.Resolve(run).RoadType, prefabs) is var (railSet, railSkipped) && railSet + railSkipped.Count > 0)
+            if (Junctions.LevelCrossings(valid, junctionPlans, run => mapping.Resolve(run).Offset, run => mapping.Resolve(run).RoadType, prefabs, input.LevelCrossings) is var (railSet, railSkipped) && railSet + railSkipped.Count > 0)
                 warnings.Add($"Info: {railSet} Bahnübergänge als Prefab gebaut, {railSkipped.Count} ohne: {string.Join(", ", railSkipped)}");
             foreach (var (jp, reason) in lastReason.Where(kv => !junctionPlans.Contains(kv.Key)))
             {
@@ -1459,9 +1459,9 @@ public static class MapWriter
             warnings.Add($"Info: Objekte an der Straße aus OSM: {N(si.Placed)}" + (si.Shelters > 0 ? $", Wartehäuschen {si.Shelters}" : "") + $"; {si.Moved} vom Fahrbahnrand weggerückt" +
                          (si.Far.Count > 0 ? $"; weiter als {StreetItems.NearRoad:0} m von einer Straße der Karte: {N(si.Far)}" : "") + (si.Blocked.Count > 0 ? $"; ohne Platz: {N(si.Blocked)}" : ""));
         }
-        CrossingGuards.Used = false;
-        if (mapping.LevelCrossings is { } guardSpec && input.LevelCrossings.Count > 0 && CrossingGuards.Apply(map, input.LevelCrossings, guardSpec, junctionPlans, signGround) is var cg && cg.Barriers + cg.Saltires + cg.Lights > 0)
-            warnings.Add($"Info: Bahnübergänge nach OSM: {cg.Barriers} Schranken mit Licht und Andreaskreuz, {cg.Saltires} Andreaskreuze ohne Schranke" + (cg.Lights > 0 ? $", {cg.Lights} mit Licht, aber ohne Schranke (dafür fehlt ein deutsches Modell)" : ""));
+        int saltires = mapping.LevelCrossings is { } guardSpec ? CrossingGuards.Saltires(map, input.LevelCrossings, guardSpec, junctionPlans, signGround) : 0;
+        if (CrossingGuards.Barriers + CrossingGuards.Open + saltires > 0)
+            warnings.Add($"Info: Bahnübergänge nach OSM: {CrossingGuards.Barriers} mit beweglichen Schranken, {CrossingGuards.Open} mit crossing:barrier=no ohne, {saltires} Andreaskreuze an Übergängen ohne Schranke");
         if (mapping.Platforms is { } pfSpec && Platforms.Slabs.Count > 0)
         {
             var b = Platforms.Build(map, pfSpec, signGround, [.. input.StreetItems.Where(x => x.Kind == "street_lamp").Select(x => new Vector2((float)x.Position[0], (float)x.Position[^1]))]);

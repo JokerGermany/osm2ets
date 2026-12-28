@@ -2453,6 +2453,8 @@ public static partial class Junctions
         public bool TrackOnly;
         /// <summary>Nur Feld- und Service-Wege: Variante ohne Fahrbahnmarkierung, wenn das Modell sie hat (<see cref="Plain"/>).</summary>
         public bool NoLines;
+        /// <summary>Bahnübergang: crossing:barrier aus OSM.</summary>
+        public string? Barrier { get; init; }
         public Vector3 Displace;               // Prefab-Mitte gegenüber dem OSM-Knoten verschoben (waagrecht)
     }
 
