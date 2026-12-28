@@ -1107,7 +1107,7 @@ public static partial class Junctions
         static bool Fast((RoadEntry R, bool AtStart) e) => RunAt(e).Highway is "motorway" or "motorway_link" or "trunk" or "trunk_link";
         // auch Kreuzungen aus Sichtstücken: Die kleinen Prefabs passen dort, und ein Fußweg am Knoten soll sie nicht verhindern
         static bool Real(List<(RoadEntry R, bool AtStart)> major) => major.Count(e => UseVisibleDetach || RunAt(e).Role != MappingConfig.VisibleRole) >= 3;
-        int detached = 0, joined = 0, removed = 0; var corners = new List<long>(); var apart = new List<string>();
+        int detached = 0, joined = 0, removed = 0; var corners = new List<long>(); var apart = new List<string>(); var single = new List<string>();
         Detached.Clear();
         bool Detach((RoadEntry R, bool AtStart) m, List<RoadEntry> others, long node)
         {
@@ -1179,6 +1179,12 @@ public static partial class Junctions
                     continue;
                 }
                 var gone = first ? a1 : b1; long at = first ? na : nb;
+                if (OneDrive(roads, first ? b1 : a1, gone))
+                {
+                    single.Add($"{gone.R.Id} mit {(first ? b1 : a1).R.Id}"); var past = (first ? la : lb).First(e => e != gone);
+                    if (roads.Contains(k) && past.R != k && !RunAt(past).Oneway && !k.Runs.Any(x => x.Oneway)) JoinPair(roads, past, (k, first));
+                    continue;
+                }
                 Detach(gone, [.. (first ? la : lb).Where(e => e != gone).Select(e => e.R), k], at);
                 // Sie reicht bis an den Fahrbahnrand. Die Einmündung daneben ist breiter als die Fahrbahn: ihr Ende knapp darunter, damit nichts flimmert
                 if (roads.Contains(gone.R)) (gone.AtStart ? gone.R.Points[0] : gone.R.Points[^1])[1] -= TwinDriveSink;
@@ -1253,6 +1259,7 @@ public static partial class Junctions
                 if (minor.Select(m => Detach(m, majorRoads, node)).ToList().All(x => x))
                     warnings.Add($"Info: Knoten {node}: Feld-/Fußweg am Wechsel 2+1 ↔ Landstraße gelöst (Platz für den Übergang)");
             }
+        if (single.Count > 0) warnings.Add($"Info: {single.Count} parallele Zufahrten ohne Platz für zwei Einmündungen als eine gebaut: {string.Join(", ", single)}");
         if (apart.Count > 0) warnings.Add($"Info: {apart.Count} Paare dicht benachbarter Zufahrten auseinandergerückt (Platz für zwei Einmündungen): Knoten {string.Join(", ", apart)}");
         if (corners.Count > 0) warnings.Add($"Info: an {corners.Count} Ecken zwei Straßen zu einer mit engem Bogen verbunden: Knoten {string.Join(", ", corners)}");
         if (detached + joined + removed > 0)

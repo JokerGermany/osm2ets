@@ -125,6 +125,69 @@ public static partial class Junctions
         }
     }
 
+    /// <summary>Zwei parallele Zufahrten ohne Platz für zwei Einmündungen als eine bauen (aus: OSM2ETS_NO_ONEDRIVE=1).</summary>
+    public static bool UseOneDrive = Environment.GetEnvironmentVariable("OSM2ETS_NO_ONEDRIVE") != "1";
+
+    /// <summary>
+    /// Zwei Zufahrten zweigen so dicht nebeneinander ab, dass nur eine Einmündung passt. Laufen sie nebeneinander her (höchstens <see cref="SameWay"/> m
+    /// auseinander), wird daraus eine: <paramref name="other"/> entfällt so weit. Was an ihrem anderen Ende hängt, schließt dort an <paramref name="keep"/>
+    /// an; läuft sie allein weiter, zweigt sie ab, wo beide auseinandergehen, frühestens <see cref="SameFork"/> m hinter der Straße.
+    /// </summary>
+    static bool OneDrive(List<RoadEntry> roads, (RoadEntry R, bool AtStart) keep, (RoadEntry R, bool AtStart) other)
+    {
+        if (!UseOneDrive || keep.R.Closed || other.R.Closed || keep.R == other.R || keep.R.Runs.Concat(other.R.Runs).Any(x => x.Oneway || x.Bridge || x.Tunnel)) return false;
+        float len = (float)Interchanges.ArcLengthOf(other.R), whole = (float)Interchanges.ArcLengthOf(keep.R), same = 0;
+        var line = Line(keep.R, keep.AtStart);
+        for (float s = 0; ; s = MathF.Min(len, s + 2)) { if (DistLine(line, PointAlong(other.R, other.AtStart, s)) > SameWay) break; same = s; if (s >= len) break; }
+        var ways = other.R.Runs.SelectMany(x => x.OsmWays).ToList();
+        var far = other.AtStart ? other.R.End : other.R.Start; var keepFar = keep.AtStart ? keep.R.End : keep.R.Start;
+        var next = far is { Kind: "node", OsmNode: long f } ? EndsOf(roads).GetValueOrDefault(f, []).Where(e => e.R != other.R).ToList() : [];
+        bool all = len - same < RestMin;
+        var old = Enumerable.Range(0, (int)same + 1).Select(s => PointAlong(other.R, other.AtStart, s)).ToList();
+        if (all && (next.Count == 0 || next.Any(e => e.R == keep.R))) { Gone(); LotsTo(old, line); return true; }
+        if (!all && (same < SameFork - 2 || len - same < PavedArm + MinTail)) return false;
+        // Anschluss dort, wo beide auseinandergehen: an das Ende der bleibenden oder mitten hinein
+        float at = MathF.Max(ArcAtNearest(line, PointAlong(other.R, other.AtStart, same)), SameFork); long id; double[] q;
+        if (at > whole - 6)
+        {
+            if (keepFar is { Kind: "node", OsmNode: long kf } && EndsOf(roads).GetValueOrDefault(kf, []).Count > 1) return false;
+            id = synthField--; q = [.. keep.R.Points[keep.AtStart ? ^1 : 0]]; var end = new EndInfo { Kind = "node", OsmNode = id };
+            if (keep.AtStart) keep.R.End = end; else keep.R.Start = end;
+        }
+        else
+        {
+            if (!keep.AtStart) Connector.Reverse(keep.R);
+            id = synthField--; if (SplitAtArc(keep.R, at, id) is not { } rest) return false;
+            rest.Id = keep.R.Id + "b"; roads.Add(rest); q = [.. rest.Points[0]];
+        }
+        if (all) { Gone(); foreach (var e in next) Hang(e); }
+        else { Overlaps.CutEnd(other.R, other.AtStart, same); Hang(other); }
+        LotsTo(old, line);
+        return true;
+
+        void Gone() { roads.Remove(other.R); keep.R.Runs[keep.AtStart ? 0 : ^1].OsmWays.AddRange(ways); }
+        void Hang((RoadEntry R, bool AtStart) e)
+        {
+            e.R.Points[e.AtStart ? 0 : ^1] = [.. q]; var info = new EndInfo { Kind = "node", OsmNode = id };
+            if (e.AtStart) e.R.Start = info; else e.R.End = info;
+            e.R.LengthM = Interchanges.ArcLengthOf(e.R);
+        }
+    }
+
+    /// <summary>Parkplätze und ihre Fahrgassen, die an der entfallenen Zufahrt <paramref name="old"/> begannen, reichen bis an die bleibende: Ecken
+    /// höchstens <see cref="LotTouch"/> m neben ihr rücken um den Abstand der beiden mit.</summary>
+    static void LotsTo(List<Vector2> old, List<Vector2> line)
+    {
+        foreach (var q in CarParkAreas.SelectMany(c => c.Points.Concat(c.Aisles.SelectMany(a => a))))
+        {
+            var p = P2(q); var o = old.MinBy(x => Vector2.DistanceSquared(x, p)); float d = Vector2.Distance(o, p);
+            if (d > LotTouch || DistLine(line, p) <= d) continue;           // schon an der bleibenden
+            var by = PointAt(line, ArcAtNearest(line, o)) - o; q[0] += by.X; q[^1] += by.Y;
+        }
+        static Vector2 P2(double[] q) => new((float)q[0], (float)q[^1]);
+    }
+    const float LotTouch = 4f;
+
     /// <summary>Kürzer als <see cref="StubShort"/> m wird ein abgeschnittener Straßenrest an einer Kreuzung auf <see cref="StubLong"/> m verlängert.</summary>
     public const float StubShort = 15f, StubLong = 18f;
 
