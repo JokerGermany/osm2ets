@@ -487,9 +487,12 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     # 5a. Gesperrte Wege und Fahrgassen abseits der Parkplätze, die man von der Strecke aus sieht
     if use_vis and ext.get("visible_closed", True) and excl_access:
         from .extras import FOOT_ONLY as _FOOT, closed_links, closed_roads, split_edges
-        extra, lanes, on_lots = _closed_ways(input_path, (vis_classes | via) - _FOOT, excl_access, excl_service,
-                                    {w.id for w in all_ways} | {w.id for w in stub_ways})
-        cloc = {**vis_loc, **vis_stats["locations"], **read_node_locations(input_path, {n for w in extra for n in w.nodes})}
+        extra, lanes, on_lots, spots = _closed_ways(input_path, (vis_classes | via) - _FOOT, excl_access, excl_service,
+                                    {w.id for w in all_ways} | {w.id for w in stub_ways},
+                                    {n for e in selected if e.role not in ("rail", "blocked") and e.highway not in _FOOT and e.highway != "track" for n in e.node_ids()},
+                                    [e.node_ids() for e in selected if e.highway == "service"], yards if sites else None)
+        vis_stats["locations"].update(spots)
+        cloc = {**vis_loc, **vis_stats["locations"], **read_node_locations(input_path, {n for w in extra for n in w.nodes if n > 0})}
         if stub_stats:
             cloc.update(stub_stats["locations"])
         cpr = Projector(profile.crs, profile.origin_lonlat)
@@ -692,7 +695,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
                            streets=[[[p[0], p[2]] for p in r["points"][run["from"]:run["to"] + 1]] for r in roads for run in r["runs"]
                                     if run["role"] not in ("rail", "blocked") and run["highway"] not in FOOT_WAYS and run["highway"] != "track"
                                     and not run.get("bridge") and not run.get("tunnel")],
-                           joints={n for e in selected if e.role not in ("visible", "rail", "blocked") and e.highway not in FOOT_WAYS for n in e.node_ids()})
+                           joints={n for e in selected if e.role not in ("rail", "blocked") and e.highway not in FOOT_WAYS for n in e.node_ids()})
     _dealer_yards(buildings, car_parks, roads)
     sidewalks = []
     for w, ll in sidewalk_raw:
@@ -802,26 +805,38 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     }
 
 
-def _closed_ways(input_path: str, classes: frozenset, excl_access: frozenset, excl_service: frozenset, have: set) -> tuple[list, frozenset, frozenset]:
+def _closed_ways(input_path: str, classes: frozenset, excl_access: frozenset, excl_service: frozenset, have: set,
+                 streets: frozenset | set = frozenset(), service: list = (),
+                 yards=None) -> tuple[list, frozenset, frozenset, dict]:
     """Wege für extras.closed_roads: gesperrte Straßen und Feldwege (access=no|private) und Fahrgassen (service=parking_aisle), die zur
     Hälfte auf keinem Parkplatz liegen (deren OSM-Wege dazu, ebenso die der übrigen). Sperre und Art fallen weg – man sieht sie nur. Grundstückszufahrten zeichnet
-    der Writer."""
+    der Writer. Eine Fahrgasse auf einem Parkplatz ohne Einfahrt (_parking_entries), die an einer Straße der Karte (streets: deren OSM-Knoten) oder an einer anderen solchen Einfahrt
+    beginnt, ist bis auf den Platz eine Einfahrt (parking_entry, siehe _lot_entries; service: Service-Wege der Karte), außer auf einer Firma
+    (yards: Fläche in lon/lat), dort legt der Writer den Hof an. Zuletzt die Lage deren neuer Knoten."""
     from shapely.geometry import LineString, Polygon
     from shapely.ops import unary_union
     ways = [w for w in read_ways(input_path, classes, frozenset(), frozenset(excl_service) - {"parking_aisle"}) if w.id not in have]
     aisles = [w for w in ways if w.tags.get("service") == "parking_aisle"]
-    off = set()
+    off, entries, spots = set(), {}, {}
     if aisles:
         parks = read_car_parks(input_path)
-        loc = read_node_locations(input_path, {n for w in aisles for n in w.nodes} | {n for _, refs, _ in parks for n in refs})
-        polys = [Polygon(ll).buffer(0) for _, refs, _ in parks if len(ll := [loc[n] for n in refs if n in loc]) >= 4]
+        loc = read_node_locations(input_path, {n for w in aisles for n in w.nodes} | {n for _, refs, _ in parks for n in refs} | {n for s in service for n in s if n > 0}
+                                  | {n for w in ways for n in w.nodes})
+        rings = [ll for _, refs, _ in parks if len(ll := [loc[n] for n in refs if n in loc]) >= 4]
+        polys = [Polygon(ll).buffer(0) for ll in rings]
         lots = unary_union(polys) if polys else None
         for w in aisles:
             ll = [loc[n] for n in w.nodes if n in loc]
             if len(ll) >= 2 and (lots is None or LineString(ll).intersection(lots).length < 0.5 * LineString(ll).length):
                 off.add(w.id)
+        if lots is not None and streets:
+            entries, spots = _lot_entries([w for w in aisles if w.id not in off and all(n in loc for n in w.nodes)], loc,
+                                          [r for r, g in zip(rings, polys) if yards is None or g.intersection(yards).area < CAR_PARK_ON_COMPANY * g.area], set(streets),
+                                          list(service) + [w.nodes for w in ways if w.id in off or w.tags.get("highway") == "service" and w.tags.get("service") is None],
+                                          excl_access)
+    ways = [w for w in ways if w.id not in entries] + list(entries.values())
     return [Way(id=w.id, nodes=w.nodes, tags={k: v for k, v in w.tags.items() if k != "access" and not (k == "service" and v == "parking_aisle")})
-            for w in ways if w.tags.get("service") == "parking_aisle" or w.tags.get("access") in excl_access], frozenset(off), frozenset(w.id for w in aisles if w.id not in off)
+            for w in ways if w.tags.get("service") in ("parking_aisle", "parking_entry") or w.tags.get("access") in excl_access], frozenset(off), frozenset(w.id for w in aisles if w.id not in off and w.id not in entries), spots
 
 
 FUEL_ROOM_M = 40.0   # Platz um eine Tankstelle für die Einmündung ihrer Zufahrt
@@ -904,6 +919,83 @@ def _dealer_yards(buildings: list[dict], car_parks: list[dict], roads: list[dict
             b["site"] = [[round(x, 2), round(z, 2)] for x, z in list(yard.exterior.coords)[:-1]]
 
 
+LOT_ENTRY_NODE = -1_850_000_000      # berechnete Knoten: das Ende einer Einfahrt auf dem Platz
+LOT_ENTRY_MAX_M, LOT_ENTRY_IN_M = 150.0, 10.0      # so weit (m) führt eine Fahrgasse höchstens von der Straße bis auf ihren Parkplatz; so weit auf ihn
+
+
+def _lot_entries(aisles: list, loc: dict, polys: list, streets: set, service: list, excl_access: frozenset) -> tuple[dict, dict]:
+    """Einfahrten auf Parkplätze (polys: deren Flächen, lon/lat) über Fahrgassen, die _parking_entries nicht nimmt: OSM-Weg → Weg ab der Straße (streets: Knoten) bis auf den
+    Platz, weit genug für eine Einmündung; dazu die Lage neuer Knoten dort. Von zwei Enden an Straßen zählt das mit dem längeren Weg bis zum Platz: Dort ist
+    mehr Raum für die Einmündung. Führt schon ein anderer Service-Weg der Karte (service: Knoten) neben dem Platz her, braucht er keine. Über weitere Fahrgassen
+    geht es von einer Einfahrt auf den nächsten Platz. Nicht gesperrte zählen nur an einer Straße, die kein Service-Weg ist."""
+    from array import array as _arr
+    from shapely.geometry import LineString, Point, Polygon
+    from shapely.ops import unary_union
+    lat0 = next(iter(loc.values()))[1]
+    mx, mz = 111320.0 * np.cos(np.radians(lat0)), 110540.0
+
+    def metres(ll):
+        return [(p[0] * mx, p[1] * mz) for p in ll]
+    ways = [LineString(metres(ll)) for s in service if len(ll := [loc[n] for n in s if n in loc]) > 1]
+    lots = []
+    for p in polys:
+        g = Polygon(metres(p)).buffer(0)
+        near = g.buffer(CAR_PARK_LANE_M)
+        if not g.is_empty and not any(w.intersects(near) and w.intersection(near).length >= CAR_PARK_LANE_LEAST for w in ways):
+            lots.append(g)
+    spots: dict = {}
+    yard = {n for s in service for n in s}
+
+    def entry(nodes, own):
+        """(Weg bis zum Platz in m, Knoten)"""
+        if nodes[0] not in streets:
+            return None
+        line = LineString(metres([loc[n] for n in nodes]))
+        ground = own.intersection(line)
+        if ground.is_empty:
+            return None
+        parts = [line.project(Point(c)) for g in getattr(ground, "geoms", [ground]) for c in g.coords]
+        enter = min(parts)
+        if not 1.0 <= enter <= LOT_ENTRY_MAX_M:
+            return None
+        end, keep, run = max(enter + LOT_ENTRY_IN_M, PARKING_ENTRY_ARM_M), [nodes[0]], 0.0
+        for a, b in zip(nodes, nodes[1:]):
+            step = float(np.hypot((loc[b][0] - loc[a][0]) * mx, (loc[b][1] - loc[a][1]) * mz)) or 1e-3
+            if run + step >= end - 1.0:
+                f = min((end - run) / step, 1.0)
+                if f < 1.0 or b in streets:
+                    q = max(min(f, 1 - 1.0 / step), 0.1 * f)
+                    new = LOT_ENTRY_NODE - len(spots)
+                    spots[new] = (loc[a][0] + (loc[b][0] - loc[a][0]) * q, loc[a][1] + (loc[b][1] - loc[a][1]) * q)
+                    b = new
+                return enter, keep + [b]
+            keep.append(b)
+            run += step
+        return enter, keep if keep[-1] not in streets else None
+
+    out, todo = {}, []
+    for w in aisles:
+        line = LineString(metres([loc[n] for n in w.nodes]))
+        own = [g for g in lots if g.intersection(line).length >= 0.5 * line.length]
+        if own:
+            todo.append((w, unary_union(own)))
+    while True:
+        found = {}
+        for w, own in todo:
+            closed = w.tags.get("access") in excl_access
+            both = [k for nodes in (list(w.nodes), list(w.nodes)[::-1]) if (closed or nodes[0] not in yard) and (k := entry(nodes, own)) is not None and k[1]]
+            if both:
+                tags = {k: v for k, v in w.tags.items() if k != "service"} | {"parking_entry": "yes", "service": "parking_entry"}
+                found[w.id] = Way(id=w.id, nodes=_arr("q", max(both, key=lambda k: k[0])[1]), tags=tags)
+        if not found:
+            break
+        out |= found
+        todo = [(w, own) for w, own in todo if w.id not in found]
+        streets = {n for v in found.values() for n in v.nodes}
+    used = {n for w in out.values() for n in w.nodes}
+    return out, {n: p for n, p in spots.items() if n in used}
+
+
 CAR_PARK_LANE_M, CAR_PARK_LANE_LEAST = 5.0, 10.0     # so nah am Parkplatz und dort so lang ist eine Fahrgasse „daneben“
 # Parkbuchten längs einer Straße (parking=street_side …): so nah (m) an der Mitte irgendeiner Straße der Karte
 STREET_PARKING, STREET_PARKING_M = frozenset({"street_side", "on_kerb", "half_on_kerb", "layby"}), 7.0
@@ -921,7 +1013,8 @@ def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict]
     (drawn: deren OSM-Wege; None = nur service=parking_aisle). Ebenso Parkplätze, neben denen eine sichtbare Fahrgasse der Karte
     herführt (lanes: Linien [x, z]), ohne auf ihnen zu liegen: Stellplätze längs der Gasse sind oft als eigene Streifen erfasst. Parkbuchten
     (STREET_PARKING) stehen auch neben jeder anderen Straße der Karte (streets), und ein Parkplatz, dessen Fahrgasse an einer
-    befahrbaren Straße beginnt (joints: deren OSM-Knoten), gehört dazu, auch wenn das keine Einfahrt im Sinn von entries ist."""
+    Straße der Karte beginnt (joints: deren OSM-Knoten), gehört dazu, auch wenn das keine Einfahrt im Sinn von entries ist – etwa weil die
+    Gasse privat ist –, ebenso der nächste, auf den man über seine Fahrgassen kommt."""
     if not companies and not entries and not lanes and not streets and not joints:
         return []
     from shapely.geometry import Polygon
@@ -949,7 +1042,7 @@ def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict]
         aisle_lines.append((w, [[round(float(x), 2), round(float(-y), 2)] for x, y in xy]))
     from shapely.geometry import LineString
     lanes, streets = ([LineString(a) for a in q if len(a) > 1] for q in (lanes, streets))
-    out = []
+    lots = []
     for wid, refs, tags in raw:
         ll = [loc[n] for n in refs if n in loc]
         if len(ll) < 4:
@@ -959,6 +1052,22 @@ def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict]
         g = poly(pts)
         if g.is_empty or g.area < 1:
             continue
+        own = []
+        for w, a in aisle_lines:
+            ls = LineString(a)
+            if ls.length > 0 and ls.intersection(g).length >= 0.5 * ls.length:
+                own.append((w, a))
+        lots.append((wid, tags, pts, g, own))
+    # über die Fahrgassen eines Platzes an der Straße kommt man auf den nächsten
+    joints, before = set(joints), -1
+    while before != len(joints):
+        before = len(joints)
+        for *_, own in lots:
+            aisles = [w for w, _ in own if w.tags.get("service") == "parking_aisle"]
+            if any(w.nodes[0] in joints or w.nodes[-1] in joints for w in aisles):
+                joints.update(n for w in aisles for n in w.nodes)
+    out = []
+    for wid, tags, pts, g, own in lots:
         best, share = None, 0.0
         for cid, sp in sites:
             if not sp.intersects(g):
@@ -966,11 +1075,6 @@ def _car_parks(input_path: str, projector, scale_h: float, companies: list[dict]
             f = sp.intersection(g).area / g.area
             if f > share:
                 best, share = cid, f
-        own = []
-        for w, a in aisle_lines:
-            ls = LineString(a)
-            if ls.length > 0 and ls.intersection(g).length >= 0.5 * ls.length:
-                own.append((w, a))
         if best is None or share < CAR_PARK_ON_COMPANY:
             best = None
             if not any(w.id in entries or w.nodes[0] in joints or w.nodes[-1] in joints for w, _ in own) \

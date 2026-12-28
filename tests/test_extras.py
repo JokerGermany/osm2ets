@@ -477,6 +477,30 @@ def test_parking_bays_and_a_lot_behind_an_aisle(tmp_path, profile):
     assert lot["osm_way"] == 12 and len(lot["aisles"]) == 1 and _car_parks(path, projector, 1.0, [], joints={99}) == []
 
 
+def test_private_aisle_leads_from_a_road_onto_its_lot(tmp_path, profile):
+    """Gesperrte Fahrgasse zwischen zwei Straßen über einen Parkplatz: Einfahrt nur von der Seite mit dem längeren Weg, sie endet mit einem neuen Knoten
+    auf dem Platz; von ihr geht es auf den nächsten. Läuft ein Service-Weg der Karte neben dem Platz her, gibt es keine."""
+    from osm2ets.geometry import Projector
+    from osm2ets.pipeline import _car_parks, _closed_ways
+    nodes = {1: _pt(0, 0), 2: _pt(0, 30), 3: _pt(0, 150), 4: _pt(-10, 40), 5: _pt(10, 40), 6: _pt(10, 140), 7: _pt(-10, 140),
+             8: _pt(60, 30), 14: _pt(25, 20), 15: _pt(65, 20), 16: _pt(65, 40), 17: _pt(25, 40), 20: _pt(-13, 40), 21: _pt(-13, 140)}
+    ways = [(1, [1, 2, 3], {"highway": "service", "service": "parking_aisle", "access": "private"}), (2, [4, 5, 6, 7, 4], {"amenity": "parking"}),
+            (3, [2, 8], {"highway": "service", "service": "parking_aisle", "access": "private"}), (4, [14, 15, 16, 17, 14], {"amenity": "parking"})]
+    path = str(write_osm(tmp_path / "private.osm", nodes, ways))
+
+    def got(**kw):
+        found, off, on_lots, spots = _closed_ways(path, frozenset({"service"}), frozenset({"private"}), frozenset({"parking_aisle"}), set(), **kw)
+        return {w.id: w for w in found if w.tags.get("service") == "parking_entry"}, on_lots, spots
+    entries, on_lots, spots = got(streets={1, 3})
+    assert set(entries) == {1, 3} and not on_lots and list(entries[1].nodes[:2]) == [1, 2] and entries[1].nodes[-1] in spots and entries[3].nodes[0] == 2
+    assert abs((spots[entries[1].nodes[-1]][1] - LAT) / (_pt(0, 50)[1] - LAT) - 1) < 0.02      # 10 m auf dem Platz
+    assert got() == ({}, {1, 3}, {}) and got(streets={99})[0] == {}
+    assert got(streets={1, 3}, service=[[20, 21]])[0] == {}
+    # beide Plätze sind auch ohne Einfahrt Teil der Karte: der zweite über die Gasse des ersten
+    projector = Projector(profile.crs, (11.5, LAT))
+    assert [p["osm_way"] for p in _car_parks(path, projector, 1.0, [], joints={3})] == [2, 4]
+
+
 def test_big_company_in_sight_reached_over_a_longer_way(tmp_path, profile):
     """Eine benannte Firma mit großem Gebäude neben der Strecke darf weiter weg sein (Weg) als andere; ohne Namen oder mit kleinem Gebäude nicht."""
     nodes = {1: _pt(-3000, 0), 2: _pt(-200, 0), 3: _pt(3000, 0), 21: _pt(0, -150), 31: _pt(0, -1400), 32: _pt(150, -1400), 33: _pt(150, -400),

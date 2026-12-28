@@ -502,7 +502,8 @@ Exception: the start of an aisle that leads from a road into a car park (also th
 junction. An aisle that comes in from a road at both ends gets two entrances; of two, one at a track or one that leaves its road at
 less than 45° is left out. The aisle may consist of several ways in OSM (for example with a bridge over the ditch in front of the car park).
 The entrance stays beside a depot. With `surface=gravel` or another unpaved surface it is a gravel road behind the junction. The road ends just behind the edge of the car park, the rest is its asphalt; if the aisle branches off a driveway right at the car
-park, there is no piece of road at all.
+park, there is no piece of road at all. If the aisle is closed (`access=private|no`) or has no node on the car park, its entrance is only visible: from the end with the longer way to the car park (at
+most 150 m), and unless another service road of the map runs beside it. The next car park reached over the aisles of such a one is included as well.
 The model width of `ger4` and `blke27` (4.5 m) is estimated, not measured. Never included:
 steps, construction, proposed roads, raceways, busways; in L1–L4 also parking aisles,
 driveways and ways without motor vehicle access.
@@ -585,7 +586,7 @@ This is an approximation from OSM tags, not a survey.
   of the area, then of the buildings and points inside), `named[]` (the same names per object: `brand`/`name`/
   `operator`, `source` = `area`|`building`|`poi`, the object's `tags`), `tags` (category key → values,
   `;`-separated), `reach_m` (length of the access) and `buildings[]` (`center`, `area`, `building`) – see Companies.
-- `car_parks[]`: ground-level car parks on those areas, with an entrance of the map, or beside a visible aisle (within 5 m for 10 m), with `osm_way`, `company` (OSM way of the company area),
+- `car_parks[]`: ground-level car parks on those areas, with an entrance of the map, with an aisle that begins at a road of the map, or beside a visible aisle (within 5 m for 10 m), with `osm_way`, `company` (OSM way of the company area),
   `points` [x, z], `surface`, `access`, `parking` (bays beside a road only: `street_side` …), `aisles` [x, z] – see Car parks on company areas.
 - `rest_areas[]`: rest areas with `osm_way`, `name`, `points` [x, z], `parking[]` (`osm_way`, `points`, `hgv`, `capacity`, `capacity_hgv`,
   `surface`) and `furniture[]` (`osm_node`, `kind` = `picnic_table`|`bench`, `position` [x, z]) – see Rest areas.
