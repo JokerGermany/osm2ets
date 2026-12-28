@@ -718,6 +718,16 @@ public static class CarParks
         {
             var r = roads[k];
             if (r.Closed || r.Runs.Count < 2 || !r.Runs.Any(x => x.Service == "parking_entry")) continue;
+            if (r.Runs.All(x => x.Service == "parking_entry"))
+            {
+                // in OSM mehrere Wege hintereinander: eine Einfahrt
+                if (r.Runs.All(x => !x.Bridge && !x.Tunnel && x.Surface == r.Runs[0].Surface))
+                {
+                    var one = r.Runs[0].Span(r.Runs[0].From, r.Runs[^1].To); one.OsmWays = [.. r.Runs.SelectMany(x => x.OsmWays).Distinct()];
+                    r.Runs = [one];
+                }
+                continue;
+            }
             int i = r.Runs.FindIndex(x => x.Service == "parking_entry");
             int cutRun = i > 0 ? i : r.Runs.FindIndex(x => x.Service != "parking_entry");
             // geht am Ende der Gasse ein befahrbarer Weg weiter, bleibt es eine Straße: die Ecke dazwischen wird ausgerundet (CornerRounding)

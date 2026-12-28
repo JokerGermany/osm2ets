@@ -506,7 +506,8 @@ Service-Wege in beide Richtungen haben keine Fahrbahnmarkierung (Variante `no_la
 keiner Straße.
 
 An Feld-, Fuß- und Radwegen sowie Parkplatzgassen setzt der Writer keine Kreuzungs-Prefabs.
-Ausnahme: Der Anfang einer Gasse, die von einer Straße auf einen Parkplatz führt, wird als dessen Einfahrt gebaut (`service: parking_entry`), mit Kreuzung.
+Ausnahme: Der Anfang einer Gasse, die von einer Straße auf einen Parkplatz führt, wird als dessen Einfahrt gebaut (`service: parking_entry`), mit Kreuzung,
+auch wenn sie in OSM aus mehreren Wegen besteht (etwa mit einer Brücke über den Graben davor). Neben einem Depot bleibt sie stehen.
 Die Straße endet kurz hinter dem Rand des Platzes, der Rest ist sein Asphalt; zweigt die Gasse direkt am Platz von einer Zufahrt ab, gibt es gar kein Stück
 Straße.
 Die Modellbreite von `ger4` und `blke27` (4,5 m) ist geschätzt, nicht vermessen. Nie dabei:

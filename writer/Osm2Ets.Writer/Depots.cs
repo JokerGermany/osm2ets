@@ -726,8 +726,8 @@ public static partial class Junctions
         if (spot.Link is { } link)
         {
             // die übrigen Service-Wege des Grundstücks entfallen: sie führten zu dem, was jetzt das Depot ist, und ihre
-            // Anschlüsse lägen oft zu dicht an anderen Kreuzungen
-            var loose = roads.Where(o => o != access && o != access2 && o.Runs.All(x => x.Highway == "service" && !DepotMinor(x)) && Yields(o, poly, roads, gated)).ToHashSet();
+            // Anschlüsse lägen oft zu dicht an anderen Kreuzungen. Die Einfahrt eines Parkplatzes neben dem Depot bleibt
+            var loose = roads.Where(o => o != access && o != access2 && o.Runs.All(x => x.Highway == "service" && !DepotMinor(x)) && !o.Runs.All(x => x.Service == "parking_entry") && Yields(o, poly, roads, gated)).ToHashSet();
             loose.ExceptWith(WayOut(roads, access, loose));
             if (access2 is not null) loose.ExceptWith(WayOut(roads, access2, loose));
             foreach (var o in roads.Where(loose.Contains).ToList())

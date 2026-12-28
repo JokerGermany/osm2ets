@@ -192,7 +192,8 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
             # die Werkszufahrt – ohne Sperre ins Netz, damit die Firma über sie erreichbar ist (nicht die an
             # Autobahn/Rampe hängenden, siehe Stummel). Führt auch eine offene Straße hinein, bleibt alles gesperrt.
             from .industry import GATE_DEPTH_M
-            have = {w.id for w in all_ways} | {w.id for w in stub_ways}
+            # (Parkplatzeinfahrten sind keine Straße der Karte: Die Werkszufahrt geht vor, siehe _entry_rest)
+            have = {w.id for w in all_ways if w.tags.get("parking_entry") != "yes"} | {w.id for w in stub_ways}
             mw_nodes = {n for e in selected if e.highway in ("motorway", "motorway_link") for n in e.node_ids()}
             gate_ways = {}
             for ca in company_areas:
@@ -208,7 +209,12 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
                 # eine Parkplatzeinfahrt über dieselbe Zufahrt beginnt erst dahinter, sonst lägen beide übereinander
                 drawn = {frozenset(p) for w in gate_ways.values() for p in zip(w.nodes, w.nodes[1:])}
                 taken = {e.way.id for e in selected}
-                all_ways = [w if w.id in taken else q for w in all_ways if w.id in taken or (q := _entry_rest(w, drawn)) is not None] + list(gate_ways.values())
+                rest = [(w, w if w.id in taken else _entry_rest(w, drawn)) for w in all_ways]
+                # führt sie über mehrere Wege, entfällt mit einem Stück auch, was dahinter folgt
+                gone = {w.nodes[-1] for w, q in rest if q is None}
+                while more := {w.nodes[-1] for w, q in rest if q is not None and w.id not in taken and w.tags.get("parking_entry") == "yes" and w.nodes[0] in gone} - gone:
+                    gone |= more
+                all_ways = [q for w, q in rest if q is not None and (w.id in taken or w.tags.get("parking_entry") != "yes" or w.nodes[0] not in gone)] + list(gate_ways.values())
         # alle Wege, damit an Einmündungen ins Netz geteilt wird; Netzwege selbst sind gesperrt
         # gesperrte Zufahrten nicht in diesem Netz: sonst würden ihre Anschlussknoten andere Wege
         # teilen und die übrigen Regeln dort neue Enden/Starts sehen (Unterführung verschwand).
@@ -1138,6 +1144,25 @@ def _parking_entries(input_path: str, ways: list, excl_access: frozenset) -> lis
                 joined += [Way(id=a.id, nodes=_arr("q", nodes + more[1:]), tags=a.tags) for a in aisles
                            for more in (list(a.nodes), list(a.nodes)[::-1]) if more[0] == nodes[-1] and more[-1] not in road_nodes]
     cand += joined
+    # Eine Gasse, die in OSM an ihrem freien Ende als eigener Weg weitergeht (etwa eine Brücke über den Graben vor dem Parkplatz): die Stücke
+    # [(Weg, Knoten ab der Straße)] bis zur nächsten Verzweigung
+    at: dict = {}
+    for a in aisles:
+        for n in set(a.nodes):
+            at.setdefault(n, []).append(a)
+    chains: list = []
+    for w in cand[:len(cand) - len(joined)]:
+        for nodes in (list(w.nodes), list(w.nodes)[::-1]):
+            if nodes[0] not in street_nodes:
+                continue
+            chain = [(w, nodes)]
+            while (n := chain[-1][1][-1]) not in road_nodes and n not in met and len(at[n]) == 2:
+                nxt = next(a for a in at[n] if a is not chain[-1][0])
+                if n not in (nxt.nodes[0], nxt.nodes[-1]) or any(nxt is a for a, _ in chain):
+                    break
+                chain.append((nxt, list(nxt.nodes) if nxt.nodes[0] == n else list(nxt.nodes)[::-1]))
+            if len(chain) > 1:
+                chains.append(chain)
     if not cand:
         return []
     parks = read_car_parks(input_path)
@@ -1149,7 +1174,8 @@ def _parking_entries(input_path: str, ways: list, excl_access: frozenset) -> lis
                 beside.setdefault(a, set()).add(b)
             if b in ends:
                 beside.setdefault(b, set()).add(a)
-    loc = read_node_locations(input_path, {n for w in cand for n in w.nodes} | {n for _, refs, _ in parks for n in refs}
+    loc = read_node_locations(input_path, {n for w in cand for n in w.nodes} | {n for c in chains for _, nodes in c for n in nodes}
+                              | {n for _, refs, _ in parks for n in refs}
                               | {n for v in beside.values() for n in v})
     polys = []
     for _, refs, _ in parks:
@@ -1215,6 +1241,19 @@ def _parking_entries(input_path: str, ways: list, excl_access: frozenset) -> lis
             both = [list(w.nodes)] if len(both[0]) + len(both[1]) > len(w.nodes) else both       # sie treffen sich: die ganze Gasse
         tags = {k: v for k, v in w.tags.items() if k not in ("service",)} | {"parking_entry": "yes", "service": "parking_entry"}
         out += [Way(id=w.id, nodes=_arr("q", keep), tags=tags) for keep in both]
+    # allein führt das erste Stück nicht auf den Parkplatz, mit den folgenden schon
+    done = {w.nodes[0] for w in out}
+    for chain in chains:
+        nodes = chain[0][1] + [n for _, more in chain[1:] for n in more[1:]]
+        if nodes[0] in done or any(n not in loc for n in nodes) or (keep := entry(nodes)) is None:
+            continue
+        done.add(nodes[0])
+        i = 0
+        for w, part in chain:
+            if len(part := keep[i:i + len(part)]) > 1:
+                out.append(Way(id=w.id, nodes=_arr("q", part), tags={k: v for k, v in w.tags.items() if k != "service"} | {"parking_entry": "yes", "service": "parking_entry"}))
+            i += len(part) - 1
+        log.info("Einfahrt über mehrere Wege: Gasse %d ab Knoten %d", chain[-1][0].id, nodes[0])
     log.info("%d Parkplatzeinfahrten (Anfang von Parkplatzgassen an Straßen)", len(out))
     return out
 

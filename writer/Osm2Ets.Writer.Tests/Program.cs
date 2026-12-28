@@ -3342,6 +3342,13 @@ static void StripCarPark()
     var r = MakeRoad("t", [[140, 100, 10], [110, 100, 10], [88, 100, 10], [20, 100, 10], [20, 100, -12]], new RunEntry { From = 0, To = 2, Highway = "track", Role = "visible" });
     r.Runs.Add(entry); r.Start = TNode(1); r.End = TNode(2);
     var roads = new List<RoadEntry> { r };
+    // in OSM aus mehreren Wegen: ein Lauf, nichts abgetrennt; eine echte Brücke bleibt für sich
+    foreach (bool bridge in new[] { false, true })
+    {
+        var parts = MakeRoad("p", [[0, 100, 0], [12, 100, 0], [30, 100, 0]], new RunEntry { From = 0, To = 1, Highway = "service", Service = "parking_entry", Role = "visible", Bridge = bridge, OsmWays = [1, 2] },
+            new RunEntry { From = 1, To = 2, Highway = "service", Service = "parking_entry", Role = "visible", OsmWays = [3] });
+        Check(CarParks.SplitEntries([parts]) == 0 && parts.Runs.Count == (bridge ? 2 : 1) && parts.Runs[^1].To == 2 && (bridge || parts.Runs[0].OsmWays.SequenceEqual([1L, 2, 3])), $"Einfahrt aus mehreren Wegen (Brücke {bridge})");
+    }
     Check(CarParks.SplitEntries(roads) == 1 && roads.Count == 2 && roads[1].Points.Count == 3 && roads[1].End?.OsmNode == 2
           && roads[0].Role == "visible" && roads[0].End?.OsmNode != roads[1].Start?.OsmNode, "Einfahrt nicht vom Feldweg getrennt");
     int nx = 61, nz = 61;

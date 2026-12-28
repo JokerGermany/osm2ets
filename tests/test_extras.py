@@ -390,6 +390,16 @@ def test_car_park_with_own_entry_from_the_far_end(tmp_path, profile):
     nodes[54] = _pt(190, -110)
     two = str(write_osm(tmp_path / "pe3.osm", nodes, both))
     assert [(w.id, w.nodes[0]) for w in _parking_entries(two, streets, frozenset())] == [(4, 31)]
+    # die Gasse aus mehreren OSM-Wegen, ein Stück davon eine Brücke vor dem Parkplatz: eine Einfahrt durch alle, jedes Stück mit seinen Tags
+    aisle = {"highway": "service", "service": "parking_aisle"}
+    split = [w for w in ways if w[0] != 4] + [(4, [51, 50], aisle), (7, [56, 50], aisle | {"bridge": "yes"}), (8, [31, 56], aisle)]
+    nodes[56] = _pt(200, -146)
+    parts = str(write_osm(tmp_path / "pe4.osm", nodes, split))
+    got = _parking_entries(parts, roads, frozenset())
+    assert [(w.id, list(w.nodes), w.tags.get("bridge")) for w in got] == [(8, [31, 56], None), (7, [56, 50], "yes"), (4, [50, 51], None)]
+    # zweigt dazwischen etwas ab, zählt das erste Stück für sich
+    parts = str(write_osm(tmp_path / "pe5.osm", nodes, split + [(9, [56, 60], aisle)]))
+    assert _parking_entries(parts, roads, frozenset()) == []
     model = build(path, profile, "L1")
     assert not any(a["kind"].startswith("parking") for a in model["areas"])
     projector = Projector(profile.crs, (11.5, LAT))

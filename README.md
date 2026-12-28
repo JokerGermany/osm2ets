@@ -500,7 +500,8 @@ Two-way service roads have no lane markings (variant `no_lanes`). The writer set
 The writer places no junction prefabs on tracks, foot and cycle paths or parking aisles.
 Exception: the start of an aisle that leads from a road into a car park (also through a `service=driveway` that ends at the aisle, and to a car park beside it) is built as its entrance (`service: parking_entry`), with a
 junction. An aisle that comes in from a road at both ends gets two entrances; of two, one at a track or one that leaves its road at
-less than 45° is left out. The road ends just behind the edge of the car park, the rest is its asphalt; if the aisle branches off a driveway right at the car
+less than 45° is left out. The aisle may consist of several ways in OSM (for example with a bridge over the ditch in front of the car park).
+The entrance stays beside a depot. The road ends just behind the edge of the car park, the rest is its asphalt; if the aisle branches off a driveway right at the car
 park, there is no piece of road at all.
 The model width of `ger4` and `blke27` (4.5 m) is estimated, not measured. Never included:
 steps, construction, proposed roads, raceways, busways; in L1–L4 also parking aisles,
