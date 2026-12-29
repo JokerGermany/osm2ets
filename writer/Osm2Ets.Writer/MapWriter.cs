@@ -573,6 +573,9 @@ public static class MapWriter
         Overlaps.FootEnds = 0;
         Overlaps.FlatMerges.Clear();
         int branchesTrimmed = Overlaps.TrimBranches(valid, pairs, run => mapping.Resolve(run).Width / 2, warnings);
+        var ownNotes = new List<string>();
+        if (prefabs is not null && OwnTees.Apply(valid, pairs, junctionPlans, mapping.Resolve, prefabs, ownNotes) is > 0 and var ownTees) warnings.Add($"Info: {ownTees} Einmündungen als eigenes Prefab gebaut");
+        if (ownNotes.Count > 0) warnings.Add($"Info: kein eigenes Prefab: {string.Join("; ", ownNotes)}");
         if (Overlaps.TuckYields(valid, run => mapping.Resolve(run).Width / 2) is > 0 and var tucked) warnings.Add($"Info: {tucked} davon treffen die Straße spitz und laufen unter ihren Rand aus");
         Junctions.ClearSlipEnds(valid, junctionPlans);
         if (Overlaps.FlatMerges.Count > 0) warnings.Add($"Info: {Overlaps.FlatMerges.Count} flache Abzweige ohne Kreuzungs-Prefab laufen in die andere Straße aus: {string.Join(", ", Overlaps.FlatMerges)}");
@@ -871,6 +874,7 @@ public static class MapWriter
         if (mapping.Platforms is { } rampSpec && Platforms.Reach(input.Platforms, rampSpec, valid, styles) is > 0 and var ways)
             warnings.Add($"Info: {ways} Fußwege zu Bahnsteigen bis auf deren Höhe geführt");
         if (Overlaps.TrimLooseEnds(valid, styles) is > 0 and var loose) warnings.Add($"Info: {loose} offene Wegenden neben einer anderen Fahrbahn gekürzt, bis sie nicht mehr übereinanderliegen");
+        OwnTees.KeepOff(valid, styles);
         RProbe("final", valid);
         // Übergänge Asphalt ↔ Schotter liegen auf ihrer eigenen Straße: nur deren Anschlüsse würden gemeldet
         var surfaceNodes = junctionPlans.Where(p => Junctions.IsSurfaceChange(p.Def)).Select(p => p.NodePos).ToHashSet();

@@ -218,6 +218,7 @@ var tests = new List<(string Name, Action Body)>
     ("Getrennte Fahrbahnen in der Stadt: nur so weit auseinander, dass die Modelle nebeneinander passen", CityTwinsSeparated),
     ("Kleiner Kreisverkehr mit drei Straßen: Ring weg, Prefab in der Mitte, Zufahrt endet am Rand", SmallRoundabout),
     ("Zufahrt, die spitz am Fahrbahnrand endet: läuft unter die Straße, Sperre längs an deren Rand", EdgeEnds),
+    ("Eigenes Prefab: spitze Einmündung dicht neben einer Kreuzung, Umriss, Fahrspuren, Netz, Straßen enden an den Knoten", OwnTee),
     ("Abbiege-Relation: Einbahnstraße quer bekommt oneway in/out, spitz von rechts die flache Einmündung", TurnRestrictions),
     ("S-Bogen hinter Kreuzungen: weiter geführt, Enden bleiben, nicht an die Nachbarstraße heran", SharpLinkRelaxed),
     ("Zwei Kreuzungen dicht hintereinander: die zweite dreht und schiebt sich, bis der Bogen dazwischen weit genug ist", PairFitted),
@@ -6705,6 +6706,41 @@ static void EdgeEnds()
         Check(Math.Abs(wide - mouth) < 0.5 && (deg > 60 || Math.Abs(a.Y - edge) < 0.15 && Math.Abs(b.Y - edge) < 0.15) && Math.Abs(a.Y - b.Y) < 0.2, $"{deg}°: Sperre {wide:0.0} statt {mouth:0.0} m, z {a.Y:0.0} bis {b.Y:0.0}, Rand {edge:0.0}");
     }
     Junctions.YieldEnds.Clear();
+}
+
+static void OwnTee()
+{
+    var cfg = MappingConfig.Load(ShippedMapping()); using var src = new Interchanges.PpdSource(null, null);
+    // beide Seiten der Straße, in und gegen ihre Punktfolge; der Weg läuft erst spitz weg, dann neben ihr her
+    foreach (int hand in new[] { 1, -1 }) foreach (bool along in new[] { true, false }) foreach (bool starts in new[] { true, false })
+    {
+        int dir = along ? 1 : -1; Junctions.Reset(); Junctions.YieldEnds.Clear();
+        var main = TwoWay("main", "tertiary", 1, 2, 2, [.. new[] { 0, 6, 12, 20, 30, 45, 60, 100 }.Select(x => ((double)(along ? x : 100 - x), 0.0))]); main.Role = "connector";
+        var pts = new[] { (6.0, 2.9), (15.0, 6.7), (19, 8), (24, 9), (40, 9), (70, 9) }.Select(q => (along ? q.Item1 : 100 - q.Item1, -q.Item2 * hand)).ToArray(); if (!starts) pts = [.. pts.Reverse()];
+        var lane = TwoWay("lane", "service", 3, 4, null, pts); lane.Role = MappingConfig.VisibleRole; var cut = new EndInfo { Kind = "trimmed", OsmNode = 9 }; if (starts) lane.Start = cut; else lane.End = cut;
+        // an der Kreuzung liegt schon ein anderes Prefab: Der Verweis darauf wechselt zum neuen Stück
+        foreach (var e in new[] { main.Start!, main.End! }) e.Kind = "node"; Junctions.YieldEnds.Add((lane, cut));
+        List<RoadEntry> roads = [main, lane]; List<Junctions.Plan> plans = []; var notes = new List<string>();
+        Check(OwnTees.Apply(roads, [], plans, cfg.Resolve, src, notes) == 1 && plans.Count == 1 && roads.Count == 3, $"{hand}/{along}/{starts}: {string.Join("; ", notes)}");
+        var p = plans[0]; var s = OwnTees.Shapes[0]; var ppd = s.Ppd;
+        for (int i = 0; i < 3; i++)
+        {
+            var r = p.Arms[i].Road; var end = Junctions.StartsAt(r, p.Anchor) ? r.Points[0] : r.Points[^1]; var kind = Junctions.StartsAt(r, p.Anchor) ? r.Start : r.End;
+            Check(Math.Abs(end[0] - p.NodePos[i].X) + Math.Abs(end[2] - p.NodePos[i].Z) < 0.01 && kind!.Kind == "prefab" && r.Runs[0].From == 0 && r.Runs[^1].To == r.Points.Count - 1, $"Arm {i} endet nicht am Knoten");
+        }
+        Check(!Junctions.StartsAt(p.Arms[p.Origin].Road, p.Anchor), "Ursprung an einer Straße, die dort beginnt");
+        float Ring(IReadOnlyList<System.Numerics.Vector2> l) => MathF.Abs(Enumerable.Range(0, l.Count).Sum(i => l[i].X * l[(i + 1) % l.Count].Y - l[(i + 1) % l.Count].X * l[i].Y)) / 2;
+        float area = Ring(s.Outline), tris = OwnTees.Triangles(s.Outline).Sum(t => Ring([s.Outline[t.A], s.Outline[t.B], s.Outline[t.C]]));
+        Check(area is > 130 and < 320 && Math.Abs(area - tris) < 0.5f, $"Fläche {area:0.0}, Dreiecke {tris:0.0} m²");
+        // Fahrspuren: jede hinein hat einen Weg hinaus, Verweise beidseitig, Anschlüsse ohne Sprung; zwischen den beiden spitzen Armen führt keiner
+        Check(ppd.NavCurves.Count == 10 && ppd.NavNodes.Count == 6 && ppd.Nodes.All(n => ppd.NavCurves[n.InputLines[0]].NextLines.Count > 0 && ppd.NavCurves[n.OutputLines[0]].PreviousLines.Count > 0), $"{ppd.NavCurves.Count} Kurven");
+        for (int c = 0; c < ppd.NavCurves.Count; c++)
+            foreach (int x in ppd.NavCurves[c].NextLines) Check(ppd.NavCurves[x].PreviousLines.Contains(c) && System.Numerics.Vector3.Distance(ppd.NavCurves[c].EndPosition, ppd.NavCurves[x].StartPosition) < 0.01f, $"Kurve {c} → {x}");
+        // Rand fürs Gelände: beginnt rechts der Einfahrt jedes Knotens
+        foreach (var n in ppd.Nodes) { var right = new System.Numerics.Vector3(-n.Direction.Z, 0, n.Direction.X); var q = n.TerrainPoints[0][0].Position - n.Position; Check(System.Numerics.Vector3.Dot(q, right) > 2 && Math.Abs(System.Numerics.Vector3.Dot(q, n.Direction)) < 0.5f, $"Geländerand bei {q}"); }
+        using var ms = new MemoryStream(); ppd.Serialize(new BinaryWriter(ms)); ms.Position = 0; Check(TruckLib.Models.Ppd.PrefabDescriptor.Load(ms).NavCurves.Count == 10, "nicht lesbar");
+    }
+    OwnTees.Clear(); Junctions.Reset(); Junctions.YieldEnds.Clear();
 }
 
 static void TurnRestrictions()

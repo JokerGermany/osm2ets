@@ -240,7 +240,9 @@ public static class PrefabFootprint
         ["ch_42029"] = 3.4f, ["2y01o"] = 3.9f, ["mod_ger_63"] = 4.0f, ["mod_ger_45"] = 4.3f, ["mod_ger_47"] = 4.3f, ["at_2i02y"] = 4.4f,
     }.ToDictionary(e => (TruckLib.Token)e.Key, e => e.Value);
     public const float DefaultReach = 6f;
-    public static float SurfaceReach(TruckLib.Token model) => SmallReach.GetValueOrDefault(model, DefaultReach);
+    public static float SurfaceReach(TruckLib.Token model) => OwnReach.TryGetValue(model, out float own) ? own : SmallReach.GetValueOrDefault(model, DefaultReach);
+    /// <summary>Ebenso für eigene Prefabs (<see cref="OwnTees"/>).</summary>
+    internal static readonly Dictionary<TruckLib.Token, float> OwnReach = [];
 
     /// <summary>Je Prefab die Spurmitten und die Punkte <paramref name="side"/> m links und rechts davon (ohne Höhe).</summary>
     public static List<(Prefab Pf, List<Vector2> Points)> Beside(Map map, float side, Func<Prefab, bool> where) =>

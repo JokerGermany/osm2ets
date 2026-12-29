@@ -417,6 +417,12 @@ public static class Interchanges
             return cache[path] = found;
         }
 
+        /// <summary>Eigenes Prefab (<see cref="OwnTees"/>) mit Look und Variante „default“ eintragen.</summary>
+        internal void Put(string path, PrefabDescriptor ppd)
+        {
+            cache[path] = ppd; pathOf[ppd] = path; var pmd = Path.ChangeExtension(path, ".pmd"); variants[pmd] = ["default"]; looks[pmd] = ["default"];
+        }
+
         private readonly Dictionary<PrefabDescriptor, string> pathOf = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<string, List<Token>?> variants = [];
 
