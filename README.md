@@ -890,7 +890,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   (`Overlaps.TuckYields`). If a dead end branches off a road without a prefab, its barrier stands 0.5 m beside the asphalt (or sidewalk) of that road, across the whole mouth, instead of across the branch (`DeadEnds.AlongEdge`).
 - Own junction prefabs (`OwnTees.cs`, experimental; off: `OSM2ETS_NO_OWN_TEES=1`): where such a narrow road (`ger4`) meets a two-lane road at less than 40° and no prefab of the game fits, the writer
   computes one: outline from both road widths with rounded corners, asphalt mesh, centre line, lanes (no turn over 100°), navigation network and terrain edge. The files are in `prefab2/osm2ets/` (`tee_N.ppd/.pmd/.pmg`,
-  own texture) and `def/world/prefab.osm2ets.sii` of the mod; nothing in them comes from the game. The prefab is flat, so its three nodes may differ by at most 0.25 m in height.
+  own texture) and `def/world/prefab.osm2ets.sii` of the mod; nothing in them comes from the game. The asphalt material carries `substance : "road"`; without it the truck sinks to the terrain below. The prefab is flat, so its three nodes may differ by at most 0.25 m in height.
 - Two carriageways of a classified road at most 9.5 m apart with crossings between them become one four-lane road (`ger29`) with the split `ch_4201a`, the
   transition `2i03b` and T junctions `un_1409t` (off: `OSM2ETS_NO_TWINMERGE=1`).
 - Two junctions close together: the one with the more important road is placed first, the other turns and slides until the curve between them is wide enough

@@ -338,7 +338,8 @@ public static class OwnTees
         return s.Dashes.Count > 0 ? [road, white] : [road];
     }
 
-    /// <summary>Graues Rauschen mit einer helleren und dunkleren Körnung; an Bildern des Editors abgeschätzt.</summary>
+    /// <summary>Graues Rauschen mit einer helleren und dunkleren Körnung. Der Ton ist aus Bildern des Spiels zurückgerechnet: Mit 118/112/107 war die Fläche
+    /// (linear) etwa 2,5- bis 3-mal so hell wie die Straße daneben und zu rötlich.</summary>
     static byte[] Asphalt(int size)
     {
         var rnd = new Random(7); var res = new byte[size * size * 4];
@@ -346,12 +347,15 @@ public static class OwnTees
         for (int y = 0; y < size; y++) for (int x = 0; x < size; x++)
             {
                 float fx = x * 32f / size, fy = y * 32f / size; int ix = (int)fx, iy = (int)fy; float tx = fx - ix, ty = fy - iy; float C(int a, int b) => coarse[(b & 31) * 32 + (a & 31)];
-                float n = (C(ix, iy) * (1 - tx) + C(ix + 1, iy) * tx) * (1 - ty) + (C(ix, iy + 1) * (1 - tx) + C(ix + 1, iy + 1) * tx) * ty, g = ((float)rnd.NextDouble() - 0.5f) * 26 + n * 14; int o = (y * size + x) * 4;
-                res[o] = (byte)(118 + g); res[o + 1] = (byte)(112 + g); res[o + 2] = (byte)(107 + g); res[o + 3] = 255;
+                float n = (C(ix, iy) * (1 - tx) + C(ix + 1, iy) * tx) * (1 - ty) + (C(ix, iy + 1) * (1 - tx) + C(ix + 1, iy + 1) * tx) * ty, g = ((float)rnd.NextDouble() - 0.5f) * 18 + n * 9; int o = (y * size + x) * 4;
+                res[o] = (byte)(70 + g); res[o + 1] = (byte)(72 + g); res[o + 2] = (byte)(73 + g); res[o + 3] = 255;
             }
         return res;
     }
-    static string Mat(string name) => HeightSignModel.Mat(name).Replace($"/{HeightSignModel.Folder}/", $"/{Folder}/").Replace("clamp", "repeat");
+    /// <summary>Material. Der physikalische Stoff „road“ macht die Fläche befahrbar: Ohne ihn sank der Lkw bis aufs Gelände darunter ein (im Spiel gesehen).
+    /// Name und Schreibweise wie in den Beispiel-Materialien der SCS Blender Tools.</summary>
+    internal static string Mat(string name, bool drive) => HeightSignModel.Mat(name).Replace($"/{HeightSignModel.Folder}/", $"/{Folder}/").Replace("clamp", "repeat")
+        .Replace("\tadditional_ambient", (drive ? "\tsubstance : \"road\"\n" : "") + "\tadditional_ambient");
 
     /// <summary>Dateien ins Mod schreiben; ohne Prefab die eines früheren Laufs entfernen.</summary>
     public static int Write(string modRoot, string defDir)
@@ -362,7 +366,7 @@ public static class OwnTees
         foreach (var (name, size, rgba) in new[] { ("asphalt", 256, Asphalt(256)), ("white", 8, Enumerable.Repeat(new byte[] { 200, 196, 190, 255 }, 64).SelectMany(x => x).ToArray()) })
         {
             File.WriteAllBytes(Path.Combine(dir, name + ".dds"), Logos.Dds(size, size, rgba, mips: true)); File.WriteAllBytes(Path.Combine(dir, name + ".tobj"), Logos.Tobj($"/{Folder}/{name}.dds", mips: true));
-            File.WriteAllText(Path.Combine(dir, name + ".mat"), Mat(name), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(dir, name + ".mat"), Mat(name, name == "asphalt"), new UTF8Encoding(false));
         }
         var sb = new StringBuilder("SiiNunit\n{\n# Eigene Einmündungen, erzeugt von osm2ets\n");
         foreach (var s in Shapes)

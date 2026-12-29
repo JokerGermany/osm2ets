@@ -6740,6 +6740,7 @@ static void OwnTee()
         foreach (var n in ppd.Nodes) { var right = new System.Numerics.Vector3(-n.Direction.Z, 0, n.Direction.X); var q = n.TerrainPoints[0][0].Position - n.Position; Check(System.Numerics.Vector3.Dot(q, right) > 2 && Math.Abs(System.Numerics.Vector3.Dot(q, n.Direction)) < 0.5f, $"Geländerand bei {q}"); }
         using var ms = new MemoryStream(); ppd.Serialize(new BinaryWriter(ms)); ms.Position = 0; Check(TruckLib.Models.Ppd.PrefabDescriptor.Load(ms).NavCurves.Count == 10, "nicht lesbar");
     }
+    Check(OwnTees.Mat("asphalt", true).Contains("\tsubstance : \"road\"\n") && !OwnTees.Mat("white", false).Contains("substance"), "Stoff des Asphalts fehlt");
     OwnTees.Clear(); Junctions.Reset(); Junctions.YieldEnds.Clear();
 }
 
