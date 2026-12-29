@@ -6445,6 +6445,10 @@ static void RoadsideItems()
     // im Haus, zu weit weg, unbekannte Art
     var bad = Put(At("post_box", 60, -20), At("hydrant", 0, 90), At("fountain", 0, 9));
     Check(bad.S.Count + bad.M.Count == 0 && bad.R.Blocked["post_box"] == 1 && bad.R.Far["hydrant"] == 1 && bad.R.Placed.Count == 0, "gesetzt, wo kein Platz ist");
+    // Gehweg an der Straße (nur rechts, also südlich): Das Schild steht auf ihm, dahinter und auf der anderen Seite auf dem Boden
+    run.Sidewalk = "right"; styles[road] = [cfg.Resolve(run)];
+    float High(double z) => Put(At("bus_stop", 0, z)).S.Single().Node.Position.Y;
+    Check(MathF.Abs(High(6.5) - 5 - StreetItems.WalkTop) < 0.01f && MathF.Abs(High(-6.5) - 5) < 0.01f && MathF.Abs(High(9) - 5) < 0.01f, $"Schild auf {High(6.5):0.00}, gegenüber {High(-6.5):0.00}, dahinter {High(9):0.00}");
 }
 
 static void ArrowsBeforeJunction()

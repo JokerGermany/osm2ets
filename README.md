@@ -1464,7 +1464,7 @@ map). Only where the road of the map has as many lanes in that direction as the 
 
 | OSM | Model |
 |---|---|
-| `highway=bus_stop` | bus stop sign; with `shelter=yes` or a separate `amenity=shelter` (`shelter_type=public_transport`, up to 30 m) a shelter |
+| `highway=bus_stop` | bus stop sign (on the sidewalk of the road, if it has one); with `shelter=yes` or a separate `amenity=shelter` (`shelter_type=public_transport`, up to 30 m) a shelter |
 | `highway=street_lamp` | German street lamp `lamp_01_ger` |
 | `amenity=post_box` | yellow post box; the game has no German one, it is the French one |
 | `amenity=recycling` | one container per material (`recycling:*=yes`) side by side: glass in the large container, the rest in bins; a glass container if nothing is tagged. No recycling centres |

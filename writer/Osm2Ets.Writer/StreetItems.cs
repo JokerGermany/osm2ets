@@ -64,6 +64,8 @@ internal static class StreetItems
     public const float BinStep = 1.7f;
     /// <summary>Fußwege halten nur diesen Abstand (m).</summary>
     const float FootClearance = 0.4f;
+    /// <summary>Gehweg am Fahrbahnrand (ger_sw_3m_a): so hoch (m) liegt er über der Straßenlinie.</summary>
+    internal const float WalkTop = 0.1f;
     const float Cell = 25f;
 
     public sealed record Result(SortedDictionary<string, int> Placed, SortedDictionary<string, int> Far, SortedDictionary<string, int> Blocked, int Shelters, int Moved);
@@ -79,6 +81,7 @@ internal static class StreetItems
         IEnumerable<JunctionLane> lanes, List<BuildingEntry> buildings, Ground ground)
     {
         SortedDictionary<string, int> placed = [], far = [], blocked = []; int shelters = 0, moved = 0;
+        var walks = new List<(Vector2 A, Vector2 B, float Ya, float Yb, Vector2 Out, float From, float To)>();
         var segs = new List<Seg>(); var grid = new Dictionary<(int, int), List<int>>();
         void Add(Seg s)
         {
@@ -95,6 +98,11 @@ internal static class StreetItems
                 var st = styles[r][i]; Vector2 a = P(r.Points[i]), b = P(r.Points[i + 1]), d = b - a; if (d.LengthSquared() < 1e-4f) continue;
                 var side = Vector2.Normalize(new Vector2(-d.Y, d.X)) * st.ModelCenter;
                 Add(new(a + side, b + side, (float)r.Points[i][1], (float)r.Points[i + 1][1], Half(st), st.RoadType is "un11_sw" or "look29"));
+                if (r.Runs.FirstOrDefault(x => x.From <= i && i < x.To) is not { Sidewalk: { } on, Tunnel: false }) continue;
+                var right = Vector2.Normalize(new Vector2(-d.Y, d.X)); float to = CarParks.WalkEdge(st.RoadType, st.Width);
+                foreach (int k in new[] { 1, -1 })
+                    if (on == "both" || on == (k > 0 ? "right" : "left"))
+                        walks.Add((a, b, (float)r.Points[i][1], (float)r.Points[i + 1][1], right * k, to - CarParks.WalkWide + k * st.Offset, to + k * st.Offset));
             }
         foreach (var (r, edge, _) in lanes)
             for (int i = 0; i + 1 < r.Points.Count; i++) Add(new(P(r.Points[i]), P(r.Points[i + 1]), (float)r.Points[i][1], (float)r.Points[i + 1][1], edge, false));
@@ -112,6 +120,18 @@ internal static class StreetItems
                         if (d - s.Half > reach || !float.IsNaN(y) && MathF.Abs(s.Ya + (s.Yb - s.Ya) * t - y) > 4) continue;
                         yield return (d - s.Half, d, q, Vector2.Normalize(ab), s);
                     }
+        }
+        // Oberseite des Gehwegs der Straße: Das Gelände liegt darunter fast einen halben Meter tiefer, dort steckte der Pfosten im Pflaster
+        float? WalkAt(Vector2 p, float y)
+        {
+            foreach (var w in walks)
+            {
+                var ab = w.B - w.A; float t = Vector2.Dot(p - w.A, ab) / ab.LengthSquared(), off = Vector2.Dot(p - w.A, w.Out);
+                if (t < -0.02f || t > 1.02f || off < w.From || off > w.To) continue;
+                float h = float.Lerp(w.Ya, w.Yb, Math.Clamp(t, 0, 1)) + WalkTop;
+                if (MathF.Abs(h - y) < 2) return h;
+            }
+            return null;
         }
         // nach vorn sortiert nach Größe: Ein Punkt liegt selten in mehr als einem Gebäude
         var boxes = buildings.Select(b => { float a = (float)(b.Angle * Math.PI / 180); var u = new Vector2(MathF.Cos(a), MathF.Sin(a)); return (C: P(b.Center), U: u, L: (float)b.Length / 2, W: (float)b.Width / 2); }).ToList();
@@ -138,7 +158,7 @@ internal static class StreetItems
             if (near.N.S.Half == 0) return null;
             return near.N.Dist > 0.05f ? (near.N.Foot - p) / near.N.Dist : new Vector2(near.N.Dir.Y, -near.N.Dir.X);
         }
-        void Put(StreetItemSpec spec, Vector2 p, float y, Vector2 toRoad) => Set(map, spec, new Vector3(p.X, Platforms.FloorAt(p) ?? Ground.Stand(ground.At(p), y), p.Y), toRoad);
+        void Put(StreetItemSpec spec, Vector2 p, float y, Vector2 toRoad) => Set(map, spec, new Vector3(p.X, Platforms.FloorAt(p) ?? WalkAt(p, y) ?? Ground.Stand(ground.At(p), y), p.Y), toRoad);
         void Count(SortedDictionary<string, int> c, string kind) => c[kind] = c.GetValueOrDefault(kind) + 1;
 
         foreach (var e in items)
