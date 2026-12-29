@@ -2260,21 +2260,26 @@ public static partial class Junctions
     private static int CornersOfRoadSidewalks(Plan p, Prefab pf, Interchanges.PpdSource src)
     {
         if (!UseRoadSidewalkCorners || pf.PrefabNodes is not { } pn || p.NodePos.Length < 3) return 0;
-        int n = p.NodePos.Length, set = 0;
-        var c = new Vector2(p.NodePos.Average(q => q.X), p.NodePos.Average(q => q.Z));
-        var ang = p.NodePos.Select(q => MathF.Atan2(q.Z - c.Y, q.X - c.X)).ToArray();
-        for (int k = 0; k < Math.Min(n, pn.Length); k++)
+        int set = 0;
+        for (int k = 0; k < Math.Min(p.NodePos.Length, pn.Length); k++)
         {
-            var (a, m) = CornerNodes(k, n);
-            if (!string.IsNullOrEmpty(pn[k].Model.ToString())) continue;
-            // im Uhrzeigersinn (x nach rechts, z nach unten) von a nach m, wenn dazwischen kein anderer Knoten liegt
-            bool cw = !Enumerable.Range(0, n).Any(j => j != a && j != m && Turn(ang[j] - ang[a]) < Turn(ang[m] - ang[a]));
-            if (!SidewalkAt(p, a, cw) && !SidewalkAt(p, m, !cw)) continue;
+            if (!string.IsNullOrEmpty(pn[k].Model.ToString()) || !WalkAtCorner(p, k)) continue;
             if (src.CornerToken(p.Def.Prefab.Unit, k, "sw_a") is not { } tok) continue;
             pn[k].Model = tok; pn[k].Look = "ger_1"; pn[k].Variant = src.CornerVariant(tok) ?? "default";
             set++;
         }
         return set;
+    }
+
+    /// <summary>Hat an der Ecke <paramref name="k"/> des Prefabs einer der beiden Arme auf der ihr zugewandten Seite einen Gehweg am Fahrbahnrand?</summary>
+    internal static bool WalkAtCorner(Plan p, int k)
+    {
+        int n = p.NodePos.Length; var (a, m) = CornerNodes(k, n);
+        var c = new Vector2(p.NodePos.Average(q => q.X), p.NodePos.Average(q => q.Z));
+        var ang = p.NodePos.Select(q => MathF.Atan2(q.Z - c.Y, q.X - c.X)).ToArray();
+        // im Uhrzeigersinn (x nach rechts, z nach unten) von a nach m, wenn dazwischen kein anderer Knoten liegt
+        bool cw = !Enumerable.Range(0, n).Any(j => j != a && j != m && Turn(ang[j] - ang[a]) < Turn(ang[m] - ang[a]));
+        return SidewalkAt(p, a, cw) || SidewalkAt(p, m, !cw);
         static float Turn(float a) { while (a < 0) a += 2 * MathF.PI; while (a >= 2 * MathF.PI) a -= 2 * MathF.PI; return a; }
     }
     public static bool UseRoadSidewalkCorners = Environment.GetEnvironmentVariable("OSM2ETS_NO_SW_CORNERS") is null;

@@ -469,6 +469,17 @@ static void LevelCrossingsPlaced()
                 if (i >= 2) Check(r.Points.Zip(r.Points.Skip(1), (x, y) => Math.Sqrt(Math.Pow(x[0] - y[0], 2) + Math.Pow(x[2] - y[2], 2))).Min() > 5, $"{what}: kurzes Gleisstück");
             }
         }
+    // Gehweg der Straße (nach Osten gezeichnet): Ecken auf seiner Seite, rechts ist Süden
+    foreach (var (side, north, south) in new[] { ("both", true, true), ("right", false, true), ("left", true, false), (null, false, false) })
+        foreach (double deg in new[] { 0.0, 180 })
+        {
+            var p = Run(deg, 1, 15, [0]).Plans.Single(); foreach (var x in p.Arms.Take(2).SelectMany(a => a.Road.Runs)) x.Sidewalk = side;
+            for (int k = 0; k < 4; k++)
+            {
+                var (a, b) = Junctions.CornerNodes(k, 4); float z = p.NodePos[a % 2 == 1 ? a : b].Z;      // Gleisknoten der Ecke
+                Check(Junctions.WalkAtCorner(p, k) == (z > 0 ? south : north), $"Gehweg {side ?? "-"}, Gleis {deg}°: Ecke {k} bei z = {z:0}");
+            }
+        }
     // schmale Straße: das schmale Prefab, bei zwei Gleisen und spitzem Winkel das breite (dessen Straßenknoten einen Übergang bekommen)
     foreach (var (deg, lanes, want) in new[] { (0.0, 1, Junctions.RAIL1N), (180, 1, Junctions.RAIL1N), (25, 1, Junctions.RAIL1N), (-40, 1, Junctions.RAIL1Y), (0, 2, Junctions.RAIL2) })
     {

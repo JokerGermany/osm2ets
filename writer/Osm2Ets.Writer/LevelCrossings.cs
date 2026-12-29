@@ -45,6 +45,10 @@ public static partial class Junctions
         : d == RAIL2M ? (["_cross_a"], "2i04y", "2i04x", "default")
         : (["_cross_a"], "2y04m", "at_2i04s", "default");
 
+    /// <summary>Ecken mit Gehweg (Ecken 0/2 und 1/3; im Editor „sidewalk“, ger_1, ger_sw_a). Die schmalen Übergänge und der schräge eingleisige haben im Spiel keine.</summary>
+    static (string Even, string Odd)? RailWalk(Def d) =>
+        d == RAIL1 ? ("at_2i04t", "at_2i044") : d == RAIL2 ? ("at_2i043", "at_2i044") : d == RAIL2Y ? ("2i04c", "2i04d") : d == RAIL2M ? ("2i050", "2i04z") : null;
+
     /// <summary>Größte Lücke (m) im Gleis, über die eine Straße läuft; größter Höhenunterschied; größte Abweichung des Kreuzungswinkels vom Prefab (Grad,
     /// Gleis und Straße teilen sie sich); größter Abstand (m längs der Straße) zweier Gleise, die ein zweigleisiges Prefab bekommen.</summary>
     public const float RailGapMax = 40f, RailMaxDy = 2.5f, RailMaxDeg = 32f, RailPairMax = 9f;
@@ -289,13 +293,15 @@ public static partial class Junctions
         else Interchanges.SetTail(r, node, -dirOut, RailFirst, curve, fromNode: SmoothFromNode);
     }
 
-    /// <summary>Belag zwischen den Schienen, Schranken und Ecken.</summary>
+    /// <summary>Belag zwischen den Schienen, Schranken und Ecken: mit Gehweg, wo ihn die Straße auf dieser Seite hat.</summary>
     static void DressCrossing(Plan p, TruckLib.ScsMap.Prefab pf)
     {
         var (parts, even, odd, variant) = RailLook(p.Def);
         foreach (var x in parts) pf.AdditionalParts.Add(x);
         CrossingGuards.Arm(pf, p.Barrier);
         if (pf.PrefabNodes is { Length: >= 4 } c)
-            for (int k = 0; k < 4; k++) (c[k].Model, c[k].Variant, c[k].Look) = (k % 2 == 0 ? even : odd, variant, p.Def.Prefab.Look);
+            for (int k = 0; k < 4; k++)
+                (c[k].Model, c[k].Variant, c[k].Look) = RailWalk(p.Def) is var (walkEven, walkOdd) && WalkAtCorner(p, k)
+                    ? (k % 2 == 0 ? walkEven : walkOdd, "ger_sw_a", "ger_1") : (k % 2 == 0 ? even : odd, variant, p.Def.Prefab.Look);
     }
 }
