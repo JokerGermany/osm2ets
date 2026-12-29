@@ -217,6 +217,7 @@ var tests = new List<(string Name, Action Body)>
     ("Getrennte Fahrbahnen mit Kreuzung: vierspurige Straße mit Teilung, Einmündung hinter einer Brücke gerückt, Seitenstraße folgt", TwinRoadsMerged),
     ("Getrennte Fahrbahnen in der Stadt: nur so weit auseinander, dass die Modelle nebeneinander passen", CityTwinsSeparated),
     ("Kleiner Kreisverkehr mit drei Straßen: Ring weg, Prefab in der Mitte, Zufahrt endet am Rand", SmallRoundabout),
+    ("Abbiege-Relation: Einbahnstraße quer bekommt oneway in/out, spitz von rechts die flache Einmündung", TurnRestrictions),
     ("S-Bogen hinter Kreuzungen: weiter geführt, Enden bleiben, nicht an die Nachbarstraße heran", SharpLinkRelaxed),
     ("Zwei Kreuzungen dicht hintereinander: die zweite dreht und schiebt sich, bis der Bogen dazwischen weit genug ist", PairFitted),
     ("Zwei Zufahrten nebeneinander auf derselben Straßenseite: eine Zufahrt, die zweite zweigt dahinter ab", SameSideDriveways),
@@ -6683,6 +6684,33 @@ static void SmallRoundabout()
     var kept = Junctions.OnewayParts([aisle]); aisle.Points = [.. Enumerable.Range(0, 9).Select(i => new double[] { 10 * i, 0, 0 })]; aisle.Runs = [aisle.Runs[0].Span(0, 8)];
     Check(Junctions.KeepOneway([aisle], kept) == 1 && aisle.Runs is [{ Oneway: false, From: 0, To: 4 }, { Oneway: true, From: 4, To: 8 }], $"Läufe {string.Join(" ", aisle.Runs.Select(x => $"{x.From}–{x.To} {x.Oneway}"))}");
     SmallRounds.Nodes.Clear(); SmallRounds.Rest.Clear(); Junctions.Reset();
+}
+
+static void TurnRestrictions()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    (double, double) At(double deg, double r) => (r * Math.Cos(deg * Math.PI / 180), r * Math.Sin(deg * Math.PI / 180));
+    // Hauptstraße nach Süden (z wächst), die Einbahnstraße kommt von Westen (180°) oder spitz von Nordwesten (225°); vorn hat sie ein Stück mit Gegenverkehr
+    List<RoadEntry> Build(double deg, bool into, double side = 100, double north = 100)
+    {
+        var s = into ? TwoWay("side", "service", 4, 2, null, At(deg, side), At(deg, side - 30), (0, 0)) : TwoWay("side", "service", 2, 4, null, (0, 0), At(deg, side - 30), At(deg, side));
+        s.Runs = [s.Runs[0].Span(0, 1), s.Runs[0].Span(1, 2)]; s.Runs[into ? 1 : 0].Oneway = true; foreach (var x in s.Runs) x.OsmWays = [7];
+        return [TwoWay("n", "secondary", 1, 2, 2, (0, -north), (0, 0)), TwoWay("s", "secondary", 2, 3, 2, (0, 0), (0, 100)), s];
+    }
+    static TurnRestrictionEntry Rule(string kind, bool into, long way = 7) => new() { Osm = "r1", Kind = kind, Node = 2, From = [into ? way : 9], To = [into ? 9 : way] };
+    static Junctions.Def? Def(long n) => TurnRules.Nodes.GetValueOrDefault(n);
+    foreach (var (deg, into, kind, want) in new[] { (180.0, true, "only_right_turn", TurnRules.In), (180, false, "no_left_turn", TurnRules.Out), (225, true, "only_right_turn", Junctions.ATMRG), (225, true, "no_left_turn", Junctions.ATMRG),
+        (135, false, "no_left_turn", Junctions.ATDIV) })
+    {
+        var roads = Build(deg, into); int n = TurnRules.Prepare(roads, [Rule(kind, into)], cfg.Resolve); var one = roads[2].Runs.Single(x => x.Oneway);
+        Check(n == 1 && Def(2) == want && one.ExitLane && cfg.Resolve(one).RoadType == "ger2a" && !roads[2].Runs.Single(x => !x.Oneway).ExitLane, $"{deg}° {kind}: {Def(2)?.Prefab.Unit}, {cfg.Resolve(one).RoadType}");
+        var plan = TurnRules.PlanAt(2, [(roads[0], false), (roads[1], true), (roads[2], !into)], roads); Check(plan?.Def == want && plan.Arms[2].Road == roads[2], $"{deg}°: Plan {plan?.Def.Prefab.Unit}");
+    }
+    // ohne Relation, mit einer für einen anderen Weg, nur gegen das Wenden, zu kurz, spitz ohne Linksabbiegeverbot: wie bisher
+    foreach (var (roads, rule) in new[] { (Build(180, true), null), (Build(180, true), Rule("only_right_turn", true, 8)), (Build(180, true), Rule("no_u_turn", true)), (Build(180, true, 37), Rule("only_right_turn", true)),
+        (Build(180, true, 100, 35), Rule("only_right_turn", true)), (Build(225, true), Rule("no_right_turn", true)) })
+        Check(TurnRules.Prepare(roads, rule is null ? [] : [rule], cfg.Resolve) == 0 && !roads[2].Runs.Any(x => x.ExitLane) && TurnRules.PlanAt(2, [(roads[0], false), (roads[1], true), (roads[2], false)], roads) is null, $"{rule?.Kind}: {Def(2)?.Prefab.Unit}");
+    TurnRules.Nodes.Clear();
 }
 
 static void SharpLinkRelaxed()

@@ -107,3 +107,23 @@ def test_round_paths(tmp_path, profile):
     got = round_path_entries(f, profile, pr, roads)
     assert [e["osm"] for e in got] == ["w10"] and 10 < got[0]["points"][0][0] - x < 18
     assert round_path_entries(f, profile, pr, roads[1:]) == []
+
+
+def test_turn_restrictions(tmp_path):
+    """Abbiege-Relationen: nur bekannte Arten mit einem Knoten als via, deren Wege in der Karte liegen; Ausnahmen für Lkw zählen nicht."""
+    from osm2ets.streetitems import turn_restriction_entries
+
+    def rel(i, tags, via=("node", 2), to=11):
+        t = "".join(f'<tag k="{k}" v="{v}"/>' for k, v in {"type": "restriction", **tags}.items())
+        return (f'<relation id="{i}" version="1"><member type="way" ref="10" role="from"/><member type="{via[0]}" ref="{via[1]}" role="via"/>'
+                f'<member type="way" ref="{to}" role="to"/>{t}</relation>')
+
+    right = {"restriction": "only_right_turn"}
+    f = tmp_path / "t.osm"
+    f.write_text('<osm version="0.6">' + "".join([
+        rel(1, right), rel(2, {"restriction:hgv": "no_left_turn", "restriction": "no_u_turn"}), rel(3, {**right, "except": "bus; hgv"}), rel(4, {**right, "except": "bus"}),
+        rel(5, right, ("way", 12)), rel(6, right, to=99), rel(7, {"restriction:conditional": "no_left_turn @ (Mo-Fr)"}), rel(8, {"type": "route"})]) + "</osm>")
+    roads = [{"runs": [{"osm_ways": [10]}, {"osm_ways": [11, 12]}]}]
+    got = turn_restriction_entries(str(f), roads)
+    assert [(e["osm"], e["kind"]) for e in got] == [("r1", "only_right_turn"), ("r2", "no_left_turn"), ("r4", "only_right_turn")]
+    assert got[0] == {"osm": "r1", "kind": "only_right_turn", "node": 2, "from": [10], "to": [11]}

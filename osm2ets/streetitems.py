@@ -171,6 +171,34 @@ def round_path_entries(input_path: str, profile, projector, roads: list) -> list
     return sorted(out, key=lambda e: int(e["osm"][1:]))
 
 
+#: Abbiege-Beschränkungen, die der Writer kennt (Wenden und Geradeaus lassen sich mit keinem Prefab ausdrücken, bleiben aber lesbar)
+TURN_KINDS = ("no_left_turn", "no_right_turn", "no_straight_on", "no_u_turn", "only_left_turn", "only_right_turn", "only_straight_on")
+
+
+def turn_restriction_entries(input_path: str, roads: list) -> list:
+    """[{osm, kind, node, from [Wege], to [Wege]}] – Abbiege-Relationen (type=restriction) mit einem Knoten als via, deren Wege in der Karte
+    liegen. restriction:hgv geht vor; gilt eine Beschränkung für Lkw nicht (except=hgv) oder nur zeitweise (:conditional), fehlt sie."""
+    shown = {w for r in roads for run in r["runs"] for w in run.get("osm_ways") or []}
+    out = []
+    for rel in osmium.FileProcessor(input_path, osmium.osm.RELATION):
+        if not rel.is_relation() or rel.tags.get("type") != "restriction":
+            continue
+        kind = rel.tags.get("restriction:hgv") or rel.tags.get("restriction")
+        if kind not in TURN_KINDS or "hgv" in re.split(r"\s*;\s*", rel.tags.get("except") or ""):
+            continue
+        ways: dict = {"from": [], "to": []}
+        via = []
+        for m in rel.members:
+            if m.role == "via":
+                via.append((m.type, m.ref))
+            elif m.role in ways and m.type == "w":
+                ways[m.role].append(m.ref)
+        if len(via) != 1 or via[0][0] != "n" or not ways["from"] or not ways["to"] or not shown.issuperset(ways["from"] + ways["to"]):
+            continue
+        out.append({"osm": f"r{rel.id}", "kind": kind, "node": via[0][1], "from": ways["from"], "to": ways["to"]})
+    return sorted(out, key=lambda e: int(e["osm"][1:]))
+
+
 def wall_entries(input_path: str, profile, projector) -> tuple[list, dict]:
     """[{osm, barrier, wall, material, height, layer, points [[x, z], …]}] – Mauern (barrier=wall), Stützmauern (retaining_wall, rechts tiefer) und Zäune (fence) in Wegrichtung, Spielkoordinaten (z = Süden).
 

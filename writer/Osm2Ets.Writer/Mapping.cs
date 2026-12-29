@@ -36,6 +36,8 @@ public sealed class MappingConfig
     public StyleSpec? Hatched { get; set; }
     /// <summary>Überschreibt Werte auf schmal gebauten Sichtstücken (vom Writer gesetzt, siehe RunEntry.Narrow).</summary>
     public StyleSpec? Narrow { get; set; }
+    /// <summary>Überschreibt Werte einspuriger Einbahnstraßen an den Prefabs von <see cref="TurnRules"/> (siehe RunEntry.ExitLane).</summary>
+    public StyleSpec? ExitLane { get; set; }
     /// <summary>Fahrbahnmarkierung (Variante der Straßenvorlage) je Straßentyp, siehe <see cref="Osm2Ets.Writer.Markings"/>.</summary>
     public Dictionary<string, MarkingSpec>? Markings { get; set; }
     /// <summary>Brückenkörper für Paare paralleler Autobahnbrücken über Straßen (siehe BridgeBodies).</summary>
@@ -112,6 +114,7 @@ public sealed class MappingConfig
         Visible?.Validate("visible", errors);
         Hatched?.Validate("hatched", errors);
         Narrow?.Validate("narrow", errors);
+        ExitLane?.Validate("exit_lane", errors);
         foreach (var (type, m) in Markings ?? []) m.Validate($"markings.{type}", errors);
         BridgeBody?.Validate("bridge_body", errors);
         BridgePillar?.Validate("bridge_pillar", errors);
@@ -149,11 +152,11 @@ public sealed class MappingConfig
     public ResolvedStyle Resolve(RunEntry run)
     {
         var key = ((run.Highway, run.Role, run.Oneway, run.Bridge, run.Tunnel, run.Lanes, run.LanesForward),
-                   (run.LanesBackward, run.Width, run.Ref, run.Service, run.Surface, run.Access, run.Shoulder), (run.Sidewalk, run.Hatched, run.Narrow, run.Informal));
+                   (run.LanesBackward, run.Width, run.Ref, run.Service, run.Surface, run.Access, run.Shoulder), (run.Sidewalk, run.Hatched, (run.Narrow, run.ExitLane), run.Informal));
         if (!resolved.TryGetValue(key, out var s)) resolved[key] = s = Find(run);
         return s;
     }
-    private readonly Dictionary<((string, string, bool, bool, bool, int?, int?), (int?, double?, string?, string?, string?, string?, string?), (string?, bool, bool, bool?)), ResolvedStyle> resolved = [];
+    private readonly Dictionary<((string, string, bool, bool, bool, int?, int?), (int?, double?, string?, string?, string?, string?, string?), (string?, bool, (bool, bool), bool?)), ResolvedStyle> resolved = [];
 
     private ResolvedStyle Find(RunEntry run)
     {
@@ -170,6 +173,8 @@ public sealed class MappingConfig
             style = Hatched.ToResolved(style);
         if (run.Narrow && Narrow is not null)
             style = Narrow.ToResolved(style);
+        if (run.ExitLane && ExitLane is not null)
+            style = ExitLane.ToResolved(style);
         if (run.Bridge && Bridge is not null)
             style = Bridge.ToResolved(style);
         else if (run.Tunnel && Tunnel is not null)

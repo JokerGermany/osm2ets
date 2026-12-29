@@ -50,6 +50,8 @@ public sealed class IntermediateFile
     public List<StreetItemEntry> StreetItems { get; set; } = [];
     /// <summary>Fußwege an Kreisverkehren, die nicht selbst in der Karte liegen (<see cref="Osm2Ets.Writer.WalksBeside"/>).</summary>
     public List<RoundPathEntry> RoundPaths { get; set; } = [];
+    /// <summary>Abbiege-Relationen (type=restriction, <see cref="Osm2Ets.Writer.TurnRules"/>).</summary>
+    public List<TurnRestrictionEntry> TurnRestrictions { get; set; } = [];
     /// <summary>Mauern und Lärmschutzwände (<see cref="Osm2Ets.Writer.Walls"/>).</summary>
     public List<WallEntry> Walls { get; set; } = [];
     /// <summary>Tore und Schranken (<see cref="Osm2Ets.Writer.Gates"/>).</summary>
@@ -412,6 +414,8 @@ public sealed class RunEntry
     /// <summary>Vom Writer gesetzt: schmal gebautes Sichtstück (Zuordnung "narrow") – Wohn- und Nebenstraßen ohne Markierung
     /// (<see cref="Driveways.NarrowMinor"/>) und Straßen an Kreuzungen, an denen nur eine kleine passt.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool Narrow { get; set; }
+    /// <summary>Einspurige Einbahnstraße an einem Prefab-Arm mit der Spur links der Knotenlinie (vom Writer gesetzt, siehe TurnRules).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool ExitLane { get; set; }
     /// <summary>Hilfsverweis beim Aufteilen (nicht gespeichert).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public object? Tag { get; set; }
     public bool Bridge { get; set; }

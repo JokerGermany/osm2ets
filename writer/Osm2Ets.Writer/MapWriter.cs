@@ -184,6 +184,8 @@ public static class MapWriter
                 warnings.Add($"Info: Grundstückszufahrten im Straßennetz: {Driveways.NetBuilt} Wege, {Driveways.Joined} Einmündungen/Gabelungen, {Driveways.Merged} als vierter Arm einer nahen Kreuzung");
             Platforms.MarkWays(input.Platforms, valid);
             Junctions.DetachMinorWays(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.Detached.AddRange(SmallRounds.Rest.Where(e => valid.Contains(e.R))); Junctions.EndAtKerb(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.SlipsForYards(valid, warnings); Junctions.PrepareFork21(valid, warnings); int lc = Junctions.SplitLaneChanges21(valid); if (lc > 0) warnings.Add($"Info: {lc} Wechsel 2+1 ↔ Landstraße innerhalb einer OSM-Linie geteilt (Übergangs-Prefab)"); Junctions.PrepareUnT(valid, warnings); Junctions.PrepareT12(valid); plain21 = Junctions.PlainLaneChanges(valid, warnings); int s50 = Junctions.PrepareSide50(valid); if (s50 > 0) warnings.Add($"Info: {s50} kurze 2+1-Abschnitte vor einer Kreuzung: Übergang (50 m) liegt ganz auf der Landstraße davor"); }
+        TurnRules.Nodes.Clear();
+        if (prefabs is not null) TurnRules.Prepare(valid, input.TurnRestrictions, mapping.Resolve);
         if (Environment.GetEnvironmentVariable("OSM2ETS_NOCENTER") is null) LaneCentering.Apply(valid, mapping.Resolve, plain21);
         if (LaneCentering.Shifted > 0) warnings.Add($"Info: {LaneCentering.Shifted} Straßen seitlich versetzt (Modell mittig auf OSM-Linie)");
         if (plain21.Count > 0) warnings.Add($"Info: {plain21.Count} Wechsel 2+1 ↔ Landstraße ohne Übergangs-Prefab (kein Platz, Knick oder Brückenende); an {LaneCentering.Kept} davon mit kurzer Landstraße läuft die Linie gerade durch, die zusätzliche Spur kommt außen hinzu");
@@ -301,6 +303,8 @@ public static class MapWriter
             if (Junctions.MayReplan && lastReason.Keys.Where(q => !junctionPlans.Contains(q)).SelectMany(q => yields.GetValueOrDefault(q.OsmNode, []))
                     .Where(q => !Junctions.Yielding.Contains(q)).ToHashSet() is { Count: > 0 } more) throw new Junctions.Replan(more);
             Junctions.KeepOneway(valid, oneways);
+            if (junctionPlans.Where(p => TurnRules.Nodes.TryGetValue(p.OsmNode, out var d) && p.Def == d).Select(p => p.OsmNode).ToList() is { Count: > 0 } ruled)
+                warnings.Add($"Info: {ruled.Count} Einmündungen einer Einbahnstraße nach Abbiege-Relationen gebaut: Knoten {string.Join(", ", ruled)}");
             if (Junctions.SurfaceChanges(valid, junctionPlans, run => mapping.Resolve(run).RoadType, prefabs) is var (sc, noTrans) && sc + noTrans.Count > 0)
                 warnings.Add($"Info: {sc} Wechsel zwischen Asphalt und Schotter mit Übergang, {noTrans.Count} ohne: {string.Join(", ", noTrans)}");
             OldRails.Enter(valid, oldRails, run => mapping.Resolve(run).Offset);

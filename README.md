@@ -597,6 +597,8 @@ This is an approximation from OSM tags, not a survey.
   direction or null, `ways`), `motorway_exits[]` (ramps branching off: `osm`, `ref[]`, `name[]`, `position`, `arriving`/`leaving` = OSM ways),
   `destinations[]` (`way`, `start`, `end`, `forward`/`backward`/`leaving` with `to`, `ref`, `colour`, `symbol`, `lanes[]`), `distance_signs[]`
   and `sign_posts[]` – see Signs at junctions and exits.
+- `turn_restrictions[]`: OSM relations `type=restriction` with a node as `via` whose ways are in the map: `osm`, `kind` (`restriction:hgv`, otherwise `restriction`), `node`,
+  `from[]` and `to[]` (OSM ways). Left out: `except=hgv` and conditional ones.
 - `street_items[]`: roadside objects with `osm`, `kind`, `position` [x, z], `bearing` (OSM `direction` in degrees or null), `shelter`,
   `shelter_position`, `bench`, `bin` and `timetable` for bus stops, `materials` for containers – see Roadside objects.
 - `gates[]`: gates and lift gates (`barrier=gate`, `lift_gate`, `full-height_turnstile`) with `osm`, `kind`, `position` [x, z].
@@ -878,6 +880,11 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   third arm, so that the transition to a narrow road fits there: `un_1403j` and `un_1403k` in a row (30 m, asphalt `asp_rough_05` like all universal prefabs, as wide as arm and road), for which a T junction right
   behind it moves away by up to 7 m; without the room `ch_4203b` (20 m).
   With four roads at about right angles, each at least 50 m long, and a radius of 10.5–17 m it becomes `un_14001` (four arms, 40 m). Its marking parts are `_prki` and `_snga`–`_sngd`. A corner also gets a sidewalk if a foot or cycle way outside the map leads round it (`round_paths[]` in the intermediate file).
+- Turn restrictions (`type=restriction`): which turns a junction offers is fixed in its prefab, so only cases with a fitting prefab are built (`TurnRules.cs`; off:
+  `OSM2ETS_NO_TURNRULES=1`). It needs a single-lane one-way road that joins or leaves a two-lane road and is named in the relation. At a sharp angle with
+  `only_right_turn` or `no_left_turn` it gets the merge `at_2i02j` (leaving: `at_23006`, both 44 m), which has no left turn at all; at 60° or more `ch_4201m`
+  "ger r1 narrow x oneway in" (leaving: `ch_4201n` "… oneway out"), which keeps traffic out of the wrong end but still allows both turns. The one-way road becomes `ger2a`
+  (`exit_lane` in `mapping.jsonc`), whose lane lies where these arms have theirs. All other restrictions (no U-turn, straight on only, between two-way roads) change nothing.
 - Two carriageways of a classified road at most 9.5 m apart with crossings between them become one four-lane road (`ger29`) with the split `ch_4201a`, the
   transition `2i03b` and T junctions `un_1409t` (off: `OSM2ETS_NO_TWINMERGE=1`).
 - Two junctions close together: the one with the more important road is placed first, the other turns and slides until the curve between them is wide enough

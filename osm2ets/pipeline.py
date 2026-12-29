@@ -712,9 +712,11 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
     from .signs import sign_entries
     map_ways = {w for r in roads for run in r["runs"] for w in run["osm_ways"]}
     signs, stats["signs"] = sign_entries(input_path, profile, projector, map_ways)
-    from .streetitems import round_path_entries, street_item_entries, turn_entries
+    from .streetitems import round_path_entries, street_item_entries, turn_entries, turn_restriction_entries
     street_items, stats["street_items"] = street_item_entries(input_path, profile, projector)
     round_paths = round_path_entries(input_path, profile, projector, roads)
+    turn_restrictions = turn_restriction_entries(input_path, roads)
+    stats["turn_restrictions"] = len(turn_restrictions)
     platforms = []
     if rail_stats is not None:
         from .platforms import platform_entries
@@ -795,6 +797,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
         "signs": signs,
         "street_items": street_items,
         "round_paths": round_paths,
+        "turn_restrictions": turn_restrictions,
         "walls": walls,
         "gates": gates,
         "platforms": platforms,

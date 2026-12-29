@@ -319,6 +319,10 @@
   // Wohn- und Nebenstraßen, die nur Sichtstück sind und in OSM weder zwei Fahrstreifen noch eine Markierung haben (Driveways.NarrowMinor):
   // schmal, 5 m statt der 10 m von ger1. Damit passen auch die kleinen Kreuzungen (Arme von 8 bis 10 m statt 18 m) zwischen die Häuser.
   // ger4 hat keine Spuren für KI-Verkehr.
+  // Einspurige Einbahnstraßen (z. B. service) an den Einmündungen „ger r1 narrow x oneway in/out“ (TurnRules): derselbe Typ wie bei
+  // klassifizierten Straßen oben, denn die Spur dieses Arms liegt 2,2 m links der Knotenlinie. ger5 (Spur auf der Linie) passte dort nicht.
+  "exit_lane": { "road_type": "ger2a", "width": 8, "model_center": -1.5, "offset": 2.2, "edge_left": 3.3, "terrain_left": 10, "terrain_right": 10,
+    "right": { "look": "ger_1", "variant": "it_lin", "left_edge": "ger_sh_15", "right_edge": "ger_sh_15" } },
   "narrow": { "road_type": "ger4", "width": 4.5, "ai_vehicles": false, "right": { "look": "ger_1", "variant": "no_lanes" } },
   // Fahrbahnmarkierung = Variante der Straßenvorlage, wo die Regel oben keine nennt: none ohne Markierung (OSM lane_markings=no; ohne Angabe
   // Wohn-, Gemeinde- und Service-Straßen ohne lanes=2), no_overtaking mit overtaking=no (durchgezogene Mittellinie), urban in Ortschaften

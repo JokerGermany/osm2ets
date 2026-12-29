@@ -2518,6 +2518,7 @@ public static partial class Junctions
             if (RestAreas.PlanAt(node, list) is { } rest) { plans.Add(rest); continue; }   // Rastplatz
             if (OneWayForks.PlanAt(node, list) is { } fork) { plans.Add(fork); continue; }   // mehrspurige Einbahnstraßen
             if (SmallRounds.PlanAt(node, list) is { } round) { plans.Add(round); continue; }
+            if (TurnRules.PlanAt(node, list, roads) is { } oneWayTee) { plans.Add(oneWayTee); continue; }   // Einbahnstraße mit Abbiege-Relation
             bool gravelFork = GravelForks.Contains(node);
             if (runs.Any(IsMinorWay) && !gravelFork) continue;   // Feld-/Fußwege usw.: kein Kreuzungs-Prefab
             if (runs.Any(x => x.Highway == MapWriter.RailClass)) continue;   // Gleise: Weichen noch ohne Prefab
@@ -2925,7 +2926,7 @@ public static partial class Junctions
     public static Interchanges.PrefabDef Plain(Interchanges.PrefabDef d) => d == MinimTrans || d == XMM.Prefab || SmallRounds.WideFirst(d) ? d with { Variant = "no_lines" } : d;
     public static bool UseMinimTrans = Environment.GetEnvironmentVariable("OSM2ETS_NO_MINIM_TRANS") != "1";
     /// <summary>Ist der Arm am Prefab-Knoten <paramref name="node"/> so breit wie eine Landstraße?</summary>
-    public static bool WideArm(Def d, ushort node) => IsLevelCrossing(d) && !IsNarrowCrossing(d) && d.Through.Contains(node) || RestAreas.IsTee(d) && node == d.Side[0] || SmallRounds.Is(d) || d == TR2 && node == d.Side[0] || d == TR1 || d == XR1 || d == XDIRT || d == TENTER
+    public static bool WideArm(Def d, ushort node) => IsLevelCrossing(d) && !IsNarrowCrossing(d) && d.Through.Contains(node) || RestAreas.IsTee(d) && node == d.Side[0] || SmallRounds.Is(d) || TurnRules.Is(d) || d == TR2 && node == d.Side[0] || d == TR1 || d == XR1 || d == XDIRT || d == TENTER
         || (d == TMINIM || d == XMINIM || FieldT is not null && d == FieldT) && d.Through.Contains(node)
         || (d == UNTL || d == UNTR || d == TRIGHT || d == T21L || d == T21R) && d.Side.Contains(node);
     public const float CrossTransMinimLength = 5f;
@@ -3822,7 +3823,7 @@ public static partial class Junctions
 
     /// <summary>Plan für eine Universal-Gabelung am Ende eines einspurigen Rechtsabbiegers: Abzweig
     /// (<paramref name="leaving"/>) aus der zweispurigen Richtung oder Einfädeln in die einspurige.</summary>
-    private static Plan? SlipPlan(List<RoadEntry> roads, RoadEntry slip, long node, bool leaving, bool at)
+    internal static Plan? SlipPlan(List<RoadEntry> roads, RoadEntry slip, long node, bool leaving, bool at)
     {
         var ends = new List<(RoadEntry R, bool AtStart)>();
         foreach (var o in roads)
