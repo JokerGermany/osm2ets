@@ -18,6 +18,9 @@ public sealed class StreetItemEntry
     /// <summary>Haltestelle mit Wartehäuschen und dessen Lage, wenn es in OSM ein eigenes Objekt ist.</summary>
     public bool Shelter { get; set; }
     public double[]? ShelterPosition { get; set; }
+    /// <summary>Haltestelle mit Bank bzw. Abfalleimer (bench, bin).</summary>
+    public bool Bench { get; set; }
+    public bool Bin { get; set; }
     /// <summary>Gesammelte Wertstoffe (recycling:*=yes).</summary>
     public List<string> Materials { get; set; } = [];
 }
@@ -60,6 +63,9 @@ internal static class StreetItems
     /// <summary>Wartehäuschen ohne eigene Lage: so weit (m) vor dem Haltestellenschild (gegen die Fahrtrichtung) und so viel weiter von der
     /// Straße weg (SCS-Karte, Mitte von 136 Haltestellen).</summary>
     public const float ShelterBack = 4.5f, ShelterAside = 1.5f;
+    /// <summary>Haltestelle ohne Häuschen: Bank so weit (m) in Fahrtrichtung hinter dem Schild und so viel weiter von der Straße weg; der Abfalleimer steht
+    /// so weit vor dem Schild, zwischen ihm und dem Häuschen. Weiter als <see cref="StopShift"/> von dort weg gehört es nicht mehr dazu.</summary>
+    public const float BenchAhead = 2f, BenchAside = 1f, BinBack = 1f, StopShift = 1.5f;
     /// <summary>Abstand (m) nebeneinander stehender Container.</summary>
     public const float BinStep = 1.7f;
     /// <summary>Fußwege halten nur diesen Abstand (m).</summary>
@@ -68,7 +74,7 @@ internal static class StreetItems
     internal const float WalkTop = 0.1f;
     const float Cell = 25f;
 
-    public sealed record Result(SortedDictionary<string, int> Placed, SortedDictionary<string, int> Far, SortedDictionary<string, int> Blocked, int Shelters, int Moved);
+    public sealed record Result(SortedDictionary<string, int> Placed, SortedDictionary<string, int> Far, SortedDictionary<string, int> Blocked, int Shelters, int Benches, int Bins, int Moved);
 
     readonly record struct Seg(Vector2 A, Vector2 B, float Ya, float Yb, float Half, bool Foot);
 
@@ -80,7 +86,7 @@ internal static class StreetItems
     public static Result Apply(Map map, List<StreetItemEntry> items, Dictionary<string, StreetItemSpec> specs, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles,
         IEnumerable<JunctionLane> lanes, List<BuildingEntry> buildings, Ground ground)
     {
-        SortedDictionary<string, int> placed = [], far = [], blocked = []; int shelters = 0, moved = 0;
+        SortedDictionary<string, int> placed = [], far = [], blocked = []; int shelters = 0, benches = 0, bins = 0, moved = 0;
         var walks = new List<(Vector2 A, Vector2 B, float Ya, float Yb, Vector2 Out, float From, float To)>();
         var segs = new List<Seg>(); var grid = new Dictionary<(int, int), List<int>>();
         void Add(Seg s)
@@ -182,13 +188,34 @@ internal static class StreetItems
                 continue;
             }
             Put(spec, p, y, to);
-            if (e.Kind != "bus_stop" || !e.Shelter || !specs.TryGetValue("bus_shelter", out var hut)) continue;
-            var drive = Turn(to, 90);
+            if (e.Kind != "bus_stop") continue;
+            var drive = Turn(to, 90); Vector2? hutAt = null;
+            // Bank und Abfalleimer neben dem Schild, zuerst auf ihrer Seite, sonst auf der anderen; nicht ins Häuschen
+            bool Beside(StreetItemSpec s, float along, float aside)
+            {
+                foreach (float a in new[] { along, -along })
+                {
+                    var at = p + drive * a - to * aside;
+                    if (Settle(at, y, s.Clearance) is not { } q || Vector2.Distance(q, at) > StopShift || Junctions.InDepot(q, 0) || hutAt is { } h && Vector2.Distance(q, h) < 3) continue;
+                    Put(s, q, y, to); return true;
+                }
+                return false;
+            }
+            if (e.Shelter && specs.TryGetValue("bus_shelter", out var hut)) hutAt = Shelter(e, hut, p, y, to, drive);
+            if (hutAt is not null) shelters++;
+            // das Häuschen hat schon eine Bank
+            else if (e.Bench && specs.TryGetValue("bus_bench", out var bench) && Beside(bench, BenchAhead, BenchAside)) benches++;
+            if (e.Bin && specs.TryGetValue("bus_bin", out var can) && Beside(can, -BinBack, 0)) bins++;
+        }
+        return new(placed, far, blocked, shelters, benches, bins, moved);
+
+        Vector2? Shelter(StreetItemEntry e, StreetItemSpec hut, Vector2 p, float y, Vector2 to, Vector2 drive)
+        {
             var tries = e.ShelterPosition is { Length: 2 } sp ? new[] { P(sp) } : [];
             foreach (var at in tries.Concat(new[] { -ShelterBack, ShelterBack, 0 }.Select(d => p + drive * d - to * (d == 0 ? 2 * ShelterAside : ShelterAside))))
-                if (Settle(at, y, hut.Clearance) is { } h && !Junctions.InDepot(h, 1) && ToRoad(h, y) is { } ht) { Put(hut, h, y, ht); shelters++; break; }
+                if (Settle(at, y, hut.Clearance) is { } h && !Junctions.InDepot(h, 1) && ToRoad(h, y) is { } ht) { Put(hut, h, y, ht); return h; }
+            return null;
         }
-        return new(placed, far, blocked, shelters, moved);
     }
 
     static Vector2 Turn(Vector2 d, float deg) { float a = deg * MathF.PI / 180; return new(d.X * MathF.Cos(a) - d.Y * MathF.Sin(a), d.X * MathF.Sin(a) + d.Y * MathF.Cos(a)); }

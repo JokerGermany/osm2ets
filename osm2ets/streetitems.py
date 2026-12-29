@@ -81,7 +81,7 @@ def street_item_entries(input_path: str, profile, projector) -> tuple[list, dict
     """[{osm, kind, position [x, z], bearing, …}] in Spielkoordinaten (z = Süden).
 
     bearing: direction=* in Grad ab Nord oder null. Bushaltestellen: shelter (Wartehäuschen vorhanden) und shelter_position (Lage [x, z],
-    wenn es ein eigenes Objekt ist, sonst null); Container: materials (Wertstoffe aus recycling:*=yes)."""
+    wenn es ein eigenes Objekt ist, sonst null), bench und bin (Bank, Abfalleimer); Container: materials (Wertstoffe aus recycling:*=yes)."""
     found: dict[str, tuple] = {}
     shelters: list[tuple] = []
     for o in osmium.FileProcessor(input_path, osmium.osm.NODE | osmium.osm.WAY).with_locations():
@@ -129,6 +129,7 @@ def street_item_entries(input_path: str, profile, projector) -> tuple[list, dict
             near = min(hut_of.get(i, []), key=lambda h: math.dist(pos[i], h), default=None)
             e["shelter"] = near is not None or t.get("shelter") == "yes"
             e["shelter_position"] = [round(float(near[0]), 2), round(float(near[1]), 2)] if near is not None else None
+            e["bench"], e["bin"] = (t.get(k) not in (None, "no") for k in ("bench", "bin"))
         elif kind == "recycling":
             e["materials"] = sorted(re.sub(r"^recycling:", "", x) for x, v in t.items() if x.startswith("recycling:") and v == "yes")
         out.append(e)

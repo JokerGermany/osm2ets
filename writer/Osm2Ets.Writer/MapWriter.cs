@@ -1471,7 +1471,7 @@ public static class MapWriter
         {
             var si = StreetItems.Apply(map, input.StreetItems, itemSpecs, valid, styles, junctionLanes, input.Buildings, signGround);
             string N(SortedDictionary<string, int> c) => string.Join(", ", c.Select(kv => $"{kv.Key} {kv.Value}"));
-            warnings.Add($"Info: Objekte an der Straße aus OSM: {N(si.Placed)}" + (si.Shelters > 0 ? $", Wartehäuschen {si.Shelters}" : "") + $"; {si.Moved} vom Fahrbahnrand weggerückt" +
+            warnings.Add($"Info: Objekte an der Straße aus OSM: {N(si.Placed)}" + (si.Shelters > 0 ? $", Wartehäuschen {si.Shelters}" : "") + (si.Benches + si.Bins > 0 ? $", Bänke {si.Benches} und Abfalleimer {si.Bins} an Haltestellen" : "") + $"; {si.Moved} vom Fahrbahnrand weggerückt" +
                          (si.Far.Count > 0 ? $"; weiter als {StreetItems.NearRoad:0} m von einer Straße der Karte: {N(si.Far)}" : "") + (si.Blocked.Count > 0 ? $"; ohne Platz: {N(si.Blocked)}" : ""));
         }
         int saltires = mapping.LevelCrossings is { } guardSpec ? CrossingGuards.Saltires(map, input.LevelCrossings, guardSpec, junctionPlans, signGround) : 0;

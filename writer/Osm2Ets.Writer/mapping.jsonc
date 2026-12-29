@@ -351,6 +351,9 @@
   "street_items": {
     "bus_stop": { "sign": "ch_37002", "turn": 90, "clearance": 0.8 },
     "bus_shelter": { "model": "de_12004", "look": "adv1", "turn": 0, "clearance": 2.8 },
+    // bench=yes und bin=yes an der Haltestelle, wie an Bahnsteigen; die Bank nur ohne Häuschen, das hat selbst eine
+    "bus_bench": { "model": "ok_41008", "look": "01_grey", "turn": 180, "clearance": 1.4, "view_distance": 200 },
+    "bus_bin": { "model": "at_2t003", "variant": "pole", "turn": 0, "clearance": 0.8, "view_distance": 150 },
     "street_lamp": { "sign": "mod_ger_1", "turn": 90, "clearance": 0.8 },
     "post_box": { "sign": "dlc_fr_6", "turn": 180, "clearance": 1.2, "view_distance": 150 },
     "recycling": { "model": "at_2t002", "turn": 180, "clearance": 1.5, "view_distance": 200 },
