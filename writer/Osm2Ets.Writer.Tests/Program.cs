@@ -35,6 +35,7 @@ var tests = new List<(string Name, Action Body)>
     ("Freier Rechtsabbieger an einer befahrbaren Kreuzung: endet am Rand und ist nur noch zu sehen, ohne Umweg bleibt er; Zufahrten neben ihm enden am Rand", DriveableSlipEnds),
     ("Freier Rechtsabbieger nimmt einer Zufahrt die Einmündung: Er entfällt, die Straße hat bis zur Kreuzung zwei Spuren", SlipsForYardsTurnLane),
     ("Zweites Ende einer Parkplatzgasse dicht neben einer Kreuzung reicht bis an den Bordstein", ParkingAisleToKerb),
+    ("Stillgelegtes Gleis hört an Straßen und Kreuzungen auf und läuft unter Brücken durch", DisusedRailEndsAtRoads),
     ("Offenes Wegende auf einem Weg daneben: zurückgenommen, bis nichts mehr übereinanderliegt", LooseEndTrimmed),
     ("Feldweg im Spalt: wechselt nicht auf die andere Straßenseite, wenn nur der Grünstreifen fehlt", NarrowGapKeepsSide),
     ("Asphaltrand der Landstraße: 5 m, Böschungen und Füllgelände bleiben davor", SkirtEndsBeforeAsphalt),
@@ -7451,6 +7452,22 @@ static void ParkingAisleToKerb()
     // die Fahrspur des Prefabs schwenkt in der Kurve bis z = -4 aus: so weit zurück, dass seine Stirnseite daneben liegt
     Check(Junctions.TrimKerbs([[new(0, -4), new(20, -4)]], _ => 3) == 1 && way.Points[0][2] is <= -6.7 and > -7.2, $"Ende bei {way.Points[0][2]:0.0}");
     Junctions.Detached.Clear(); Junctions.MarkKerbs([]);
+}
+
+static void DisusedRailEndsAtRoads()
+{
+    // altes Gleis nach Osten, quer dazu eine Straße bei 50 und eine Brücke bei 120
+    var rail = NodeRoad("g", "railway", "rail", 1, 2, [0, 5, 0], [200, 5, 0]); rail.Runs[0].Service = "disused";
+    var used = NodeRoad("z", "railway", "rail", 3, 4, [0, 5, 60], [200, 5, 60]);
+    var bridge = NodeRoad("b", "tertiary", "connector", 7, 8, [120, 12, -50], [120, 12, 50]); bridge.Runs[0].Bridge = true;
+    List<RoadEntry> l = [rail, used, NodeRoad("s", "tertiary", "connector", 5, 6, [50, 5, -50], [50, 5, 50]), bridge];
+    var held = OldRails.Hold(l);
+    Check(held.Count == 1 && l.Count == 3 && l.Contains(used), $"{held.Count} herausgenommen");
+    // eine Spur im Kreuzungs-Prefab bei 170
+    var (n, gaps) = OldRails.Place(l, held, [[new(170, -10), new(170, 10)]], _ => 3); var p = l.Where(OldRails.Is).OrderBy(r => r.Points[0][0]).ToList();
+    Check(n == 3 && gaps == 2 && p.Count == 3, $"{n} Stücke, {gaps} Lücken");
+    Check(p[0].Points[^1][0] is > 40 and < 43 && p[1].Points[0][0] is > 57 and < 60 && p[1].Points[^1][0] is > 162 and <= 163 && p[2].Points[0][0] is >= 177 and < 178, string.Join(", ", p.Select(r => $"{r.Points[0][0]:0.0}-{r.Points[^1][0]:0.0}")));
+    Check(p[0].Start?.OsmNode == 1 && p[0].End?.Kind == "cut" && p[2].End?.OsmNode == 2 && p.Select(r => r.Id).Distinct().Count() == 3, "Enden");
 }
 
 static void LooseEndTrimmed()

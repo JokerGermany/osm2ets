@@ -165,3 +165,18 @@ def test_siding_is_cut_at_a_drivable_road_too(tmp_path, profile):
     a, b = sorted(side, key=lambda r: min(p[0] for p in r["points"]))
     gap = min(p[0] for p in b["points"]) - max(p[0] for p in a["points"])
     assert 29 < gap < 42
+
+
+def test_disused_rail_is_a_net_of_its_own(tmp_path, profile):
+    """Stillgelegtes Gleis neben der Autobahn: kommt schon ab 40 m dazu, auch als Anschlussgleis, ohne Knoten mit dem befahrenen Gleis zu teilen;
+    abgebaute bleiben weg."""
+    nodes = {21: _pt(-500, -100), 22: _pt(0, -100), 23: _pt(500, -100), 24: _pt(80, -140), 31: _pt(300, -160), 32: _pt(330, -160), 41: _pt(-300, -160), 42: _pt(0, -160)}
+    ways = [(21, [21, 22, 23], {"railway": "rail"}), (22, [22, 24], {"railway": "disused", "service": "spur"}),
+            (23, [31, 32], {"railway": "disused"}), (24, [41, 42], {"railway": "abandoned"})]
+    _motorway(nodes, ways)
+    model = build(str(write_osm(tmp_path / "d.osm", nodes, ways)), profile, "L1")
+    rails = _rails(model)
+    kind = {tuple(run["osm_ways"]): run.get("service") for r in rails for run in r["runs"]}
+    assert kind == {(21,): None, (22,): "disused"}, kind
+    ends = [r[k].get("osm_node") for r in rails for k in ("start", "end") if r[k].get("osm_node") is not None]
+    assert len(ends) == len(set(ends)) and model["stats"]["railway"]["disused"] == 1

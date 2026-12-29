@@ -114,6 +114,7 @@ public static class MapWriter
         }
         foreach (var e in valid) foreach (var x in e.Runs) x.OsmLanes = x.Lanes;
         if (LaneSplit.Fill(valid) is > 0 and var split3) warnings.Add($"Info: {split3} dreispurige Abschnitte ohne Angabe je Richtung: Aufteilung aus den anschließenden Straßen (2+1)");
+        var oldRails = OldRails.Hold(valid);
         Junctions.MarkKerbs(valid);
         CarParks.SplitEntries(valid);
         int parkRoads = CarParks.MarkParkRoads(valid, input.CarParks, input.Buildings);
@@ -302,6 +303,9 @@ public static class MapWriter
                 warnings.Add($"Info: {sc} Wechsel zwischen Asphalt und Schotter mit Übergang, {noTrans.Count} ohne: {string.Join(", ", noTrans)}");
             if (Junctions.LevelCrossings(valid, junctionPlans, run => mapping.Resolve(run).Offset, run => mapping.Resolve(run).RoadType, prefabs, input.LevelCrossings) is var (railSet, railSkipped) && railSet + railSkipped.Count > 0)
                 warnings.Add($"Info: {railSet} Bahnübergänge als Prefab gebaut, {railSkipped.Count} ohne: {string.Join(", ", railSkipped)}");
+            if (OldRails.Place(valid, oldRails, [.. JunctionLowerRoads(junctionPlans, prefabs, true).Where((_, i) => i % 3 == 0).Select(l => l.Points.Select(q => new Vector2((float)q[0], (float)q[2])).ToList())],
+                    run => mapping.Resolve(run).Width / 2) is var (oldPieces, oldGaps) && oldPieces > 0)
+                warnings.Add($"Info: {oldRails.Count} stillgelegte Gleise (railway=disused) in {oldPieces} Stücken, {oldGaps}× an einer Straße unterbrochen");
             foreach (var (jp, reason) in lastReason.Where(kv => !junctionPlans.Contains(kv.Key)))
             {
                 warnings.Add($"Knoten {jp.OsmNode} (Kreuzung): kein Prefab – {reason}");

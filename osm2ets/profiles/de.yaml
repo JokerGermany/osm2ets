@@ -176,8 +176,8 @@ extras:
 #    (Writer: "railway" in mapping.jsonc); eigenes Netz ohne Verbindung zu den Straßen.
 railway:
   enabled: true
-  # OSM railway=*
-  kinds: [rail]
+  # OSM railway=*; stillgelegte Gleise (disused) liegen noch und bekommen keine Züge. Abgebaute (abandoned, razed) nicht eintragen
+  kinds: [rail, disused]
   # Anschluss-, Abstell- und Rangiergleise (service=*) bleiben weg – sie bräuchten Weichen-Prefabs
   exclude_service: [siding, spur, yard, crossover]
   # Überholgleise (service=siding) dicht neben einem gezeigten Gleis, so weit wie dieses, ohne Weichen und Züge

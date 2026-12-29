@@ -116,6 +116,8 @@ def rail_tags(tags) -> dict:
     Gleis hat eine Fahrspur, KI-Züge fahren dort in Kettenrichtung)."""
     out = {k: tags.get(k) for k in RAIL_KEPT_TAGS if tags.get(k) is not None}
     out["highway"] = RAIL_CLASS
+    if tags.get("railway") == "disused":
+        out["service"] = "disused"      # stillgelegt: Gleis ohne Züge, gleich welcher Art es war
     try:
         tracks = int(str(tags.get("tracks", "1")).split(";")[0].strip())
     except ValueError:
@@ -136,7 +138,7 @@ def read_railways(path: str, kinds: frozenset, exclude_service: frozenset = froz
     for w in fp:
         if w.tags.get("railway") not in kinds or w.tags.get("area") == "yes":
             continue
-        if w.tags.get("service") in exclude_service:
+        if w.tags.get("service") in exclude_service and w.tags.get("railway") != "disused":
             skipped += 1
             continue
         refs = array("q")

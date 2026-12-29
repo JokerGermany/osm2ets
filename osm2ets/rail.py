@@ -19,6 +19,9 @@ Bahnsteige (``platforms``): Endet ein gezeigtes Gleis höchstens ``gap_m`` vor e
 Stück weiter, höchstens bis vor den nächsten Bahnübergang (``platforms.platform_tracks``) – sonst stünde er neben einem Gleis, das vor ihm
 aufhört.
 
+Stillgelegte Gleise (``railway=disused``) sind auch untereinander ein eigenes Netz ohne Züge: Schon kurze Reste zählen, neben jeder befahrbaren Straße, und sie laufen über
+Straßen hinweg; der Writer unterbricht sie dort (OldRails.cs).
+
 Intern laufen Gleise als Pseudo-Straßenklasse ``railway`` (osmread.RAIL_CLASS), mit der Gleiszahl
 als ``lanes``. Alle Abstände in Echtmetern.
 """
@@ -37,6 +40,9 @@ log = logging.getLogger(__name__)
 RAIL_ID_START = -2_100_000_000   # berechnete Endknoten (Sichtstücke: ab -2_000_000_000)
 CROSS_ID_START = -2_200_000_000  # eigene Gleisknoten an Übergängen mit Sichtstücken
 SIDING_ID_START = -2_300_000_000  # Knoten der Überholgleise
+OLD_ID_START = -2_400_000_000   # stillgelegte Gleise: berechnete Endknoten …
+OLD_CROSS_ID_START = -2_500_000_000   # … und eigene Knoten, wo sie sich einen mit Straßen oder anderen Gleisen teilen
+OLD_MIN_M = 40.0        # kürzere freistehende Stücke (Spielmeter) entfallen
 SIDING_BESIDE_M = 8.0   # so nah (Spielmeter) neben einem gezeigten Gleis
 SIDING_MIN_M = 60.0     # kürzere Stücke (Spielmeter) entfallen
 SIDING_STEP_M = 5.0
@@ -50,8 +56,6 @@ def rail_sections(input_path: str, profile, selected: list, ways=None, sidings=N
     Rückgabe: (Kanten, {"ways", "crossings", "near_ways", "edges", "partial", "dropped",
     "level_crossings", "open_crossings", "stations", "platforms", "locations"}); platforms: alle Bahnsteige der Datei.
     """
-    from array import array
-
     cfg = profile.railway or {}
     stats = {"ways": 0, "crossings": 0, "near_ways": 0, "edges": 0, "partial": 0, "dropped": 0,
              "level_crossings": 0, "open_crossings": 0, "stations": 0, "platforms": [], "locations": {}}
@@ -59,10 +63,44 @@ def rail_sections(input_path: str, profile, selected: list, ways=None, sidings=N
         return [], stats
     if ways is None:
         ways = read_railways(input_path, cfg["kinds"], cfg["exclude_service"])
-    stats["ways"] = len(ways)
+    old = [w for w in ways if w.tags.get("service") == "disused"]
+    ways = [w for w in ways if w.tags.get("service") != "disused"]
+    stats["ways"], stats["disused"] = len(ways), 0
     anchors = [e for e in selected if e.role in (ROLE_CORE, ROLE_LINK)]
-    if not ways or not anchors:
+    if not anchors or not ways and not old:
         return [], stats
+    if old:
+        # die befahrenen zuerst; für die alten zählen alle befahrbaren Straßen der Karte
+        edges, rest = _sections(input_path, profile, selected, ways, sidings, anchors, stats) if ways else ([], stats)
+        more, at = old_edges(input_path, profile, old, [e for e in selected if e.role not in (ROLE_VISIBLE, "blocked")], {n for e in selected for n in e.node_ids()} | {n for w in ways for n in w.nodes})
+        rest["disused"] = len(more)
+        rest["locations"] = {**rest["locations"], **at}
+        return edges + more, rest
+    return _sections(input_path, profile, selected, ways, sidings, anchors, stats)
+
+
+def old_edges(input_path: str, profile, ways: list, anchors: list, taken: set) -> tuple[list, dict]:
+    """Stillgelegte Gleise nahe den befahrbaren Straßen ``anchors``: (Kanten, {berechneter Knoten: Lage}). Knoten in ``taken`` (Straßen, andere Gleise)
+    bekommen eigene an derselben Stelle."""
+    from array import array
+    cfg, scale = profile.railway, profile.scale_h
+    nodes = {n for w in ways for n in w.nodes}
+    loc = read_node_locations(input_path, {n for e in anchors for n in e.node_ids() if n > 0} | nodes)
+    twin = {n: OLD_CROSS_ID_START - k for k, n in enumerate(sorted(nodes & taken)) if n in loc}
+    ways = [Way(id=w.id, nodes=array("q", [twin.get(n, n) for n in w.nodes]), tags=w.tags) for w in ways]
+    loc.update({t: loc[n] for n, t in twin.items()})
+    net = Network(ways, profile)
+    st = visible_roads(net, local_xy(loc), loc, frozenset({RAIL_CLASS}), cross_m=float(cfg["crossing_m"]) * scale, near_m=float(cfg["near_m"]) * scale,
+                       extra_edges=anchors, gap_m=float(cfg["gap_m"]) * scale, min_m=min(OLD_MIN_M, float(cfg["min_m"])) * scale, keep_off_m=0.0,
+                       id_start=OLD_ID_START, role=ROLE_RAIL, label="Stillgelegte Gleise")
+    return [e for e in net.edges if e.role == ROLE_RAIL] + st["partial"], {**st["locations"], **{t: loc[t] for t in twin.values()}}
+
+
+def _sections(input_path: str, profile, selected: list, ways: list, sidings, anchors: list, stats: dict) -> tuple[list, dict]:
+    """Die befahrenen Gleise samt Überholgleisen (siehe rail_sections)."""
+    from array import array
+
+    cfg = profile.railway
     rail_nodes = {n for w in ways for n in w.nodes}
     drive_nodes = {n for e in selected if e.role != ROLE_VISIBLE for n in e.node_ids()}
     seen_nodes = {n for e in selected if e.role == ROLE_VISIBLE for n in e.node_ids()} - drive_nodes

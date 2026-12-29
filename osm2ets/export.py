@@ -122,7 +122,8 @@ def report_text(model: dict) -> str:
         lines.append(f"Gleise:        {km:.2f} km im Spiel aus {rail['ways']} Gleiswegen ({rail['crossings']} "
                      f"höhenfreie Kreuzungen mit der Strecke; {rail['edges']} ganze Kanten, {rail['partial']} "
                      f"angeschnitten, {rail['dropped']} kurze Reste weggelassen, {rail['level_crossings']} "
-                     f"Bahnübergänge unterbrochen – noch ohne Prefab –, {rail.get('open_crossings', 0)} an Sichtstücken durchgehend)")
+                     f"Bahnübergänge unterbrochen – noch ohne Prefab –, {rail.get('open_crossings', 0)} an Sichtstücken durchgehend"
+                     + (f"; dazu {rail['disused']} Stücke stillgelegter Gleise)" if rail.get("disused") else ")"))
     lines += [
         f"Knoten:        Kreuzungen {jk.get('junction', 0)}, Enden {jk.get('dead_end', 0)}, "
         f"Durchgänge {jk.get('through', 0)}",
