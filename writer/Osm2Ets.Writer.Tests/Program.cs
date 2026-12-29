@@ -6701,7 +6701,7 @@ static void EdgeEnds()
         int n = Overlaps.TuckYields([main, lane], run => cfg.Resolve(run).Width / 2); double y = main.Points[0][1];
         Check(deg < 60 ? n == 1 && Math.Abs(lane.Points[^1][1] - (y - Overlaps.TuckDrop)) < 0.01 && lane.Points[^1][2] is > -3 and < 0 && lane.Points[0][1] == y : n == 0 && lane.Points[^1][2] == -end, $"{deg}°: {n}, Ende {lane.Points[^1][2]:0.0}, Höhe {lane.Points[^1][1] - y:0.00}");
         var (own, st) = (cfg.Resolve(lane.Runs[0]), cfg.Resolve(main.Runs[0])); var bar = DeadEnds.AlongEdge(lane, false, own, main, [st, st]); Check(bar is not null, "keine Sperre am Rand"); var (a, b) = bar!.Value;
-        float edge = -(st.Width / 2 + DeadEnds.EdgeStand), wide = System.Numerics.Vector2.Distance(a, b); double mouth = own.Width / s + 2 * DeadEnds.Extra;
+        float edge = -(TerrainClearance.PavedHalf + DeadEnds.EdgeStand), wide = System.Numerics.Vector2.Distance(a, b); double mouth = own.Width / s + 2 * DeadEnds.Extra;
         Check(Math.Abs(wide - mouth) < 0.5 && (deg > 60 || Math.Abs(a.Y - edge) < 0.15 && Math.Abs(b.Y - edge) < 0.15) && Math.Abs(a.Y - b.Y) < 0.2, $"{deg}°: Sperre {wide:0.0} statt {mouth:0.0} m, z {a.Y:0.0} bis {b.Y:0.0}, Rand {edge:0.0}");
     }
     Junctions.YieldEnds.Clear();

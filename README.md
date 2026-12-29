@@ -887,7 +887,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   (`exit_lane` in `mapping.jsonc`), whose lane lies where these arms have theirs. If it is only visible, `ger2a` covers just the one-way part (over 60 m long: the last 10–20 m): `ger2a` has its lane left of the node line, other types have it on the line, so with a shared node
   the carriageway would jump by 2.2 m. The two pieces are separate roads whose lanes meet; both end nodes get the same direction so that no wedge stays open. If the one-way road begins on a paved yard, edge lines and grass edge start only where the yard ends (`BareOnYard`). All other restrictions (no U-turn, straight on only, between two-way roads) change nothing.
 - A way that is only visible and ends beside a junction for lack of room (`YieldVisible`) dips under the road if it meets it at less than 40°, so it stays visible exactly up to the road edge
-  (`Overlaps.TuckYields`). If a dead end branches off a road without a prefab, its barrier stands along the edge of that road, across the whole mouth, instead of across the branch (`DeadEnds.AlongEdge`).
+  (`Overlaps.TuckYields`). If a dead end branches off a road without a prefab, its barrier stands 0.5 m beside the asphalt (or sidewalk) of that road, across the whole mouth, instead of across the branch (`DeadEnds.AlongEdge`).
 - Two carriageways of a classified road at most 9.5 m apart with crossings between them become one four-lane road (`ger29`) with the split `ch_4201a`, the
   transition `2i03b` and T junctions `un_1409t` (off: `OSM2ETS_NO_TWINMERGE=1`).
 - Two junctions close together: the one with the more important road is placed first, the other turns and slides until the curve between them is wide enough

@@ -658,7 +658,7 @@ internal static class DeadEnds
     /// <summary>Straßen, deren Sperre längs am Rand der anderen Straße steht.</summary>
     public static readonly List<string> AtEdge = [];
     /// <summary>So weit (m) steht sie neben dem Fahrbahnrand; so weit vom Ende sucht sie ihn; so lang ist sie höchstens.</summary>
-    public const float EdgeStand = 0.3f, EdgeSearch = 25, EdgeLong = 18;
+    public const float EdgeStand = 0.5f, EdgeSearch = 25, EdgeLong = 18;
 
     /// <summary>Anfang und Ende einer Sperre am Rand von <paramref name="main"/>: von da, wo die linke Kante der Einfahrt ihn kreuzt, bis zur rechten.
     /// null, wo sie ihn nicht beide kreuzen.</summary>
@@ -673,8 +673,8 @@ internal static class DeadEnds
                 var a = new Vector2((float)main.Points[i][0], (float)main.Points[i][2]); var ab = new Vector2((float)main.Points[i + 1][0], (float)main.Points[i + 1][2]) - a; float l = ab.Length();
                 if (l < 1e-3f) continue;
                 float t = Math.Clamp(Vector2.Dot(q - a, ab) / (l * l), 0, 1), d = Vector2.Distance(q, a + ab * t); if (d >= best) continue;
-                var s = st[Math.Min(i, st.Length - 1)]; float side = MathF.Sign(Vector2.Dot(q - a, new Vector2(-ab.Y, ab.X)));   // rechts der Linie
-                (best, off) = (d, d - s.Width / 2 - side * s.ModelCenter);
+                var (l0, r0) = TerrainClearance.Paved(st[Math.Min(i, st.Length - 1)]);   // Rand des Asphalts oder des Gehwegs daneben
+                (best, off) = (d, d - (Vector2.Dot(q - a, new Vector2(-ab.Y, ab.X)) > 0 ? r0 : l0));
             }
             return off - EdgeStand;
         }
