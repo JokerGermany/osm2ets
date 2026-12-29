@@ -456,8 +456,8 @@ Zusätzlich in jeder Stufe (`extras` und `industry` im Profil):
    Zufahrten oder Sichtstücke; `railway.near_m`) und 300 m beiderseits einer höhenfreien Kreuzung
    mit ihr (`railway.crossing_m`). Lücken bis 300 m werden geschlossen, freistehende Stücke unter
    200 m entfallen. Stillgelegte Gleise (`railway=disused`, `railway.kinds`; auch mit `service=*`) kommen dazu, neben jeder befahrbaren Straße der Karte und ab 40 m
-   Länge: `blke31` ohne Züge. Der Writer plant Straßen und Kreuzungen ohne sie und unterbricht sie an jeder Fahrbahn statt eines Bahnübergangs
-   (`OldRails.cs`), unter Brücken laufen sie durch; abgebaute (`abandoned`, `razed`) bleiben weg. Sonst nur `railway=rail` ohne `service=*` (Anschluss-, Abstell-, Rangiergleise
+   Länge: `blke31` ohne Züge. Der Writer plant Straßen und Kreuzungen ohne sie (`OldRails.cs`). Wo Platz ist, baut er einen Bahnübergang ohne Schranken; zwischen
+   zwei Einmündungen rücken diese dafür je bis 6 m auseinander und das Gleis bis 8 m in die Mitte. Sonst hört es an der Fahrbahn auf, unter Brücken läuft es durch; abgebaute (`abandoned`, `razed`) bleiben weg. Sonst nur `railway=rail` ohne `service=*` (Anschluss-, Abstell-, Rangiergleise
    bräuchten Weichen-Prefabs); Überholgleise (`service=siding`) kommen dazu, wo sie höchstens 8 m neben einem gezeigten Gleis
    liegen (`railway.sidings`): auf dessen Höhe, ohne Züge (`blke31` „rail blke temp“), an der Weiche laufen beide ineinander. Gleise sind ein eigenes Netz ohne Verbindung zu den Straßen; im
    Zwischenformat laufen sie als Pseudo-Klasse `highway=railway` mit der Gleiszahl (`tracks`) als

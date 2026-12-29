@@ -266,7 +266,7 @@ public static class MapWriter
                 warnings.Add($"Info: {spread.Count} Gabelungen dicht neben ihrer Straße in zwei Einmündungen aufgeteilt: Knoten {string.Join(", ", spread)}");
             Junctions.YieldVisible(valid, run => mapping.Resolve(run).Width / 2, warnings);
             Junctions.YardsBesideSlips(valid, run => mapping.Resolve(run).Width / 2, warnings);
-            int collapsed = Junctions.CollapseShortLinks(valid); Junctions.SpreadShortLinks(valid);
+            int collapsed = Junctions.CollapseShortLinks(valid); Junctions.SpreadShortLinks(valid); int oldRoom = OldRails.MakeRoom(valid, oldRails);
             if (collapsed > 0) warnings.Add($"Info: {collapsed} Kreuzungen dicht nebeneinander (Verbindung unter {Junctions.CollapseMax:0} m) zu einer zusammengefasst");
             Junctions.MergeSameSide(valid, run => mapping.Resolve(run).Width / 2, warnings);
             Junctions.ExtendStubs(valid, warnings);
@@ -301,11 +301,12 @@ public static class MapWriter
                     .Where(q => !Junctions.Yielding.Contains(q)).ToHashSet() is { Count: > 0 } more) throw new Junctions.Replan(more);
             if (Junctions.SurfaceChanges(valid, junctionPlans, run => mapping.Resolve(run).RoadType, prefabs) is var (sc, noTrans) && sc + noTrans.Count > 0)
                 warnings.Add($"Info: {sc} Wechsel zwischen Asphalt und Schotter mit Übergang, {noTrans.Count} ohne: {string.Join(", ", noTrans)}");
+            OldRails.Enter(valid, oldRails, run => mapping.Resolve(run).Offset);
             if (Junctions.LevelCrossings(valid, junctionPlans, run => mapping.Resolve(run).Offset, run => mapping.Resolve(run).RoadType, prefabs, input.LevelCrossings) is var (railSet, railSkipped) && railSet + railSkipped.Count > 0)
                 warnings.Add($"Info: {railSet} Bahnübergänge als Prefab gebaut, {railSkipped.Count} ohne: {string.Join(", ", railSkipped)}");
-            if (OldRails.Place(valid, oldRails, [.. JunctionLowerRoads(junctionPlans, prefabs, true).Where((_, i) => i % 3 == 0).Select(l => l.Points.Select(q => new Vector2((float)q[0], (float)q[2])).ToList())],
+            if (OldRails.Cut(valid, junctionPlans, [.. JunctionLowerRoads([.. junctionPlans.Where(p => !Junctions.IsLevelCrossing(p.Def))], prefabs, true).Where((_, i) => i % 3 == 0).Select(l => l.Points.Select(q => new Vector2((float)q[0], (float)q[2])).ToList())],
                     run => mapping.Resolve(run).Width / 2, run => mapping.Resolve(run).Offset) is var (oldPieces, oldGaps) && oldPieces > 0)
-                warnings.Add($"Info: {oldRails.Count} stillgelegte Gleise (railway=disused) in {oldPieces} Stücken, {oldGaps}× an einer Straße unterbrochen");
+                warnings.Add($"Info: {oldRails.Count} stillgelegte Gleise (railway=disused) in {oldPieces} Stücken, {oldGaps}× an einer Straße unterbrochen{(oldRoom > 0 ? $"; an {oldRoom} Stellen Kreuzungen für einen Bahnübergang auseinandergerückt" : "")}");
             foreach (var (jp, reason) in lastReason.Where(kv => !junctionPlans.Contains(kv.Key)))
             {
                 warnings.Add($"Knoten {jp.OsmNode} (Kreuzung): kein Prefab – {reason}");

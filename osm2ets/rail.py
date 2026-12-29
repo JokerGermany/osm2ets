@@ -20,7 +20,7 @@ Stück weiter, höchstens bis vor den nächsten Bahnübergang (``platforms.platf
 aufhört.
 
 Stillgelegte Gleise (``railway=disused``) sind auch untereinander ein eigenes Netz ohne Züge: Schon kurze Reste zählen, neben jeder befahrbaren Straße, und sie laufen über
-Straßen hinweg; der Writer unterbricht sie dort (OldRails.cs).
+Straßen hinweg; der Writer baut dort einen Bahnübergang oder unterbricht sie (OldRails.cs).
 
 Intern laufen Gleise als Pseudo-Straßenklasse ``railway`` (osmread.RAIL_CLASS), mit der Gleiszahl
 als ``lanes``. Alle Abstände in Echtmetern.

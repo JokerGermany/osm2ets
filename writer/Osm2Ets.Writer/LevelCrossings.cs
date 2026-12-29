@@ -191,6 +191,9 @@ public static partial class Junctions
         if (best is not var (def, n0, railIn, rot, off)) return "Prefab nicht in den Spieldaten";
         float half = MathF.Abs(off) * 90 / MathF.PI;       // Grad je Straße und Gleis
         if (2 * half > RailMaxDeg) return $"Winkel weicht {2 * half:0}° vom Prefab ab";
+        // stillgelegtes Gleis: Die Straße bleibt gerade, das Gleis nimmt den ganzen Winkel und rückt notfalls in die Mitte zwischen zwei Kreuzungen
+        bool old = tracks.All(t => OldRails.Is(t.In)); float roadDeg = half, railDeg = half;
+        if (old) { rot = Wrap(rot + off / 2); (roadDeg, railDeg) = (0, 2 * half); }
 
         var ppd = src.Get(def.Prefab.PpdPath); var unit = def.Prefab.Unit; ushort n1 = (ushort)(2 - n0), railOut = (ushort)(4 - railIn);
         var level = Interchanges.CalibrateNodes(ppd, unit, Quaternion.Identity); var v0 = -Interchanges.WorldDirectionsOf(ppd, level)[n0];
@@ -202,7 +205,12 @@ public static partial class Junctions
 
         // reicht der Platz? Brücken, Tunnel und die nächste Kreuzung müssen hinter dem Prefab liegen
         float reach = Vector2.Distance(P(V(pos[n0])), mid);
-        if (arc < reach + (road.Start?.Kind == "prefab" ? MinTail : LooseTail) || total - arc < reach + (road.End?.Kind == "prefab" ? MinTail : LooseTail)) return "zu nah an der nächsten Kreuzung oder am Straßenende";
+        if (old && road.Start?.Kind == "prefab" && road.End?.Kind == "prefab" && Math.Min(arc, total - arc) < reach + MinTail && total >= 2 * (reach + OldRails.Tail) && Math.Abs(total / 2 - arc) <= OldRails.Aside)
+        {
+            arc = total / 2; var at = PointAlong(road, true, (float)arc); float up = HeightAt(road, true, (float)arc) - h; h += up;
+            pos = [.. pos.Select(q => q + new Vector3(at.X - mid.X, up, at.Y - mid.Y))]; mid = at;
+        }
+        else if (arc < reach + (road.Start?.Kind == "prefab" ? MinTail : LooseTail) || total - arc < reach + (road.End?.Kind == "prefab" ? MinTail : LooseTail)) return "zu nah an der nächsten Kreuzung oder am Straßenende";
         double s0 = 0;
         for (int j = 0; j + 1 < road.Points.Count; j++)
         {
@@ -214,13 +222,13 @@ public static partial class Junctions
         foreach (var t in tracks)
             if (t.Arc < side + RailLead || (t.Out is null ? Interchanges.ArcLengthOf(t.In) - t.Arc : Interchanges.ArcLengthOf(t.Out)) < side + RailLead) return "Gleisstück zu kurz";
 
-        var p = new Plan { OsmNode = node, Anchor = new(mid.X, h, mid.Y), Def = def, Arms = [], Rotation = turn, NodePos = pos, Position = pos[0], Inward = dirs, Origin = n0, NoLines = run.Markings == false, Barrier = barrier };
+        var p = new Plan { OsmNode = node, Anchor = new(mid.X, h, mid.Y), Def = def, Arms = [], Rotation = turn, NodePos = pos, Position = pos[0], Inward = dirs, Origin = n0, NoLines = run.Markings == false, Barrier = old ? "no" : barrier };
         // Straße teilen: das vordere Stück endet am Ursprungsknoten
         if (SplitCrossed(roads, plans, road, arc, node) is not { } far) return "nicht teilbar";
         foreach (var (r, atStart, k) in new[] { (road, false, n0), (far, true, n1) })
         {
             Overlaps.CutEnd(r, atStart, reach);
-            float left = (float)Interchanges.ArcLengthOf(r), bend = MathF.Min(BendLength(half), MathF.Max(0, left - MinTail)), lead = MathF.Min(Lead, MathF.Max(2f, left - 4f));
+            float left = (float)Interchanges.ArcLengthOf(r), bend = MathF.Min(BendLength(roadDeg), MathF.Max(0, left - MinTail)), lead = MathF.Min(Lead, MathF.Max(2f, left - 4f));
             KeepLine(r, atStart, pos[k], -dirs[k], lead, bend);
             if (atStart) { Interchanges.SetHead(r, pos[k], -dirs[k], lead, bend, fromNode: SmoothFromNode); r.Start = new EndInfo { Kind = "prefab" }; }
             else { Interchanges.SetTail(r, pos[k], dirs[k], lead, bend, fromNode: SmoothFromNode); r.End = new EndInfo { Kind = "prefab" }; }
@@ -239,7 +247,7 @@ public static partial class Junctions
             {
                 var o = -dirs[k]; o.Y = 0; o = Vector3.Normalize(o);
                 var right = atStart ? new Vector3(-o.Z, 0, o.X) : new Vector3(o.Z, 0, -o.X);
-                RailEnd(r, atStart, pos[k] + right * lane, o, half);
+                RailEnd(r, atStart, pos[k] + right * lane, o, railDeg, old ? OldRails.Lead : RailLead);
                 var end = new EndInfo { Kind = pair ? "cut" : "prefab" };
                 if (atStart) r.Start = end; else r.End = end;
                 if (pair) continue;
@@ -254,7 +262,7 @@ public static partial class Junctions
     }
 
     /// <summary>Straße oder Gleis teilen; Kreuzungen am hinteren Ende hängen danach am hinteren Teil (Rückgabe).</summary>
-    static RoadEntry? SplitCrossed(List<RoadEntry> roads, List<Plan> plans, RoadEntry r, double arc, long node)
+    internal static RoadEntry? SplitCrossed(List<RoadEntry> roads, List<Plan> plans, RoadEntry r, double arc, long node)
     {
         if (SplitAtArc(r, arc, node) is not { } far) return null;
         far.Id = r.Id + "x";
@@ -269,10 +277,10 @@ public static partial class Junctions
     }
 
     /// <summary>Gleis bis an den Prefab-Knoten führen: in einem flachen Bogen, der auch den Höhenunterschied ausgleicht.</summary>
-    static void RailEnd(RoadEntry r, bool atStart, Vector3 node, Vector3 dirOut, float deg)
+    static void RailEnd(RoadEntry r, bool atStart, Vector3 node, Vector3 dirOut, float deg, float least = RailLead)
     {
         float len = (float)Interchanges.ArcLengthOf(r), dy = MathF.Abs((float)r.Points[atStart ? 0 : ^1][1] - node.Y);
-        float curve = Math.Clamp(MathF.Max(BendLength(deg), dy / RailGrade), RailLead, MathF.Max(RailLead, len - 10));
+        float curve = Math.Clamp(MathF.Max(MathF.Max(BendLength(deg), dy / RailGrade), least), RailLead, MathF.Max(RailLead, len - 10));
         // Endpunkt des Bogens auf der Linie; ohne ihn reichte er auf einer Geraden bis zu deren nächstem Punkt
         double gap = Vector2.Distance(P(r.Points[atStart ? 0 : ^1]), P(V(node))); bool beyond = Vector2.Dot(P(r.Points[atStart ? 0 : ^1]) - P(V(node)), new(dirOut.X, dirOut.Z)) > 0;
         double s = curve + RailFirst + (beyond ? -gap : gap);

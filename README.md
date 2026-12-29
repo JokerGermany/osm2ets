@@ -448,8 +448,8 @@ In addition, in every level (`extras` and `industry` in the profile):
    roads or visible pieces; `railway.near_m`) and 300 m on both sides of a grade-separated crossing
    with it (`railway.crossing_m`). Gaps up to 300 m are closed, free-standing pieces under 200 m
    are dropped. Disused tracks (`railway=disused`, `railway.kinds`; with `service=*` too) are added beside every drivable road of the map from 40 m of
-   length on: `blke31` without trains. The writer plans roads and junctions without them and interrupts them at every carriageway instead of
-   building a level crossing (`OldRails.cs`); they pass under bridges. Dismantled ones (`abandoned`, `razed`) are left out. Otherwise only `railway=rail` without `service=*` (sidings, spurs and yards would need switch
+   length on: `blke31` without trains. The writer plans roads and junctions without them (`OldRails.cs`). Where there is room it builds a level
+   crossing without barriers; between two T-junctions these move apart by up to 6 m each and the track by up to 8 m to the middle. Otherwise it stops at the carriageway; it passes under bridges. Dismantled ones (`abandoned`, `razed`) are left out. Otherwise only `railway=rail` without `service=*` (sidings, spurs and yards would need switch
    prefabs). Passing loops (`service=siding`) are added
    where they lie within 8 m of a shown track (`railway.sidings`): at its height, without trains (`blke31` "rail blke temp"), both running into
    each other at the switch. Tracks form their own network without connection to the roads; in the intermediate

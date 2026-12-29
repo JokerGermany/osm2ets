@@ -7464,12 +7464,22 @@ static void DisusedRailEndsAtRoads()
     var held = OldRails.Hold(l);
     Check(held.Count == 1 && l.Count == 3 && l.Contains(used), $"{held.Count} herausgenommen");
     // eine Spur im Kreuzungs-Prefab bei 170
-    var (n, gaps) = OldRails.Place(l, held, [[new(170, -10), new(170, 10)]], _ => 3, _ => 2.75f); var p = l.Where(OldRails.Is).OrderBy(r => r.Points[0][0]).ToList();
+    OldRails.Enter(l, held, _ => 2.75f); var (n, gaps) = OldRails.Cut(l, [], [[new(170, -10), new(170, 10)]], _ => 3, _ => 2.75f); var p = l.Where(OldRails.Is).OrderBy(r => r.Points[0][0]).ToList();
     Check(n == 3 && gaps == 2 && p.Count == 3, $"{n} Stücke, {gaps} Lücken");
     Check(p[0].Points[^1][0] is > 40 and < 43 && p[1].Points[0][0] is > 57 and < 60 && p[1].Points[^1][0] is > 162 and <= 163 && p[2].Points[0][0] is >= 177 and < 178, string.Join(", ", p.Select(r => $"{r.Points[0][0]:0.0}-{r.Points[^1][0]:0.0}")));
     Check(p[0].Start?.OsmNode == 1 && p[0].End?.Kind == "cut" && p[2].End?.OsmNode == 2 && p.Select(r => r.Id).Distinct().Count() == 3, "Enden");
     // Fahrtrichtung Osten: 2,75 m rechts ist Süden
     Check(p.All(r => r.Points.All(q => Math.Abs(q[2] - 2.75) < 0.01)), $"seitlich {p[0].Points[0][2]:0.00}");
+    // zwischen zwei Einmündungen 27 m auseinander: beide rücken 5 m nach außen, für einen Bahnübergang; liegt es daneben, bleibt alles
+    foreach (bool crosses in new[] { true, false })
+    {
+        List<RoadEntry> Net() => [NodeRoad("w", "tertiary", "visible", 1, 2, [-100, 5, 0], [-4, 5, 0], [0, 5, 0]), NodeRoad("m", "tertiary", "visible", 2, 3, [0, 5, 0], [27, 5, 0]), NodeRoad("e", "tertiary", "visible", 3, 4, [27, 5, 0], [130, 5, 0]),
+            NodeRoad("a", "service", "visible", 2, 5, [0, 5, 0], [0, 5, -40]), NodeRoad("c", "service", "visible", 3, 6, [27, 5, 0], [27, 5, 40])];
+        var net = Net(); var across = NodeRoad("g", "railway", "rail", 8, 9, [crosses ? 8 : 60, 5, -60], [crosses ? 8 : 60, 5, 60]); across.Runs[0].Service = "disused";
+        int room = OldRails.MakeRoom(net, [across]); var m = net.Single(r => r.Id == "m");
+        Check(room == (crosses ? 1 : 0) && Math.Abs(LenOf(m) - (crosses ? 37 : 27)) < 0.1 && Math.Abs(LenOf(net.Single(r => r.Id == "w")) - (crosses ? 95 : 100)) < 0.1, $"{room}, {LenOf(m):0.0} m");
+        Check(net.All(r => r.Runs[^1].To == r.Points.Count - 1) && Math.Abs(net.Single(r => r.Id == "a").Points[0][0] - m.Points[0][0]) < 0.01, "Einmündung nicht mitgerückt");
+    }
     // Weiche: gegeneinander gezeichnete Wege werden ein Gleis, der Abzweig bleibt eins für sich; alle Schienen treffen sich auf der OSM-Linie
     RoadEntry Old(string id, long a, long b, params double[][] q) { var r = NodeRoad(id, "railway", "rail", a, b, q); r.Runs[0].Service = "disused"; return r; }
     held = OldRails.Hold([Old("n", 1, 5, [0, 5, 0], [100, 5, 0]), Old("s", 9, 5, [200, 5, 0], [100, 5, 0]), Old("w", 7, 5, [20, 5, 10], [60, 5, 4], [100, 5, 0])]);
