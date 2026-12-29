@@ -6753,6 +6753,19 @@ static void TurnRestrictions()
         List<RoadEntry> l = [r]; Check(TurnRules.Split(l, [], []) == 1 && r.Points[0][0] == 40 && l[1].Points[^1][0] == 40 && l[1].Runs is [{ Oneway: false }], $"getrennt bei {r.Points[0][0]}");
         Check(Math.Abs(r.Points[0][2] - (shifted ? 0 : 2.2)) < 0.01 && Math.Abs(l[1].Points[^1][2] - (shifted ? -2.2 : 0)) < 0.01 && r.Points[^1][2] == 0 && l[1].Points[0][2] == 0, $"Enden bei {r.Points[0][2]:0.0} und {l[1].Points[^1][2]:0.0}");
         Check(TurnRules.Splits is [{ BeforeFirst: true, Dir: { X: 1, Y: 0 } }], "Richtung an der Trennstelle"); LaneCentering.OsmLine.Remove(r);
+        // Hof bis x = 47 (die Straße beginnt bei 40 in Stücken zu 4 m): bis dorthin keine Randlinien, der Knoten bei 48 rückt an seinen Rand; ohne Hof bleibt alles
+        foreach (bool yard in new[] { true, false })
+        {
+            var map = new Map(); var items = new List<Road>(); var look = cfg.Resolve(r.Runs[0]);
+            for (int i = 0; i < 6; i++)
+            {
+                System.Numerics.Vector3 Pt(int k) => new(40 + 4 * k, 0, 0);
+                items.Add(i == 0 ? Road.Add(map, Pt(0), Pt(1), look.RoadType, 0, 0) : items[^1].Append(Pt(i + 1))); MapWriter.ApplyStyle(items[^1], look);
+            }
+            int bare = TurnRules.BareOnYard(yard ? [[new(30, -20), new(47, -20), new(47, 20), new(30, 20)]] : [], new Dictionary<RoadEntry, Road> { [r] = items[0] }, new Dictionary<RoadEntry, Road> { [r] = items[^1] }, cfg.Resolve);
+            string vars = string.Join(" ", items.Select(x => $"{x.Right.Variant}/{x.Right.RightEdge}")); int free = items.Count(x => x.Right.Variant.ToString() == TurnRules.Bare && x.Right.RightEdge.ToString() == "");
+            Check(bare == (yard ? 1 : 0) && free == (yard ? 2 : 0) && Math.Abs(items[1].ForwardNode.Position.X - (yard ? 47 : 48)) < 0.3, $"Hof {yard}: {vars}, Knoten bei {items[1].ForwardNode.Position.X:0.0}");
+        }
     }
     TurnRules.Nodes.Clear();
 }

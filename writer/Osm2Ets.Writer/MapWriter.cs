@@ -1225,6 +1225,8 @@ public static class MapWriter
                 warnings.Add($"Info: Laderampen (amenity=loading_dock): {dk.Docks} mit abgestelltem Auflieger{(dk.Blocked.Count > 0 ? "; ohne: " + string.Join("; ", dk.Blocked) : "")}");
             if (FuelRoofs.MarketMasts(map, input, valid, styles, mapping.FuelBrands, (x, z) => tg2.HeightAt(x, z)) is > 0 and var masts) warnings.Add($"Info: {masts} Supermärkte mit Mast ihrer Marke");
             if (OsmBuildings.PaveCourts(input) is > 0 and var courts) warnings.Add($"Info: {courts} asphaltierte Flächen um Supermärkte");
+            if (TurnRules.BareOnYard([.. input.Landcover.Where(c => c.Kind == "carpark_asphalt").Select(c => c.Outer.Select(q => new Vector2((float)q[0], (float)q[1])).ToArray())], firstItem, lastItem, mapping.Resolve) is > 0 and var bare)
+                warnings.Add($"Info: {bare} Einbahnstraßen vor einer Einmündung ohne Randlinien bis zum Rand des Hofs, auf dem sie beginnen");
             if (RestParking.Pave(input) is > 0 and var restPaved) warnings.Add($"Info: Rastplätze: {restPaved} gepflasterte Flächen um WC-Häuser");
             // Firmenhöfe: eben, Zufahrt als Rampe – als letzte Nachbearbeitung, damit keine Böschung o. Ä. die Ebene
             // wieder verändert; feinere Füllreihen dort. Straßengelände endet vor Hof und Zufahrt und läuft in

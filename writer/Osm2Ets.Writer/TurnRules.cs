@@ -162,6 +162,53 @@ public static class TurnRules
         }
         return made;
     }
+    /// <summary>So weit (m) sucht <see cref="BareOnYard"/> das Ende des Hofs; so lang bleibt ein Stück mindestens; Variante ohne Linien.</summary>
+    public const float YardMost = 40, YardPiece = 2;
+    public const string Bare = "default";
+
+    /// <summary>
+    /// Beginnt das Stück mit ger2a auf einem befestigten Hof (<paramref name="yards"/>), hat es dort weder Randlinien noch Grasrand; beides fängt am Rand
+    /// des Hofs an. Dafür rückt der nächste Knoten genau dorthin. Nach dem Befestigen der Höfe, vor dem Gelände.
+    /// </summary>
+    public static int BareOnYard(List<Vector2[]> yards, IReadOnlyDictionary<RoadEntry, TruckLib.ScsMap.Road> first, IReadOnlyDictionary<RoadEntry, TruckLib.ScsMap.Road> last, Func<RunEntry, ResolvedStyle> resolve)
+    {
+        int n = 0;
+        foreach (var (exit, _, _, ahead) in Splits)
+        {
+            if (!first.TryGetValue(exit, out var f) || !last.TryGetValue(exit, out var l)) continue;
+            var items = new List<TruckLib.ScsMap.Road>();
+            for (var x = ahead ? f : l; x is not null; x = (ahead ? x.ForwardItem : x.BackwardItem) as TruckLib.ScsMap.Road) { items.Add(x); if (x == (ahead ? l : f)) break; }
+            var st = resolve(exit.Runs[0]); float left = st.Width / 2 - st.ModelCenter, right = st.Width / 2 + st.ModelCenter;
+            // so weit liegt eine der beiden Fahrbahnkanten noch auf dem Hof
+            float arc = 0, end = 0; bool off = false; TruckLib.OrientedPoint? at = null;
+            foreach (var x in items)
+            {
+                int steps = Math.Max(1, (int)(x.Length / 0.25f));
+                for (int k = 0; k <= steps && !off; k++)
+                {
+                    var o = x.InterpolateCurve(ahead ? (float)k / steps : 1 - (float)k / steps); var d = Vector3.Transform(-Vector3.UnitZ, o.Rotation);
+                    var p = new Vector2(o.Position.X, o.Position.Z); var side = Vector2.Normalize(new Vector2(-d.Z, d.X));
+                    if (new[] { p - side * left, p, p + side * right }.Any(q => yards.Any(g => Pitches.InRing(g, q)))) (end, at) = (arc + x.Length * k / steps, o);
+                    else off = true;
+                }
+                arc += x.Length; if (off || arc > YardMost) break;
+            }
+            if (at is not { } edge || end < YardPiece / 2) continue;
+            // Knoten zwischen zwei Stücken, der dem Rand am nächsten liegt
+            var cum = new List<float> { 0 }; foreach (var x in items) cum.Add(cum[^1] + x.Length);
+            int i = Enumerable.Range(1, items.Count).MinBy(j => MathF.Abs(cum[j] - end));
+            if (i < items.Count && end - cum[i - 1] >= YardPiece && cum[i + 1] - end >= YardPiece)
+            {
+                var node = ahead ? items[i - 1].ForwardNode : items[i - 1].Node; var was = new Vector2(node.Position.X, node.Position.Z);
+                node.Move(edge.Position); items[i - 1].Recalculate(); items[i].Recalculate();
+                if (exit.Points.MinBy(q => Vector2.Distance(V(q), was)) is { } own && Vector2.Distance(V(own), was) < 0.1f) (own[0], own[1], own[2]) = (edge.Position.X, edge.Position.Y, edge.Position.Z);
+            }
+            foreach (var x in items.Take(i)) { x.Right.Variant = Bare; x.Right.LeftEdge = x.Right.RightEdge = ""; }
+            n++;
+        }
+        return n;
+    }
+
     /// <summary>Abstand (m) des Punkts p rechts der Linie, die in Richtung dir läuft.</summary>
     static float RightOf(List<Vector2> line, Vector2 p, Vector2 dir)
     {
