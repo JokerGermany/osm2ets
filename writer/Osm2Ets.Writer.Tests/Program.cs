@@ -6439,10 +6439,13 @@ static void RoadsideItems()
     // eigenes Objekt in OSM: dort
     stop.ShelterPosition = [8, 12]; Check(Put(stop).M.Single().Node.Position is { X: 8, Z: 12 }, "Wartehäuschen nicht an seiner Stelle");
     // Bank und Abfalleimer: am Schild, die Bank mit Blick zur Straße; mit Häuschen nur der Eimer
-    var seat = At("bus_stop", 0, 6.5); seat.Bench = seat.Bin = true; var full = Put(seat); var bench = full.M.Single(m => m.Name.ToString() == "ok_41008").Node; var can = full.M.Single(m => m.Name.ToString() == "at_2t003").Node;
+    var seat = At("bus_stop", 0, 6.5); seat.Bench = seat.Bin = true; seat.Timetable = false; var full = Put(seat); var bench = full.M.Single(m => m.Name.ToString() == "ok_41008").Node; var can = full.M.Single(m => m.Name.ToString() == "at_2t003").Node;
     Check(full.R is { Benches: 1, Bins: 1 } && MathF.Abs(bench.Position.X - 2) < 0.01f && MathF.Abs(bench.Position.Z - 7.5f) < 0.01f && Dir(bench).Y > 0.99f && MathF.Abs(can.Position.X + 1) < 0.01f && MathF.Abs(can.Position.Z - 6.5f) < 0.01f, $"Bank {bench.Position}, Eimer {can.Position}");
     seat.Shelter = true; full = Put(seat);
     Check(full.R is { Benches: 0, Bins: 1, Shelters: 1 } && full.M.Count == 2 && Vector3.Distance(full.M[0].Node.Position, full.M[1].Node.Position) > 3, "Häuschen und Eimer");
+    // Schild: nur H, mit Fahrplan, mit Fahrplan und Eimer am Pfosten (dann keiner daneben)
+    (string Sign, int Cans) Post(bool bin, bool timetable) { var x = At("bus_stop", 0, 6.5); x.Bin = bin; x.Timetable = timetable; var y = Put(x); return (y.S.Single().Variant.ToString(), y.M.Count); }
+    Check(Post(false, true) == ("silvertab", 0) && Post(true, true) == ("silver", 0) && Post(true, false) == ("silverstand", 1) && Post(false, false) == ("silverstand", 0), $"Schilder {Post(false, true)} {Post(true, true)} {Post(true, false)} {Post(false, false)}");
     // Säule und Hydrant schauen von der Straße weg; Glas und Papier nebeneinander
     var phone = Put(At("emergency_phone", 0, 8)); Check(phone.M.Single().Name.ToString() == "ch_01002" && Dir(phone.M[0].Node).Y > 0.99f, "Notrufsäule");
     var bins = At("recycling", 0, 9); bins.Materials = ["glass", "glass_bottles", "paper"]; var bin = Put(bins);

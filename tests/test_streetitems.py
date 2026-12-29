@@ -38,7 +38,7 @@ def test_turn_lanes():
 def test_entries(tmp_path, profile):
     lon, lat = NODES[2][:2]
     nodes = {**NODES, 900: (lon, lat + 0.001, {"highway": "bus_stop", "shelter": "yes", "bench": "yes", "bin": "no"}),
-             901: (lon + 0.01, lat, {"highway": "bus_stop", "direction": "90"}), 902: (lon + 0.0101, lat, {"amenity": "shelter", "shelter_type": "public_transport"}),
+             901: (lon + 0.01, lat, {"highway": "bus_stop", "direction": "90", "departures_board": "no"}), 902: (lon + 0.0101, lat, {"amenity": "shelter", "shelter_type": "public_transport"}),
              903: (lon, lat + 0.002, {"amenity": "recycling", "recycling:glass": "yes", "recycling:clothes": "no", "recycling:paper": "yes"}),
              904: (lon, lat + 0.003, {"amenity": "shelter", "shelter_type": "picnic_shelter"})}
     # Laterne auf dem Weg; Containerplatz als Fläche
@@ -50,6 +50,7 @@ def test_entries(tmp_path, profile):
     e = {x["osm"]: x for x in m["street_items"]}
     assert set(e) == {"n900", "n901", "n903", f"n{lamp}", "w1900"} and m["stats"]["street_items"]["by_kind"] == {"bus_stop": 2, "recycling": 2, "street_lamp": 1}
     assert (e["n900"]["bench"], e["n900"]["bin"], e["n901"]["bench"]) == (True, False, False)
+    assert e["n900"]["timetable"] and not e["n901"]["timetable"]
     assert e["n900"]["shelter"] and e["n900"]["shelter_position"] is None
     # eigenes Wartehäuschen 7 m weiter östlich
     s = e["n901"]

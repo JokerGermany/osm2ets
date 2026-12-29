@@ -349,9 +349,13 @@
   // Briefkasten: ein deutscher fehlt im Spiel, die französischen sind auch gelb. Hydrant: nur Überflurhydranten (roter französischer, auch in
   // Deutschland 12-mal gesetzt); Unterflurhydranten sieht man nicht. recycling = Glascontainer, die Tonnen stehen je Wertstoff daneben.
   "street_items": {
-    "bus_stop": { "sign": "ch_37002", "turn": 90, "clearance": 0.8 },
+    // „bus stop de“ gibt es mit Fahrplan (silvertab), mit Fahrplan und Abfalleimer am Pfosten (silver, zugleich die Vorgabe des Modells) und nur
+    // mit dem H (silverstand). bus_stop_bin: bin=yes; bus_stop_plain: departures_board=no, ein Eimer steht dann daneben (bus_bin)
+    "bus_stop": { "sign": "ch_37002", "variant": "silvertab", "turn": 90, "clearance": 0.8 },
+    "bus_stop_bin": { "sign": "ch_37002", "variant": "silver", "turn": 90, "clearance": 0.8 },
+    "bus_stop_plain": { "sign": "ch_37002", "variant": "silverstand", "turn": 90, "clearance": 0.8 },
     "bus_shelter": { "model": "de_12004", "look": "adv1", "turn": 0, "clearance": 2.8 },
-    // bench=yes und bin=yes an der Haltestelle, wie an Bahnsteigen; die Bank nur ohne Häuschen, das hat selbst eine
+    // bench=yes und (nur neben bus_stop_plain) bin=yes an der Haltestelle, wie an Bahnsteigen; die Bank nur ohne Häuschen, das hat selbst eine
     "bus_bench": { "model": "ok_41008", "look": "01_grey", "turn": 180, "clearance": 1.4, "view_distance": 200 },
     "bus_bin": { "model": "at_2t003", "variant": "pole", "turn": 0, "clearance": 0.8, "view_distance": 150 },
     "street_lamp": { "sign": "mod_ger_1", "turn": 90, "clearance": 0.8 },

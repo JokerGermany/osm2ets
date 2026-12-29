@@ -21,6 +21,8 @@ public sealed class StreetItemEntry
     /// <summary>Haltestelle mit Bank bzw. Abfalleimer (bench, bin).</summary>
     public bool Bench { get; set; }
     public bool Bin { get; set; }
+    /// <summary>Haltestelle mit Fahrplanaushang; nur mit departures_board=no nicht.</summary>
+    public bool Timetable { get; set; } = true;
     /// <summary>Gesammelte Wertstoffe (recycling:*=yes).</summary>
     public List<string> Materials { get; set; } = [];
 }
@@ -187,6 +189,13 @@ internal static class StreetItems
                     if (Settle(p + along * BinStep * (k - (sorts.Count - 1) / 2f), y, spec.Clearance) is { } q) Put(specs[sorts[k]], q, y, to);
                 continue;
             }
+            // Haltestellenschild je nach Aushang und Abfalleimer; das mit beidem hat den Eimer am Pfosten
+            bool canOnPost = false;
+            if (e.Kind == "bus_stop")
+            {
+                if (!e.Timetable) spec = specs.GetValueOrDefault("bus_stop_plain", spec);
+                else if (e.Bin && specs.TryGetValue("bus_stop_bin", out var both)) { spec = both; canOnPost = true; bins++; }
+            }
             Put(spec, p, y, to);
             if (e.Kind != "bus_stop") continue;
             var drive = Turn(to, 90); Vector2? hutAt = null;
@@ -205,7 +214,7 @@ internal static class StreetItems
             if (hutAt is not null) shelters++;
             // das Häuschen hat schon eine Bank
             else if (e.Bench && specs.TryGetValue("bus_bench", out var bench) && Beside(bench, BenchAhead, BenchAside)) benches++;
-            if (e.Bin && specs.TryGetValue("bus_bin", out var can) && Beside(can, -BinBack, 0)) bins++;
+            if (e.Bin && !canOnPost && specs.TryGetValue("bus_bin", out var can) && Beside(can, -BinBack, 0)) bins++;
         }
         return new(placed, far, blocked, shelters, benches, bins, moved);
 

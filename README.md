@@ -598,7 +598,7 @@ This is an approximation from OSM tags, not a survey.
   `destinations[]` (`way`, `start`, `end`, `forward`/`backward`/`leaving` with `to`, `ref`, `colour`, `symbol`, `lanes[]`), `distance_signs[]`
   and `sign_posts[]` – see Signs at junctions and exits.
 - `street_items[]`: roadside objects with `osm`, `kind`, `position` [x, z], `bearing` (OSM `direction` in degrees or null), `shelter`,
-  `shelter_position`, `bench` and `bin` for bus stops, `materials` for containers – see Roadside objects.
+  `shelter_position`, `bench`, `bin` and `timetable` for bus stops, `materials` for containers – see Roadside objects.
 - `gates[]`: gates and lift gates (`barrier=gate`, `lift_gate`, `full-height_turnstile`) with `osm`, `kind`, `position` [x, z].
 - `pitches[]`: football pitches and helipads (`sport=soccer`, `aeroway=helipad`) with `osm`, `kind` (`soccer`, `helipad`), `center` [x, z],
   `length`/`width`, `angle`; `loading_docks[]`: loading docks (`amenity=loading_dock` on the wall of a building) with `osm`, `building`, `position`
@@ -1464,7 +1464,7 @@ map). Only where the road of the map has as many lanes in that direction as the 
 
 | OSM | Model |
 |---|---|
-| `highway=bus_stop` | bus stop sign (on the sidewalk of the road, if it has one); with `shelter=yes` or a separate `amenity=shelter` (`shelter_type=public_transport`, up to 30 m) a shelter; a bench with `bench=yes` (not with a shelter, which has one) and a bin with `bin=yes` |
+| `highway=bus_stop` | bus stop sign (on the sidewalk of the road, if it has one); with `shelter=yes` or a separate `amenity=shelter` (`shelter_type=public_transport`, up to 30 m) a shelter; a bench with `bench=yes` (not with a shelter, which has one) and with `bin=yes` the sign that has a bin on its post. `departures_board=no`: sign without timetable, the bin stands beside it |
 | `highway=street_lamp` | German street lamp `lamp_01_ger` |
 | `amenity=post_box` | yellow post box; the game has no German one, it is the French one |
 | `amenity=recycling` | one container per material (`recycling:*=yes`) side by side: glass in the large container, the rest in bins; a glass container if nothing is tagged. No recycling centres |
