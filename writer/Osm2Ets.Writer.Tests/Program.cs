@@ -6710,6 +6710,19 @@ static void TurnRestrictions()
     foreach (var (roads, rule) in new[] { (Build(180, true), null), (Build(180, true), Rule("only_right_turn", true, 8)), (Build(180, true), Rule("no_u_turn", true)), (Build(180, true, 37), Rule("only_right_turn", true)),
         (Build(180, true, 100, 35), Rule("only_right_turn", true)), (Build(225, true), Rule("no_right_turn", true)) })
         Check(TurnRules.Prepare(roads, rule is null ? [] : [rule], cfg.Resolve) == 0 && !roads[2].Runs.Any(x => x.ExitLane) && TurnRules.PlanAt(2, [(roads[0], false), (roads[1], true), (roads[2], false)], roads) is null, $"{rule?.Kind}: {Def(2)?.Prefab.Unit}");
+    // Teilen vor dem Prefab: ger2a nur auf den letzten 10 bis 20 m, davor liegt die Straße 2,2 m weiter links, wo die Spur ist; das andere Ende bleibt. Befahrbar: eine Straße
+    foreach (var (atEnd, visible) in new[] { (true, true), (false, true), (true, false) })
+    {
+        var pts = Enumerable.Range(0, 16).Select(i => (4.0 * i, 0.0)).ToArray(); var pf = new EndInfo { Kind = "prefab" };
+        var r = TwoWay("lane", "service", 4, 5, null, pts); r.Role = visible ? MappingConfig.VisibleRole : "connector"; r.Runs[0].Oneway = r.Runs[0].ExitLane = true;
+        if (atEnd) r.End = pf; else r.Start = pf;
+        List<RoadEntry> l = [r]; var before = TwoWay("b", "service", 6, 4, null, (-9, 0), (0, 0)); List<(RoadEntry, RoadEntry)> pairs = [atEnd ? (before, r) : (r, before)];
+        Check(TurnRules.Split(l, pairs, []) == (visible ? 1 : 0) && l.Count == (visible ? 2 : 1), $"{l.Count} Straßen"); if (!visible) continue;
+        var rest = l[1]; double cut = (atEnd ? r.Points[0] : r.Points[^1])[0], len = Interchanges.ArcLengthOf(r); var (at, far) = atEnd ? (rest.Points[^1], rest.Points[0]) : (rest.Points[0], rest.Points[^1]);
+        Check(len is >= 10 and <= 20 && r.Runs.Single().ExitLane && !rest.Runs.Single().ExitLane && cfg.Resolve(rest.Runs[0]).RoadType == "ger5", $"Stück {len:0} m");
+        Check(Math.Abs(at[0] - cut) < 0.01 && Math.Abs(at[2] + 2.2) < 0.01 && Math.Abs(far[2]) < 0.01, $"Ende bei {at[0]:0.0}, {at[2]:0.0}, anderes {far[2]:0.0}");
+        Check(pairs[0] == (atEnd ? (before, rest) : (rest, before)) && (atEnd ? r.End : r.Start) == pf, "Anschluss am anderen Ende");
+    }
     TurnRules.Nodes.Clear();
 }
 

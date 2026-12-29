@@ -884,7 +884,8 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   `OSM2ETS_NO_TURNRULES=1`). It needs a single-lane one-way road that joins or leaves a two-lane road and is named in the relation. At a sharp angle with
   `only_right_turn` or `no_left_turn` it gets the merge `at_2i02j` (leaving: `at_23006`, both 44 m), which has no left turn at all; at 60° or more `ch_4201m`
   "ger r1 narrow x oneway in" (leaving: `ch_4201n` "… oneway out"), which keeps traffic out of the wrong end but still allows both turns. The one-way road becomes `ger2a`
-  (`exit_lane` in `mapping.jsonc`), whose lane lies where these arms have theirs. All other restrictions (no U-turn, straight on only, between two-way roads) change nothing.
+  (`exit_lane` in `mapping.jsonc`), whose lane lies where these arms have theirs. If it is only visible, `ger2a` covers just the last 10–20 m: `ger2a` has its lane left of the node line, other types have it on the line, so with a shared node
+  the carriageway would jump by 2.2 m. The two pieces are separate roads whose lanes meet. All other restrictions (no U-turn, straight on only, between two-way roads) change nothing.
 - Two carriageways of a classified road at most 9.5 m apart with crossings between them become one four-lane road (`ger29`) with the split `ch_4201a`, the
   transition `2i03b` and T junctions `un_1409t` (off: `OSM2ETS_NO_TWINMERGE=1`).
 - Two junctions close together: the one with the more important road is placed first, the other turns and slides until the curve between them is wide enough

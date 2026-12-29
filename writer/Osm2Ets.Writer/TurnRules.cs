@@ -77,6 +77,71 @@ public static class TurnRules
         return Nodes.Count;
     }
 
+    /// <summary>So lang (m) bleibt das Stück vom Typ ger2a am Prefab; auf so vielen Metern davor rückt die Straße zu ihrer Spur; Abstand der Spur von der Linie.</summary>
+    public const float ExitMin = 10, ExitMax = 20, EaseBack = 30, LaneSide = 2.2f;
+    /// <summary>Erste Nummer der Knoten zwischen beiden Stücken.</summary>
+    public const long SplitNode = -88_000_000;
+
+    /// <summary>
+    /// ger2a nur auf dem letzten Stück vor dem Prefab, davor die Straße wie bisher. Teilten sich beide einen Knoten, spränge die Fahrbahn dort um
+    /// 2,2 m zur Seite, denn bei ger2a liegt die Spur links der Linie, bei den anderen auf ihr. Darum sind es zwei Straßen, deren Spuren aneinander
+    /// anschließen. Nur an Straßen in Sichtweite: Auf befahrbaren hinge das Navi an dem Knoten. Vor dem Auflösen der Stile aufrufen.
+    /// </summary>
+    public static int Split(List<RoadEntry> roads, List<(RoadEntry, RoadEntry)> pairs, List<Junctions.Plan> plans)
+    {
+        int made = 0;
+        foreach (var r in roads.ToList())
+        {
+            if (r.Role != MappingConfig.VisibleRole || r.Points.Count < 3) continue;
+            bool end = r.Runs[^1].ExitLane && r.End?.Kind == "prefab", start = r.Runs[0].ExitLane && r.Start?.Kind == "prefab";
+            if (end == start) continue;
+            // Trennstelle: im geradesten Punkt 10 bis 20 m vor dem Prefab
+            int n = r.Points.Count, best = -1; float arc = 0, least = float.MaxValue, total = (float)Interchanges.ArcLengthOf(r);
+            Vector2 At(int i) => V(r.Points[end ? n - 1 - i : i]);
+            for (int i = 1; i < n - 1; i++)
+            {
+                arc += Vector2.Distance(At(i - 1), At(i));
+                if (arc > ExitMax || total - arc < ExitMin) break;
+                float bend = Between(Vector2.Normalize(At(i) - At(i - 1)), Vector2.Normalize(At(i + 1) - At(i)));
+                if (arc >= ExitMin && bend < least - 0.01f) (best, least) = (i, bend);
+            }
+            if (best < 0) continue;
+            int k = end ? n - 1 - best : best;
+            if (r.Runs.Any(x => (x.Bridge || x.Tunnel) && x.From <= k && k <= x.To)) continue;
+            List<RunEntry> Part(int from, int to) => [.. r.Runs.Where(x => x.To > from && x.From < to).Select(x => x.Span(Math.Max(x.From, from) - from, Math.Min(x.To, to) - from))];
+            var node = new EndInfo { Kind = "node", OsmNode = SplitNode - made };
+            var (a, b) = end ? (0, k) : (k, n - 1);
+            var rest = new RoadEntry { Id = r.Id + "x", Chain = r.Chain, Piece = r.Piece, Role = r.Role, Start = end ? r.Start : node, End = end ? node : r.End,
+                Points = [.. r.Points.Skip(a).Take(b - a + 1).Select(p => (double[])p.Clone())], Runs = Part(a, b) };
+            foreach (var x in rest.Runs) x.ExitLane = false;
+            // nach links zur Spur, in Fahrtrichtung (Einbahnstraßen laufen in Punktfolge)
+            var line = rest.Points.Select(V).ToList(); float back = 0, ease = MathF.Min(EaseBack, (float)Interchanges.ArcLengthOf(rest) * 0.8f);
+            for (int s = 0; s < line.Count; s++)
+            {
+                int i = end ? line.Count - 1 - s : s;
+                if (s > 0) back += Vector2.Distance(line[i], line[end ? i + 1 : i - 1]);
+                float t = Math.Clamp(1 - back / ease, 0, 1), m = LaneSide * t * t * (3 - 2 * t);
+                if (m < 1e-3f) break;
+                // an der Trennstelle die Richtung über beide Stücke
+                var d = Vector2.Normalize(V(r.Points[Math.Min(n - 1, a + i + 1)]) - V(r.Points[Math.Max(0, a + i - 1)]));
+                rest.Points[i][0] += d.Y * m; rest.Points[i][2] -= d.X * m;
+            }
+            rest.LengthM = Interchanges.ArcLengthOf(rest);
+            var (c, e) = end ? (k, n - 1) : (0, k); var kept = Part(c, e);
+            r.Points = r.Points.GetRange(c, e - c + 1); r.Runs = kept; r.LengthM = Interchanges.ArcLengthOf(r);
+            if (end) r.Start = node; else r.End = node;
+            // was am anderen Ende hing, hängt jetzt am neuen Stück
+            foreach (var p in plans.Where(p => Nodes.GetValueOrDefault(p.OsmNode) != p.Def || !Nodes.ContainsKey(p.OsmNode)))
+                for (int i = 0; i < p.Arms.Length; i++) if (p.Arms[i].Road == r) p.Arms[i] = p.Arms[i] with { Road = rest };
+            for (int i = 0; i < pairs.Count; i++)
+                if (end && pairs[i].Item2 == r) pairs[i] = (pairs[i].Item1, rest); else if (!end && pairs[i].Item1 == r) pairs[i] = (rest, pairs[i].Item2);
+            if (Junctions.Fixed.Contains(r)) Junctions.Fixed.Add(rest);
+            roads.Insert(roads.IndexOf(r) + 1, rest); made++;
+        }
+        return made;
+    }
+    static Vector2 V(double[] p) => new((float)p[0], (float)p[2]);
+
     public static Junctions.Plan? PlanAt(long node, List<(RoadEntry R, bool AtStart)> list, List<RoadEntry> roads)
     {
         if (!Nodes.TryGetValue(node, out var def) || list.Count != 3 || list.Count(e => Run(e).Oneway) != 1) return null;

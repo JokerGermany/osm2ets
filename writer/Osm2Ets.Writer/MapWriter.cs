@@ -597,6 +597,7 @@ public static class MapWriter
         // durch Unterteilen und Kürzen entstandene Kleinstabschnitte entfernen
         foreach (var entry in valid) DropShort(entry, MinSegment);
 
+        TurnRules.Split(valid, pairs, junctionPlans);
         // Stile je Abschnitt auflösen, dann Gelände an Nachbarstraßen anpassen
         var styles = new Dictionary<RoadEntry, ResolvedStyle[]>();
         foreach (var entry in valid)
