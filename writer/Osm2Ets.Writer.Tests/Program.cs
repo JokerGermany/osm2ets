@@ -80,6 +80,7 @@ var tests = new List<(string Name, Action Body)>
     ("Firmen: Originalfirma und Kategorie aus OSM-Namen und -Tags", DepotKinds),
     ("Firmen: Depot mit Einmündung vor der Fläche, nahe dem Firmengebäude", DepotWithTee),
     ("Firmen: Depot neben einem großen Parkplatz, nicht darauf", DepotLeavesCarPark),
+    ("Firmen: Depot neben einem Fußweg, der über das Gelände führt", DepotLeavesFootway),
     ("Firmen: Depot am freien Ende der Zufahrt aus OSM", DepotAtRoadEnd),
     ("Firmen: Firmenfläche mit Straße hinein – Depot nur an ihr, keine Einfahrt von der Straße außen", DepotGatedIndustrial),
     ("Firmen: Hofweg zwischen Straße und Depot wird gekürzt, die Zufahrt behält ihren Anschluss", DepotAcrossSiteWay),
@@ -2588,6 +2589,32 @@ static void DepotLeavesCarPark()
         }
     }
     finally { Junctions.CompanySites = []; Junctions.CarParkAreas = []; Junctions.DepotPlans.Clear(); }
+}
+
+static void DepotLeavesFootway()
+{
+    // wie DepotWithTee, durch die Halle führt ein Radweg von Norden nach Süden über die Fläche hinaus
+    Junctions.Stations = [];
+    try
+    {
+        foreach (bool path in new[] { false, true })
+        {
+            var r = MakeRoad("r", [[-300, 0, 0], [0, 0, 0], [300, 0, 0]], new RunEntry { From = 0, To = 2, Highway = "unclassified", Role = "connector" });
+            r.Start = TNode(1); r.End = TNode(2);
+            var foot = MakeRoad("f", [[20, 0, 25], [20, 0, 140], [20, 0, 260]], new RunEntry { From = 0, To = 2, Highway = "path", Role = "visible" });
+            foot.Start = TNode(3); foot.End = TNode(4);
+            List<RoadEntry> roads = path ? [r, foot] : [r];
+            Junctions.Reset();
+            Junctions.CompanySites = [DepotSite(-120, 120, 10, 170, (20, 90))];
+            var w = new List<string>();
+            Check(Junctions.PrepareDepots(roads, DepotPpdOf, null, w) == 1, string.Join(" | ", w));
+            var zone = Junctions.DepotPlans.Single().Zone;
+            bool on = Enumerable.Range(0, 60).Any(k => InPoly(new(20, 26 + 2 * k), zone));
+            Check(on != path, $"{(path ? "mit" : "ohne")} Radweg: Depot {(on ? "" : "nicht ")}auf seiner Linie");
+            Check(!path || Interchanges.ArcLengthOf(foot) > 234, $"Radweg nur noch {Interchanges.ArcLengthOf(foot):0} m");
+        }
+    }
+    finally { Junctions.CompanySites = []; Junctions.DepotPlans.Clear(); }
 }
 
 static void DepotAtRoadEnd()

@@ -676,11 +676,12 @@ public static partial class Junctions
     }
 
     /// <summary>Die Wege aus <paramref name="loose"/>, über die die Zufahrt zum übrigen Straßennetz führt (kürzeste Verbindung); keine, wenn sie
-    /// selbst dort anschließt: Beginnt sie an einem Hofweg, muss dessen Stück bis zur Straße bleiben.</summary>
-    private static List<RoadEntry> WayOut(List<RoadEntry> roads, RoadEntry access, HashSet<RoadEntry> loose)
+    /// selbst dort anschließt: Beginnt sie an einem Hofweg, muss dessen Stück bis zur Straße bleiben. <paramref name="other"/>: Zufahrt zum
+    /// zweiten Tor; sie führt auch nur zum Depot.</summary>
+    private static List<RoadEntry> WayOut(List<RoadEntry> roads, RoadEntry access, HashSet<RoadEntry> loose, RoadEntry? other = null)
     {
         var ends = EndsOf(roads); var start = new[] { access.Start, access.End }.Where(e => e is { Kind: "node", OsmNode: >= 0 }).Select(e => e!.OsmNode!.Value).ToList();
-        bool Out(long id) => ends.GetValueOrDefault(id, []).Any(e => e.R != access && !loose.Contains(e.R) && e.R.Role != MappingConfig.VisibleRole && !e.R.Runs.All(DepotMinor));
+        bool Out(long id) => ends.GetValueOrDefault(id, []).Any(e => e.R != access && e.R != other && !loose.Contains(e.R) && e.R.Role != MappingConfig.VisibleRole && !e.R.Runs.All(DepotMinor));
         if (start.Count == 0 || start.Any(Out)) return [];
         var best = start.Distinct().ToDictionary(n => n, _ => 0.0); var from = new Dictionary<long, RoadEntry>(); var open = new PriorityQueue<long, double>();
         foreach (var n in best.Keys) open.Enqueue(n, 0);
@@ -728,8 +729,8 @@ public static partial class Junctions
             // die übrigen Service-Wege des Grundstücks entfallen: sie führten zu dem, was jetzt das Depot ist, und ihre
             // Anschlüsse lägen oft zu dicht an anderen Kreuzungen. Die Einfahrt eines Parkplatzes neben dem Depot bleibt
             var loose = roads.Where(o => o != access && o != access2 && o.Runs.All(x => x.Highway == "service" && !DepotMinor(x)) && !o.Runs.All(x => x.Service == "parking_entry") && Yields(o, poly, roads, gated)).ToHashSet();
-            loose.ExceptWith(WayOut(roads, access, loose));
-            if (access2 is not null) loose.ExceptWith(WayOut(roads, access2, loose));
+            loose.ExceptWith(WayOut(roads, access, loose, access2));
+            if (access2 is not null) loose.ExceptWith(WayOut(roads, access2, loose, access));
             foreach (var o in roads.Where(loose.Contains).ToList())
             {
                 roads.Remove(o); trimmed++;
@@ -1157,6 +1158,10 @@ public static partial class Junctions
         var yieldsCache = new Dictionary<RoadEntry, bool>();
         bool Yield(RoadEntry? x) => x is not null && (yieldsCache.TryGetValue(x, out var y) ? y : yieldsCache[x] = Yields(x, poly, roads, gated)
             && !(keepHalls && gated && !x.Runs.All(DepotMinor) && Interchanges.ArcLengthOf(x) >= KeepWay));
+        // Fuß- oder Radweg, der über das Grundstück hinausführt
+        var walksCache = new Dictionary<RoadEntry, bool>();
+        bool PublicWalk(RoadEntry? x) => x is not null && (walksCache.TryGetValue(x, out var y) ? y : walksCache[x] =
+            x.Runs.All(q => IsMinorWay(q) && q.Highway != "track") && x.Points.Any(q => !Inside(P(q), poly)));
         // hinter einer umgelegten Zufahrt entfallen die übrigen Service-, Feld- und Fußwege (TrimAround), eine Straße bleibt
         bool Cleared(RoadEntry? x) => Yield(x) && x!.Runs.All(q => q.Highway == "service" || DepotMinor(q));
         var ends = new Dictionary<long, List<RoadEntry>>();
@@ -1253,6 +1258,12 @@ public static partial class Junctions
                 float under = link is not null ? WayPenalty * siteWays.Where(x => Lost(x.R)).Sum(x => x.Len) : WayPenalty * WaysUnder(zone, grid, x => x is not null && x != r && Yield(x) && !x.Runs.All(DepotMinor));
                 score += under; cover += under;
                 if (score - two >= bestScore) { No("überdeckt zu viele Wege"); return; }
+            }
+            // öffentliche Fuß- und Radwege: Wo das Depot auf ihnen läge, brächen sie an seinem Rand ab
+            if (WalkPenalty * WaysUnder(zone, grid, PublicWalk, DepotPathClear) is > 0 and var walk)
+            {
+                score += walk; cover += walk;
+                if (keepHalls && walk > WalkPenalty * KeepWalk || score - two >= bestScore) { No("auf einem Fußweg"); return; }
             }
             // was über die Fläche hinausragt, zählt wie Abstand (je 10 % 20 m)
             score += 200f * (1 - (float)inside / samples.Count);
@@ -1765,16 +1776,21 @@ public static partial class Junctions
     /// <summary>Wertung (m) je Meter Weg der Firma, den das Depot überdeckt: lieber neben die Fahrgassen aus OSM als auf sie.</summary>
     private static readonly float WayPenalty = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_DEPOT_WAYS"), System.Globalization.CultureInfo.InvariantCulture, out var wp) ? wp : 0.3f;
 
-    /// <summary>So viele Meter Weg (Abtastung alle 2 m) liegen im Umriss.</summary>
-    private static float WaysUnder(Vector2[] zone, Dictionary<(int, int), List<(Vector2 P, float Clear, RoadEntry? Road)>> grid, Func<RoadEntry?, bool> counts)
+    /// <summary>Mehr (m) von öffentlichen Fuß- und Radwegen verdeckt es nur, wenn sonst keins passt.</summary>
+    private const float KeepWalk = 10f;
+    /// <summary>Wertung (m) je Meter öffentlichem Fuß- oder Radweg im Depot.</summary>
+    private static readonly float WalkPenalty = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_DEPOT_WALKS"), System.Globalization.CultureInfo.InvariantCulture, out var wk) ? wk : 1f;
+
+    /// <summary>So viele Meter Weg (Abtastung alle 2 m) liegen im Umriss oder näher als <paramref name="rim"/> m daran.</summary>
+    private static float WaysUnder(Vector2[] zone, Dictionary<(int, int), List<(Vector2 P, float Clear, RoadEntry? Road)>> grid, Func<RoadEntry?, bool> counts, float rim = 0)
     {
-        float x0 = zone.Min(v => v.X), x1 = zone.Max(v => v.X), z0 = zone.Min(v => v.Y), z1 = zone.Max(v => v.Y);
+        float x0 = zone.Min(v => v.X) - rim, x1 = zone.Max(v => v.X) + rim, z0 = zone.Min(v => v.Y) - rim, z1 = zone.Max(v => v.Y) + rim;
         var zl = zone.ToList(); int n = 0;
         for (int gx = (int)MathF.Floor(x0 / GridCell); gx <= (int)MathF.Floor(x1 / GridCell); gx++)
             for (int gz = (int)MathF.Floor(z0 / GridCell); gz <= (int)MathF.Floor(z1 / GridCell); gz++)
                 if (grid.TryGetValue((gx, gz), out var l))
                     foreach (var (q, _, road) in l)
-                        if (q.X > x0 && q.X < x1 && q.Y > z0 && q.Y < z1 && counts(road) && Inside(q, zl)) n++;
+                        if (q.X > x0 && q.X < x1 && q.Y > z0 && q.Y < z1 && counts(road) && (Inside(q, zl) || rim > 0 && DistToPoly(q, zl) < rim)) n++;
         return n * 2f;
     }
 

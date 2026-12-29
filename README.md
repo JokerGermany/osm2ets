@@ -1032,6 +1032,7 @@ company item, so cargo can be picked up and delivered there:
   if there is none, covered service roads cost 0.3 m of score per metre, and where a depot covers much, the other depot types are tried beside it.
   Of a building of at least 800 m² the depot replaces only the part it covers; the rest stands beside it as up to three halls.
   It keeps off car parks (the covered share costs up to 60 m of score): of one with 1000 m² or more, two thirds or 2000 m² remain, otherwise there is no depot.
+  It keeps off footways and cycleways that lead beyond the company area; it only covers more than 10 m of them if nothing else fits.
   Service ways of the plot between the road and the depot are cut back in front of the access; if that would cut off the access itself, another place is taken.
 - **Surroundings:** OSM buildings (3 m margin), trees and parking triggers inside the depot are dropped; the
   terrain meets the yard with banks (the depot area counts like prefab lanes). Where the yard lies lower than its gates in front of loading docks
