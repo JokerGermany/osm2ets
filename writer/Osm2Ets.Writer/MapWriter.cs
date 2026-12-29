@@ -281,6 +281,7 @@ public static class MapWriter
             OneWayForks.Edges = run => mapping.Resolve(run) is var st ? (st.Width / 2 - st.ModelCenter, st.Width / 2 + st.ModelCenter) : default;
             RestAreas.SetPlans(pending, prefabs);
             if (pending.Any(p => RestAreas.Is(p.Def))) pending = pending.OrderBy(p => RestAreas.Order(p, prefabs)).ToList();
+            var oneways = Junctions.OnewayParts(valid);
             // Gabelungen von Schotterwegen zuletzt: sie richten sich nach den Kreuzungen der Straßen
             foreach (bool gravel in new[] { false, true })
             for (bool progress = true; progress;)
@@ -299,6 +300,7 @@ public static class MapWriter
             }
             if (Junctions.MayReplan && lastReason.Keys.Where(q => !junctionPlans.Contains(q)).SelectMany(q => yields.GetValueOrDefault(q.OsmNode, []))
                     .Where(q => !Junctions.Yielding.Contains(q)).ToHashSet() is { Count: > 0 } more) throw new Junctions.Replan(more);
+            Junctions.KeepOneway(valid, oneways);
             if (Junctions.SurfaceChanges(valid, junctionPlans, run => mapping.Resolve(run).RoadType, prefabs) is var (sc, noTrans) && sc + noTrans.Count > 0)
                 warnings.Add($"Info: {sc} Wechsel zwischen Asphalt und Schotter mit Übergang, {noTrans.Count} ohne: {string.Join(", ", noTrans)}");
             OldRails.Enter(valid, oldRails, run => mapping.Resolve(run).Offset);
@@ -369,7 +371,7 @@ public static class MapWriter
                 var p0 = ToVector(pts[0]);
                 // kleiner Kreisverkehr: zwei Stücke, die in der Breite genau passen, wenn der Platz reicht
                 Interchanges.PrefabDef? second = null;
-                if (narrowing && jp.Def == SmallRounds.Tee && (st ? ar.End : ar.Start)?.Kind == "prefab" && Interchanges.ArcLengthOf(ar) >= SmallRounds.TransLength + SmallRounds.TransRest)
+                if (narrowing && SmallRounds.Is(jp.Def) && (st ? ar.End : ar.Start)?.Kind == "prefab" && Interchanges.ArcLengthOf(ar) >= SmallRounds.TransLength + SmallRounds.TransRest)
                 {
                     bool plain = Junctions.Unmarked(st ? ar.Runs[0] : ar.Runs[^1]); L = SmallRounds.TransLength;
                     (transDef, second) = plain ? (Junctions.Plain(SmallRounds.TransWide), Junctions.Plain(SmallRounds.TransSlim)) : (SmallRounds.TransWide, SmallRounds.TransSlim);
@@ -386,7 +388,7 @@ public static class MapWriter
                     return Relax.Tightest(new Vector2(pk.X, pk.Z) + o * L, o, far, Vector2.Normalize(into)) < 1 / Junctions.PairNarrow;
                 }
                 bool atPrefab = (st ? ar.End : ar.Start)?.Kind == "prefab";
-                if (second is null && Interchanges.ArcLengthOf(ar) < L + (atPrefab && (dirtArm || (jp.Def == SmallRounds.Tee || Junctions.IsLevelCrossing(jp.Def)) && Reaches()) ? Junctions.TransRestPrefab : Junctions.TransRest)) continue;
+                if (second is null && Interchanges.ArcLengthOf(ar) < L + (atPrefab && (dirtArm || (SmallRounds.Is(jp.Def) || Junctions.IsLevelCrossing(jp.Def)) && Reaches()) ? Junctions.TransRestPrefab : Junctions.TransRest)) continue;
                 // Übergang auf der Achse des Prefab-Arms (nicht der Feldwegrichtung), danach ein Bogen zurück auf den
                 // Feldweg – so lang, wie Feldweg und Umgebung zulassen (TransBendMax…TransBendMin m vom Knoten, keine
                 // andere Straße näher als TransClear m)

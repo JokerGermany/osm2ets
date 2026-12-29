@@ -385,7 +385,7 @@ In addition, in every level (`extras` and `industry` in the profile):
    - Open ends continue as long as they can be seen from a drivable road of the level
      (`extras.visible_sight_m`, default 300 m sight distance, 0 = off): line of sight from 2.5 m above the road, blocked
      by terrain, OSM buildings and forest (more than 10 m below the treetops, 15 m above the ground). Hidden gaps up to 40 m are bridged; at nodes it goes straight on, otherwise
-     into all branches, at most four times the sight distance. The same holds for foot and cycle ways. Roads (no tracks, service roads or foot ways) go on while they can be seen from `extras.visible_sight_far_m` (400 m), so that a road beside the motorway does not end because its distance changes by a few metres. Where the terrain is too steep the end stays open. Needs
+     into all branches, at most four times the sight distance. The same holds for foot and cycle ways. Roads (no tracks, service roads or foot ways) go on while they can be seen from `extras.visible_sight_far_m` (400 m), so that a road beside the motorway does not end because its distance changes by a few metres. Of a roundabout in sight, the whole ring and the first 80 m of all its roads belong to the map (`extras.visible_round_arm_m`). Where the terrain is too steep the end stays open. Needs
      a terrain model. What counts is the terrain of the map (smoothed, and next to roads fitted to their height, `terrain.map_surface`), not the raw
      elevation model: a narrow bank beside the motorway, for instance, does not exist there and so hides nothing. On bridges the eye sits above the deck.
    - In addition, all roads, tracks, foot and cycle ways that can be seen from that distance, even if no part of them lies within
@@ -877,6 +877,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - A roundabout with a radius of 7–13 m and exactly three roads becomes the prefab `un_14099` (off: `OSM2ETS_NO_SMALL_ROUNDS=1`). Other ways run on under its edge. It turns by up to 8° towards a short
   third arm, so that the transition to a narrow road fits there: `un_1403j` and `un_1403k` in a row (30 m, asphalt `asp_rough_05` like all universal prefabs, as wide as arm and road), for which a T junction right
   behind it moves away by up to 7 m; without the room `ch_4203b` (20 m).
+  With four roads at about right angles, each at least 50 m long, and a radius of 10.5–17 m it becomes `un_14001` (four arms, 40 m).
 - Two carriageways of a classified road at most 9.5 m apart with crossings between them become one four-lane road (`ger29`) with the split `ch_4201a`, the
   transition `2i03b` and T junctions `un_1409t` (off: `OSM2ETS_NO_TWINMERGE=1`).
 - Two junctions close together: the one with the more important road is placed first, the other turns and slides until the curve between them is wide enough

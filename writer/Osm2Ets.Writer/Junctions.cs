@@ -2925,7 +2925,7 @@ public static partial class Junctions
     public static Interchanges.PrefabDef Plain(Interchanges.PrefabDef d) => d == MinimTrans || d == XMM.Prefab || SmallRounds.WideFirst(d) ? d with { Variant = "no_lines" } : d;
     public static bool UseMinimTrans = Environment.GetEnvironmentVariable("OSM2ETS_NO_MINIM_TRANS") != "1";
     /// <summary>Ist der Arm am Prefab-Knoten <paramref name="node"/> so breit wie eine Landstraße?</summary>
-    public static bool WideArm(Def d, ushort node) => IsLevelCrossing(d) && !IsNarrowCrossing(d) && d.Through.Contains(node) || RestAreas.IsTee(d) && node == d.Side[0] || d == SmallRounds.Tee || d == TR2 && node == d.Side[0] || d == TR1 || d == XR1 || d == XDIRT || d == TENTER
+    public static bool WideArm(Def d, ushort node) => IsLevelCrossing(d) && !IsNarrowCrossing(d) && d.Through.Contains(node) || RestAreas.IsTee(d) && node == d.Side[0] || SmallRounds.Is(d) || d == TR2 && node == d.Side[0] || d == TR1 || d == XR1 || d == XDIRT || d == TENTER
         || (d == TMINIM || d == XMINIM || FieldT is not null && d == FieldT) && d.Through.Contains(node)
         || (d == UNTL || d == UNTR || d == TRIGHT || d == T21L || d == T21R) && d.Side.Contains(node);
     public const float CrossTransMinimLength = 5f;
@@ -3760,6 +3760,27 @@ public static partial class Junctions
             acc += len;
         }
         return at;
+    }
+
+    /// <summary>Service-Weg, der ein Stück weit Einbahnstraße ist: Punkt der Grenze, Läufe davor und danach, Anfang und Ende. Der
+    /// Anschlussbogen an einer Kreuzung ersetzt sonst den kurzen letzten Lauf durch den davor (<see cref="KeepOneway"/>).</summary>
+    public sealed record OnewayPart(RoadEntry R, Vector2 At, RunEntry Before, RunEntry After, Vector2 Start, Vector2 End);
+
+    public static List<OnewayPart> OnewayParts(List<RoadEntry> roads) =>
+        [.. roads.Where(r => !r.Closed && r.Runs.Count == 2 && r.Runs.All(x => x.Highway == "service") && r.Runs[0].Oneway != r.Runs[1].Oneway)
+            .Select(r => new OnewayPart(r, P(r.Points[r.Runs[1].From]), r.Runs[0], r.Runs[1], P(r.Points[0]), P(r.Points[^1])))];
+
+    /// <summary>Verlorene Einbahn-Abschnitte wieder herstellen: am Punkt, der der alten Grenze am nächsten liegt.</summary>
+    public static int KeepOneway(List<RoadEntry> roads, List<OnewayPart> parts)
+    {
+        int n = 0;
+        foreach (var (r, at, before, after, start, end) in parts)
+        {
+            if (!roads.Contains(r) || r.Runs.Count != 1 || r.Points.Count < 3 || Vector2.Distance(P(r.Points[0]), start) > Vector2.Distance(P(r.Points[0]), end)) continue;
+            int k = Enumerable.Range(1, r.Points.Count - 2).MinBy(i => Vector2.Distance(P(r.Points[i]), at));
+            r.Runs = [before.Span(0, k), after.Span(k, r.Points.Count - 1)]; n++;
+        }
+        return n;
     }
 
     private static List<double[]> CutNear(RoadEntry r, bool atStart, float s)

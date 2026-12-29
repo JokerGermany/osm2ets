@@ -250,6 +250,7 @@ def parse_profile(data: dict, source: str = "<profil>") -> Profile:
         "visible_join_m": _float(ext, "visible_join_m", "extras", default=150.0, positive=False),
         "visible_link_m": _float(ext, "visible_link_m", "extras", default=50.0, positive=False),
         "visible_round_m": _float(ext, "visible_round_m", "extras", default=100.0, positive=False),
+        "visible_round_arm_m": _float(ext, "visible_round_arm_m", "extras", default=80.0, positive=False),
         "visible_closed": bool(ext.get("visible_closed", True)),
         "visible_driveway_m": _float(ext, "visible_driveway_m", "extras", default=150.0, positive=False),
         "visible_driveway_far_m": _float(ext, "visible_driveway_far_m", "extras", default=300.0, positive=False),

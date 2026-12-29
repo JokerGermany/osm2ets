@@ -395,7 +395,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
                                       link_m=ext["visible_link_m"] * profile.scale_h, join_m=ext["visible_join_m"] * profile.scale_h,
                                       stretch_m=ext["visible_stretch_m"] * profile.scale_h, rests=rests, near_only=near_only, twins=sw_detach,
                                       blocked=frozenset(ends_stats["partial_src"]) if ends_stats else frozenset(),
-                                      round_m=ext["visible_round_m"] * profile.scale_h)
+                                      round_m=ext["visible_round_m"] * profile.scale_h, round_arm_m=ext["visible_round_arm_m"] * profile.scale_h)
             if ends_stats and ends_stats["partial"]:
                 from .extras import close_end_gaps
                 done = vis_stats["continued"]           # dort schließt schon ein Sichtstück an

@@ -6662,6 +6662,21 @@ static void SmallRoundabout()
     var s = plan.NodePos[plan.NodeOf[2]]; Check(MathF.Abs(s.X - 100) < 0.5f && MathF.Abs(s.Z - 68.6f) < 0.5f, $"Südarm bei {s}");
     // zu groß, zu schräg: Ring bleibt
     foreach (var l in new[] { Build(20), Build(9.5, 225) }) Check(SmallRounds.Prepare(l) == 0 && l.Count == 8, "Ring ersetzt");
+    // vier Straßen, Radius 13,2 m: das Prefab mit vier Armen; ist eine zu kurz oder sind es nur drei, bleibt der Ring
+    foreach (var (reach, three) in new[] { (80.0, false), (30, false), (80, true) })
+    {
+        var lot = Build(13.2); int count = lot.Count; var north = lot.Single(r => r.Id == "yard"); north.Points[^1] = [100, 0, 50 - reach]; if (!three) north.Runs[0].Highway = "residential";
+        bool fits = reach > 50 && !three; Check(SmallRounds.Prepare(lot) == (fits ? 1 : 0) && lot.Count == (fits ? 4 : count), $"{reach} m, drei {three}: {lot.Count} Straßen");
+        if (!fits) continue;
+        long at = SmallRounds.Nodes.Single(); Junctions.Reset(); var made = SmallRounds.PlanAt(at, lot.Select(r => (R: r, AtStart: r.Start!.OsmNode == at)).ToList())!;
+        using var big = FakePrefabs((SmallRounds.Cross.Prefab, [(new(0, 0, 36), -Vector3.UnitZ), (new(-36, 0, 0), Vector3.UnitX), (new(0, 0, -36), Vector3.UnitZ), (new(36, 0, 0), -Vector3.UnitX)]));
+        Check(made.Def == SmallRounds.Cross && Junctions.Prepare(made, big, out _) && made.Arms.Take(2).All(x => x.Road.Runs[0].Highway == "tertiary"), "nicht gesetzt");
+        for (int i = 0; i < 4; i++) { var v = made.NodePos[made.NodeOf[i]] - made.Anchor; Check(Vector2.Dot(Vector2.Normalize(new(v.X, v.Z)), Vector2.Normalize(made.Arms[i].Away)) > 0.95f, $"Arm {made.Arms[i].Road.Id} am falschen Knoten"); }
+    }
+    // Service-Weg, der am Ende Einbahnstraße ist: Hat der Anschlussbogen den Abschnitt geschluckt, kommt er an derselben Stelle wieder
+    var aisle = TwoWay("lane", "service", 21, 22, null, (0, 0), (40, 0), (80, 0)); aisle.Runs = [aisle.Runs[0].Span(0, 1), aisle.Runs[0].Span(1, 2)]; aisle.Runs[1].Oneway = true;
+    var kept = Junctions.OnewayParts([aisle]); aisle.Points = [.. Enumerable.Range(0, 9).Select(i => new double[] { 10 * i, 0, 0 })]; aisle.Runs = [aisle.Runs[0].Span(0, 8)];
+    Check(Junctions.KeepOneway([aisle], kept) == 1 && aisle.Runs is [{ Oneway: false, From: 0, To: 4 }, { Oneway: true, From: 4, To: 8 }], $"Läufe {string.Join(" ", aisle.Runs.Select(x => $"{x.From}–{x.To} {x.Oneway}"))}");
     SmallRounds.Nodes.Clear(); SmallRounds.Rest.Clear(); Junctions.Reset();
 }
 

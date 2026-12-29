@@ -1041,7 +1041,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                   cut_nodes=frozenset(), cut_m: float = 0.0, label: str = "Sichtstücke",
                   bend_gap: float = BEND_GAP, in_sight=None, sight_m: float = 0.0, through_m: float = 0.0,
                   link_m: float = 0.0, join_m: float = 0.0, stretch_m: float = 0.0, rests=None, near_only=frozenset(),
-                  twins=None, round_m: float = 0.0, include=(), in_far_sight=None) -> dict:
+                  twins=None, round_m: float = 0.0, include=(), in_far_sight=None, round_arm_m: float = 0.0) -> dict:
     """5. Straßen, die man von der Strecke aus sieht oder die unmittelbar daneben liegen.
 
     Straßen, die nicht zur Auswahl gehören (Klasse in ``classes``), werden mit aufgenommen:
@@ -1082,6 +1082,8 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
     - Mit ``link_m``: Lücken im Netz bis zu dieser Länge – vom Ende eines aufgenommenen Stücks bis zum nächsten
       Knoten mit einer aufgenommenen Straße, oder eine ganze Kante zwischen zwei solchen Knoten. Einer der Knoten darf auch das
       Ende eines aufgenommenen Fußwegs sein, der dort sonst aufhört (``twins``: dessen eigener Knoten → OSM-Knoten).
+
+    - Mit ``round_arm_m``: Von einem gezeigten Kreisverkehr der ganze Ring und so viel von jeder seiner Straßen.
 
     - Mit ``round_m``: Hört ein mindestens ``min_m`` langes Stück mitten auf einer Kante auf und fehlen bis zum nächsten Knoten höchstens
       so viele Meter, gehört auch der Rest dazu – ein Feldweg soll nicht mitten in der Wiese enden, nur weil eine Kuppe ihn verdeckt.
@@ -1537,6 +1539,50 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                 stats["sight_m"] += abs(last - s)
                 stats["sight_ends"] += 1
         stats["sight_m"] = round(stats["sight_m"])
+
+    # --- Kreisverkehre: Ist ein Stück des Rings zu sehen, gehören der ganze Ring und der Anfang aller seiner Straßen dazu. Mit nur
+    # zweien davon wäre es kein Kreisverkehr, sondern eine kurz geteilte Straße.
+    stats["round_arms"] = 0
+    if in_sight is not None and round_arm_m > 0:
+        def ring(ei):
+            return net.edges[ei].way.tags.get("junction") in ("roundabout", "circular")
+
+        todo = [ei for ei in cover if ring(ei)]
+        rings = set(todo)
+        while todo:
+            ei = todo.pop()
+            ids, _, cum = geo(ei)
+            add(ei, 0.0, cum[-1], False)
+            for n in (ids[0], ids[-1]):
+                for ej, _ in net.adjacency.get(n, ()):
+                    if ej in rings or not usable(net.edges[ej]) or geo(ej) is None:
+                        continue
+                    if ring(ej):
+                        rings.add(ej)
+                        todo.append(ej)
+                    elif net.edges[ej].highway not in FAR_NOT:
+                        # über kurze Kanten hinweg geradeaus weiter
+                        left, ek, node, seen_e = round_arm_m, ej, n, set()
+                        while left > 1 and ek is not None:
+                            seen_e.add(ek)
+                            kids, kp, kc = geo(ek)
+                            fw = kids[0] == node
+                            take = min(left, kc[-1])
+                            add(ek, 0.0 if fw else kc[-1] - take, take if fw else kc[-1], False)
+                            left -= take
+                            node = kids[-1] if fw else kids[0]
+                            h0 = heading(kp[-2], kp[-1]) if fw else heading(kp[1], kp[0])
+                            best = None
+                            for em, end in net.adjacency.get(node, ()):
+                                if em in seen_e or ring(em) or not usable(net.edges[em]) or geo(em) is None or net.edges[em].highway in FAR_NOT:
+                                    continue
+                                f = geo(em)[1]
+                                h1 = heading(f[0], f[1]) if end == 0 else heading(f[-1], f[-2])
+                                turn = abs((h1 - h0 + math.pi) % (2 * math.pi) - math.pi)
+                                if turn <= math.radians(45) and (best is None or turn < best[0]):
+                                    best = (turn, em)
+                            ek = best[1] if best and node not in sel_nodes else None
+                        stats["round_arms"] += 1
 
     # --- kurze Lücken im Netz: Endet ein gezeigtes Stück höchstens link_m vor einem Knoten, an dem schon eine gezeigte Straße
     # liegt, geht es bis dorthin weiter; ebenso ganze Kanten zwischen zwei solchen Knoten (die letzten 10 m eines asphaltierten

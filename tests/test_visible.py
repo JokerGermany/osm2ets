@@ -500,6 +500,41 @@ def test_visible_piece_goes_on_while_in_sight(profile):
     assert 200 < net_far["tertiary"] < 220 and net_far["track"] < 120 and net_far["footway"] < 120
 
 
+def test_roundabout_comes_with_all_its_roads(profile):
+    """Von einem Kreisverkehr ist nur eine Straße zu sehen: Der ganze Ring und der Anfang der anderen Straßen gehören dazu."""
+    from array import array
+
+    from osm2ets.extras import local_xy, visible_roads
+    from osm2ets.network import Network
+    from osm2ets.osmread import Way
+
+    def way(i, nodes, **tags):
+        return Way(id=i, nodes=array("q", nodes), tags={"highway": "tertiary", **tags})
+
+    loc = {1: _pt(-300, 0), 2: _pt(300, 0), 3: _pt(0, 0), 10: _pt(0, 187), 11: _pt(13, 200), 12: _pt(0, 213), 13: _pt(-13, 200),
+           20: _pt(20, 200), 21: _pt(300, 200), 22: _pt(0, 500), 23: _pt(-300, 200)}
+    ways = [way(1, [1, 3, 2], highway="secondary"), way(2, [3, 10]), way(3, [10, 11, 12, 13, 10], junction="roundabout", oneway="yes"),
+            way(4, [11, 20]), way(5, [20, 21]), way(6, [12, 22]), way(7, [13, 23], highway="footway")]
+
+    def run(**kw):
+        net = Network(ways, profile)
+        for e in net.edges:
+            if e.way.id == 1:
+                e.role = "core"
+        st = visible_roads(net, local_xy(loc), loc, frozenset({"tertiary", "footway"}), 0.0, 60.0,
+                           in_sight=lambda lon, lat: (lat - LAT) / DY < 195, sight_m=300.0, **kw)
+        ll = {**loc, **st["locations"]}
+        out = {}
+        for e in [e for e in net.edges if e.role == "visible"] + st["partial"]:
+            p = [((ll[n][0] - 11.5) / DX, (ll[n][1] - LAT) / DY) for n in e.node_ids()]
+            out[e.way.id] = out.get(e.way.id, 0) + sum(math.dist(a, b) for a, b in zip(p, p[1:]))
+        return out
+
+    got = run(round_arm_m=80.0)
+    assert 70 < got[3] < 76 and 75 < got[4] + got[5] < 85 and 75 < got[6] < 85 and 7 not in got
+    assert not {5, 6} & set(run())
+
+
 def test_hidden_through_road_gives_a_junction(profile):
     """Straße und abzweigender Schotterweg: Die geradeaus weiterführende, sonst verborgene Straße kommt 60 m weit dazu."""
     from array import array

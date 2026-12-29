@@ -157,6 +157,8 @@ extras:
   #    Hört ein Stück mitten auf einem Weg auf, weil der Rest verdeckt ist, und fehlen bis zum nächsten Knoten (Hof, Abzweig)
   #    höchstens so viele Meter, gehört auch der Rest dazu. 0 = aus.
   visible_round_m: 100
+  #    Ist ein Kreisverkehr zu sehen, kommt so viel von jeder seiner Straßen dazu, damit er als Kreisverkehr gebaut werden kann. 0 = aus.
+  visible_round_arm_m: 80
   #    Auch gesperrte Straßen und Feldwege (access=no|private) und Fahrgassen (service=parking_aisle) abseits der Parkplätze
   #    zeigen, die man sieht. Befahrbar werden sie dadurch nicht.
   visible_closed: true
