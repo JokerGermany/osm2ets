@@ -172,10 +172,26 @@ internal static class WalksBeside
         res.Add(l[^1]); return res;
     }
 
+    /// <summary>Führt der Weg an dem Kreisverkehr mit der Mitte <paramref name="c"/> um die Ecke zwischen zwei Armen (Winkel im Uhrzeigersinn)? Er
+    /// liegt nahe am Ring und kommt keinem der beiden Arme näher als 15°.</summary>
+    internal static bool Around(RoundPathEntry w, Vector2 c, float from, float to)
+    {
+        const float Margin = 15 * MathF.PI / 180, Reach = 36; float len = 0;
+        static float Turn(float a) { while (a < 0) a += 2 * MathF.PI; while (a >= 2 * MathF.PI) a -= 2 * MathF.PI; return a; }
+        float span = Turn(to - from);
+        for (int i = 1; i < w.Points.Count; i++)
+        {
+            Vector2 a = new((float)w.Points[i - 1][0], (float)w.Points[i - 1][^1]), b = new((float)w.Points[i][0], (float)w.Points[i][^1]), q = (a + b) / 2 - c;
+            if (q.Length() < Reach && Turn(MathF.Atan2(q.Y, q.X) - from) is var t && t > Margin && t < span - Margin) len += Vector2.Distance(a, b);
+        }
+        return len > 8;
+    }
+
     public static int Built, Rerouted; public static float Metres;
 
     public static List<RoadEntry> Plan(List<RoadEntry> valid, Dictionary<RoadEntry, ResolvedStyle[]> styles, List<Junctions.Plan> plans, Interchanges.PpdSource src,
-                                       IReadOnlyDictionary<(Junctions.Plan, int), Trans> trans, List<BuildingEntry> buildings)
+                                       IReadOnlyDictionary<(Junctions.Plan, int), Trans> trans, List<BuildingEntry> buildings,
+                                       List<RoundPathEntry>? roundPaths = null)
     {
         Built = 0; Rerouted = 0; Metres = 0; var res = new List<RoadEntry>();
         if (!Enabled) return res;
@@ -203,7 +219,9 @@ internal static class WalksBeside
         {
             int n = p.NodePos.Length;
             if (n < 2 || p.Inward.Length < n || Junctions.IsGravel(p.Def) || Junctions.IsSurfaceChange(p.Def) || RestAreas.IsTee(p.Def) || Junctions.OwnWalks(p.Def)) continue;
-            if (!p.Arms.Any(a => a.Road is { Runs.Count: > 0 } r && r.Runs.Any(x => x.Sidewalk is not null))) continue;
+            // Kreisverkehr: auch Ecken, um die in OSM ein eigener Fußweg führt
+            bool round = SmallRounds.Is(p.Def) && roundPaths is { Count: > 0 };
+            if (!round && !p.Arms.Any(a => a.Road is { Runs.Count: > 0 } r && r.Runs.Any(x => x.Sidewalk is not null))) continue;
             List<List<Vector3>> lines;
             try { lines = PrefabFootprint.LinesFromNodes(src.Get(p.Def.Prefab.PpdPath), p.NodePos, 0).Where((_, i) => i % 3 == 0).ToList(); } catch (FileNotFoundException) { continue; }
             var c = new Vector2(p.NodePos.Average(q => q.X), p.NodePos.Average(q => q.Z));
@@ -229,7 +247,7 @@ internal static class WalksBeside
                 bool over = n >= 3 && Track(m);
                 if (over) { int t = m; m = Enumerable.Range(0, n).Where(j => j != k && j != t).MinBy(j => Turn(ang[j] - ang[k])); if (Track(m)) continue; }
                 bool atK = Junctions.SidewalkAt(p, k, true), atM = Junctions.SidewalkAt(p, m, false);
-                if (!atK && !atM) continue;
+                if (!atK && !atM && !(round && roundPaths!.Any(w => Around(w, c, ang[k], ang[m])))) continue;
                 int corner = over ? -1 : Enumerable.Range(0, n).FirstOrDefault(i => Junctions.CornerNodes(i, n) is var (a, b) && (a == k && b == m || a == m && b == k), -1);
                 if (n >= 3 && corner >= 0 && (src.CornerToken(p.Def.Prefab.Unit, corner, "sw_a") is not null
                     || Junctions.SidewalkEnds.ContainsKey(p) && src.CornerToken(p.Def.Prefab.Unit, corner, "sw_c") is not null)) continue;

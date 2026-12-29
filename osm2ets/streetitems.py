@@ -140,6 +140,37 @@ def street_item_entries(input_path: str, profile, projector) -> tuple[list, dict
     return out, {"read": len(out), "by_kind": by_kind}
 
 
+#: So nah (m) an der Mitte eines Kreisverkehrs gehört ein Fußweg zu ihm; weiter reicht das Prefab mit seinen Armen nicht
+ROUND_PATH_M = 36.0
+
+
+def round_path_entries(input_path: str, profile, projector, roads: list) -> list:
+    """[{osm, points [[x, z], …]}] – Fuß- und Radwege, die an einem Kreisverkehr der Karte um eine Ecke führen und nicht selbst in der Karte
+    liegen (von der Strecke aus nicht zu sehen). Der Writer baut dort den Gehweg am Rand seines Prefabs. Ohne Überwege."""
+    rings: dict = {}
+    for r in roads:
+        for run in r["runs"]:
+            if run.get("roundabout"):
+                for w in run.get("osm_ways") or []:
+                    rings.setdefault(w, []).extend(r["points"][run["from"]:run["to"] + 1])
+    if not rings:
+        return []
+    mids = [((min(p[0] for p in q) + max(p[0] for p in q)) / 2, (min(p[2] for p in q) + max(p[2] for p in q)) / 2) for q in rings.values()]
+    shown = {w for r in roads for run in r["runs"] for w in run.get("osm_ways") or []}
+    out = []
+    for w in osmium.FileProcessor(input_path, osmium.osm.NODE | osmium.osm.WAY).with_locations():
+        if not w.is_way() or w.id in shown or w.tags.get("highway") not in ("footway", "path", "cycleway") or "crossing" in (w.tags.get("footway"), w.tags.get("cycleway"), w.tags.get("path")):
+            continue
+        pts = [(nd.lon, nd.lat) for nd in w.nodes if nd.location.valid()]
+        if len(pts) < 2:
+            continue
+        xy = projector.forward(np.array([p[0] for p in pts], float), np.array([p[1] for p in pts], float)) / profile.scale_h
+        line = [[round(float(x), 2), round(float(-y), 2)] for x, y in xy]
+        if any(math.dist(m, p) < ROUND_PATH_M for m in mids for p in line):
+            out.append({"osm": f"w{w.id}", "points": line})
+    return sorted(out, key=lambda e: int(e["osm"][1:]))
+
+
 def wall_entries(input_path: str, profile, projector) -> tuple[list, dict]:
     """[{osm, barrier, wall, material, height, layer, points [[x, z], …]}] – Mauern (barrier=wall), Stützmauern (retaining_wall, rechts tiefer) und Zäune (fence) in Wegrichtung, Spielkoordinaten (z = Süden).
 

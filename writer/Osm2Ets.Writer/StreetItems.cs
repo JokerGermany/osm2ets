@@ -27,6 +27,13 @@ public sealed class StreetItemEntry
     public List<string> Materials { get; set; } = [];
 }
 
+/// <summary>Fußweg an einem Kreisverkehr: Punkte [x, z].</summary>
+public sealed class RoundPathEntry
+{
+    public string Osm { get; set; } = "";
+    public List<double[]> Points { get; set; } = [];
+}
+
 /// <summary>Modell eines Objekts an der Straße (Zuordnung "street_items").</summary>
 public sealed class StreetItemSpec
 {

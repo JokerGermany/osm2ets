@@ -732,7 +732,7 @@ public static class MapWriter
         // Gehwege an Prefabs, die keine haben (Kreisverkehre, Übergänge, kleine Einmündungen)
         if (prefabs is not null)
         {
-            var walks = WalksBeside.Plan(valid, styles, junctionPlans, prefabs, fieldCuts.ToDictionary(kv => kv.Key, kv => new WalksBeside.Trans(kv.Value.P, kv.Value.U)), input.Buildings);
+            var walks = WalksBeside.Plan(valid, styles, junctionPlans, prefabs, fieldCuts.ToDictionary(kv => kv.Key, kv => new WalksBeside.Trans(kv.Value.P, kv.Value.U)), input.Buildings, input.RoundPaths);
             foreach (var e in walks)
             {
                 valid.Add(e);

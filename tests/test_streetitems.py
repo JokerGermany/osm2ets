@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Objekte an der Straße (streetitems): Bushaltestellen, Laternen, Briefkästen, Container, Hydranten, Notrufsäulen; Abbiegepfeile."""
+import numpy as np
 import pytest
 
 from osm2ets.pipeline import build
@@ -86,3 +87,23 @@ def test_level_crossings(tmp_path, profile):
     got = build(str(write_osm(tmp_path / "a.osm", nodes, WAYS)), profile, "L1")["level_crossings"]
     assert [(e["osm"], e["barrier"], e["light"], e["saltire"]) for e in got] == [("n900", "half", True, True), ("n901", None, False, False)]
     assert got[0]["position"][1] > got[1]["position"][1]        # weiter nördlich = kleineres z
+
+
+def test_round_paths(tmp_path, profile):
+    """Fußweg um einen Kreisverkehr, der nicht in der Karte liegt: mit Lage; Überweg, gezeigter und weit entfernter Weg nicht."""
+    from osm2ets.geometry import Projector
+    from osm2ets.streetitems import round_path_entries
+
+    lon, lat = NODES[2][:2]
+    d = 0.0002          # 14 m nach Osten, 22 m nach Norden
+    nodes = {1: (lon + d, lat), 2: (lon, lat + d), 3: (lon + 0.01, lat), 4: (lon + 0.01, lat + d)}
+    ways = [(10, [1, 2], {"highway": "path"}), (11, [2, 1], {"highway": "footway", "footway": "crossing"}), (12, [1, 2], {"highway": "footway"}),
+            (13, [3, 4], {"highway": "path"}), (14, [1, 2], {"highway": "service"})]
+    pr = Projector(profile.crs, profile.origin_lonlat)
+    x, y = (float(v) / profile.scale_h for v in pr.forward(np.array([lon]), np.array([lat]))[0])
+    roads = [{"points": [[x - 13, 0, -y], [x + 13, 0, -y]], "runs": [{"roundabout": True, "osm_ways": [5], "from": 0, "to": 1}]},
+             {"points": [[x, 0, -y], [x, 0, -y + 5]], "runs": [{"roundabout": None, "osm_ways": [12], "from": 0, "to": 1}]}]
+    f = str(write_osm(tmp_path / "r.osm", nodes, ways))
+    got = round_path_entries(f, profile, pr, roads)
+    assert [e["osm"] for e in got] == ["w10"] and 10 < got[0]["points"][0][0] - x < 18
+    assert round_path_entries(f, profile, pr, roads[1:]) == []

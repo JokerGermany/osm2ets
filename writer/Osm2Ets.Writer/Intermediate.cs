@@ -48,6 +48,8 @@ public sealed class IntermediateFile
     public SignsEntry Signs { get; set; } = new();
     /// <summary>Bushaltestellen, Laternen, Briefkästen, Wertstoffcontainer, Hydranten, Notrufsäulen (<see cref="Osm2Ets.Writer.StreetItems"/>).</summary>
     public List<StreetItemEntry> StreetItems { get; set; } = [];
+    /// <summary>Fußwege an Kreisverkehren, die nicht selbst in der Karte liegen (<see cref="Osm2Ets.Writer.WalksBeside"/>).</summary>
+    public List<RoundPathEntry> RoundPaths { get; set; } = [];
     /// <summary>Mauern und Lärmschutzwände (<see cref="Osm2Ets.Writer.Walls"/>).</summary>
     public List<WallEntry> Walls { get; set; } = [];
     /// <summary>Tore und Schranken (<see cref="Osm2Ets.Writer.Gates"/>).</summary>

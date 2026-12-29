@@ -6673,6 +6673,11 @@ static void SmallRoundabout()
         Check(made.Def == SmallRounds.Cross && Junctions.Prepare(made, big, out _) && made.Arms.Take(2).All(x => x.Road.Runs[0].Highway == "tertiary"), "nicht gesetzt");
         for (int i = 0; i < 4; i++) { var v = made.NodePos[made.NodeOf[i]] - made.Anchor; Check(Vector2.Dot(Vector2.Normalize(new(v.X, v.Z)), Vector2.Normalize(made.Arms[i].Away)) > 0.95f, $"Arm {made.Arms[i].Road.Id} am falschen Knoten"); }
     }
+    // Fußweg um die Ecke zwischen zwei Armen (Osten und Süden): dort ja, an der nächsten Ecke, längs eines Arms und weit weg nicht
+    static RoundPathEntry Trail(params (double X, double Z)[] q) => new() { Points = [.. q.Select(v => new[] { v.X, v.Z })] };
+    var around = Trail((20, 8), (15, 15), (8, 20)); const float right = MathF.PI / 2;
+    Check(WalksBeside.Around(around, default, 0, right) && !WalksBeside.Around(around, default, right, 2 * right) && !WalksBeside.Around(Trail((20, 3), (34, 3)), default, 0, right)
+        && !WalksBeside.Around(Trail((50, 40), (40, 50)), default, 0, right) && WalksBeside.Around(Trail((20, -8), (15, -15), (8, -20)), default, 3 * right, 0), "Fußweg an der Ecke");
     // Service-Weg, der am Ende Einbahnstraße ist: Hat der Anschlussbogen den Abschnitt geschluckt, kommt er an derselben Stelle wieder
     var aisle = TwoWay("lane", "service", 21, 22, null, (0, 0), (40, 0), (80, 0)); aisle.Runs = [aisle.Runs[0].Span(0, 1), aisle.Runs[0].Span(1, 2)]; aisle.Runs[1].Oneway = true;
     var kept = Junctions.OnewayParts([aisle]); aisle.Points = [.. Enumerable.Range(0, 9).Select(i => new double[] { 10 * i, 0, 0 })]; aisle.Runs = [aisle.Runs[0].Span(0, 8)];

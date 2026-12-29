@@ -22,6 +22,7 @@ internal static class PrefabParts
         GiveAny = new(@"^_(giveroad|gvr|gr_)"),   // auch die Teile für einzelne Arme
         Stop = new(@"^_(stopline|stoplines_\d)$"),
         Zebra = new(@"^_crosswalk$");
+    public static readonly string[] RoundParts = ["_prki", "_snga", "_sngb", "_sngc", "_sngd"];
     /// <summary>Teile je Prefab-Unit, wie sie der Editor anbietet.</summary>
     private static readonly Dictionary<string, string[]> Known = new()
     {
@@ -110,6 +111,12 @@ internal static class PrefabParts
         int set = 0, zebra = 0;
         foreach (var p in map.MapItems.Values.OfType<Prefab>())
         {
+            // Kreisverkehr mit vier Armen: innere Randlinie und die Linien der vier Arme (im Editor gewählt)
+            if (p.Model.ToString() == SmallRounds.Cross.Prefab.Unit && Lined(p))
+            {
+                foreach (var x in RoundParts) if (!p.AdditionalParts.Any(t => t.ToString() == x)) p.AdditionalParts.Add(x);
+                set++; continue;
+            }
             if (trackOnly?.Contains(p) == true && !Near(p, mp)) { Bare++; continue; }
             if (Junctions.IsLevelCrossing(p.Model.ToString())) continue;   // Teile gesetzt (Junctions.DressCrossing)
             string[]? parts = null;

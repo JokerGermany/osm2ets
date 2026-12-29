@@ -877,7 +877,7 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
 - A roundabout with a radius of 7–13 m and exactly three roads becomes the prefab `un_14099` (off: `OSM2ETS_NO_SMALL_ROUNDS=1`). Other ways run on under its edge. It turns by up to 8° towards a short
   third arm, so that the transition to a narrow road fits there: `un_1403j` and `un_1403k` in a row (30 m, asphalt `asp_rough_05` like all universal prefabs, as wide as arm and road), for which a T junction right
   behind it moves away by up to 7 m; without the room `ch_4203b` (20 m).
-  With four roads at about right angles, each at least 50 m long, and a radius of 10.5–17 m it becomes `un_14001` (four arms, 40 m).
+  With four roads at about right angles, each at least 50 m long, and a radius of 10.5–17 m it becomes `un_14001` (four arms, 40 m). Its marking parts are `_prki` and `_snga`–`_sngd`. A corner also gets a sidewalk if a foot or cycle way outside the map leads round it (`round_paths[]` in the intermediate file).
 - Two carriageways of a classified road at most 9.5 m apart with crossings between them become one four-lane road (`ger29`) with the split `ch_4201a`, the
   transition `2i03b` and T junctions `un_1409t` (off: `OSM2ETS_NO_TWINMERGE=1`).
 - Two junctions close together: the one with the more important road is placed first, the other turns and slides until the curve between them is wide enough
