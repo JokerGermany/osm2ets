@@ -1030,6 +1030,10 @@ def is_sidewalk_way(tags) -> bool:
     return tags.get("highway") in ("footway", "cycleway", "path") and any(tags.get(k) == "sidewalk" for k in SIDEWALK_KEYS)
 
 
+#: Diese Wege enden an der Sichtweite, auch wenn sie dahinter noch zu sehen wären
+FAR_NOT = FOOT_ONLY | {"track", "service"}
+
+
 def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, near_m: float,
                   extra_edges=(), blocked=frozenset(), tol_m: float = 5.0, gap_m: float = 40.0,
                   min_m: float = 30.0, keep_off_m: float = 15.0, height=None, slope: float = 0.67,
@@ -1037,7 +1041,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                   cut_nodes=frozenset(), cut_m: float = 0.0, label: str = "Sichtstücke",
                   bend_gap: float = BEND_GAP, in_sight=None, sight_m: float = 0.0, through_m: float = 0.0,
                   link_m: float = 0.0, join_m: float = 0.0, stretch_m: float = 0.0, rests=None, near_only=frozenset(),
-                  twins=None, round_m: float = 0.0, include=()) -> dict:
+                  twins=None, round_m: float = 0.0, include=(), in_far_sight=None) -> dict:
     """5. Straßen, die man von der Strecke aus sieht oder die unmittelbar daneben liegen.
 
     Straßen, die nicht zur Auswahl gehören (Klasse in ``classes``), werden mit aufgenommen:
@@ -1060,7 +1064,8 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
       oder einem Fuß-/Radweg enden würde, geht es weiter, solange man es von der Strecke aus
       sieht – das Vierfache von ``sight_m`` am Stück höchstens, verdeckte Lücken bis ``gap_m`` eingeschlossen, an Knoten
       geradeaus, sonst in alle Abzweige; Fuß- und Radwege ebenso.
-      Steile Abschnitte bleiben offen.
+      Steile Abschnitte bleiben offen. ``in_far_sight``: wie ``in_sight``, aber mit größerer Reichweite; damit gehen
+      Straßen (keine Feld-, Service- und Fußwege) weiter, die ein paar Meter außerhalb der Sichtweite neben der Strecke herlaufen.
 
     - Mit ``in_sight`` und ``stretch_m`` dazu alle Straßen, Feld-, Fuß- und Radwege, die man von der Strecke aus sieht, auch wenn kein
       Stück in ``near_m`` liegt oder sie von einem gezeigten Stück nur seitlich abzweigen (eine Wohnstraße mit ihren
@@ -1408,10 +1413,12 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             (la, pa), (lb, pb) = loc[ids[k]], loc[ids[k + 1]]
             return la + t * (lb - la), pa + t * (pb - pa)
 
-        def visible(ei, s):
-            key = (ei, round(s))
+        def visible(ei, s, end=False):
+            """``end``: am offenen Ende eines gezeigten Stücks, dort zählt für Straßen die größere Reichweite."""
+            far = end and in_far_sight is not None and net.edges[ei].highway not in FAR_NOT
+            key = (ei, round(s), far)
             if key not in cache:
-                cache[key] = bool(in_sight(*lonlat(ei, s)))
+                cache[key] = bool((in_far_sight if far else in_sight)(*lonlat(ei, s)))
             return cache[key]
 
         def open_air(ei):
@@ -1447,7 +1454,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
             length = geo(ej)[2][-1]
             for d in np.arange(SIGHT_STEP, max(gap_m - hidden, SIGHT_STEP) + 1e-6, SIGHT_STEP):
                 d = min(d, length)
-                if visible(ej, d if fw else length - d):
+                if visible(ej, d if fw else length - d, True):
                     return True
                 if d >= length:
                     break
@@ -1507,7 +1514,7 @@ def visible_roads(net, xy: dict, loc: dict, classes: frozenset, cross_m: float, 
                     break
                 pos = nxt
                 used += step_len
-                if visible(ei, pos):
+                if visible(ei, pos, True):
                     last, hidden = pos, 0.0
                 else:
                     hidden += step_len

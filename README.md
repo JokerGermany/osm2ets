@@ -385,7 +385,7 @@ In addition, in every level (`extras` and `industry` in the profile):
    - Open ends continue as long as they can be seen from a drivable road of the level
      (`extras.visible_sight_m`, default 300 m sight distance, 0 = off): line of sight from 2.5 m above the road, blocked
      by terrain, OSM buildings and forest (more than 10 m below the treetops, 15 m above the ground). Hidden gaps up to 40 m are bridged; at nodes it goes straight on, otherwise
-     into all branches, at most four times the sight distance. The same holds for foot and cycle ways. Where the terrain is too steep the end stays open. Needs
+     into all branches, at most four times the sight distance. The same holds for foot and cycle ways. Roads (no tracks, service roads or foot ways) go on while they can be seen from `extras.visible_sight_far_m` (400 m), so that a road beside the motorway does not end because its distance changes by a few metres. Where the terrain is too steep the end stays open. Needs
      a terrain model. What counts is the terrain of the map (smoothed, and next to roads fitted to their height, `terrain.map_surface`), not the raw
      elevation model: a narrow bank beside the motorway, for instance, does not exist there and so hides nothing. On bridges the eye sits above the deck.
    - In addition, all roads, tracks, foot and cycle ways that can be seen from that distance, even if no part of them lies within

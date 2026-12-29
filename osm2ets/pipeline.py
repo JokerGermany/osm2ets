@@ -338,6 +338,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
             from .extras import BEND_GAP
             # Sichtlinie: offene Enden der Sichtstücke weiterführen, solange man sie sieht
             seen, sight_m = None, float(ext.get("visible_sight_m", 0)) * profile.scale_h
+            seen_far, far_m = None, max(sight_m, float(ext.get("visible_sight_far_m", 0)) * profile.scale_h)
             if height is not None and sight_m > 0:
                 from .extras import FOOT_ONLY
                 from .network import is_tunnel
@@ -357,14 +358,17 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
                 # nur mit denen, die man dabei sieht
                 from scipy.spatial import cKDTree
                 main_pts = cKDTree(np.concatenate([p for p, _ in lines])) if lines else None
-                others = [o for o in others if main_pts is not None and min(main_pts.query(o[0])[0]) <= 2 * sight_m]
-                surface, tops = map_surface(lines, dem0, profile, sight_m + 50.0, others)
-                sight = read_sight(input_path, surface, pr0, sight_m)
+                others = [o for o in others if main_pts is not None and min(main_pts.query(o[0])[0]) <= 2 * far_m]
+                surface, tops = map_surface(lines, dem0, profile, far_m + 50.0, others)
+                sight = read_sight(input_path, surface, pr0, sight_m, far_m)
                 sight.add_eyes(tops)
-                sight.height, _ = map_surface(lines, dem0, profile, sight_m + 50.0, shown_lines(sight, others))
+                sight.height, _ = map_surface(lines, dem0, profile, far_m + 50.0, shown_lines(sight, others))
 
                 def seen(lon, lat, _s=sight, _pr=pr0):
                     return _s.seen(_pr.forward(np.array([lon]), np.array([lat]))[0])
+                if far_m > sight_m:
+                    def seen_far(lon, lat, _s=sight, _pr=pr0):
+                        return _s.seen(_pr.forward(np.array([lon]), np.array([lat]))[0], far=True)
             # Wege auf angebundenen Firmenflächen: Dort baut der Writer Depot und Hof, von weitem sichtbare Wege kämen ihnen in die Quere
             near_only = set()
             sites = [ca for ca in company_areas if ca.target.reach is not None and len(ca.ring) >= 4]
@@ -387,7 +391,7 @@ def build(input_path: str, profile: Profile, lod_name: str, bbox=None, dem_path=
                     rests.setdefault(src, []).append((cut_id, pn[0] if pn[-1] == cut_id else pn[-1]))
             vis_stats = visible_roads(net2, local_xy(vis_loc), vis_loc, vis_classes, vis_cross, vis_near,
                                       height=height, extra_edges=end_parts, bend_gap=BEND_GAP * profile.scale_h,
-                                      in_sight=seen, sight_m=sight_m, through_m=ext["visible_through_m"] * profile.scale_h,
+                                      in_sight=seen, in_far_sight=seen_far, sight_m=sight_m, through_m=ext["visible_through_m"] * profile.scale_h,
                                       link_m=ext["visible_link_m"] * profile.scale_h, join_m=ext["visible_join_m"] * profile.scale_h,
                                       stretch_m=ext["visible_stretch_m"] * profile.scale_h, rests=rests, near_only=near_only, twins=sw_detach,
                                       blocked=frozenset(ends_stats["partial_src"]) if ends_stats else frozenset(),

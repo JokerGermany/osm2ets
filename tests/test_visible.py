@@ -407,6 +407,9 @@ def test_line_of_sight_buildings_terrain_and_forest():
     s.add_eyes(road)
     assert s.seen((0, 40)) and not s.seen((0, 100)) and s.seen((0, -200)) and not s.seen((0, -320))
     assert not s.seen((180, 0))
+    wide = Sight(flat, 300.0, far_m=400.0)
+    wide.add_eyes(road)
+    assert not wide.seen((0, -320)) and wide.seen((0, -320), far=True) and not wide.seen((0, -420), far=True)
     low = Sight(flat, 300.0, [(box(-50, 50, 60, 60), 1.0)])
     low.add_eyes(road)
     assert low.seen((0, 100))
@@ -463,12 +466,12 @@ def test_visible_piece_goes_on_while_in_sight(profile):
            8: _pt(100, 0), 9: _pt(100, 120), 10: _pt(20, 120), 11: _pt(180, 120), 12: _pt(100, 240)}
     side = []
 
-    def run(**kw):
-        net = Network([way(1, [1, 2, 6, 3], "secondary"), way(2, [2, 4], "track"), way(3, [4, 5], "track"), way(4, [6, 7], "footway")] + side, profile)
+    def run(classes=frozenset({"track", "footway", "path"}), **kw):
+        net = Network([way(1, [1, 2, 8, 6, 3] if "tertiary" in classes else [1, 2, 6, 3], "secondary"), way(2, [2, 4], "track"), way(3, [4, 5], "track"), way(4, [6, 7], "footway")] + side, profile)
         for e in net.edges:
             if e.way.id == 1:
                 e.role = "core"
-        st = visible_roads(net, local_xy(loc), loc, frozenset({"track", "footway", "path"}), 0.0, 60.0, **kw)
+        st = visible_roads(net, local_xy(loc), loc, frozenset(classes), 0.0, 60.0, **kw)
         ll = {**loc, **st["locations"]}
         top = {}
         for e in [e for e in net.edges if e.role == "visible"] + st["partial"]:
@@ -490,6 +493,11 @@ def test_visible_piece_goes_on_while_in_sight(profile):
     assert 250 < dip["track"] < 270
     far = run(in_sight=lambda lon, lat: not 80 < (lat - LAT) / DY < 140 and (lat - LAT) / DY < 250, sight_m=300.0)
     assert 80 < far["track"] < 100
+    # eine Straße geht hinter der Sichtweite weiter, solange man sie aus der größeren Entfernung sieht, Fußweg und Feldweg nicht
+    side[:] = [way(5, [8, 9], "tertiary"), way(8, [9, 12], "tertiary")]
+    net_far = run(in_sight=lambda lon, lat: (lat - LAT) / DY < 100, in_far_sight=lambda lon, lat: (lat - LAT) / DY < 200, sight_m=300.0,
+                  classes={"track", "footway", "path", "tertiary"})
+    assert 200 < net_far["tertiary"] < 220 and net_far["track"] < 120 and net_far["footway"] < 120
 
 
 def test_hidden_through_road_gives_a_junction(profile):

@@ -136,6 +136,9 @@ extras:
   #    befahrbaren Straße der Stufe aus sieht: Sichtlinie mit Geländemodell, Gebäuden und Wald, das
   #    Auge höchstens so weit entfernt, die Verlängerung höchstens viermal so lang. 0 = aus.
   visible_sight_m: 300
+  #    Eine Straße (keine Feld-, Service- und Fußwege), die gezeigt wird und nur wegen dieser Grenze aufhörte, geht weiter, solange man
+  #    sie aus dieser Entfernung sieht: Neben der Autobahn schwankt der Abstand um ein paar Meter. Höchstens visible_sight_m = aus.
+  visible_sight_far_m: 400
   #    Dazu alle Straßen, Feld-, Fuß- und Radwege, die man aus dieser Entfernung sieht, auch ohne ein Stück in visible_near_m
   #    (Wohnstraßen und Zufahrten hinter einem Feld, Abzweige der gezeigten Wege, die Fortsetzung hinter dem Ende einer
   #    Straße der Stufe). Freistehende Stücke, von denen man weniger als so viel sieht, entfallen.

@@ -24,13 +24,14 @@ BATCH = 24
 class Sight:
     """``height(xy)``: Geländehöhe; ``buildings``: [(Ring Nx2, Höhe)]; ``forests``: [(Außenring, [Innenringe])]."""
 
-    def __init__(self, height, range_m: float, buildings=(), forests=()):
+    def __init__(self, height, range_m: float, buildings=(), forests=(), far_m: float = 0.0):
         import shapely
         from shapely import STRtree
         from shapely.geometry import Polygon
         from shapely.validation import make_valid
         self.height = height
         self.range_m = range_m
+        self.far_m = max(far_m, range_m)        # so weit reicht seen(…, far=True)
         self.eyes = np.zeros((0, 3))
 
         def poly(outer, inner=()):
@@ -66,32 +67,32 @@ class Sight:
         new[:, 2] += EYE_M
         self.eyes = np.concatenate([self.eyes, new])
         self.eyes = self.eyes[np.isfinite(self.eyes[:, 2])]
-        # Raster mit der Sichtweite als Zellengröße: je Punkt nur die Augen der Nachbarzellen prüfen
+        # Raster mit der (größeren) Sichtweite als Zellengröße: je Punkt nur die Augen der Nachbarzellen prüfen
         self._cells = {}
-        key = np.floor(self.eyes[:, :2] / self.range_m).astype(int)
+        key = np.floor(self.eyes[:, :2] / self.far_m).astype(int)
         order = np.lexsort((key[:, 1], key[:, 0]))
         if len(order):
             cut = np.flatnonzero((np.diff(key[order], axis=0) != 0).any(axis=1)) + 1
             for part in np.split(order, cut):
                 self._cells[tuple(key[part[0]])] = np.sort(part)
 
-    def _near(self, q):
-        """Augen in höchstens ``range_m`` Entfernung (Nummern, Abstände), das nächste zuerst."""
-        i, j = (int(np.floor(c / self.range_m)) for c in q)
+    def _near(self, q, reach):
+        """Augen in höchstens ``reach`` m Entfernung (Nummern, Abstände), das nächste zuerst."""
+        i, j = (int(np.floor(c / self.far_m)) for c in q)
         near = [self._cells[k] for k in ((i + a, j + b) for a in (-1, 0, 1) for b in (-1, 0, 1)) if k in self._cells]
         if not near:
             return np.zeros(0, int), np.zeros(0)
         idx = np.sort(np.concatenate(near))
         d = np.hypot(self.eyes[idx, 0] - q[0], self.eyes[idx, 1] - q[1])
-        idx, d = idx[d <= self.range_m], d[d <= self.range_m]
+        idx, d = idx[d <= reach], d[d <= reach]
         order = np.argsort(d)
         return idx[order], d[order]
 
-    def seen(self, q) -> bool:
-        """Sieht man den Punkt (x, y) von irgendeinem Auge in höchstens ``range_m`` Entfernung?"""
+    def seen(self, q, far: bool = False) -> bool:
+        """Sieht man den Punkt (x, y) von irgendeinem Auge in höchstens ``range_m`` (``far``: ``far_m``) Entfernung?"""
         q = np.asarray(q, float)
         self.checked += 1
-        idx, d = self._near(q)
+        idx, d = self._near(q, self.far_m if far else self.range_m)
         if not len(idx):
             return False
         z = float(np.asarray(self.height(q[None, :]), float)[0]) + TARGET_M
@@ -154,7 +155,7 @@ def shown_lines(sight: Sight, lines: list) -> list:
     return out
 
 
-def read_sight(input_path: str, height, projector, range_m: float) -> Sight:
+def read_sight(input_path: str, height, projector, range_m: float, far_m: float = 0.0) -> Sight:
     """Sichtprüfung mit den Gebäuden und Wäldern der OSM-Datei. Ist die Datei nicht nach IDs sortiert, zählen nur
     Gebäude aus geschlossenen Wegen."""
     from . import buildings as B
@@ -180,4 +181,4 @@ def read_sight(input_path: str, height, projector, range_m: float) -> Sight:
         read_areas(fr, input_path)
     except RuntimeError:
         fr.forests = []
-    return Sight(height, range_m, blds, [(fwd(o), [fwd(r) for r in inner if len(r) >= 4]) for _, _, o, inner in fr.forests])
+    return Sight(height, range_m, blds, [(fwd(o), [fwd(r) for r in inner if len(r) >= 4]) for _, _, o, inner in fr.forests], far_m)
