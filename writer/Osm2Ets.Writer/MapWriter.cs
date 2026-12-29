@@ -573,6 +573,7 @@ public static class MapWriter
         Overlaps.FootEnds = 0;
         Overlaps.FlatMerges.Clear();
         int branchesTrimmed = Overlaps.TrimBranches(valid, pairs, run => mapping.Resolve(run).Width / 2, warnings);
+        if (Overlaps.TuckYields(valid, run => mapping.Resolve(run).Width / 2) is > 0 and var tucked) warnings.Add($"Info: {tucked} davon treffen die Straße spitz und laufen unter ihren Rand aus");
         Junctions.ClearSlipEnds(valid, junctionPlans);
         if (Overlaps.FlatMerges.Count > 0) warnings.Add($"Info: {Overlaps.FlatMerges.Count} flache Abzweige ohne Kreuzungs-Prefab laufen in die andere Straße aus: {string.Join(", ", Overlaps.FlatMerges)}");
         if (Overlaps.FootEnds > 0) warnings.Add($"Info: {Overlaps.FootEnds} Fußwegenden bis an den Fahrbahnrand geführt");
@@ -1454,7 +1455,7 @@ public static class MapWriter
         // Autobahnen, die aus der Karte hinausführen; auch diese Sperren stehen in der Begleitdatei
         var mapEnds = MapEnds.Apply(map, valid, styles, firstItem, lastItem, input.Signs.MotorwayExits, warnings);
         DeadEndsPlaced = DeadEnds.Apply(map, valid, styles, firstItem, lastItem);
-        if (DeadEndsPlaced.Count > 0) warnings.Add($"Info: {DeadEndsPlaced.Count} Sperrbaken an Straßenenden, die ins Nichts führen (davon {DeadEnds.Networks} vor Sackgassen-Netzen)");
+        if (DeadEndsPlaced.Count > 0) warnings.Add($"Info: {DeadEndsPlaced.Count} Sperrbaken an Straßenenden, die ins Nichts führen (davon {DeadEnds.Networks} vor Sackgassen-Netzen, {DeadEnds.AtEdge.Count} längs am Rand einer Straße{(DeadEnds.AtEdge.Count > 0 ? ": " + string.Join(", ", DeadEnds.AtEdge) : "")})");
         DeadEndsPlaced.AddRange(mapEnds);
         Time("Sperrbaken");
         var towns = new List<Cities.City>();

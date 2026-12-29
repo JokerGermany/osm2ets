@@ -81,7 +81,7 @@ internal static class DeadEnds
     {
         var placed = new List<Placed>();
         var done = new HashSet<INode>();
-        Networks = 0; Passes = null;
+        Networks = 0; Passes = null; AtEdge.Clear();
         var entryOf = new Dictionary<IMapItem, (RoadEntry E, bool AtStart)>();
         foreach (var r in roads)
         {
@@ -496,7 +496,7 @@ internal static class DeadEnds
             }
             // dasselbe an einfachen Knoten ohne Prefab (drei und mehr Straßen, z. B. hinter einem Geheimweg): Arme,
             // hinter denen nichts wieder hinausführt, bekommen eine Sperre am Knoten – nur der äußerste
-            var plain = new List<(RoadEntry E, bool AtStart, HashSet<RoadEntry> Vis)>();
+            var plain = new List<(RoadEntry E, bool AtStart, HashSet<RoadEntry> Vis, RoadEntry? Main)>();
             foreach (var (on, list) in byNode)
             {
                 var at = list.Select(e => (E: e, AtStart: e.Start?.OsmNode == on && e.Start?.Kind is "node" or "trimmed"))
@@ -512,7 +512,7 @@ internal static class DeadEnds
                     if (!(s0 ? first : last).ContainsKey(e0)) continue;
                     var vis = new HashSet<RoadEntry>();
                     var (esc, _) = Explore(null, e0, on, null, vis);
-                    if (!esc) plain.Add((e0, s0, vis));
+                    if (!esc) plain.Add((e0, s0, vis, null));
                 }
             }
             // Abzweig von einer durchgehenden Straße (deren Stücke am Knoten zu einer Straße zusammengefasst sind,
@@ -548,9 +548,9 @@ internal static class DeadEnds
                     if (plain.Any(x => x.E == e0)) continue;
                     var vis = new HashSet<RoadEntry>();
                     var (esc, _) = Explore(null, e0, on, null, vis);
-                    if (!esc) plain.Add((e0, s0, vis));
+                    if (!esc) plain.Add((e0, s0, vis, en.Kind == "trimmed" ? main : null));
                 }
-            foreach (var (e0, s0, _) in plain)
+            foreach (var (e0, s0, _, main0) in plain)
             {
                 if (deadVis.Contains(e0) || plain.Any(o => o.E != e0 && o.Vis.Contains(e0))) continue;   // liegt selbst im Sackgassen-Netz
                 var nd = s0 ? first[e0].Node : last[e0].ForwardNode;
@@ -562,6 +562,14 @@ internal static class DeadEnds
                 if (float.IsNaN(d.X)) continue;
                 var sj = styles[e0][s0 ? 0 : ^1];
                 float half = sj.Width / 2 + Extra;
+                // Abzweig, der am Rand der anderen Straße endet: Sperre längs an ihrem Rand über die ganze Breite der Einfahrt
+                if (main0 is not null && AlongEdge(e0, s0, sj, main0, styles[main0]) is var (ma, mb))
+                {
+                    var along = Buildings.Add(map, new Vector3(ma.X, p.Y, ma.Y), new Vector3(mb.X, p.Y, mb.Y), Scheme); along.Stretch = 1f;
+                    placed.Add(new Placed(along.Uid, e0.Id, s0 ? "start" : "end", (s0 ? e0.Start : e0.End)?.OsmNode, (s0 ? e0.Runs[0] : e0.Runs[^1]).OsmWays, p.X, p.Y, p.Z));
+                    AtEdge.Add(e0.Id); Networks++;
+                    continue;
+                }
                 var at2 = new Vector2(p.X, p.Z) + d * Inset;   // dann hinter die anderen Fahrbahnen schieben (unten)
                 // läuft der Abzweig am Lkw-Parkplatz entlang: Sperre erst, wo er ihn verlässt
                 float leave = ParkingTriggers.LeaveArc(e0, s0, 6f);
@@ -646,6 +654,44 @@ internal static class DeadEnds
     private const float PlainInset = 6f;
     /// <summary>Prefabs, die selbst ein Ziel sind (Tankstellen): ein Netz, das eine erreicht, ist keine Sackgasse.</summary>
     private static readonly HashSet<string> Destinations = [Junctions.GASR.Prefab.Unit, Junctions.GASB.Prefab.Unit, .. Junctions.DepotCatalog.Select(d => d.Prefab.Unit)];
+
+    /// <summary>Straßen, deren Sperre längs am Rand der anderen Straße steht.</summary>
+    public static readonly List<string> AtEdge = [];
+    /// <summary>So weit (m) steht sie neben dem Fahrbahnrand; so weit vom Ende sucht sie ihn; so lang ist sie höchstens.</summary>
+    public const float EdgeStand = 0.3f, EdgeSearch = 25, EdgeLong = 18;
+
+    /// <summary>Anfang und Ende einer Sperre am Rand von <paramref name="main"/>: von da, wo die linke Kante der Einfahrt ihn kreuzt, bis zur rechten.
+    /// null, wo sie ihn nicht beide kreuzen.</summary>
+    internal static (Vector2 A, Vector2 B)? AlongEdge(RoadEntry r, bool atStart, ResolvedStyle own, RoadEntry main, ResolvedStyle[] st)
+    {
+        // Abstand vom Fahrbahnrand (negativ: auf der Straße)
+        float Off(Vector2 q)
+        {
+            float best = float.MaxValue, off = 0;
+            for (int i = 0; i + 1 < main.Points.Count; i++)
+            {
+                var a = new Vector2((float)main.Points[i][0], (float)main.Points[i][2]); var ab = new Vector2((float)main.Points[i + 1][0], (float)main.Points[i + 1][2]) - a; float l = ab.Length();
+                if (l < 1e-3f) continue;
+                float t = Math.Clamp(Vector2.Dot(q - a, ab) / (l * l), 0, 1), d = Vector2.Distance(q, a + ab * t); if (d >= best) continue;
+                var s = st[Math.Min(i, st.Length - 1)]; float side = MathF.Sign(Vector2.Dot(q - a, new Vector2(-ab.Y, ab.X)));   // rechts der Linie
+                (best, off) = (d, d - s.Width / 2 - side * s.ModelCenter);
+            }
+            return off - EdgeStand;
+        }
+        Vector2? Cross(float side)
+        {
+            for (float s = 0; s <= MathF.Min(EdgeSearch, (float)Interchanges.ArcLengthOf(r)); s += 0.1f)
+            {
+                var (p, d, _) = AtArc(r, atStart, s); var q = p + new Vector2(-d.Y, d.X) * side * own.Width / 2;
+                if (Off(q) >= 0) return s == 0 && Off(q) > 1.5f ? null : q;
+            }
+            return null;
+        }
+        if (Cross(1) is not { } a0 || Cross(-1) is not { } b0) return null;
+        float len = Vector2.Distance(a0, b0); if (len < 1 || len + 2 * Extra > EdgeLong) return null;
+        var u = (b0 - a0) / len;
+        return (a0 - u * Extra, b0 + u * Extra);
+    }
 
     /// <summary>Hängt das genannte Ende der Straße an einer anderen Straße oder einem Prefab?</summary>
     static bool Joined(RoadEntry r, bool atStart, Road first, Road last) =>

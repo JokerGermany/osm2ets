@@ -217,6 +217,7 @@ var tests = new List<(string Name, Action Body)>
     ("Getrennte Fahrbahnen mit Kreuzung: vierspurige Straße mit Teilung, Einmündung hinter einer Brücke gerückt, Seitenstraße folgt", TwinRoadsMerged),
     ("Getrennte Fahrbahnen in der Stadt: nur so weit auseinander, dass die Modelle nebeneinander passen", CityTwinsSeparated),
     ("Kleiner Kreisverkehr mit drei Straßen: Ring weg, Prefab in der Mitte, Zufahrt endet am Rand", SmallRoundabout),
+    ("Zufahrt, die spitz am Fahrbahnrand endet: läuft unter die Straße, Sperre längs an deren Rand", EdgeEnds),
     ("Abbiege-Relation: Einbahnstraße quer bekommt oneway in/out, spitz von rechts die flache Einmündung", TurnRestrictions),
     ("S-Bogen hinter Kreuzungen: weiter geführt, Enden bleiben, nicht an die Nachbarstraße heran", SharpLinkRelaxed),
     ("Zwei Kreuzungen dicht hintereinander: die zweite dreht und schiebt sich, bis der Bogen dazwischen weit genug ist", PairFitted),
@@ -6684,6 +6685,26 @@ static void SmallRoundabout()
     var kept = Junctions.OnewayParts([aisle]); aisle.Points = [.. Enumerable.Range(0, 9).Select(i => new double[] { 10 * i, 0, 0 })]; aisle.Runs = [aisle.Runs[0].Span(0, 8)];
     Check(Junctions.KeepOneway([aisle], kept) == 1 && aisle.Runs is [{ Oneway: false, From: 0, To: 4 }, { Oneway: true, From: 4, To: 8 }], $"Läufe {string.Join(" ", aisle.Runs.Select(x => $"{x.From}–{x.To} {x.Oneway}"))}");
     SmallRounds.Nodes.Clear(); SmallRounds.Rest.Clear(); Junctions.Reset();
+}
+
+static void EdgeEnds()
+{
+    var cfg = MappingConfig.Load(ShippedMapping());
+    // Straße nach Osten, die Zufahrt trifft sie von Nordwesten im Winkel deg; ihr Ende liegt 3 m neben der Mitte
+    foreach (double deg in new[] { 25.0, 90 })
+    {
+        var main = TwoWay("main", "tertiary", 1, 2, 2, (-100, 0), (0, 0), (100, 0)); main.Role = "connector";
+        double c = Math.Cos(deg * Math.PI / 180), s = Math.Sin(deg * Math.PI / 180); double end = deg < 60 ? 3 : 5.5;
+        var lane = TwoWay("lane", "service", 3, 4, null, [.. new[] { 60.0, 40, 20, 10, 0 }.Select(q => (-c * q, -end - s * q))]); lane.Role = MappingConfig.VisibleRole;
+        lane.End = new EndInfo { Kind = "trimmed", OsmNode = 9 }; Junctions.YieldEnds.Clear(); Junctions.YieldEnds.Add((lane, lane.End));
+        Overlaps.CenterOf = run => cfg.Resolve(run).ModelCenter;
+        int n = Overlaps.TuckYields([main, lane], run => cfg.Resolve(run).Width / 2); double y = main.Points[0][1];
+        Check(deg < 60 ? n == 1 && Math.Abs(lane.Points[^1][1] - (y - Overlaps.TuckDrop)) < 0.01 && lane.Points[^1][2] is > -3 and < 0 && lane.Points[0][1] == y : n == 0 && lane.Points[^1][2] == -end, $"{deg}°: {n}, Ende {lane.Points[^1][2]:0.0}, Höhe {lane.Points[^1][1] - y:0.00}");
+        var (own, st) = (cfg.Resolve(lane.Runs[0]), cfg.Resolve(main.Runs[0])); var bar = DeadEnds.AlongEdge(lane, false, own, main, [st, st]); Check(bar is not null, "keine Sperre am Rand"); var (a, b) = bar!.Value;
+        float edge = -(st.Width / 2 + DeadEnds.EdgeStand), wide = System.Numerics.Vector2.Distance(a, b); double mouth = own.Width / s + 2 * DeadEnds.Extra;
+        Check(Math.Abs(wide - mouth) < 0.5 && (deg > 60 || Math.Abs(a.Y - edge) < 0.15 && Math.Abs(b.Y - edge) < 0.15) && Math.Abs(a.Y - b.Y) < 0.2, $"{deg}°: Sperre {wide:0.0} statt {mouth:0.0} m, z {a.Y:0.0} bis {b.Y:0.0}, Rand {edge:0.0}");
+    }
+    Junctions.YieldEnds.Clear();
 }
 
 static void TurnRestrictions()

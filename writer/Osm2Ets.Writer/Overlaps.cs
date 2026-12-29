@@ -276,7 +276,7 @@ public static class Overlaps
     /// (<see cref="MergeDrop"/> m tiefer, damit sich die Flächen nicht durchdringen): Beide Fahrbahnen gehen ineinander über.
     /// </summary>
     /// <param name="need">Bis hierher (m) berührt er die andere Straße.</param>
-    private static bool MergeFlat(RoadEntry r, bool atStart, List<RoadEntry> others, float need, float hw, Func<RunEntry, float> halfWidth)
+    private static bool MergeFlat(RoadEntry r, bool atStart, List<RoadEntry> others, float need, float hw, Func<RunEntry, float> halfWidth, float drop = MergeDrop)
     {
         var streets = others.Where(o => !IsFoot(o.Runs[0]) && !MapWriter.IsRail(o)).ToList(); float len = ArcLength(r);
         if (!UseFlatMerge || streets.Count == 0 || len < need + 12) return false;
@@ -308,13 +308,45 @@ public static class Overlaps
         {
             if (k > 0) done += Vector2.Distance(P(r.Points[k - 1]), P(r.Points[k]));
             var q = r.Points[k]; var by = streets.MinBy(o => DistToRoad(o, P(q)))!;
-            if (done <= need + 0.1) { double y = RoadHeight(by, P(q)) - MergeDrop; off = y - q[1]; q[1] = y; back = Math.Max(15, Math.Abs(off) / LiftGrade); }
+            if (done <= need + 0.1) { double y = RoadHeight(by, P(q)) - drop; off = y - q[1]; q[1] = y; back = Math.Max(15, Math.Abs(off) / LiftGrade); }
             else if (done < need + back) q[1] += off * (1 - (done - need) / back);
             else break;
         }
         if (!atStart) Connector.Reverse(r);
         return true;
     }
+
+    /// <summary>
+    /// Wege, die neben einer Kreuzung am Fahrbahnrand enden (<see cref="Junctions.YieldEnds"/>): Trifft einer die Straße spitz, ragte eine Ecke seiner
+    /// Stirnseite in deren Spur. Er taucht stattdessen unter sie, sichtbar bleibt er bis genau an ihren Rand. Nach <see cref="TrimBranches"/>.
+    /// </summary>
+    public static int TuckYields(List<RoadEntry> roads, Func<RunEntry, float> halfWidth)
+    {
+        int n = 0;
+        foreach (var (r, end) in Junctions.YieldEnds)
+        {
+            if (!roads.Contains(r) || end is null || IsFoot(r.Runs[0]) || !ReferenceEquals(r.Start, end) && !ReferenceEquals(r.End, end)) continue;
+            bool st = ReferenceEquals(r.Start, end); var p = P(st ? r.Points[0] : r.Points[^1]); float hw = halfWidth(st ? r.Runs[0] : r.Runs[^1]);
+            var near = roads.Where(o => o != r && !IsFoot(o.Runs[0]) && !MapWriter.IsRail(o) && o.Role != MappingConfig.VisibleRole && DistToRoad(o, p) < halfWidth(o.Runs[0]) + hw + 1).ToList();
+            if (near.Count == 0) continue;
+            float need = near.Max(o => NeededTrim(r, st, o, hw, halfWidth, step: 0.25f));
+            if (need <= Tolerance || need > MaxTrim) continue;
+            // reicht seine Stirnseite noch nicht ganz auf die Straße: geradeaus verlängern
+            var tip = st ? r.Points[0] : r.Points[^1]; var was = (X: tip[0], Z: tip[2]); var d = Vector2.Normalize(p - P(st ? r.Points[1] : r.Points[^2]));
+            for (float s = 0; s <= TuckMore; s += 0.25f)
+            {
+                var q = p + d * s; var side = new Vector2(-d.Y, d.X) * (hw - 0.05f);
+                if (!new[] { q + side, q, q - side }.All(c => near.Any(o => OnRoad(new(c.X, RoadHeight(o, c), c.Y), o, halfWidth, 0)))) continue;
+                (tip[0], tip[2]) = (q.X, q.Y); if (MergeFlat(r, st, near, need + s, hw, halfWidth, TuckDrop)) n++; else (tip[0], tip[2]) = (was.X, was.Z);
+                break;
+            }
+        }
+        return n;
+    }
+    /// <summary>So viel (m) tiefer als die Straße liegen sie unter ihr.</summary>
+    public const float TuckDrop = 0.1f;
+    /// <summary>So weit (m) werden sie dafür höchstens verlängert.</summary>
+    public const float TuckMore = 4f;
 
     /// <summary>Liegt p zwischen den Rändern von o, mindestens <paramref name="inside"/> m vom Rand? Ohne Rundung an den Enden
     /// (ein Weg, der die Straße geradeaus fortsetzt, liegt nicht auf ihr).</summary>

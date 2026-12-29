@@ -265,7 +265,7 @@ public static partial class Junctions
     /// </summary>
     public static int YieldVisible(List<RoadEntry> roads, Func<RunEntry, float> halfWidth, List<string> warnings)
     {
-        var log = new List<string>();
+        var log = new List<string>(); YieldEnds.Clear();
         foreach (var node in Yielding.Order())
         {
             var l = EndsOf(roads).GetValueOrDefault(node, []); var through = l.Where(e => Way(e) && !Sight(e)).ToList();
@@ -283,13 +283,16 @@ public static partial class Junctions
                 if (need > Overlaps.MaxTrim || Interchanges.ArcLengthOf(r) < need + 10) { roads.Remove(r); Detached.RemoveAll(x => x.R == r); log.Add($"{r.Id} an {node} (kurz, entfallen)"); continue; }
                 if (need > Overlaps.Tolerance) Overlaps.CutEnd(r, st, need);
                 var cut = new EndInfo { Kind = "trimmed", OsmNode = node }; if (st) r.Start = cut; else r.End = cut;
-                r.LengthM = Interchanges.ArcLengthOf(r); Detached.Add((r, st)); log.Add($"{r.Id} an {node}");
+                r.LengthM = Interchanges.ArcLengthOf(r); Detached.Add((r, st)); YieldEnds.Add((r, st ? r.Start : r.End)); log.Add($"{r.Id} an {node}");
             }
             if (through.Count == 2) JoinPair(roads, through[0], through[1]);
         }
         if (log.Count > 0) warnings.Add($"Info: {log.Count} Wege, die man nur sieht, enden an oder dicht neben einer Kreuzung befahrbarer Straßen am Fahrbahnrand (sonst dort kein Platz für das Prefab): {string.Join(", ", log)}");
         return log.Count;
     }
+
+    /// <summary>Die so beendeten Wege mit ihrem Ende dort (<see cref="YieldVisible"/>).</summary>
+    public static readonly List<(RoadEntry R, EndInfo? End)> YieldEnds = [];
 
     /// <summary>Zweites Ende einer Parkplatzgasse dicht neben einer Kreuzung (service=parking_kerb): dort kein Platz für eine eigene Einmündung.</summary>
     static readonly HashSet<RoadEntry> Kerbs = [];
