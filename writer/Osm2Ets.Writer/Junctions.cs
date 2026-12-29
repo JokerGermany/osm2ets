@@ -1421,7 +1421,7 @@ public static partial class Junctions
     }
 
     /// <summary>Zwei Zweirichtungsstraßen, die an einem Knoten enden, zu einer verbinden (die erste bleibt). Rückgabe: Nummer des gemeinsamen Punkts.</summary>
-    private static int JoinPair(List<RoadEntry> roads, (RoadEntry R, bool AtStart) a, (RoadEntry R, bool AtStart) b)
+    internal static int JoinPair(List<RoadEntry> roads, (RoadEntry R, bool AtStart) a, (RoadEntry R, bool AtStart) b)
     {
         var (r1, s1) = a; var (r2, s2) = b;
         if (s1) Connector.Reverse(r1);           // r1 endet jetzt am Knoten

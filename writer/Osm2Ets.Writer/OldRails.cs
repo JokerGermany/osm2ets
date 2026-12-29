@@ -15,14 +15,34 @@ public static class OldRails
 
     public static bool Is(RoadEntry r) => r.Runs.Count > 0 && r.Runs.All(x => x.Highway == MapWriter.RailClass && x.Service == "disused");
 
-    /// <summary>Nimmt sie heraus.</summary>
+    /// <summary>Nimmt sie heraus. An Weichen und Weggrenzen wird das geradeste Paar ein Gleis, sonst stießen dort zwei Enden aneinander.</summary>
     public static List<RoadEntry> Hold(List<RoadEntry> roads)
     {
-        var held = roads.Where(Is).ToList(); roads.RemoveAll(held.Contains); return held;
+        var held = roads.Where(Is).ToList(); roads.RemoveAll(held.Contains);
+        foreach (long node in held.SelectMany(r => new[] { r.Start, r.End }).Where(e => e is { Kind: "node", OsmNode: not null }).Select(e => e!.OsmNode!.Value).Distinct().ToList())
+        {
+            var at = held.SelectMany(r => new[] { (R: r, AtStart: true), (R: r, AtStart: false) }).Where(e => (e.AtStart ? e.R.Start : e.R.End) is { Kind: "node" } x && x.OsmNode == node).ToList();
+            var pairs = at.SelectMany((a, i) => at.Skip(i + 1).Where(b => b.R != a.R).Select(b => (A: a, B: b, Dot: Vector2.Dot(Junctions.AwayWithin(a.R, a.AtStart, 15), Junctions.AwayWithin(b.R, b.AtStart, 15))))).ToList();
+            if (pairs.Count > 0 && pairs.MinBy(p => p.Dot) is var best && best.Dot < -0.9f) Junctions.JoinPair(held, best.A, best.B);
+        }
+        return held;
+    }
+
+    /// <summary>Die Linie um <paramref name="right"/> m nach rechts: Das Gleis liegt im Modell links von ihr. LaneCentering, das die übrigen Straßen verschiebt, ist
+    /// da schon vorbei. Ohne das lag jedes Gleis je nach Zeichenrichtung auf einer anderen Seite.</summary>
+    static void Shift(RoadEntry r, float right)
+    {
+        var p = r.Points.Select(q => new Vector2((float)q[0], (float)q[2])).ToList(); int n = p.Count; if (n < 2 || right == 0) return;
+        Vector2 Dir(int i) => Vector2.Normalize(p[Math.Min(i + 1, n - 1)] - p[Math.Min(i, n - 2)]);
+        for (int i = 0; i < n; i++)
+        {
+            var a = Dir(Math.Max(i - 1, 0)); var b = Dir(i); var d = Vector2.Normalize(a + b); float m = right / MathF.Max(Vector2.Dot(d, b), 0.5f);
+            r.Points[i] = [p[i].X - d.Y * m, r.Points[i][1], p[i].Y + d.X * m];
+        }
     }
 
     /// <summary>Setzt sie ein, unterbrochen an Straßen, Wegen und Kreuzungen (<paramref name="lanes"/>: deren Spuren). Rückgabe: Stücke, Unterbrechungen.</summary>
-    public static (int Pieces, int Gaps) Place(List<RoadEntry> roads, List<RoadEntry> held, List<List<Vector2>> lanes, Func<RunEntry, float> halfWidth)
+    public static (int Pieces, int Gaps) Place(List<RoadEntry> roads, List<RoadEntry> held, List<List<Vector2>> lanes, Func<RunEntry, float> halfWidth, Func<RunEntry, float> offset)
     {
         static Vector2 P(double[] q) => new((float)q[0], (float)q[2]);
         var lines = new List<(Vector2 A, Vector2 B, float Free, bool Bridge)>();
@@ -56,7 +76,7 @@ public static class OldRails
                 };
                 if (len - free[k].B > 0.1f) { Overlaps.CutEnd(x, false, len - free[k].B); x.End = new EndInfo { Kind = "cut" }; }
                 if (free[k].A > 0.1f) { Overlaps.CutEnd(x, true, free[k].A); x.Start = new EndInfo { Kind = "cut" }; }
-                x.LengthM = Interchanges.ArcLengthOf(x); roads.Add(x); pieces++;
+                Shift(x, offset(x.Runs[0])); x.LengthM = Interchanges.ArcLengthOf(x); roads.Add(x); pieces++;
             }
         }
         return (pieces, gaps);

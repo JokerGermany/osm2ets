@@ -7464,10 +7464,16 @@ static void DisusedRailEndsAtRoads()
     var held = OldRails.Hold(l);
     Check(held.Count == 1 && l.Count == 3 && l.Contains(used), $"{held.Count} herausgenommen");
     // eine Spur im Kreuzungs-Prefab bei 170
-    var (n, gaps) = OldRails.Place(l, held, [[new(170, -10), new(170, 10)]], _ => 3); var p = l.Where(OldRails.Is).OrderBy(r => r.Points[0][0]).ToList();
+    var (n, gaps) = OldRails.Place(l, held, [[new(170, -10), new(170, 10)]], _ => 3, _ => 2.75f); var p = l.Where(OldRails.Is).OrderBy(r => r.Points[0][0]).ToList();
     Check(n == 3 && gaps == 2 && p.Count == 3, $"{n} Stücke, {gaps} Lücken");
     Check(p[0].Points[^1][0] is > 40 and < 43 && p[1].Points[0][0] is > 57 and < 60 && p[1].Points[^1][0] is > 162 and <= 163 && p[2].Points[0][0] is >= 177 and < 178, string.Join(", ", p.Select(r => $"{r.Points[0][0]:0.0}-{r.Points[^1][0]:0.0}")));
     Check(p[0].Start?.OsmNode == 1 && p[0].End?.Kind == "cut" && p[2].End?.OsmNode == 2 && p.Select(r => r.Id).Distinct().Count() == 3, "Enden");
+    // Fahrtrichtung Osten: 2,75 m rechts ist Süden
+    Check(p.All(r => r.Points.All(q => Math.Abs(q[2] - 2.75) < 0.01)), $"seitlich {p[0].Points[0][2]:0.00}");
+    // Weiche: gegeneinander gezeichnete Wege werden ein Gleis, der Abzweig bleibt eins für sich; alle Schienen treffen sich auf der OSM-Linie
+    RoadEntry Old(string id, long a, long b, params double[][] q) { var r = NodeRoad(id, "railway", "rail", a, b, q); r.Runs[0].Service = "disused"; return r; }
+    held = OldRails.Hold([Old("n", 1, 5, [0, 5, 0], [100, 5, 0]), Old("s", 9, 5, [200, 5, 0], [100, 5, 0]), Old("w", 7, 5, [20, 5, 10], [60, 5, 4], [100, 5, 0])]);
+    Check(held.Count == 2 && held.Any(r => Math.Abs(LenOf(r) - 200) < 0.1), string.Join(", ", held.Select(r => $"{r.Id} {LenOf(r):0} m")));
 }
 
 static void LooseEndTrimmed()
