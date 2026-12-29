@@ -291,6 +291,56 @@ public static partial class Junctions
         return log.Count;
     }
 
+    /// <summary>Zweites Ende einer Parkplatzgasse dicht neben einer Kreuzung (service=parking_kerb): dort kein Platz für eine eigene Einmündung.</summary>
+    static readonly HashSet<RoadEntry> Kerbs = [];
+    /// <summary>Merkt sie sich; gebaut wird sie wie eine Parkplatzeinfahrt.</summary>
+    public static void MarkKerbs(List<RoadEntry> roads)
+    {
+        Kerbs.Clear();
+        foreach (var r in roads.Where(r => r.Runs.Any(x => x.Service == "parking_kerb"))) { Kerbs.Add(r); foreach (var x in r.Runs.Where(x => x.Service == "parking_kerb")) x.Service = "parking_entry"; }
+    }
+    /// <summary>Solche Gassen enden am Bordstein, die Straße läuft durch. Nach <see cref="DetachMinorWays"/>.</summary>
+    public static int EndAtKerb(List<RoadEntry> roads, Func<RunEntry, float> halfWidth, List<string> warnings)
+    {
+        var log = new List<string>();
+        foreach (var r in Kerbs.Where(roads.Contains).ToList())
+            foreach (bool st in new[] { true, false })
+            {
+                if ((st ? r.Start : r.End) is not { Kind: "node", OsmNode: long node }) continue;
+                var rest = EndsOf(roads).GetValueOrDefault(node, []).Where(e => e.R != r).ToList(); if (rest.Count == 0) continue;
+                float need = rest.Max(e => Overlaps.TrimNeeded(r, st, e.R, halfWidth)); if (need > Overlaps.MaxTrim || Interchanges.ArcLengthOf(r) < need + 2) { roads.Remove(r); break; }
+                if (need > Overlaps.Tolerance) Overlaps.CutEnd(r, st, need);
+                var cut = new EndInfo { Kind = "trimmed", OsmNode = node }; if (st) r.Start = cut; else r.End = cut;
+                r.LengthM = Interchanges.ArcLengthOf(r); Detached.Add((r, st)); log.Add($"{r.Id} an {node}");
+                if (rest.Count == 2) JoinAt(roads, node);
+            }
+        if (log.Count > 0) warnings.Add($"Info: {log.Count} Parkplatzgassen dicht neben einer Kreuzung enden am Bordstein: {string.Join(", ", log)}");
+        return log.Count;
+    }
+
+    /// <summary>Abstand (m) der Mitte einer Spur im Kreuzungs-Prefab bis zum Bordstein.</summary>
+    const float KerbLane = 2.75f;
+    /// <summary>Gassen am Bordstein (<see cref="EndAtKerb"/>): zurück bis an die Fahrspuren des Prefabs (<paramref name="lanes"/>), das in der Kurve breiter ist als die
+    /// Straße davor. Nach <see cref="ReachPrefabs"/>.</summary>
+    public static int TrimKerbs(List<List<Vector2>> lanes, Func<RunEntry, float> halfWidth)
+    {
+        int n = 0;
+        foreach (var (r, st) in Detached.Where(x => Kerbs.Contains(x.R)))
+        {
+            float half = halfWidth(st ? r.Runs[0] : r.Runs[^1]), len = (float)Interchanges.ArcLengthOf(r), s = 0;
+            bool Free(float at)
+            {
+                var p = PointAlong(r, st, at); var d = PointAlong(r, st, at + 1) - p; if (d.LengthSquared() < 1e-6f) return true;
+                d = Vector2.Normalize(d) * half; var q = new Vector2(-d.Y, d.X);
+                return new[] { p - q, p, p + q }.All(c => lanes.All(l => Enumerable.Range(1, Math.Max(l.Count - 1, 0)).All(i => SegDist(c, l[i - 1], l[i]) >= KerbLane)));
+            }
+            while (s < len - 4 && !Free(s)) s += 0.25f;
+            if (s > 0 && s < len - 4) { Overlaps.CutEnd(r, st, s); r.LengthM = Interchanges.ArcLengthOf(r); n++; }
+            (st ? r.Points[0] : r.Points[^1])[1] -= TwinDriveSink;      // knapp unter dem Prefab, damit nichts flimmert
+        }
+        return n;
+    }
+
     /// <summary>Einmündungen, vor denen die Straße statt eines freien Rechtsabbiegers eine Spur zum Abbiegen hat (<see cref="SlipsForYards"/>).</summary>
     public static readonly HashSet<long> RightTurns = [];
     /// <summary>Straße (m) von der Zufahrt bis zur Kreuzung für die zweite Spur: Platz für beide Einmündungen und ein Stück dazwischen; höchstens so weit beginnt sie davor.</summary>

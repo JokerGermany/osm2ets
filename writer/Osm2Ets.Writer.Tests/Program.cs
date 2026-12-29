@@ -34,6 +34,7 @@ var tests = new List<(string Name, Action Body)>
     ("Straßendreieck um eine Insel: eine Einmündung statt drei; Sichtstücke bleiben", StreetTriangleToOne),
     ("Freier Rechtsabbieger an einer befahrbaren Kreuzung: endet am Rand und ist nur noch zu sehen, ohne Umweg bleibt er; Zufahrten neben ihm enden am Rand", DriveableSlipEnds),
     ("Freier Rechtsabbieger nimmt einer Zufahrt die Einmündung: Er entfällt, die Straße hat bis zur Kreuzung zwei Spuren", SlipsForYardsTurnLane),
+    ("Zweites Ende einer Parkplatzgasse dicht neben einer Kreuzung reicht bis an den Bordstein", ParkingAisleToKerb),
     ("Offenes Wegende auf einem Weg daneben: zurückgenommen, bis nichts mehr übereinanderliegt", LooseEndTrimmed),
     ("Feldweg im Spalt: wechselt nicht auf die andere Straßenseite, wenn nur der Grünstreifen fehlt", NarrowGapKeepsSide),
     ("Asphaltrand der Landstraße: 5 m, Böschungen und Füllgelände bleiben davor", SkirtEndsBeforeAsphalt),
@@ -7435,6 +7436,21 @@ static void SlipsForYardsTurnLane()
     l = Net(120, round: false); Check(Junctions.SlipsForYards(l, w) == 0 && l.Any(r => r.Id == "x"), "einzige Verbindung entfernt");
     l = Net(120, yard: -20); Check(Junctions.SlipsForYards(l, w) == 0 && l.Any(r => r.Id == "x"), "Zufahrt stört nicht");
     Junctions.RightTurns.Clear();
+}
+
+static void ParkingAisleToKerb()
+{
+    // Gasse vom Parkplatz (Norden) auf eine Straße, 10 m neben deren Kreuzung bei 0
+    var way = NodeRoad("g", "service", "visible", 5, 9, [10, 5, 0], [10, 5, -28]); way.End = new EndInfo { Kind = "cut" }; way.Runs[0].Service = "parking_kerb";
+    var plain = NodeRoad("p", "service", "visible", 6, 8, [80, 5, 0], [80, 5, -28]); plain.Runs[0].Service = "parking_entry";
+    List<RoadEntry> l = [way, plain, NodeRoad("a", "tertiary", "visible", 1, 5, [0, 5, 0], [10, 5, 0]), NodeRoad("b", "tertiary", "visible", 5, 6, [10, 5, 0], [80, 5, 0]), NodeRoad("c", "tertiary", "visible", 6, 7, [80, 5, 0], [180, 5, 0])];
+    Junctions.Detached.Clear(); Junctions.MarkKerbs(l);
+    Check(way.Runs[0].Service == "parking_entry", way.Runs[0].Service ?? "-");
+    Check(Junctions.EndAtKerb(l, _ => 3, []) == 1 && way.Start!.Kind == "trimmed" && plain.Start!.Kind == "node", $"{way.Start!.Kind}/{plain.Start!.Kind}");
+    Check(l.Count == 4 && l.Any(r => r != plain && r != way && Math.Abs(LenOf(r) - 80) < 0.1) && way.Points[0][2] is <= -3 and >= -6.5, $"{l.Count} Straßen, Ende bei {way.Points[0][2]:0.0}");
+    // die Fahrspur des Prefabs schwenkt in der Kurve bis z = -4 aus: so weit zurück, dass seine Stirnseite daneben liegt
+    Check(Junctions.TrimKerbs([[new(0, -4), new(20, -4)]], _ => 3) == 1 && way.Points[0][2] is <= -6.7 and > -7.2, $"Ende bei {way.Points[0][2]:0.0}");
+    Junctions.Detached.Clear(); Junctions.MarkKerbs([]);
 }
 
 static void LooseEndTrimmed()

@@ -511,7 +511,8 @@ auch wenn sie in OSM aus mehreren Wegen besteht (etwa mit einer Brücke über de
 Mit `surface=gravel` oder einer anderen unbefestigten Oberfläche ist sie hinter der Kreuzung ein Schotterweg.
 Die Straße endet kurz hinter dem Rand des Platzes, der Rest ist sein Asphalt; zweigt die Gasse direkt am Platz von einer Zufahrt ab, gibt es gar kein Stück
 Straße. Ist die Gasse gesperrt (`access=private|no`) oder liegt keiner ihrer Knoten auf dem Platz, sieht man die Einfahrt nur: von der Seite mit dem längeren Weg bis zum Platz (höchstens 150 m) und wenn
-kein anderer Service-Weg der Karte neben ihm herführt. Über die Gassen eines solchen Platzes kommt auch der nächste dazu.
+kein anderer Service-Weg der Karte neben ihm herführt. Über die Gassen eines solchen Platzes kommt auch der nächste dazu. Führt sie
+am anderen Ende ebenfalls auf eine Straße, ist dort eine zweite Einfahrt; höchstens 25 m neben einer Kreuzung reicht sie nur bis an den Bordstein (`service: parking_kerb`).
 Die Modellbreite von `ger4` und `blke27` (4,5 m) ist geschätzt, nicht vermessen. Nie dabei:
 Treppen, Baustellen, geplante Straßen, Rennstrecken, Busspuren; in L1–L4 außerdem
 Parkplatzgassen, Grundstückszufahrten und Wege ohne Kfz-Zugang.

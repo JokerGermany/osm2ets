@@ -504,6 +504,7 @@ less than 45° is left out. The aisle may consist of several ways in OSM (for ex
 The entrance stays beside a depot. With `surface=gravel` or another unpaved surface it is a gravel road behind the junction. The road ends just behind the edge of the car park, the rest is its asphalt; if the aisle branches off a driveway right at the car
 park, there is no piece of road at all. If the aisle is closed (`access=private|no`) or has no node on the car park, its entrance is only visible: from the end with the longer way to the car park (at
 most 150 m), and unless another service road of the map runs beside it. The next car park reached over the aisles of such a one is included as well.
+If its other end leads to a road too, there is a second entrance; within 25 m of a junction it only reaches the kerb (`service: parking_kerb`).
 The model width of `ger4` and `blke27` (4.5 m) is estimated, not measured. Never included:
 steps, construction, proposed roads, raceways, busways; in L1–L4 also parking aisles,
 driveways and ways without motor vehicle access.

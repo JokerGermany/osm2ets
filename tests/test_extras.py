@@ -490,12 +490,16 @@ def test_private_aisle_leads_from_a_road_onto_its_lot(tmp_path, profile):
 
     def got(**kw):
         found, off, on_lots, spots = _closed_ways(path, frozenset({"service"}), frozenset({"private"}), frozenset({"parking_aisle"}), set(), **kw)
-        return {w.id: w for w in found if w.tags.get("service") == "parking_entry"}, on_lots, spots
+        return ({w.id: w for w in reversed(found) if w.tags.get("service") == "parking_entry"}, on_lots, spots) if "crossings" not in kw else \
+            [(w.id, w.tags["service"], w.nodes[0]) for w in found if w.tags.get("service") in ("parking_entry", "parking_kerb")]
     entries, on_lots, spots = got(streets={1, 3})
     assert set(entries) == {1, 3} and not on_lots and list(entries[1].nodes[:2]) == [1, 2] and entries[1].nodes[-1] in spots and entries[3].nodes[0] == 2
     assert abs((spots[entries[1].nodes[-1]][1] - LAT) / (_pt(0, 50)[1] - LAT) - 1) < 0.02      # 10 m auf dem Platz
     assert got() == ({}, {1, 3}, {}) and got(streets={99})[0] == {}
     assert got(streets={1, 3}, service=[[20, 21]])[0] == {}
+    # am anderen Ende liegt 13 m daneben eine Kreuzung: dort nur bis an den Bordstein, ohne sie eine zweite Einfahrt
+    assert got(streets={1, 3}, crossings={21})[:2] == [(1, "parking_entry", 1), (1, "parking_kerb", 3)]
+    assert got(streets={1, 3}, crossings={8})[:2] == [(1, "parking_entry", 1), (1, "parking_entry", 3)]
     # beide Plätze sind auch ohne Einfahrt Teil der Karte: der zweite über die Gasse des ersten
     projector = Projector(profile.crs, (11.5, LAT))
     assert [p["osm_way"] for p in _car_parks(path, projector, 1.0, [], joints={3})] == [2, 4]

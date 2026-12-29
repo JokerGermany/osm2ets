@@ -114,6 +114,7 @@ public static class MapWriter
         }
         foreach (var e in valid) foreach (var x in e.Runs) x.OsmLanes = x.Lanes;
         if (LaneSplit.Fill(valid) is > 0 and var split3) warnings.Add($"Info: {split3} dreispurige Abschnitte ohne Angabe je Richtung: Aufteilung aus den anschließenden Straßen (2+1)");
+        Junctions.MarkKerbs(valid);
         CarParks.SplitEntries(valid);
         int parkRoads = CarParks.MarkParkRoads(valid, input.CarParks, input.Buildings);
         if (parkRoads > 0) warnings.Add($"Info: {parkRoads} Service-Wege auf Parkplätzen schmal gebaut (Platz für Stellplätze)");
@@ -181,7 +182,7 @@ public static class MapWriter
             if (input.TerrainGrid is { Nx: > 1, Nz: > 1 } tge && Driveways.Join(input, valid, mapping.Resolve, (x, z) => tge.HeightAt(x, z)) > 0)
                 warnings.Add($"Info: Grundstückszufahrten im Straßennetz: {Driveways.NetBuilt} Wege, {Driveways.Joined} Einmündungen/Gabelungen, {Driveways.Merged} als vierter Arm einer nahen Kreuzung");
             Platforms.MarkWays(input.Platforms, valid);
-            Junctions.DetachMinorWays(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.Detached.AddRange(SmallRounds.Rest.Where(e => valid.Contains(e.R))); Junctions.SlipsForYards(valid, warnings); Junctions.PrepareFork21(valid, warnings); int lc = Junctions.SplitLaneChanges21(valid); if (lc > 0) warnings.Add($"Info: {lc} Wechsel 2+1 ↔ Landstraße innerhalb einer OSM-Linie geteilt (Übergangs-Prefab)"); Junctions.PrepareUnT(valid, warnings); Junctions.PrepareT12(valid); plain21 = Junctions.PlainLaneChanges(valid, warnings); int s50 = Junctions.PrepareSide50(valid); if (s50 > 0) warnings.Add($"Info: {s50} kurze 2+1-Abschnitte vor einer Kreuzung: Übergang (50 m) liegt ganz auf der Landstraße davor"); }
+            Junctions.DetachMinorWays(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.Detached.AddRange(SmallRounds.Rest.Where(e => valid.Contains(e.R))); Junctions.EndAtKerb(valid, run => mapping.Resolve(run).Width / 2, warnings); Junctions.SlipsForYards(valid, warnings); Junctions.PrepareFork21(valid, warnings); int lc = Junctions.SplitLaneChanges21(valid); if (lc > 0) warnings.Add($"Info: {lc} Wechsel 2+1 ↔ Landstraße innerhalb einer OSM-Linie geteilt (Übergangs-Prefab)"); Junctions.PrepareUnT(valid, warnings); Junctions.PrepareT12(valid); plain21 = Junctions.PlainLaneChanges(valid, warnings); int s50 = Junctions.PrepareSide50(valid); if (s50 > 0) warnings.Add($"Info: {s50} kurze 2+1-Abschnitte vor einer Kreuzung: Übergang (50 m) liegt ganz auf der Landstraße davor"); }
         if (Environment.GetEnvironmentVariable("OSM2ETS_NOCENTER") is null) LaneCentering.Apply(valid, mapping.Resolve, plain21);
         if (LaneCentering.Shifted > 0) warnings.Add($"Info: {LaneCentering.Shifted} Straßen seitlich versetzt (Modell mittig auf OSM-Linie)");
         if (plain21.Count > 0) warnings.Add($"Info: {plain21.Count} Wechsel 2+1 ↔ Landstraße ohne Übergangs-Prefab (kein Platz, Knick oder Brückenende); an {LaneCentering.Kept} davon mit kurzer Landstraße läuft die Linie gerade durch, die zusätzliche Spur kommt außen hinzu");
@@ -314,6 +315,7 @@ public static class MapWriter
                 foreach (var jp in junctionPlans) Console.Error.WriteLine($"JNODE {jp.OsmNode} {jp.Def.Prefab.Unit} {jp.NodePos.Average(q => q.X):0.0} {jp.NodePos.Average(q => q.Z):0.0} {string.Join(' ', jp.Arms.Select(q => q.Road.Id))}");
             int reached = Junctions.ReachPrefabs(junctionPlans, run => mapping.Resolve(run).Width / 2);
             if (reached > 0) warnings.Add($"Info: {reached} gelöste Feld-/Fußwege bis an den Rand des Kreuzungs-Prefabs verlängert");
+            Junctions.TrimKerbs(junctionPlans.Count == 0 ? [] : [.. JunctionLowerRoads(junctionPlans, prefabs, true).Where((_, i) => i % 3 == 0).Select(l => l.Points.Select(q => new Vector2((float)q[0], (float)q[2])).ToList())], run => mapping.Resolve(run).Width / 2);
             Junctions.TuckAtSide50(junctionPlans, run => mapping.Resolve(run).Width / 2);
             if (Junctions.KeptOnLine.Count > 0) warnings.Add($"Info: {Junctions.KeptOnLine.Count} Kreuzungsarme gleich hinter ihrem Bogen zurück auf der Linie (auf einer langen Geraden lagen sie bis zu deren Ende daneben): {string.Join(", ", Junctions.KeptOnLine)}");
             if (Junctions.HousesAvoided.Count > 0) warnings.Add($"Info: {Junctions.HousesAvoided.Count} Kreuzungsarme enger angeschlossen, der weite Bogen lief durch Häuser: {string.Join(", ", Junctions.HousesAvoided)}");
