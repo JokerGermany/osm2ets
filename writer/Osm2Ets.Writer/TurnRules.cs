@@ -79,17 +79,21 @@ public static class TurnRules
 
     /// <summary>So lang (m) bleibt das Stück vom Typ ger2a am Prefab; auf so vielen Metern davor rückt die Straße zu ihrer Spur; Abstand der Spur von der Linie.</summary>
     public const float ExitMin = 10, ExitMax = 20, EaseBack = 30, LaneSide = 2.2f;
+    /// <summary>Beginnt die Einbahnstraße höchstens so weit (m) vor dem Prefab, liegt die Trennstelle an ihrem Anfang.</summary>
+    public const float WholeMax = 60;
+    /// <summary>Die geteilten Straßen: Stück mit ger2a, Stück davor, gemeinsame Richtung (in Punktfolge) an der Trennstelle.</summary>
+    public static readonly List<(RoadEntry Exit, RoadEntry Before, Vector2 Dir, bool BeforeFirst)> Splits = [];
     /// <summary>Erste Nummer der Knoten zwischen beiden Stücken.</summary>
     public const long SplitNode = -88_000_000;
 
     /// <summary>
-    /// ger2a nur auf dem letzten Stück vor dem Prefab, davor die Straße wie bisher. Teilten sich beide einen Knoten, spränge die Fahrbahn dort um
+    /// ger2a nur auf der Einbahnstraße selbst (ist sie lang, auf dem letzten Stück vor dem Prefab), davor die Straße wie bisher. Teilten sich beide einen Knoten, spränge die Fahrbahn dort um
     /// 2,2 m zur Seite, denn bei ger2a liegt die Spur links der Linie, bei den anderen auf ihr. Darum sind es zwei Straßen, deren Spuren aneinander
     /// anschließen. Nur an Straßen in Sichtweite: Auf befahrbaren hinge das Navi an dem Knoten. Vor dem Auflösen der Stile aufrufen.
     /// </summary>
     public static int Split(List<RoadEntry> roads, List<(RoadEntry, RoadEntry)> pairs, List<Junctions.Plan> plans)
     {
-        int made = 0;
+        int made = 0; Splits.Clear();
         foreach (var r in roads.ToList())
         {
             if (r.Role != MappingConfig.VisibleRole || r.Points.Count < 3) continue;
@@ -107,6 +111,10 @@ public static class TurnRules
             }
             if (best < 0) continue;
             int k = end ? n - 1 - best : best;
+            // eine kurze Einbahnstraße bleibt ganz: An ihrem Anfang, meist auf dem Hof, wechselt die Breite ohnehin
+            int first = end ? r.Runs.FindLastIndex(x => !x.ExitLane) is >= 0 and var u ? r.Runs[u].To : 0 : r.Runs.FindIndex(x => !x.ExitLane) is >= 0 and var w ? r.Runs[w].From : n - 1;
+            float Arc(int i, int j) { float s = 0; for (int q = i; q < j; q++) s += Vector2.Distance(V(r.Points[q]), V(r.Points[q + 1])); return s; }
+            if (first > 0 && first < n - 1 && (end ? Arc(first, n - 1) : Arc(0, first)) is >= ExitMin and <= WholeMax) k = first;
             if (r.Runs.Any(x => (x.Bridge || x.Tunnel) && x.From <= k && k <= x.To)) continue;
             List<RunEntry> Part(int from, int to) => [.. r.Runs.Where(x => x.To > from && x.From < to).Select(x => x.Span(Math.Max(x.From, from) - from, Math.Min(x.To, to) - from))];
             var node = new EndInfo { Kind = "node", OsmNode = SplitNode - made };
@@ -114,17 +122,31 @@ public static class TurnRules
             var rest = new RoadEntry { Id = r.Id + "x", Chain = r.Chain, Piece = r.Piece, Role = r.Role, Start = end ? r.Start : node, End = end ? node : r.End,
                 Points = [.. r.Points.Skip(a).Take(b - a + 1).Select(p => (double[])p.Clone())], Runs = Part(a, b) };
             foreach (var x in rest.Runs) x.ExitLane = false;
+            var dir = Vector2.Normalize(V(r.Points[k + 1]) - V(r.Points[k - 1]));
+            // so weit liegt die Linie an der Trennstelle schon rechts der Spur; den Rest rückt das Stück mit ger2a nach rechts
+            float off = LaneCentering.OsmLine.TryGetValue(r, out var osm) ? Math.Clamp(RightOf(osm, V(r.Points[k]), dir), 0, LaneSide) : LaneSide;
             // nach links zur Spur, in Fahrtrichtung (Einbahnstraßen laufen in Punktfolge)
             var line = rest.Points.Select(V).ToList(); float back = 0, ease = MathF.Min(EaseBack, (float)Interchanges.ArcLengthOf(rest) * 0.8f);
             for (int s = 0; s < line.Count; s++)
             {
                 int i = end ? line.Count - 1 - s : s;
                 if (s > 0) back += Vector2.Distance(line[i], line[end ? i + 1 : i - 1]);
-                float t = Math.Clamp(1 - back / ease, 0, 1), m = LaneSide * t * t * (3 - 2 * t);
+                float t = Math.Clamp(1 - back / ease, 0, 1), m = off * t * t * (3 - 2 * t);
                 if (m < 1e-3f) break;
                 // an der Trennstelle die Richtung über beide Stücke
                 var d = Vector2.Normalize(V(r.Points[Math.Min(n - 1, a + i + 1)]) - V(r.Points[Math.Max(0, a + i - 1)]));
                 rest.Points[i][0] += d.Y * m; rest.Points[i][2] -= d.X * m;
+            }
+            if (LaneSide - off > 0.01f)
+            {
+                var way = r.Points.Select(V).ToArray(); float gone = 0, over = MathF.Min(EaseBack, (end ? Arc(k, n - 1) : Arc(0, k)) * 0.8f);
+                for (int i = k; end ? i < n - 1 : i > 0; i += end ? 1 : -1)
+                {
+                    if (i != k) gone += Vector2.Distance(way[i], way[end ? i - 1 : i + 1]);
+                    float t = Math.Clamp(1 - gone / over, 0, 1), m = (LaneSide - off) * t * t * (3 - 2 * t); if (m < 1e-3f) break;
+                    var d = Vector2.Normalize(way[i + 1] - way[i - 1]);
+                    r.Points[i] = [r.Points[i][0] - d.Y * m, r.Points[i][1], r.Points[i][2] + d.X * m];
+                }
             }
             rest.LengthM = Interchanges.ArcLengthOf(rest);
             var (c, e) = end ? (k, n - 1) : (0, k); var kept = Part(c, e);
@@ -136,9 +158,20 @@ public static class TurnRules
             for (int i = 0; i < pairs.Count; i++)
                 if (end && pairs[i].Item2 == r) pairs[i] = (pairs[i].Item1, rest); else if (!end && pairs[i].Item1 == r) pairs[i] = (rest, pairs[i].Item2);
             if (Junctions.Fixed.Contains(r)) Junctions.Fixed.Add(rest);
-            roads.Insert(roads.IndexOf(r) + 1, rest); made++;
+            roads.Insert(roads.IndexOf(r) + 1, rest); Splits.Add((r, rest, dir, end)); made++;
         }
         return made;
+    }
+    /// <summary>Abstand (m) des Punkts p rechts der Linie, die in Richtung dir läuft.</summary>
+    static float RightOf(List<Vector2> line, Vector2 p, Vector2 dir)
+    {
+        var q = line[0]; float best = float.MaxValue;
+        for (int i = 0; i + 1 < line.Count; i++)
+        {
+            var ab = line[i + 1] - line[i]; var f = line[i] + ab * Math.Clamp(Vector2.Dot(p - line[i], ab) / MathF.Max(ab.LengthSquared(), 1e-6f), 0, 1);
+            if (Vector2.Distance(f, p) is var d && d < best) (best, q) = (d, f);
+        }
+        return Vector2.Dot(p - q, new(-dir.Y, dir.X));
     }
     static Vector2 V(double[] p) => new((float)p[0], (float)p[2]);
 

@@ -6723,6 +6723,16 @@ static void TurnRestrictions()
         Check(Math.Abs(at[0] - cut) < 0.01 && Math.Abs(at[2] + 2.2) < 0.01 && Math.Abs(far[2]) < 0.01, $"Ende bei {at[0]:0.0}, {at[2]:0.0}, anderes {far[2]:0.0}");
         Check(pairs[0] == (atEnd ? (before, rest) : (rest, before)) && (atEnd ? r.End : r.Start) == pf, "Anschluss am anderen Ende");
     }
+    // Kurze Einbahnstraße hinter einem Weg mit Gegenverkehr: getrennt wird an ihrem Anfang. Liegt die Linie dort noch auf der Spur, rückt nicht der Weg davor, sondern sie nach rechts
+    foreach (bool shifted in new[] { false, true })
+    {
+        var r = TwoWay("lane", "service", 4, 5, null, [.. Enumerable.Range(0, 21).Select(i => (4.0 * i, 0.0))]); r.Role = MappingConfig.VisibleRole; r.End = new EndInfo { Kind = "prefab" };
+        r.Runs = [r.Runs[0].Span(0, 10), r.Runs[0].Span(10, 20)]; r.Runs[1].Oneway = r.Runs[1].ExitLane = true;
+        LaneCentering.OsmLine[r] = [new(-50, shifted ? -2.2f : 0), new(150, shifted ? -2.2f : 0)];
+        List<RoadEntry> l = [r]; Check(TurnRules.Split(l, [], []) == 1 && r.Points[0][0] == 40 && l[1].Points[^1][0] == 40 && l[1].Runs is [{ Oneway: false }], $"getrennt bei {r.Points[0][0]}");
+        Check(Math.Abs(r.Points[0][2] - (shifted ? 0 : 2.2)) < 0.01 && Math.Abs(l[1].Points[^1][2] - (shifted ? -2.2 : 0)) < 0.01 && r.Points[^1][2] == 0 && l[1].Points[0][2] == 0, $"Enden bei {r.Points[0][2]:0.0} und {l[1].Points[^1][2]:0.0}");
+        Check(TurnRules.Splits is [{ BeforeFirst: true, Dir: { X: 1, Y: 0 } }], "Richtung an der Trennstelle"); LaneCentering.OsmLine.Remove(r);
+    }
     TurnRules.Nodes.Clear();
 }
 

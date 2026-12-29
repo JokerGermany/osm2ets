@@ -940,6 +940,14 @@ public static class MapWriter
             map.StartRotation = MathEx.GetNodeRotation(a, b);
         }
 
+        // Trennstellen vor einer Einbahn-Einmündung: beide Enden in derselben Richtung, sonst bleibt ein Keil zwischen ihnen offen
+        foreach (var (exit, rest, dir, restFirst) in TurnRules.Splits)
+            if (lastItem.TryGetValue(restFirst ? rest : exit, out var la) && firstItem.TryGetValue(restFirst ? exit : rest, out var fi))
+            {
+                var slope = fi.ForwardNode.Position - la.Node.Position; float flat = new Vector2(slope.X, slope.Z).Length();
+                la.ForwardNode.Rotation = fi.Node.Rotation = MathEx.GetNodeRotation(new Vector3(dir.X, slope.Y / MathF.Max(flat, 0.1f), dir.Y));
+                la.ForwardNode.FreeRotation = fi.Node.FreeRotation = true;   // sonst rechnet Recalculate sie wieder aus
+            }
         // Durchgehende Fahrbahnen an Knoten verbinden (Ende von A = Anfang von B)
         int connections = 0;
         foreach (var (a, b) in pairs)
