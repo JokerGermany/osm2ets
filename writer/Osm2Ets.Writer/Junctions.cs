@@ -128,6 +128,9 @@ public static partial class Junctions
     // Look und Variante im Editor gewählt, Markierungsteile in PrefabParts. Aus: OSM2ETS_NO_T21=1.
     public static readonly Def T21L = new(new("un_14079", "/prefab2/cross_temp/un/un_cross_1-2_t_1-1.ppd", "default", "asp_rough_05"), [0, 2], [1]);
     public static readonly Def T21R = new(new("un_1407n", "/prefab2/cross_temp/un/un_cross_1-2_t_1-1_mirrored.ppd", "default", "asp_rough_05"), [0, 1], [2]);
+    // Einmündung, vor der die Straße eine Spur für das Rechtsabbiegen bekommt (un_14025 „un cross 1-1 / 2-1 t 1-1 mirrored“, 36 m; das Gegenstück zu
+    // TTURN): Knoten 2 = Arm mit zwei Spuren hinein (innen geradeaus, außen rechts ab), 0 = gegenüber (1+1), 1 = Nebenstraße rechts der Fahrt.
+    public static readonly Def TRIGHT = new(new("un_14025", "/prefab2/cross_temp/un/un_cross_1-1_1-2_t_1-1_mirrored.ppd", "default", "asp_rough_05"), [2, 0], [1]);
     // Übergang 1+1 → 2+1 in 50 m, symmetrisch zur Achse (un_14032 „1-1 trans 1-2 alt“: zweite Spur beginnt in Fahrtrichtung
     // zur 2+1-Straße; un_14033 „1-1 trans 2-1 alt“: zwei Spuren kommen von dort und werden eine). Knoten 0 = Landstraße,
     // Knoten 1 = 2+1. Liegt ganz auf der Landstraße, mit dem breiten Ende am OSM-Knoten – für kurze
@@ -2287,7 +2290,7 @@ public static partial class Junctions
         return side == "both" || side == (right == away ? "right" : "left");
     }
     /// <summary>Universal-Einmündungen, die an Armen mit Gehweg selbst einen Gehwegrand bekommen (ungsdw…).</summary>
-    internal static bool OwnWalks(Def d) => d == UNTL || d == UNTR || d == T21L || d == T21R || d == B2BT || d == B2BS || d == B2BX;
+    internal static bool OwnWalks(Def d) => d == UNTL || d == UNTR || d == TRIGHT || d == T21L || d == T21R || d == B2BT || d == B2BS || d == B2BX;
     public const float SidewalkArmHalf = 5f, SidewalkThroughHalf = 6f;
     /// <summary>Anhebung (m) eines Gehwegs, der über eine Feldweg-Einmündung läuft (OSM2ETS_SIDEWALK_LIFT).</summary>
     public static float SidewalkLift = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_SIDEWALK_LIFT"), System.Globalization.CultureInfo.InvariantCulture, out var swl) ? swl : 0.2f;
@@ -2701,6 +2704,12 @@ public static partial class Junctions
                                              Arms = [arms[turn], arms[plain], arms[side]], ForceNodes = [0, 2, 1] });
                         continue;
                     }
+                    if (RightTurns.Contains(node) && Vector2.Dot(arms[side].Away, left) < -0.3f)
+                    {
+                        plans.Add(new Plan { OsmNode = node, Anchor = MapWriter.ToVector(list[0].AtStart ? list[0].R.Points[0] : list[0].R.Points[^1]), Def = TRIGHT,
+                                             Arms = [arms[turn], arms[plain], arms[side]], ForceNodes = [2, 0, 1] });
+                        continue;
+                    }
                 }
             }
             // Einmündung in eine durchgehende 2+1-Straße
@@ -2913,7 +2922,7 @@ public static partial class Junctions
     /// <summary>Ist der Arm am Prefab-Knoten <paramref name="node"/> so breit wie eine Landstraße?</summary>
     public static bool WideArm(Def d, ushort node) => IsLevelCrossing(d) && !IsNarrowCrossing(d) && d.Through.Contains(node) || RestAreas.IsTee(d) && node == d.Side[0] || d == SmallRounds.Tee || d == TR2 && node == d.Side[0] || d == TR1 || d == XR1 || d == XDIRT || d == TENTER
         || (d == TMINIM || d == XMINIM || FieldT is not null && d == FieldT) && d.Through.Contains(node)
-        || (d == UNTL || d == UNTR || d == T21L || d == T21R) && d.Side.Contains(node);
+        || (d == UNTL || d == UNTR || d == TRIGHT || d == T21L || d == T21R) && d.Side.Contains(node);
     public const float CrossTransMinimLength = 5f;
     /// <summary>Abstand (m) der beiden T-Einmündungen einer Kreuzung mit zwei Feldwegen (Durchgangsknoten ±10 m).</summary>
     public const float FieldPairGap = 20f;
@@ -4051,7 +4060,7 @@ public static partial class Junctions
                 // Kreuzung/Einmündung mit durchgehender Straße: Prefab nur nach den beiden
                 // durchgehenden Armen drehen – sonst zöge ein schräger Seitenarm die gerade
                 // Hauptstraße in ein S (St 2183 an der Zufahrt zur A 70)
-                if (p.Def.Through.Length == 2 && p.Def.Side.Length >= 1 && (p.ForceNodes is null || p.Def == TTURN || p.Def == ATDIV || p.Def == ATMRG || p.Def == UNTL || p.Def == UNTR || p.Def == T21L || p.Def == T21R || p.Def == B2BT || RestAreas.IsTee(p.Def))
+                if (p.Def.Through.Length == 2 && p.Def.Side.Length >= 1 && (p.ForceNodes is null || p.Def == TTURN || p.Def == ATDIV || p.Def == ATMRG || p.Def == UNTL || p.Def == UNTR || p.Def == TRIGHT || p.Def == T21L || p.Def == T21R || p.Def == B2BT || RestAreas.IsTee(p.Def))
                     && Vector2.Dot(p.Arms[0].Away, p.Arms[1].Away) < -MathF.Cos(StraightThroughDeg * MathF.PI / 180))
                 {
                     float tx = 0, ty = 0;
@@ -4760,10 +4769,10 @@ public static partial class Junctions
         if ((p.Def == B2BX || IsSide50(p.Def)) && pf.PrefabNodes is { Length: >= 2 } px)
             for (int k = 0; k < 2; k++) (px[k].Model, px[k].Look, px[k].Variant) = (p.Def == B2BX ? "ungcw3m" : "ungcw1_5m", "01a", "default");
         if (IsLevelCrossing(p.Def)) DressCrossing(p, pf);
-        if ((p.Def == UNTL || p.Def == UNTR || p.Def == T21L || p.Def == T21R || p.Def == B2BT) && pf.PrefabNodes is { } pn)
+        if ((p.Def == UNTL || p.Def == UNTR || p.Def == TRIGHT || p.Def == T21L || p.Def == T21R || p.Def == B2BT) && pf.PrefabNodes is { } pn)
             for (int k = 0; k < Math.Min(pn.Length, 3); k++)
             {
-                bool wide = p.Def == UNTR || p.Def == T21R || p.Def == B2BT ? k == 1 : k == 0;
+                bool wide = p.Def == UNTR || p.Def == T21R || p.Def == B2BT ? k == 1 : p.Def == TRIGHT ? k == 2 : k == 0;
                 // Arm mit Gehweg (OSM sidewalk=*): Rand als Gehweg weiterführen, sonst "curb wide"
                 int arm = Array.IndexOf(p.NodeOf, (ushort)k);
                 bool walk = arm >= 0 && p.Arms[arm].Road is var ar && ar.Runs.Count > 0

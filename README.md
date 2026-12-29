@@ -858,7 +858,9 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   holds without a further side road (there is no prefab for it); a slip road cut off at both ends is dropped. If drives that are only visible join
   the road on the stretch its junction needs (40 m), they end at the road edge instead, and the slip road keeps its prefab. A short drive of
   that kind to a yard way that runs on beside the road moves behind the prefab instead (at most 40 m) and gets a junction on both sides there,
-  unless a house is in the way.
+  unless a house is in the way. If the end of the slip road can also be reached over the junction (within 300 m), the slip road is dropped
+  instead: the drives get their junctions, and from the last one to the junction the road has two lanes, the right one for turning
+  (`un_14025`, 50 to 150 m, three-way junction with the side road on the right). That prefab has no places for traffic lights.
 - Two drives less than 10 m apart on the same side of a road move apart until their junctions fit side by side (15.2 m, each by at most
   5.5 m; off: `OSM2ETS_NO_DRIVESPREAD=1`). If the next junction follows right behind one of them, that one moves less; if this junction then lay more
   than 4 m off its place, the drive runs through there and the third way ends at its edge. Without room, or if they are less than 6.5 m apart, one

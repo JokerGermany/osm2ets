@@ -38,6 +38,8 @@ internal static class PrefabParts
         // un_cross_1-1_2-1_t_1-1 und Spiegelbild, un_cross_1-2_t_1-1
         ["un_14022"] = ["_crs", "_gvra", "_gvrb", "_prk", "_smp", "_snga", "_sngb", "_stla", "_stlb"],
         ["un_14023"] = ["_crs", "_gvra", "_gvrb", "_prk", "_smp", "_snga", "_sngb", "_stla", "_stlb"],
+        // un_cross_1-1_1-2_t_1-1_mirrored: angenommen, dieselben Teile wie bei seinen Geschwistern
+        ["un_14025"] = ["_crs", "_gvra", "_gvrb", "_prk", "_smp", "_snga", "_sngb", "_stla", "_stlb"],
         ["un_14079"] = ["_brk", "_crs", "_cty", "_gvra", "_gvrb", "_prk", "_smp", "_snga", "_sngb", "_stla", "_stlb"],
     };
     /// <summary>Einmündungen und Kreuzungen, deren durchgehende Straße im Prefab ohne Mittel- und Randlinien liegt (ger_r1_narrow_x_r1_minim_t,
@@ -71,6 +73,8 @@ internal static class PrefabParts
         ["un_cross_1-2_t_1-1"] = (["_brk", "_crs"], ["_brk", "_stla", "_stlb"]),
         // Kette Rücken an Rücken (Test, noch nicht im Editor gewählt): Spurlinien durchgezogen, Rand gestrichelt
         ["un_cross_1-1_1-2_t_1-1"] = (["_snga", "_sngb", "_cross"], ["_snga", "_stla", "_stlb"]),
+        // Rechtsabbiegespur (noch nicht im Editor gewählt): wie die beiden Einmündungen, an denen die zweite Spur beginnt
+        ["un_cross_1-1_1-2_t_1-1_mirrored"] = (["_sngb", "_crs", "_cross"], ["_sngb", "_stla", "_stlb"]),
         ["un_cross_2-1_t_1-1_invis_enter"] = (["_brka", "_crs"], ["_brka", "_crs"]),
         // im Editor gewählt: _crs gestrichelte Linie über die Einmündung in die Rastplatz-Fahrgasse
         ["un_cross_0-1_t_1-1_enter_mirrored"] = (["_crs"], ["_crs"]),

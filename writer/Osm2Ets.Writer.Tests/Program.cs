@@ -33,6 +33,7 @@ var tests = new List<(string Name, Action Body)>
     ("Kein Platz für die Kreuzung: der Weg daneben, den man nur sieht, endet am Fahrbahnrand, die Straße läuft durch", SightYieldsToJunction),
     ("Straßendreieck um eine Insel: eine Einmündung statt drei; Sichtstücke bleiben", StreetTriangleToOne),
     ("Freier Rechtsabbieger an einer befahrbaren Kreuzung: endet am Rand und ist nur noch zu sehen, ohne Umweg bleibt er; Zufahrten neben ihm enden am Rand", DriveableSlipEnds),
+    ("Freier Rechtsabbieger nimmt einer Zufahrt die Einmündung: Er entfällt, die Straße hat bis zur Kreuzung zwei Spuren", SlipsForYardsTurnLane),
     ("Offenes Wegende auf einem Weg daneben: zurückgenommen, bis nichts mehr übereinanderliegt", LooseEndTrimmed),
     ("Feldweg im Spalt: wechselt nicht auf die andere Straßenseite, wenn nur der Grünstreifen fehlt", NarrowGapKeepsSide),
     ("Asphaltrand der Landstraße: 5 m, Böschungen und Füllgelände bleiben davor", SkirtEndsBeforeAsphalt),
@@ -7410,6 +7411,30 @@ static void DriveableSlipEnds()
         }
         Junctions.Detached.Clear();
     }
+}
+
+static void SlipsForYardsTurnLane()
+{
+    // Straße nach Osten bis zur Kreuzung bei 120, rechts (Süden) geht es ab; der freie Rechtsabbieger beginnt bei 30, die Zufahrt liegt 10 m davor
+    static List<RoadEntry> Net(float cross, bool round = true, double yard = 20)
+    {
+        var slip = NodeRoad("x", "tertiary_link", "visible", 1, 7, [30, 5, 0], [cross - 40, 5, 12], [cross, 5, 50]); slip.Runs[0].Oneway = true; slip.Runs[0].Lanes = 1;
+        List<RoadEntry> l = [slip, NodeRoad("w", "tertiary", "connector", 2, 11, [-150, 5, 0], [yard, 5, 0]), NodeRoad("k", "tertiary", "connector", 11, 1, [yard, 5, 0], [30, 5, 0]), NodeRoad("m", "tertiary", "connector", 1, 3, [30, 5, 0], [cross, 5, 0]),
+             NodeRoad("e", "tertiary", "connector", 3, 4, [cross, 5, 0], [cross + 150, 5, 0]), NodeRoad("s2", "tertiary", "connector", 7, 8, [cross, 5, 50], [cross, 5, 200]), NodeRoad("d", "service", "visible", 11, 21, [yard, 5, 0], [yard, 5, -40])];
+        if (round) l.Add(NodeRoad("s1", "tertiary", "connector", 3, 7, [cross, 5, 0], [cross, 5, 50]));
+        return l;
+    }
+    var w = new List<string>(); var l = Net(120);
+    Check(Junctions.SlipsForYards(l, w) == 1 && l.All(r => r.Id != "x"), "Rechtsabbieger noch da");
+    var a = l.Single(r => r.Start?.OsmNode == 11 && r.End?.OsmNode == 3 || r.Start?.OsmNode == 3 && r.End?.OsmNode == 11); bool to = a.End!.OsmNode == 3;
+    Check(a.Runs.All(x => x.Lanes == 3 && (to ? x.LanesForward : x.LanesBackward) == 2 && (to ? x.LanesBackward : x.LanesForward) == 1) && Math.Abs(LenOf(a) - 100) < 1, $"{LenOf(a):0} m, Spuren {a.Runs[0].LanesForward}/{a.Runs[0].LanesBackward}");
+    Check(Junctions.RightTurns.SetEquals([3L]) && l.Count(r => r.Runs.Any(x => x.Lanes == 3)) == 1, "Spur am falschen Ort");
+    // zu lang für die zweite Spur: der Abbieger entfällt trotzdem, die Straße bleibt einspurig
+    l = Net(200); Check(Junctions.SlipsForYards(l, w) == 1 && Junctions.RightTurns.Count == 0 && l.All(r => r.Runs.All(x => x.Lanes != 3)), "zweite Spur trotz 180 m");
+    // einziger Weg an sein Ende, oder die Zufahrt liegt weit genug weg: Er bleibt
+    l = Net(120, round: false); Check(Junctions.SlipsForYards(l, w) == 0 && l.Any(r => r.Id == "x"), "einzige Verbindung entfernt");
+    l = Net(120, yard: -20); Check(Junctions.SlipsForYards(l, w) == 0 && l.Any(r => r.Id == "x"), "Zufahrt stört nicht");
+    Junctions.RightTurns.Clear();
 }
 
 static void LooseEndTrimmed()

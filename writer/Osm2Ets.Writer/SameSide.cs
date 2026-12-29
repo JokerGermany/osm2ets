@@ -291,6 +291,62 @@ public static partial class Junctions
         return log.Count;
     }
 
+    /// <summary>Einmündungen, vor denen die Straße statt eines freien Rechtsabbiegers eine Spur zum Abbiegen hat (<see cref="SlipsForYards"/>).</summary>
+    public static readonly HashSet<long> RightTurns = [];
+    /// <summary>Straße (m) von der Zufahrt bis zur Kreuzung für die zweite Spur: Platz für beide Einmündungen und ein Stück dazwischen; höchstens so weit beginnt sie davor.</summary>
+    const float RightTurnLeast = 50f, RightTurnMost = 150f;
+
+    /// <summary>
+    /// Freier Rechtsabbieger, neben dem eine Grundstückszufahrt keine Einmündung bekäme (das Prefab des Abbiegers braucht die Stelle): Er entfällt, wenn man
+    /// auch über die Kreuzung an sein Ende kommt. Statt seiner hat die Straße von der Zufahrt bis zur Kreuzung zwei Spuren, die rechte zum Abbiegen, wenn das Stück
+    /// dafür lang genug ist und die Kreuzung eine Einmündung rechts. Vor <see cref="PrepareT12"/> und LaneCentering.
+    /// </summary>
+    public static int SlipsForYards(List<RoadEntry> roads, List<string> warnings)
+    {
+        RightTurns.Clear();
+        if (!UseSameSide || !UseSlipJoints) return 0;
+        var log = new List<string>(); var wide = new List<string>();
+        foreach (var slip in roads.Where(r => !r.Closed && r.Runs.All(x => x.Oneway && x.Highway.EndsWith("_link") && x.Lanes is null or 1)).ToList())
+        {
+            if (slip.Start is not { Kind: "node", OsmNode: long from } || slip.End is not { Kind: "node", OsmNode: long to } || from == to) continue;
+            var ends = EndsOf(roads); var yards = new List<long>();
+            bool Yard((RoadEntry R, bool AtStart) main, float reach)
+            {
+                if (Interchanges.ArcLengthOf(main.R) >= reach || (main.AtStart ? main.R.End : main.R.Start) is not { Kind: "node", OsmNode: long yard } || yard == from || yard == to || ends[yard].Count != 3) return false;
+                var others = ends[yard].Where(e => e.R != main.R).ToList();
+                if (others.Count != 2 || others.Any(e => e.R.Closed) || others.Count(e => RunAt(e.R, e.AtStart) is { Highway: "service", Oneway: false, Bridge: false, Tunnel: false }) != 1) return false;
+                yards.Add(yard); return true;
+            }
+            foreach (bool st in new[] { true, false })
+            {
+                var l = ends.GetValueOrDefault(st ? from : to, []); var mains = l.Where(e => e.R != slip).ToList();
+                if (mains.Count != 2 || l.Count != 3 || mains[0].R == mains[1].R || mains.Any(e => e.R.Closed || RunAt(e.R, e.AtStart) is var x && (x.Oneway || Class21(x) != 1 || x.Highway == "service" || IsMinorWay(x)))) continue;
+                var away = AwayWithin(slip, st, 15); var back = mains.MinBy(e => Vector2.Dot(away, AwayWithin(e.R, e.AtStart, 5)));
+                Yard(back, UnForkLen); Yard(mains.First(e => e != back), UnForkShort);
+            }
+            if (yards.Count == 0 || Detour(roads, slip, from, to) > SlipDetour) continue;
+            var turn = AwayWithin(slip, false, 15);
+            roads.Remove(slip); JoinAt(roads, from); JoinAt(roads, to); log.Add($"{slip.Id} (Zufahrt an {string.Join(", ", yards.Distinct())})");
+            // von der Zufahrt an der Straße, aus der er kam, zur nächsten Kreuzung
+            ends = EndsOf(roads);
+            foreach (var y in yards.Distinct())
+                foreach (var (r, st) in ends[y].Where(e => RunAt(e.R, e.AtStart) is { Oneway: false } x && x.Highway != "service"))
+                {
+                    if ((st ? r.End : r.Start) is not { Kind: "node", OsmNode: long cross } || !ends.TryGetValue(cross, out var arms) || arms.Count != 3 || Interchanges.ArcLengthOf(r) is < RightTurnLeast or > RightTurnMost) continue;
+                    if (r.Runs.Any(x => x.Bridge || x.Tunnel || Class21(x) != 1) || arms.Any(e => e.R.Closed || !PlainArm(RunAt(e.R, e.AtStart)) || RunAt(e.R, e.AtStart).Highway == "service" || IsMinorWay(RunAt(e.R, e.AtStart)))) continue;
+                    var a = AwayWithin(r, !st, 15); var rest = arms.Where(e => e.R != r).ToList(); if (rest.Count != 2) continue;
+                    var ahead = rest.MinBy(e => Vector2.Dot(a, AwayWithin(e.R, e.AtStart, 15))); var side = rest.First(e => e != ahead); var s = AwayWithin(side.R, side.AtStart, 15);
+                    // rechts der Fahrt (x Ost, z Süd), und der Abbieger endete dort
+                    if (Vector2.Dot(a, AwayWithin(ahead.R, ahead.AtStart, 15)) > -0.8f || Vector2.Dot(s, new Vector2(a.Y, -a.X)) < 0.3f || Vector2.Dot(s, turn) > -0.5f) continue;
+                    foreach (var x in r.Runs) (x.Lanes, x.LanesForward, x.LanesBackward) = st ? (3, 2, 1) : (3, 1, 2);
+                    RightTurns.Add(cross); wide.Add($"{r.Id} von {y} bis {cross}");
+                }
+        }
+        if (log.Count > 0) warnings.Add($"Info: {log.Count} freie Rechtsabbieger weggelassen, neben denen eine Zufahrt sonst keine Einmündung bekäme: {string.Join(", ", log)}");
+        if (wide.Count > 0) warnings.Add($"Info: {wide.Count} Straßen stattdessen von der Zufahrt bis zur Kreuzung zweispurig: {string.Join(", ", wide)}");
+        return log.Count;
+    }
+
     /// <summary>
     /// Freier Rechtsabbieger, und auf dem Stück der Straße, das seine Einmündung braucht (<see cref="ATDIV"/>, 45 m), münden Grundstückszufahrten, die man
     /// nur sieht: Für alle ist kein Platz, er fiele weg oder liefe ohne Prefab in die Straße. Stattdessen enden die Zufahrten am Fahrbahnrand, und die
