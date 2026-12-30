@@ -80,14 +80,15 @@ public static partial class Junctions
     /// der Arm selbst schon aus Schotter ist (und an Depots und Tankstellen).</summary>
     public static (Interchanges.PrefabDef T, float L)? GravelTransition(Def d, ushort node)
     {
-        if (IsGravel(d) || IsSurfaceChange(d) || FieldT is not null && d == FieldT && d.Side.Contains(node) || IsDepot(d) || d == GASB || d == GASR) return null;
+        if (IsGravel(d) || IsSurfaceChange(d) || OwnJunctions.Is(d) || FieldT is not null && d == FieldT && d.Side.Contains(node) || IsDepot(d) || d == GASB || d == GASR) return null;
         bool minim = (d == XMINIM || d == XMM || d == TMINIM || d == TMM) && !WideArm(d, node);
         return minim ? (CrossTransMinim, CrossTransMinimLength) : (FieldT is not null ? CrossTrans : FieldTrans, FieldTransLength);
     }
 
     /// <summary>Schmale Teile neben Häusern: Übergänge (<see cref="MinimTrans"/>, Schotter → Asphalt) und Schotter-Gabelungen.</summary>
     public static bool IsNarrowPart(TruckLib.ScsMap.Prefab pf) =>
-        new[] { MinimTrans, SmallRounds.TransSlim, CrossTransMinim, CrossTrans, FieldTrans, GravelT.Prefab, GravelX.Prefab }.Any(d => (TruckLib.Token)d.Unit == pf.Model);
+        new[] { MinimTrans, SmallRounds.TransSlim, CrossTransMinim, CrossTrans, FieldTrans, GravelT.Prefab, GravelX.Prefab }.Any(d => (TruckLib.Token)d.Unit == pf.Model)
+        || OwnJunctions.Sites.Values.Any(o => o.P.Placed == pf && o.Kinds.All(k => k.Half < 3));
 
     /// <summary>Abstand (m) der beiden Knoten eines Übergangs-Prefabs.</summary>
     static float TransitionLength(Interchanges.PpdSource src, Interchanges.PrefabDef t)
@@ -273,7 +274,8 @@ public static partial class Junctions
         while (UseForkMove && EndsOf(roads).Any(e => seen.Add(e.Key) && Steepen(roads, e.Value))) ForksMoved++;
         if (UseForkMove) ForksMoved += MoveAll(roads, (node, l) => MoveFlatFork(roads, node, l));
         foreach (var (node, l) in EndsOf(roads))
-            if (l.Count == 3 && l.All(e => !e.R.Closed && RunAt(e.R, e.AtStart) is { Oneway: false, Bridge: false, Tunnel: false } x && (IsDirtTrack(x) || GravelEnd(l, e.R)))
+            if (OwnJunctions.Kept.Contains(node) || l.Count == 3 && l.Count(e => IsDirtTrack(RunAt(e.R, e.AtStart))) == 2 && OwnJunctions.Keeps(roads, l)) continue;
+            else if (l.Count == 3 && l.All(e => !e.R.Closed && RunAt(e.R, e.AtStart) is { Oneway: false, Bridge: false, Tunnel: false } x && (IsDirtTrack(x) || GravelEnd(l, e.R)))
                 || l.Count == 4 && Usable(l) && l.All(e => IsDirtTrack(RunAt(e.R, e.AtStart)))) GravelForks.Add(node);
         return GravelForks.Count;
     }
@@ -308,6 +310,7 @@ public static partial class Junctions
         var run = RunAt(t.R, t.AtStart);
         bool paved = !IsDirtTrack(run);
         if (!IsDirtTrack(RunAt(m.R, m.AtStart)) || !IsDirtTrack(RunAt(l[far].R, l[far].AtStart)) || paved && !UseGravelEnds || slant && (!paved || SlantForks.Contains((m.AtStart ? m.R.Start : m.R.End)!.OsmNode!.Value))) return false;
+        if (OwnJunctions.Keeps(roads, l)) return false;
         float ml = (float)Interchanges.ArcLengthOf(m.R), tl = (float)Interchanges.ArcLengthOf(t.R);
         float own = 0;                                       // Länge des ersten Abschnitts: nur in ihm ändert sich etwas
         for (int k = run.From; k < run.To; k++) own += (float)Dist(t.R.Points[k], t.R.Points[k + 1]);

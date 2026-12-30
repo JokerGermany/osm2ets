@@ -25,6 +25,8 @@ internal static class Relax
     public const float ShortLink = 30f;
     /// <summary>Um diesen Faktor müssen die engen Bögen mindestens weiter werden (<see cref="Tightness"/>).</summary>
     public const float Gain = 1.25f;
+    /// <summary>Ein Haken: engerer Bogen (m) als so; um diesen Faktor weiter darf die Straße dafür neben ihrer Linie liegen.</summary>
+    public const float Hook = 2f, HookShift = 1.5f;
     /// <summary>Steifigkeiten: Länge (m), auf der das Band einem Versatz folgt.</summary>
     static readonly float[] Stiff = [3, 4, 5, 6.5f, 8, 10, 13, 17, 22, 30, 45];
 
@@ -309,7 +311,7 @@ internal static class Relax
             return best;
         }
 
-        int changed = 0; var done = new HashSet<(RoadEntry, bool)>();
+        int changed = 0; HashSet<(RoadEntry, bool)> done = [], tried = [];
         foreach (var r0 in roads)
             foreach (bool start in new[] { true, false })
             {
@@ -345,91 +347,100 @@ internal static class Relax
                         pts.Add(q);
                     }
                 }
-                float stop = prefab ? arc[^1] : MathF.Min(arc[^1], Reach);
-                for (int i = 0; i < seg.Count; i++) if (seg[i].Bridge || seg[i].Tunnel) { if (arc[i] < stop) { stop = arc[i]; prefab = false; } break; }
-                if (stop < 8) continue;
-                int Seg(float s) { int i = 0; while (i + 2 < arc.Count && arc[i + 1] < s) i++; return i; }
-                Vector2 At(float s) { int i = Seg(s); float d = arc[i + 1] - arc[i]; return Vector2.Lerp(P(pts[i]), P(pts[i + 1]), d < 1e-4f ? 0 : Math.Clamp((s - arc[i]) / d, 0, 1)); }
-                double Y(float s) { int i = Seg(s); float d = arc[i + 1] - arc[i]; return pts[i][1] + (pts[i + 1][1] - pts[i][1]) * (d < 1e-4f ? 0 : Math.Clamp((s - arc[i]) / d, 0, 1)); }
-                var end = At(stop);
-                Vector2 d1 = prefab && OutAt(end) is { } o1 ? -o1 : At(MathF.Min(arc[^1], stop + 2)) - At(MathF.Max(0, stop - 2));
-                if (d1.LengthSquared() < 1e-6f) continue;
-                d1 = Vector2.Normalize(d1); d0 = Vector2.Normalize(d0);
-                if (prefab) done.Add((chain[^1].R, !chain[^1].Forward));
-                // jetziger Verlauf: Punkte im Fenster
-                var old = new List<Vector2> { p0 };
-                for (int i = 1; i < pts.Count && arc[i] < stop - 0.3f; i++) if (arc[i] - 0.3f > 0) old.Add(P(pts[i]));
-                old.Add(end);
-                float now = Radius(Curve(old, d0, d1), d0, d1);
-                if (now >= goal.Radius) continue;
-                int cnt = Math.Max(3, (int)MathF.Round(stop / Piece)) * 2; float h = stop / cnt;
-                var o = Enumerable.Range(0, cnt + 1).Select(i => At(i * h)).ToArray();
-                var own = chain.Select(c => c.R).ToHashSet();
-                // Modellränder in Richtung der Kette (eine Straße kann darin rückwärts laufen)
-                (float Left, float Right) Edges(int i)
+                // ein Stück zwischen zwei Prefabs im Ganzen; geht das nicht (am anderen Ende ein Haus im Weg), jede Hälfte für sich
+                bool whole = prefab; for (int half = tried.Contains((r0, start)) ? 1 : 0; half < (whole ? 2 : 1); half++)
                 {
-                    float s = Math.Clamp(i * h, 0.1f, stop - 0.1f); var (l, rr) = edges(seg[Seg(s)]);
-                    return chain.First(c => s <= c.To || c == chain[^1]).Forward ? (l, rr) : (rr, l);
-                }
-                float RoomAt(Vector2[] x, int i) => Room(own, Sisters(i), x[i], Vector2.Normalize(x[Math.Min(i + 1, cnt)] - x[Math.Max(i - 1, 0)]), Edges(i));
-                HashSet<RoadEntry>? s0 = arms.GetValueOrDefault(NodeAt(p0)!.Value.Prefab), s1 = prefab && NodeAt(end) is { } ne ? arms.GetValueOrDefault(ne.Prefab) : null;
-                HashSet<RoadEntry>? Sisters(int i) => i * h < Fork ? s0 : prefab && stop - i * h < Fork ? s1 : null;
-                var roomWas = o.Select((_, i) => RoomAt(o, i)).ToArray();
-                int hitWas = Driveways.HousesHit([.. o.Select(q => new double[] { q.X, 0, q.Y })], true, 1e4f);
-                (float R, float Off, Vector2[] X, float Cost)? best = null; string why = ""; float was = Tightness(Curve(old, d0, d1), d0, d1, goal.Radius);
-                float OffOf(Vector2 v) { float q = float.MaxValue; for (int k = 1; k < old.Count; k++) q = MathF.Min(q, Dist(v, old[k - 1], old[k])); return q; }
-                // kurzes Stück zwischen zwei Prefabs: auch ein einfacher Bogen (die alte Linie kann über das Ziel hinausschießen und zurückkommen)
-                var tries = Stiff.Select(s => (Stiff: s, X: Band(o, d0, d1, h, s)));
-                tries = tries.Concat(Local(o, d0, d1, h, goal.Radius, OffOf, goal.Shift).Select(x => (-1f, x)));
-                tries = tries.Concat(new[] { 1.15f, 1, 0.85f, 0.7f, 0.5f }.Select(f => Fillet(old, goal.Radius * f, goal.Shift * 0.95f, cnt)).SelectMany(x => new[] { (-2f, x), (-2f, Band(x, d0, d1, h, 2)), (-2f, Band(x, d0, d1, h, 3)), (-2f, Band(x, d0, d1, h, 5)) }));
-                if (prefab && Vector2.Distance(p0, end) < ShortLink) tries = tries.Concat(Arcs(p0, d0, end, d1, cnt).Select(x => (0f, x)));
-                foreach (var (stiff, x) in tries)
-                {
-                    var c = Curve([.. x.Where((_, i) => i % 2 == 0)], d0, d1); float rad = Radius(c, d0, d1), cost = Tightness(c, d0, d1, goal.Radius);
-                    // enger als vorher wird nichts; von zwei fast gleich weiten Verläufen der, der näher an der Linie liegt
-                    if (rad < now * 0.98f || best is { } b && cost > 0.9f * b.Cost - 1e-6f) continue;
-                    float off = x.Max(OffOf);
-                    if (off > goal.Shift) { why += $" {stiff:0.#}:R{rad:0.#}/{off:0.#}m"; continue; }
-                    if (Enumerable.Range(0, x.Length).Any(i => i * h > 4 && (!prefab || stop - i * h > 4) && RoomAt(x, i) is var q && q < 0.5f && q < roomWas[i] - 0.2f)) { why += $" {stiff:0.#}:R{rad:0.#}/Straße"; continue; }
-                    if (Driveways.HousesHit([.. x.Select(q => new double[] { q.X, 0, q.Y })], true, 1e4f) > hitWas) { why += $" {stiff:0.#}:R{rad:0.#}/Haus"; continue; }
-                    best = (rad, off, x, cost);
-                }
-                if (Debug) Console.Error.WriteLine(FormattableString.Invariant($"RELAX {string.Join("+", chain.Select(c => c.R.Id))} ({p0.X:0},{p0.Y:0}) {stop:0} m{(prefab ? " Prefab" : "")}: R {now:0.0} → {best?.R ?? 0:0.0}, {best?.Off ?? 0:0.0} m daneben, Enge {was:0.0000} → {best?.Cost ?? was:0.0000}{why}"));
-                if (best is not { } z || z.Cost > was / (Gain * Gain)) continue;
-                Vector2 New(float s) { float u = Math.Clamp(s / h, 0, cnt); int i = Math.Min((int)u, cnt - 1); return Vector2.Lerp(z.X[i], z.X[i + 1], u - i); }
-                foreach (var c in chain.Where(c => c.From < stop - 0.01f))
-                {
-                    float to = MathF.Min(c.To, stop);
-                    // Grenzen der Abschnitte bleiben, dazwischen Stücke von rund Piece m
-                    var cuts = new List<float> { c.From };
-                    for (int i = 0; i + 1 < seg.Count; i++) if (!ReferenceEquals(seg[i], seg[i + 1]) && arc[i + 1] > c.From + 1 && arc[i + 1] < to - 1 && arc[i + 1] > cuts[^1] + 1) cuts.Add(arc[i + 1]);
-                    cuts.Add(to);
-                    var np = new List<double[]>(); var nr = new List<RunEntry>();
-                    for (int k = 1; k < cuts.Count; k++)
+                    prefab = whole && half == 0; float stop = prefab ? arc[^1] : MathF.Min(half == 0 ? arc[^1] : arc[^1] / 2, Reach);
+                    for (int i = 0; i < seg.Count; i++) if (seg[i].Bridge || seg[i].Tunnel) { if (arc[i] < stop) { stop = arc[i]; prefab = false; } break; }
+                    if (stop < 8) continue;
+                    int Seg(float s) { int i = 0; while (i + 2 < arc.Count && arc[i + 1] < s) i++; return i; }
+                    Vector2 At(float s) { int i = Seg(s); float d = arc[i + 1] - arc[i]; return Vector2.Lerp(P(pts[i]), P(pts[i + 1]), d < 1e-4f ? 0 : Math.Clamp((s - arc[i]) / d, 0, 1)); }
+                    double Y(float s) { int i = Seg(s); float d = arc[i + 1] - arc[i]; return pts[i][1] + (pts[i + 1][1] - pts[i][1]) * (d < 1e-4f ? 0 : Math.Clamp((s - arc[i]) / d, 0, 1)); }
+                    var end = At(stop);
+                    Vector2 d1 = prefab && OutAt(end) is { } o1 ? -o1 : At(MathF.Min(arc[^1], stop + 2)) - At(MathF.Max(0, stop - 2));
+                    if (d1.LengthSquared() < 1e-6f) continue;
+                    d1 = Vector2.Normalize(d1); d0 = Vector2.Normalize(d0);
+                    if (prefab) tried.Add((chain[^1].R, !chain[^1].Forward));
+                    // jetziger Verlauf: Punkte im Fenster
+                    var old = new List<Vector2> { p0 };
+                    for (int i = 1; i < pts.Count && arc[i] < stop - 0.3f; i++) if (arc[i] - 0.3f > 0) old.Add(P(pts[i]));
+                    old.Add(end);
+                    float now = Radius(Curve(old, d0, d1), d0, d1);
+                    if (now >= goal.Radius) break;
+                    // ein Haken, den kein Lkw fährt: dafür darf die Straße weiter neben ihrer Linie liegen
+                    // und bis an eine Hauswand reichen (Gebäude machen der Fahrbahn danach Platz)
+                    float most = goal.Shift * (now < Hook ? HookShift : 1), wall = now < Hook ? 0.5f : 3;
+                    int cnt = Math.Max(3, (int)MathF.Round(stop / Piece)) * 2; float h = stop / cnt;
+                    var o = Enumerable.Range(0, cnt + 1).Select(i => At(i * h)).ToArray();
+                    var own = chain.Select(c => c.R).ToHashSet();
+                    // Modellränder in Richtung der Kette (eine Straße kann darin rückwärts laufen)
+                    (float Left, float Right) Edges(int i)
                     {
-                        int m = Math.Max(1, (int)MathF.Round((cuts[k] - cuts[k - 1]) / Piece));
-                        for (int j = 0; j < m; j++)
+                        float s = Math.Clamp(i * h, 0.1f, stop - 0.1f); var (l, rr) = edges(seg[Seg(s)]);
+                        return chain.First(c => s <= c.To || c == chain[^1]).Forward ? (l, rr) : (rr, l);
+                    }
+                    float RoomAt(Vector2[] x, int i) => Room(own, Sisters(i), x[i], Vector2.Normalize(x[Math.Min(i + 1, cnt)] - x[Math.Max(i - 1, 0)]), Edges(i));
+                    HashSet<RoadEntry>? s0 = arms.GetValueOrDefault(NodeAt(p0)!.Value.Prefab), s1 = prefab && NodeAt(end) is { } ne ? arms.GetValueOrDefault(ne.Prefab) : null;
+                    HashSet<RoadEntry>? Sisters(int i) => i * h < Fork ? s0 : prefab && stop - i * h < Fork ? s1 : null;
+                    var roomWas = o.Select((_, i) => RoomAt(o, i)).ToArray();
+                    int hitWas = Driveways.HousesHit([.. o.Select(q => new double[] { q.X, 0, q.Y })], true, 1e4f, wall);
+                    (float R, float Off, Vector2[] X, float Cost)? best = null; string why = ""; float was = Tightness(Curve(old, d0, d1), d0, d1, goal.Radius);
+                    float OffOf(Vector2 v) { float q = float.MaxValue; for (int k = 1; k < old.Count; k++) q = MathF.Min(q, Dist(v, old[k - 1], old[k])); return q; }
+                    // kurzes Stück zwischen zwei Prefabs: auch ein einfacher Bogen (die alte Linie kann über das Ziel hinausschießen und zurückkommen)
+                    var tries = Stiff.Select(s => (Stiff: s, X: Band(o, d0, d1, h, s)));
+                    tries = tries.Concat(Local(o, d0, d1, h, goal.Radius, OffOf, most).Select(x => (-1f, x)));
+                    tries = tries.Concat(new[] { 1.15f, 1, 0.85f, 0.7f, 0.5f }.Select(f => Fillet(old, goal.Radius * f, most * 0.95f, cnt)).SelectMany(x => new[] { (-2f, x), (-2f, Band(x, d0, d1, h, 2)), (-2f, Band(x, d0, d1, h, 3)), (-2f, Band(x, d0, d1, h, 5)) }));
+                    if (prefab && Vector2.Distance(p0, end) < ShortLink) tries = tries.Concat(Arcs(p0, d0, end, d1, cnt).Select(x => (0f, x)));
+                    foreach (var (stiff, x) in tries)
+                    {
+                        var c = Curve([.. x.Where((_, i) => i % 2 == 0)], d0, d1); float rad = Radius(c, d0, d1), cost = Tightness(c, d0, d1, goal.Radius);
+                        // enger als vorher wird nichts; von zwei fast gleich weiten Verläufen der, der näher an der Linie liegt
+                        if (rad < now * 0.98f || best is { } b && cost > 0.9f * b.Cost - 1e-6f) continue;
+                        float off = x.Max(OffOf);
+                        if (off > most) { why += $" {stiff:0.#}:R{rad:0.#}/{off:0.#}m"; continue; }
+                        if (Enumerable.Range(0, x.Length).Any(i => i * h > 4 && (!prefab || stop - i * h > 4) && RoomAt(x, i) is var q && q < 0.5f && q < roomWas[i] - 0.2f)) { why += $" {stiff:0.#}:R{rad:0.#}/Straße"; continue; }
+                        if (Driveways.HousesHit([.. x.Select(q => new double[] { q.X, 0, q.Y })], true, 1e4f, wall) > hitWas) { why += $" {stiff:0.#}:R{rad:0.#}/Haus"; continue; }
+                        best = (rad, off, x, cost);
+                    }
+                    if (Debug) Console.Error.WriteLine(FormattableString.Invariant($"RELAX {string.Join("+", chain.Select(c => c.R.Id))} ({p0.X:0},{p0.Y:0}) {stop:0} m{(prefab ? " Prefab" : "")}: R {now:0.0} → {best?.R ?? 0:0.0}, {best?.Off ?? 0:0.0} m daneben, Enge {was:0.0000} → {best?.Cost ?? was:0.0000}{why}"));
+                    if (best is not { } z || z.Cost > was / (Gain * Gain)) continue;
+                    Vector2 New(float s) { float u = Math.Clamp(s / h, 0, cnt); int i = Math.Min((int)u, cnt - 1); return Vector2.Lerp(z.X[i], z.X[i + 1], u - i); }
+                    foreach (var c in chain.Where(c => c.From < stop - 0.01f))
+                    {
+                        float to = MathF.Min(c.To, stop);
+                        // Grenzen der Abschnitte bleiben, dazwischen Stücke von rund Piece m
+                        var cuts = new List<float> { c.From };
+                        for (int i = 0; i + 1 < seg.Count; i++) if (!ReferenceEquals(seg[i], seg[i + 1]) && arc[i + 1] > c.From + 1 && arc[i + 1] < to - 1 && arc[i + 1] > cuts[^1] + 1) cuts.Add(arc[i + 1]);
+                        cuts.Add(to);
+                        var np = new List<double[]>(); var nr = new List<RunEntry>();
+                        for (int k = 1; k < cuts.Count; k++)
                         {
-                            float s = cuts[k - 1] + (cuts[k] - cuts[k - 1]) * j / m; var q = New(s);
-                            np.Add([q.X, Y(s), q.Y]); nr.Add(seg[Seg(s + (cuts[k] - cuts[k - 1]) / m / 2)]);
+                            int m = Math.Max(1, (int)MathF.Round((cuts[k] - cuts[k - 1]) / Piece));
+                            for (int j = 0; j < m; j++)
+                            {
+                                float s = cuts[k - 1] + (cuts[k] - cuts[k - 1]) * j / m; var q = New(s);
+                                np.Add([q.X, Y(s), q.Y]); nr.Add(seg[Seg(s + (cuts[k] - cuts[k - 1]) / m / 2)]);
+                            }
                         }
+                        var last = New(to); np.Add([last.X, Y(to), last.Y]);
+                        for (int i = 0; i < arc.Count; i++)
+                            if (arc[i] > to + 0.05f && arc[i] <= c.To + 0.05f) { nr.Add(seg[i - 1]); np.Add(pts[i]); }
+                        // Enden an Prefabs und Knoten genau wie vorher in der Höhe
+                        if (!c.Forward) { np.Reverse(); nr.Reverse(); }
+                        var runs = new List<RunEntry>(); RunEntry? src = null;
+                        for (int j = 0; j < nr.Count; j++)
+                        {
+                            if (ReferenceEquals(nr[j], src)) runs[^1] = runs[^1].Span(runs[^1].From, j + 1);
+                            else runs.Add(nr[j].Span(j, j + 1));
+                            src = nr[j];
+                        }
+                        c.R.Points = np; c.R.Runs = runs; c.R.LengthM = Interchanges.ArcLengthOf(c.R);
                     }
-                    var last = New(to); np.Add([last.X, Y(to), last.Y]);
-                    for (int i = 0; i < arc.Count; i++)
-                        if (arc[i] > to + 0.05f && arc[i] <= c.To + 0.05f) { nr.Add(seg[i - 1]); np.Add(pts[i]); }
-                    // Enden an Prefabs und Knoten genau wie vorher in der Höhe
-                    if (!c.Forward) { np.Reverse(); nr.Reverse(); }
-                    var runs = new List<RunEntry>(); RunEntry? src = null;
-                    for (int j = 0; j < nr.Count; j++)
-                    {
-                        if (ReferenceEquals(nr[j], src)) runs[^1] = runs[^1].Span(runs[^1].From, j + 1);
-                        else runs.Add(nr[j].Span(j, j + 1));
-                        src = nr[j];
-                    }
-                    c.R.Points = np; c.R.Runs = runs; c.R.LengthM = Interchanges.ArcLengthOf(c.R);
+                    log?.Add(FormattableString.Invariant($"{r0.Id} ({p0.X:0},{p0.Y:0}) {now:0} → {MathF.Min(z.R, 999):0} m"));
+                    changed++;
+                    if (prefab) done.Add((chain[^1].R, !chain[^1].Forward));
+                    break;
                 }
-                log?.Add(FormattableString.Invariant($"{r0.Id} ({p0.X:0},{p0.Y:0}) {now:0} → {MathF.Min(z.R, 999):0} m"));
-                changed++;
             }
         return changed;
     }

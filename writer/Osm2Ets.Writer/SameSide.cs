@@ -67,7 +67,7 @@ public static partial class Junctions
                     }
                 }
             }
-            if (MoveBranch(roads, keep, other, PavedArm, SameFork, BranchMax, PavedArm + MinTail, PavedArm + MinTail, out long tee, beside: true, radius: PavedRadius)) { EaseNodes.Add(tee); log.Add($"{other.R.Id} hinter der Einmündung an {keep.R.Id}"); }
+            if (MoveBranch(roads, keep, other, PavedArm, SameFork, BranchMax, PavedArm + MinTail, PavedArm + MinTail, out long tee, beside: true, radius: PavedRadius, natural: false)) { EaseNodes.Add(tee); log.Add($"{other.R.Id} hinter der Einmündung an {keep.R.Id}"); }
             else if (Loosen(other, [keep.R, main[0].R, main[1].R], node, halfWidth)) log.Add($"{other.R.Id} endet neben {keep.R.Id} am Fahrbahnrand");
         }
         if (log.Count > 0) warnings.Add($"Info: {log.Count} Zufahrten neben einer anderen auf derselben Straßenseite oder zu kurz für eine Einmündung: {string.Join("; ", log)}");

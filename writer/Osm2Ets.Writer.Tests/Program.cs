@@ -219,6 +219,8 @@ var tests = new List<(string Name, Action Body)>
     ("Kleiner Kreisverkehr mit drei Straßen: Ring weg, Prefab in der Mitte, Zufahrt endet am Rand", SmallRoundabout),
     ("Zufahrt, die spitz am Fahrbahnrand endet: läuft unter die Straße, Sperre längs an deren Rand", EdgeEnds),
     ("Eigenes Prefab: spitze Einmündung dicht neben einer Kreuzung, Umriss, Fahrspuren, Netz, Straßen enden an den Knoten", OwnTee),
+    ("Eigene Kreuzung nach dem Verlauf der Straßen: Knoten auf den Straßen, Flächen, Fahrspuren, Gehweg, direkt am Nachbarn", OwnJunction),
+    ("Eigene Kreuzung: Fuß- und Radwege enden bündig an der Rückseite ihrer Gehweg-Ecken, unter Fahrbahnen bleiben sie", WalkCornerJoined),
     ("Abbiege-Relation: Einbahnstraße quer bekommt oneway in/out, spitz von rechts die flache Einmündung", TurnRestrictions),
     ("S-Bogen hinter Kreuzungen: weiter geführt, Enden bleiben, nicht an die Nachbarstraße heran", SharpLinkRelaxed),
     ("Zwei Kreuzungen dicht hintereinander: die zweite dreht und schiebt sich, bis der Bogen dazwischen weit genug ist", PairFitted),
@@ -6754,6 +6756,131 @@ static void OwnTee()
     OwnTees.Clear(); Junctions.Reset(); Junctions.YieldEnds.Clear();
 }
 
+static void WalkCornerJoined()
+{
+    static Vector2 V(double[] q) => new((float)q[0], (float)q[2]); static RoadEntry At(double y, RoadEntry r) { foreach (var q in r.Points) q[1] = y; return r; }
+    using var src = new Interchanges.PpdSource(null, null); Junctions.Reset(); OwnJunctions.Reset(); var n = OwnShape.Narrow;
+    var arms = new[] { At(5, TwoWay("a", "service", 1, 60, null, (0, 0), (-40, 0), (-80, 0))), At(5, TwoWay("b", "service", 1, 61, null, (0, 0), (40, 0), (80, 0))), At(5, TwoWay("c", "service", 1, 62, null, (0, 0), (0, 40), (0, 80))) };
+    var o = new OwnJunctions.Site { P = new Junctions.Plan { OsmNode = 1, Anchor = new(0, 5, 0), Def = Junctions.TMM, Arms = [new(arms[0], new(-1, 0)), new(arms[1], new(1, 0)), new(arms[2], new(0, 1))] }, Kinds = [n, n, n] };
+    Check(OwnJunctions.Place(o, src), o.Why); int k = Enumerable.Range(0, 3).Single(i => o.Shape!.Border[i].All(q => q.X > 0 && q.Y > 0)); o.Walk[k] = true;
+    var kerb = o.Shape!.Border[k]; List<Vector2> area = [.. kerb, .. Enumerable.Reverse(OwnShape.Outer(kerb, OwnShape.WalkWidth))]; float edge = kerb.Max(q => q.X); const double Top = 5.08;
+    (List<RoadEntry> Roads, int Joined) Run(List<(RoadEntry, RoadEntry)> pairs, params RoadEntry[] l) { List<RoadEntry> roads = [.. arms, .. l]; int joined = WalkJoins.Apply(roads, pairs, [], x => x.Highway == "footway" ? 1.2f : 2.4f); return ([.. roads.Skip(3)], joined); }
+    bool Flush(double[] p) => CarParks.InRing(area, V(p)) && Math.Abs(p[1] - Top) < 1e-3;
+    // schräg auf die Ecke zu und bis auf die Fahrbahn: endet unter der Rückseite, der Anfang bleibt
+    var skew = At(4.8, TwoWay("schräg", "footway", 7, 8, null, (30, 34), (14, 15), (1, 1))); var (one, joined) = Run([], skew);
+    Check(joined == 1 && one.Count == 1 && Flush(skew.Points[^1]) && skew.End is { Kind: "trimmed", OsmNode: null } && skew.Points[0] is [30, 4.8, 34] && !skew.Points.Any(p => o.Shape.Inside(V(p))) && skew.Runs[^1].To == skew.Points.Count - 1, $"{joined} Anschlüsse: {string.Join(" ", skew.Points.Select(p => $"({p[0]:0.0}, {p[1]:0.00}, {p[2]:0.0})"))}");
+    // knapp davor zu Ende: bis unter sie verlängert; einer, der weiter weg aufhört, nicht
+    foreach (var (gap, fits) in new[] { (0.8f, true), (2.5f, false) })
+    {
+        var near = At(4.9, TwoWay("knapp", "footway", 7, 8, null, (60, 3.9), (edge + gap, 3.9))); (_, joined) = Run([], near); Check(joined == (fits ? 1 : 0) && Flush(near.Points[^1]) == fits && near.Points[0][1] == 4.9, $"{gap} m davor: {joined}, Ende bei {near.Points[^1][0]:0.0} (Kante {edge:0.0})");
+    }
+    // um die Ecke herum: zwei Stücke, dazwischen führt sie den Weg weiter; Anschlüsse an andere Wege bleiben am jeweiligen Stück
+    var round = At(5, TwoWay("herum", "footway", 7, 8, null, (60, 3.9), (7.6, 3.9), (3.9, 7.6), (3.9, 60))); RoadEntry before = At(5, TwoWay("davor", "footway", 6, 7, null, (90, 3.9), (60, 3.9))), after = At(5, TwoWay("danach", "footway", 8, 9, null, (3.9, 60), (3.9, 90))); var links = new List<(RoadEntry, RoadEntry)> { (before, round), (round, after) };
+    (one, joined) = Run(links, round); Check(joined == 2 && one.Count == 2 && Flush(one[0].Points[^1]) && Flush(one[1].Points[0]) && one[0].Points[0][0] == 60 && one[1].Points[^1][2] == 60 && links[0] == (before, one[0]) && links[1] == (one[1], after) && one[0].Id != one[1].Id && one[0].End!.OsmNode is null && one[1].Start!.OsmNode is null && one[1].End!.OsmNode == 8, $"herum: {joined}, {one.Count} Stücke");
+    // gleich hinter der Ecke läuft er unter einer Straße hindurch: Dort höbe ihn der Anschluss durch den Asphalt
+    float back = area.Where(q => q.X > 6).Max(q => q.Y); var street = At(5, TwoWay("Straße", "residential", 20, 21, null, (2, back + 4), (60, back + 4))); var dive = At(4.75, TwoWay("darunter", "footway", 7, 8, null, (7, 60), (7, 1))); var was = dive.Points.Select(p => (double[])p.Clone()).ToList();
+    (_, joined) = Run([], street, dive); Check(joined == 0 && dive.Points.Zip(was).All(p => p.First.SequenceEqual(p.Second)), $"unter der Straße: {joined}");
+    Junctions.Reset(); OwnJunctions.Reset();
+}
+
+static void OwnJunction()
+{
+    static System.Numerics.Vector2 V2(double[] q) => new((float)q[0], (float)q[2]);
+    static float Ring(IReadOnlyList<System.Numerics.Vector2> l) => MathF.Abs(Enumerable.Range(0, l.Count).Sum(i => l[i].X * l[(i + 1) % l.Count].Y - l[(i + 1) % l.Count].X * l[i].Y)) / 2;
+    static float Area(HeightSignModel.Mesh m) { float sum = 0; for (int t = 0; t < m.I.Count; t += 3) { var x = System.Numerics.Vector3.Cross(m.V[m.I[t + 1]].P - m.V[m.I[t]].P, m.V[m.I[t + 2]].P - m.V[m.I[t]].P); sum += x.Length() / 2; Check(x.Y <= 1e-3f, "Dreieck zeigt nach unten"); } return sum; }
+    static RoadEntry Arm(string id, double deg, double len, bool starts, double bend = 0)
+    {
+        // gerade ab dem Knoten oder in einem Bogen (Grad auf 40 m)
+        var pts = new List<(double, double)> { (0, 0) }; double a = deg * Math.PI / 180; for (double s = 0; s < len; s += 10) { pts.Add((pts[^1].Item1 + 10 * Math.Cos(a), pts[^1].Item2 + 10 * Math.Sin(a))); a += bend / 4 * Math.PI / 180; }
+        if (!starts) pts.Reverse(); return TwoWay(id, "service", starts ? 1 : 100 + deg.GetHashCode() % 97, starts ? 200 + deg.GetHashCode() % 97 : 1, null, [.. pts]);
+    }
+    static OwnJunctions.Site Site(long node, OwnShape.Kind[] kinds, params RoadEntry[] roads)
+    {
+        var at = new System.Numerics.Vector3(0, 5, 0); foreach (var r in roads) foreach (var q in r.Points) q[1] = 5;
+        System.Numerics.Vector2 Away(RoadEntry r) { bool st = Junctions.StartsAt(r, at); return System.Numerics.Vector2.Normalize(V2(st ? r.Points[1] : r.Points[^2]) - V2(st ? r.Points[0] : r.Points[^1])); }
+        return new() { P = new Junctions.Plan { OsmNode = node, Anchor = at, Def = Junctions.TMM, Arms = [.. roads.Select(r => new Junctions.Arm(r, Away(r)))] }, Kinds = kinds };
+    }
+    using var src = new Interchanges.PpdSource(null, null); var look = new OwnTees.Look("/n.mat", "/a.mat", "/l.mat", "/d.mat", "/e.mat", "/w.mat", "/g.mat");
+    OwnShape.Kind w = OwnShape.Wide, n = OwnShape.Narrow, d = OwnShape.Dirt; long id = 1000;
+    (OwnShape.Kind[] K, double[] Deg, double[] Bend)[] cases = [([n, n, n], [180, 0, 90], [0, 0, 0]), ([w, w, n], [180, 10, -55], [0, 20, 0]), ([w, w, n], [180, 0, 28], [0, 0, 0]), ([w, w, w], [170, 0, 235], [15, -15, 10]),
+        ([w, n, n], [180, 0, 80], [0, 0, 30]), ([d, d, d], [180, 60, -60], [0, 0, 0]), ([n, n, d], [180, 0, 75], [0, 0, 40]), ([n, n, n, n], [180, 0, 70, 250], [0, 0, 0, 0]), ([w, w, n, d], [185, 0, 100, -100], [0, 0, 20, 20]), ([n, d, n], [180, 0, -120], [0, 0, 0])];
+    foreach (var (k, deg, bend) in cases) foreach (bool starts in new[] { true, false })
+    {
+        Junctions.Reset(); OwnJunctions.Reset(); var name = $"{string.Join("/", deg)} {(starts ? "ab" : "zu")}"; var roads = deg.Select((x, i) => Arm("r" + i, x, 80, starts, bend[i])).ToArray(); var was = roads.Select(r => r.Points.Select(V2).ToList()).ToArray();
+        var o = Site(++id, k, roads); Check(OwnJunctions.Place(o, src), $"{name}: {o.Why}"); var (p, s) = (o.P, o.Shape!); int m = deg.Length; Check(OwnJunctions.Is(p.Def) && p.Def.Prefab.Unit.Length <= 12, "Name");
+        for (int i = 0; i < m; i++)
+        {
+            // jeder Knoten liegt auf der Straße, schaut in ihre Richtung, und sie endet dort
+            var r = p.Arms[i].Road; bool st = Junctions.StartsAt(r, p.Anchor); var node = new System.Numerics.Vector2(p.NodePos[p.NodeOf[i]].X, p.NodePos[p.NodeOf[i]].Z); var line = new OwnTees.Line(was[Array.IndexOf(roads, r)], Enumerable.Repeat(0.0, 99));
+            Check(line.Near(node).D < 0.45f && System.Numerics.Vector2.Distance(V2(st ? r.Points[0] : r.Points[^1]), node) < 0.01f && (st ? r.Start : r.End)!.Kind == "prefab" && r.Runs[0].From == 0 && r.Runs[^1].To == r.Points.Count - 1, $"{name}: Arm {i} liegt {line.Near(node).D:0.00} m neben der Straße");
+            var next = System.Numerics.Vector2.Normalize(V2(r.Points[st ? 1 : ^2]) - node); var outw = -new System.Numerics.Vector2(p.Inward[p.NodeOf[i]].X, p.Inward[p.NodeOf[i]].Z); Check(System.Numerics.Vector2.Dot(next, outw) > 0.97f, $"{name}: Arm {i} knickt am Knoten");
+        }
+        Check(!Junctions.StartsAt(p.Arms[Array.IndexOf(p.NodeOf, p.Origin)].Road, p.Anchor), $"{name}: Ursprung an einer Straße, die dort beginnt");
+        // Netz und sichtbare Fläche decken sich; Linien nur, wo die Straße davor welche hat
+        o.Walk[0] = true; var parts = OwnJunctions.Parts(o, look, [.. s.Nodes.Select(b => b.K == w ? "broken_de" : "no_lanes")]); float net = Area(parts.First(x => x.Mat == "/n.mat").M), top = parts.Where(x => x.Mat is "/a.mat" or "/d.mat").Sum(x => Area(x.M));
+        Check(Math.Abs(net - Ring(s.Ring)) < 0.5f && Math.Abs(net - top) < 0.02f * net, $"{name}: Netz {net:0.0}, Fläche {top:0.0}, Umriss {Ring(s.Ring):0.0} m²"); Check(parts.Any(x => x.Mat == "/l.mat") == k.Contains(w) && parts.Any(x => x.Mat == "/d.mat") == k.Contains(d), $"{name}: Teile {string.Join(" ", parts.Select(x => x.Mat))}");
+        Check(parts.Where(x => x.M.Part.StartsWith("coll")).Select(x => x.Mat).SequenceEqual(["/n.mat", "/w.mat"]) && parts.TakeWhile(x => x.M.Part.StartsWith("coll")).Count() == 2, $"{name}: feste Teile");
+        var model = TruckLib.Models.Model.Load(new MemoryStream(HeightSignModel.Pmd(2, [.. parts.Select(x => x.Mat)])), new MemoryStream(HeightSignModel.Pmg([.. parts.Select(x => x.M)]))); Check(model.Parts.Sum(x => x.Pieces.Count) == parts.Count, "Modell nicht lesbar");
+        // Fahrspuren: von jedem Arm zu jedem anderen, ohne Sprung, auf der Fahrbahn, höchstens acht Kurven je Verbindung
+        var ppd = o.Ppd; var ways = OwnLanes.Ways(s); Check(ways.Count == m * (m - 1) && ppd.NavNodes.Count == 2 * m && ppd.NavNodes.All(x => x.Connections.All(c => c.CurveIndices.Count <= 8)), $"{name}: {ways.Count} Wege");
+        for (int c = 0; c < ppd.NavCurves.Count; c++) foreach (int x in ppd.NavCurves[c].NextLines) Check(ppd.NavCurves[x].PreviousLines.Contains(c) && System.Numerics.Vector3.Distance(ppd.NavCurves[c].EndPosition, ppd.NavCurves[x].StartPosition) < 0.02f, $"{name}: Kurve {c} → {x}");
+        foreach (var c in ppd.NavCurves) foreach (var (q, _) in OwnTees.Points(c)) { var at = new System.Numerics.Vector2(q.X, q.Z) + o.Centre; Check(s.Inside(at) || s.Nodes.Any(b => System.Numerics.Vector2.Distance(b == s.A ? s.M.At(s.SA) : b == s.B ? s.M.At(s.SB) : b.Pos, at) < 2.6f), $"{name}: Spur bei {at} neben der Fahrbahn"); }
+        foreach (var x in ppd.Nodes) { var right = new System.Numerics.Vector3(-x.Direction.Z, 0, x.Direction.X); var q = x.TerrainPoints[0][0].Position - x.Position; Check(System.Numerics.Vector3.Dot(q, right) > 2 && Math.Abs(System.Numerics.Vector3.Dot(q, x.Direction)) < 0.5f, $"{name}: Geländerand bei {q}"); }
+        using var ms = new MemoryStream(); ppd.Serialize(new BinaryWriter(ms)); ms.Position = 0; Check(TruckLib.Models.Ppd.PrefabDescriptor.Load(ms).NavCurves.Count == ppd.NavCurves.Count, "nicht lesbar");
+        // Gehweg: 3 m breit, in engen Ecken nur bis zur Mitte
+        foreach (var b in s.Border) { var rim = OwnShape.Outer(b, 3); var kerb = new OwnTees.Line(b, Enumerable.Repeat(0.0, b.Count)); Check(rim.All(q => kerb.Near(q).D < 3.1f && !s.Inside(q)), $"{name}: Gehweg ragt auf die Fahrbahn"); }
+    }
+    // am Hang liegt sie in der Ebene ihrer Straßen; der Ursprungsknoten in der Karte dreht das Modell so, dass alle Knoten passen (Rechnung des Spiels, an gekippten Prefabs der Originalkarte gemessen)
+    foreach (double turn in new[] { 0.0, 75, 200 }) foreach (bool starts in new[] { true, false })
+    {
+        Junctions.Reset(); OwnJunctions.Reset(); PrefabFootprint.Tilted.Clear(); var o = Site(++id, [n, n, d], Arm("a", 180 + turn, 80, starts), Arm("b", turn, 80, starts), Arm("c", 75 + turn, 80, starts)); double c0 = Math.Cos(turn * Math.PI / 180), s0 = Math.Sin(turn * Math.PI / 180);
+        double At(double x, double z) => 5 + 0.06 * (x * c0 + z * s0) - 0.03 * (z * c0 - x * s0); foreach (var a in o.P.Arms) foreach (var q in a.Road.Points) q[1] = At(q[0], q[2]);
+        Check(OwnJunctions.Place(o, src), o.Why); var map = new Map(); var pf = Junctions.Build(map, o.P, src); PrefabFootprint.FixPitch(map);
+        Check(o.P.NodePos.All(q => Math.Abs(q.Y - At(q.X, q.Z)) < 0.02) && o.P.Arms.All(a => a.Road.Points.All(q => Math.Abs(q[1] - At(q[0], q[2])) < 0.02)), $"Hang {turn}: {string.Join(" ", o.P.NodePos.Select(q => $"{q.Y - At(q.X, q.Z):0.00}"))}");
+        int f = pf.Origin, m = o.Ppd.Nodes.Count; var dir = o.Ppd.Nodes[f].Direction; var own = System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitY, MathF.Atan2(dir.X, dir.Z) + MathF.PI);
+        for (int k = 1; k < m; k++) { var want = System.Numerics.Vector3.Transform(o.Ppd.Nodes[(f + k) % m].Position - o.Ppd.Nodes[f].Position, pf.Nodes[0].Rotation * System.Numerics.Quaternion.Inverse(own)); Check(System.Numerics.Vector3.Distance(want, pf.Nodes[k].Position - pf.Nodes[0].Position) < 0.03f, $"Hang {turn} {starts}: Knoten {k} {want - (pf.Nodes[k].Position - pf.Nodes[0].Position)}"); }
+    }
+    // Bahnübergang: Die Gleisknoten liegen im Prefab tiefer als die Straße – es kippt davon nicht
+    {
+        var rail = new TruckLib.Models.Ppd.PrefabDescriptor(); foreach (var (x, y, z) in new[] { (0f, 0f, 0f), (9f, -0.34f, 7f), (14f, 0f, 0f), (4f, -0.34f, -7f) }) rail.Nodes.Add(new() { Position = new(x, y, z), Direction = z == 0 ? new(x == 0 ? 1 : -1, 0, 0) : new(0, 0, z > 0 ? -1 : 1) });
+        PrefabFootprint.Reset(); var map = new Map(); var pf = Interchanges.AddPrefab(map, new(3, 5, 7), "o2_rail", rail, System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitY, 0.7f)); PrefabFootprint.Register(pf, rail); PrefabFootprint.FixPitch(map);
+        Check(pf.Nodes.All(k => Math.Abs(System.Numerics.Vector3.Transform(-System.Numerics.Vector3.UnitZ, k.Rotation).Y) < 1e-3), $"Bahnübergang gekippt ({string.Join(" ", pf.Nodes.Select(k => $"{k.Position.Y:0.00}"))})"); PrefabFootprint.Reset();
+    }
+    // hinter dem Knoten: die ebene Fläche um die Kreuzung geht weich in die Steigung über, das andere Ende bleibt
+    {
+        Junctions.Reset(); OwnJunctions.Reset(); var o = Site(++id, [n, n, n], Arm("a", 180, 80, true), Arm("b", 0, 80, true), Arm("c", 90, 80, true)); var r = o.P.Arms[1].Road; foreach (var q in r.Points) q[1] = 5 + 0.12 * Math.Max(0, q[0] - 20); double top = r.Points[^1][1];
+        Check(OwnJunctions.Place(o, src), o.Why); r = o.P.Arms[1].Road; var g = Enumerable.Range(1, r.Points.Count - 1).Select(i => (r.Points[i][1] - r.Points[i - 1][1]) / Math.Abs(r.Points[i][0] - r.Points[i - 1][0])).ToList();
+        Check(Enumerable.Range(1, g.Count - 1).All(i => Math.Abs(g[i] - g[i - 1]) < 0.11) && g.Max() < 0.125 && Math.Abs(r.Points[^1][1] - top) < 1e-3, $"Gefälle {string.Join(" ", g.Select(x => $"{x:0.000}"))}");
+    }
+    // Fußwege, die an der Kreuzung enden: genau bis an ihren Rand, ob sie davor aufhörten oder darin
+    {
+        Junctions.Reset(); OwnJunctions.Reset(); var o = Site(++id, [n, n, n], Arm("a", 180, 80, true), Arm("b", 0, 80, true), Arm("c", 90, 80, true)); Check(OwnJunctions.Place(o, src), o.Why);
+        foreach (double end in new[] { -9.0, -0.5 }) { var foot = TwoWay("foot", "footway", 7, 8, null, (1, -30), (1, end)); foreach (var q in foot.Points) q[1] = 5; Check(OwnJunctions.Meet(o, foot, false, 1.2f, OwnJunctions.Off(o, V2(foot.Points[^1]))) == true && Math.Abs(foot.Points[^1][2] + 2.4) < 0.25, $"Fußweg ab {end}: {foot.Points[^1][2]:0.00}"); }
+        var by = TwoWay("by", "footway", 7, 8, null, (-30, -6), (0, -6)); Check(OwnJunctions.Meet(o, by, false, 1.2f, OwnJunctions.Off(o, V2(by.Points[^1]))) is null, "Weg daneben gehört nicht dazu");
+    }
+    // ein Feldweg, der schräg abzweigt, wird nicht mehr die Straße entlang gerückt und quer herangeführt; läuft er fast neben ihr her, schon
+    {
+        var mats = OwnTees.Materials; OwnTees.Materials = look;
+        foreach (var (angle, stays) in new[] { (30.0, true), (7.0, false) })
+        {
+            Junctions.Reset(); OwnJunctions.Reset(); double x = Math.Cos(angle * Math.PI / 180), z = Math.Sin(angle * Math.PI / 180); RoadEntry a = TwoWay("a", "residential", 1, 60, null, (0, 0), (-60, 0), (-120, 0)), b = TwoWay("b", "residential", 1, 61, null, (0, 0), (60, 0), (120, 0)), c = TwoWay("c", "track", 1, 62, null, (0, 0), (40 * x, 40 * z), (90 * x, 90 * z));
+            var roads = new List<RoadEntry> { a, b, c }; foreach (var r in roads) foreach (var q in r.Points) q[1] = 5; var was = c.Points.Select(V2).ToList();
+            OwnJunctions.Prepare(r => r.Highway == "track" ? "blke27" : "ger1", src); Junctions.PrepareFieldTees(roads, []);
+            Check(OwnJunctions.Kept.Contains(1) == stays && (roads.Count == 3 && c.Points.Select(V2).SequenceEqual(was)) == stays, $"Feldweg unter {angle}°: {roads.Count} Straßen, {string.Join(" ", c.Points.Select(V2))}"); if (!stays) continue;
+            var plan = OwnJunctions.PlanAt(1, [(c, true), (a, true), (b, true)]); Check(plan is { } pl && pl.Arms[2].Road == c && c.Runs[0].FieldArm && !Junctions.IsMinorWay(c.Runs[0]) && OwnJunctions.PlanAt(2, [(c, true), (a, true), (b, true)]) is null, "Plan");
+        }
+        OwnTees.Materials = mats; OwnJunctions.Enabled = false; OwnJunctions.Prepare(_ => "", src); OwnJunctions.Enabled = true;
+    }
+    // zwei Einmündungen 9 m auseinander: Beide passen, am gemeinsamen Knoten hängen sie direkt aneinander
+    Junctions.Reset(); OwnJunctions.Reset(); var link = TwoWay("link", "service", 1, 2, null, (0, 0), (9, 0)); foreach (var q in link.Points) q[1] = 5;
+    var left = Site(1, [n, n, n], Arm("a", 180, 60, true), link, Arm("b", 90, 60, true)); RoadEntry Off(string x, double g) { var r = Arm(x, g, 60, true); foreach (var q in r.Points) { q[0] += 9; q[1] = 5; } r.Start!.OsmNode = 2; return r; }
+    var right2 = new OwnJunctions.Site { Kinds = [n, n, n], P = new Junctions.Plan { OsmNode = 2, Anchor = new(9, 5, 0), Def = Junctions.TMM, Arms = [new(link, new(-1, 0)), new(Off("c", 0), new(1, 0)), new(Off("d", 270), new(0, -1))] } };
+    OwnJunctions.Wait(left); OwnJunctions.Wait(right2); Check(OwnJunctions.Place(left, src), "links: " + left.Why); Check(OwnJunctions.Place(right2, src), "rechts: " + right2.Why);
+    Check(right2.P.Direct.Count == 1 && Junctions.Dropped.Contains(link) && right2.P.NodePos.Any(q => left.P.NodePos.Any(x => System.Numerics.Vector3.Distance(x, q) < 0.01f)) && right2.P.Origin != right2.P.NodeOf[0], $"direkt: {right2.P.Direct.Count}");
+    Check(OwnJunctions.Name(12045338223) == "k5j7hegf" && OwnJunctions.Name(-1900004) == "n14q1w" && OwnJunctions.Name(-8000000000004).Length <= 9, OwnJunctions.Name(-8000000000004));
+    Junctions.Reset(); OwnJunctions.Reset();
+}
+
 static void TurnRestrictions()
 {
     var cfg = MappingConfig.Load(ShippedMapping());
@@ -6838,6 +6965,10 @@ static void SharpLinkRelaxed()
     // enge Stelle gleich am Prefab, an der sich kaum etwas ändern lässt, und 35 m dahinter eine abgeschrägte Ecke: Die Ecke wird trotzdem weit
     var two = Link("service", (0, 0), (3, 0), (4, -4), (4, -35), (8, -39), (70, -40)); Check(Relax.Apply([two], Nodes(two), Edges) == 1, "zweite Ecke nicht geführt");
     var corner = Relax.Curve([.. two.Points.Select(p => new Vector2((float)p[0], (float)p[2]))], Vector2.UnitX, Vector2.UnitX).Where(p => p.Y < -22).ToList(); Check(Relax.Radius(corner, null, null) > 9.5f, $"Ecke mit Radius {Relax.Radius(corner, null, null):0.0} m");
+    // am anderen Ende ist kein Platz (Straße dicht daneben): Die Hälfte an diesem Prefab wird trotzdem weit, die andere bleibt
+    var part = Link("tertiary", (0, 0), (6, 0), (10, 4), (90, 4), (94, 0), (100, 0)); var wall = TwoWay("o", "tertiary", 5, 6, 2, (52, -4.4), (89, -4.4)); Relax.Apply([part, wall], Nodes(part), Edges);
+    var line = part.Points.Select(p => new Vector2((float)p[0], (float)p[2])).ToList(); float first = Relax.Radius(Relax.Curve([.. line.Where(p => p.X < 48)], Vector2.UnitX, null), Vector2.UnitX, null);
+    Check(first > 24 && line.Where(p => p.X is > 52 and < 89).All(p => p.Y > 3.75f), $"erste Hälfte mit Radius {first:0.0} m: {string.Join(" ", line)}");
     // Fußweg und Feldweg nicht
     var foot = Link("path", (0, 0), (6, 0), (10, 4), (60, 4)); Check(Relax.Apply([foot], Nodes(foot), Edges) == 0, "Fußweg geführt");
 }

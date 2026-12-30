@@ -253,9 +253,11 @@ public static class PrefabFootprint
     /// Neigungsebene eines Prefabs aus seinen Knoten: Höhe = h0 + g·(p − o). Bei zwei Knoten
     /// nur längs der Verbindung (quer eben, außer <see cref="Tilted"/>), sonst kleinste Quadrate.
     /// </summary>
-    public static (float H0, Vector2 G, Vector2 O) Plane(Prefab pf)
+    /// <param name="flat">Höhen der Knoten im Prefab selbst abziehen (Bahnübergang: Gleisknoten 0,3 m unter der Fahrbahn), sonst kippte es danach.</param>
+    public static (float H0, Vector2 G, Vector2 O) Plane(Prefab pf, bool flat = false)
     {
         var n = pf.Nodes.Select(k => k.Position).ToArray();
+        if (flat && Ppd.TryGetValue(pf, out var own) && own.Nodes.Count == n.Length) for (int i = 0; i < n.Length; i++) n[i].Y -= own.Nodes[(pf.Origin + i) % n.Length].Position.Y - own.Nodes[pf.Origin].Position.Y;
         var o = new Vector2(n.Average(v => v.X), n.Average(v => v.Z));
         float h0 = n.Average(v => v.Y);
         if (n.Length < 2) return (h0, Vector2.Zero, o);
@@ -300,7 +302,7 @@ public static class PrefabFootprint
         foreach (var pf in map.MapItems.Values.OfType<Prefab>().ToList())
         {
             if (pf.Nodes.Count < 2) continue;
-            var (_, g, _) = Plane(pf);
+            var (_, g, _) = Plane(pf, flat: true);
             bool tilted = Tilted.TryGetValue(pf, out var slope);
             foreach (var nd in pf.Nodes)
             {

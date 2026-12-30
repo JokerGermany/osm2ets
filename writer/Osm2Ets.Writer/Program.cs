@@ -210,7 +210,7 @@ public static class Program
         {
             var defDir = Path.GetFullPath(o.GetValueOrDefault("--def-out") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outDir))!, "def"));
             var modRoot = Path.GetDirectoryName(defDir)!;
-            if (OwnTees.Write(modRoot, defDir) is > 0 and var tees) Console.WriteLine($"Prefabs:   {Path.Combine(modRoot, OwnTees.Folder)} ({tees} eigene Einmündungen)");
+            if (OwnTees.Write(modRoot, defDir) is > 0 and var tees) Console.WriteLine($"Prefabs:   {Path.Combine(modRoot, OwnTees.Folder)} ({tees} eigene Kreuzungen und Einmündungen)");
         }
         if (FuelRoofs.Shapes.Count > 0)
         {

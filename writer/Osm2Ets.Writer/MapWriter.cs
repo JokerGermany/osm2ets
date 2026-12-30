@@ -114,6 +114,8 @@ public static class MapWriter
         }
         foreach (var e in valid) foreach (var x in e.Runs) x.OsmLanes = x.Lanes;
         if (LaneSplit.Fill(valid) is > 0 and var split3) warnings.Add($"Info: {split3} dreispurige Abschnitte ohne Angabe je Richtung: Aufteilung aus den anschließenden Straßen (2+1)");
+        // Parkplatzeinfahrt aus Schotter: dieselbe schmale Einmündung wie aus Asphalt, der Schotter beginnt hinter ihrem Arm
+        string TypeOf(RunEntry run) => run is { Service: "parking_entry", Surface: not null } ? "ger4" : mapping.Resolve(run).RoadType;
         var oldRails = OldRails.Hold(valid);
         Junctions.MarkKerbs(valid);
         CarParks.SplitEntries(valid);
@@ -169,6 +171,7 @@ public static class MapWriter
             int pg = Junctions.PaveGaps(valid);
             if (pg > 0) warnings.Add($"Info: {pg} kurze Feldwegstücke ohne surface zwischen befestigten Straßen als Straße gebaut");
             Junctions.WidenLaybys(valid, warnings);
+            OwnJunctions.Prepare(TypeOf, prefabs);
             Junctions.PrepareFieldTees(valid, warnings);
             int gf = Junctions.PrepareGravelForks(valid);
             if (gf > 0) warnings.Add($"Info: {gf} Gabelungen von Schotterwegen{(Junctions.ForksMoved > 0 ? $", {Junctions.ForksMoved} davon einem flach abzweigenden Weg entgegengerückt" : "")}");
@@ -176,6 +179,8 @@ public static class MapWriter
             if (Junctions.DirtSides.Count > 0) warnings.Add($"Info: {Junctions.DirtSides.Count} Einmündungen von Schotterwegen in Service-Wege und asphaltierte Feldwege: {string.Join(", ", Junctions.DirtSides)}");
             if (dt > 0) warnings.Add($"Info: {dt} Einmündungen mit einem Schotterweg geradeaus: {string.Join(", ", Junctions.DirtThrough)}");
             if (Junctions.DirtCrossings.Count > 0) warnings.Add($"Info: {Junctions.DirtCrossings.Count} kleine Kreuzungen und Einmündungen mit Übergängen an den Schotterwegen: {string.Join(", ", Junctions.DirtCrossings)}");
+            OwnJunctions.KeepRest(valid);
+            if (OwnJunctions.Kept.Count > 0) warnings.Add($"Info: {OwnJunctions.Kept.Count} Einmündungen von Feldwegen bleiben für ein eigenes Prefab an ihrer Stelle: {string.Join(", ", OwnJunctions.Kept)}");
             if (Junctions.BranchesRoom > 0) warnings.Add($"Info: {Junctions.BranchesRoom} Einmündungen von Schotterwegen eine schmale Straße entlang gerückt (dort zu wenig Platz oder zu flach)");
             if (Driveways.NarrowLinks(valid) is > 0 and var narrowed) warnings.Add($"Info: an {narrowed} kurzen Verbindungen zweier Kreuzungen die Nebenstraßen schmal gebaut (sonst kein Platz für beide)");
             // Grundstückszufahrten mit Kreuzung (Depots stehen fest, Kreuzungen noch nicht)
@@ -258,8 +263,7 @@ public static class MapWriter
         PrefabTerrainPoints.Reset();
         if (prefabs is not null)
         {
-            // Parkplatzeinfahrt aus Schotter: dieselbe schmale Einmündung wie aus Asphalt, der Schotter beginnt hinter ihrem Arm
-            string TypeAt(RoadEntry r, bool atStart) => (atStart ? r.Runs[0] : r.Runs[^1]) is { Service: "parking_entry", Surface: not null } ? "ger4" : mapping.Resolve(atStart ? r.Runs[0] : r.Runs[^1]).RoadType;
+            string TypeAt(RoadEntry r, bool atStart) => TypeOf(atStart ? r.Runs[0] : r.Runs[^1]);
             // mehrere Durchgänge: eine Kreuzung, deren Arm zu kurz ist, kann im nächsten
             // Durchgang direkt an das inzwischen gesetzte Nachbar-Prefab angeschlossen werden
             // Tankstellen-Einmündungen zuerst: ihre Lage ist auf die Tankstelle abgestimmt, eine Kreuzung
@@ -284,22 +288,37 @@ public static class MapWriter
             RestAreas.SetPlans(pending, prefabs);
             if (pending.Any(p => RestAreas.Is(p.Def))) pending = pending.OrderBy(p => RestAreas.Order(p, prefabs)).ToList();
             var oneways = Junctions.OnewayParts(valid);
+            // Kreuzungen, zu denen das Prefab des Spiels nicht passt, bekommen eins nach dem Verlauf ihrer Straßen
+            List<Vector2> lights = [.. input.Areas.Where(a => a.Kind == "traffic_signals" && a.Points.Count > 0).Select(a => new Vector2((float)a.Points[0][0], (float)a.Points[0][1]))];
+            var own = OwnJunctions.Pick(pending, TypeOf, prefabs, lights); OwnJunctions.Rails = Junctions.CrossingSpots([.. valid, .. oldRails], run => mapping.Resolve(run).Offset);
             // Gabelungen von Schotterwegen zuletzt: sie richten sich nach den Kreuzungen der Straßen
-            foreach (bool gravel in new[] { false, true })
-            for (bool progress = true; progress;)
+            void Settle()
             {
-                progress = false;
-                foreach (var jp in pending.Where(q => Junctions.IsGravel(q.Def) == gravel).ToList())
+                foreach (bool gravel in new[] { false, true })
+                for (bool progress = true; progress;)
                 {
-                    if (Junctions.B2BNext.ContainsValue(jp)) continue;   // wartet auf die Kette davor
-                    try
+                    progress = false;
+                    foreach (var jp in pending.Where(q => Junctions.IsGravel(q.Def) == gravel).ToList())
                     {
-                        if (Junctions.Prepare(jp, prefabs, out var reason)) { junctionPlans.Add(jp); if (Junctions.Back2BackMiddle(jp, prefabs) is { } mid) junctionPlans.Add(mid); pending.Remove(jp); Junctions.PendingNodes.Remove(jp.OsmNode); progress = true; }
-                        else lastReason[jp] = reason ?? "?";
+                        if (Junctions.B2BNext.ContainsValue(jp)) continue;   // wartet auf die Kette davor
+                        try
+                        {
+                            if (Junctions.Prepare(jp, prefabs, out var reason)) { junctionPlans.Add(jp); if (Junctions.Back2BackMiddle(jp, prefabs) is { } mid) junctionPlans.Add(mid); pending.Remove(jp); Junctions.PendingNodes.Remove(jp.OsmNode); progress = true; }
+                            else lastReason[jp] = reason ?? "?";
+                        }
+                        catch (Exception ex) { lastReason[jp] = $"{ex.GetType().Name}: {ex.Message}"; pending.Remove(jp); if (Junctions.DepotDebug) Console.Error.WriteLine(ex); }
                     }
-                    catch (Exception ex) { lastReason[jp] = $"{ex.GetType().Name}: {ex.Message}"; pending.Remove(jp); if (Junctions.DepotDebug) Console.Error.WriteLine(ex); }
                 }
             }
+            Settle();
+            // die eigenen nach denen des Spiels: Sie kommen mit dem Platz aus, der übrig ist. Wo eins des Spiels nicht hinpasst, springen sie ein – und umgekehrt
+            own.AddRange(OwnJunctions.Rescue(pending, TypeOf, prefabs));
+            foreach (var o in own)
+                if (OwnJunctions.Place(o, prefabs)) { junctionPlans.Add(o.P); Junctions.PendingNodes.Remove(o.P.OsmNode); }
+                else { lastReason[o.P] = "eigenes Prefab: " + o.Why; pending.Add(o.P); }
+            if (own.Count > 0) Settle();
+            if (OwnJunctions.Sites.Count > 0) warnings.Add($"Info: {OwnJunctions.Sites.Count} Kreuzungen als eigenes Prefab nach dem Verlauf der Straßen gebaut, {own.Count - OwnJunctions.Sites.Count} passten nicht: {string.Join(", ", own.Where(o => !OwnJunctions.Sites.ContainsKey(o.P)).Select(o => $"{o.P.OsmNode} {o.Why}"))}");
+            if (Environment.GetEnvironmentVariable("OSM2ETS_OWNDUMP") is { } dump) { OwnJunctions.Dump(dump, own, valid, junctionPlans, lastReason); if (Environment.GetEnvironmentVariable("OSM2ETS_OWNSTOP") == "1") Environment.Exit(3); }
             if (Junctions.MayReplan && lastReason.Keys.Where(q => !junctionPlans.Contains(q)).SelectMany(q => yields.GetValueOrDefault(q.OsmNode, []))
                     .Where(q => !Junctions.Yielding.Contains(q)).ToHashSet() is { Count: > 0 } more) throw new Junctions.Replan(more);
             Junctions.KeepOneway(valid, oneways);
@@ -347,6 +366,7 @@ public static class MapWriter
             Junctions.SidewalkEnds.Clear(); Junctions.SidewalkCornersSet = 0; Junctions.RoadSidewalkCorners = 0; Junctions.SidewalksLifted = 0;
             int cut = Junctions.CutSidewalks(valid, junctionPlans);
             if (cut > 0) warnings.Add($"Info: {cut} Gehweg-Abschnitte an Kreuzungen unterbrochen, {Junctions.SidewalkEnds.Values.Sum(l => l.Count)} Enden an Kreuzungen (Gehweg-Ecke), {Junctions.SidewalksLifted} angehoben (Feldweg-Einmündung/Prefab-Rand, {Junctions.SidewalkLift:0.00} m), {Junctions.SidewalksExtended} offene Enden bis an die Kreuzung verlängert, {Junctions.SidewalksLedIn} am Straßenrand bis an einen Seitenarm geführt");
+            if (OwnJunctions.Walks() is > 0 and var ownWalks) warnings.Add($"Info: {ownWalks} Ecken eigener Kreuzungen mit Gehweg");
         }
         FieldTransPlaced = 0;
         TransBends.Clear();
@@ -588,6 +608,7 @@ public static class MapWriter
             warnings.Add($"Info: {gapsClosed} Fuß-/Radwege, die bis {Overlaps.FootGap:0} m vor einer Fahrbahn aufhörten, bis unter ihren Rand verlängert");
         if (SmallRounds.ReachUnder(valid, junctionPlans) is > 0 and var onRing) warnings.Add($"Info: {onRing} Wege ohne eigenen Arm bis unter den Rand eines kleinen Kreisverkehrs geführt");
         if (Overlaps.FootFromRoadEnds(valid, run => mapping.Resolve(run).Width / 2) is > 0 and var fromEnds) warnings.Add($"Info: {fromEnds} Fuß-/Radwege beginnen am Rand des Endes einer Straße oder eines Feldwegs");
+        if (WalkJoins.Apply(valid, pairs, junctionLanes, run => mapping.Resolve(run).Width / 2) is > 0 and var onWalks) warnings.Add($"Info: {onWalks} Fuß-/Radwege schließen bündig an Gehweg-Ecken eigener Kreuzungen an");
         if (Overlaps.FootTeesPlaced > 0) warnings.Add($"Info: {Overlaps.FootTeesPlaced} Straßen und Feldwege enden rechtwinklig am Rand eines durchlaufenden Fuß-/Radwegs");
         if (Overlaps.StepEnds(valid, run => mapping.Resolve(run).Width / 2) is > 0 and var steps)
             warnings.Add($"Info: {steps} freie Straßenenden neben einer höheren oder tieferen Straße gekürzt (Platz für die Böschung)");
@@ -621,6 +642,7 @@ public static class MapWriter
             foreach (var entry in valid)
             {
                 Overlaps.CloseRunGaps(entry);
+                DropShort(entry, MinSegment);
                 if (Validate(entry, out var pts, out var ros) is { } verr) throw new InvalidOperationException($"{entry.Id}: {verr}");
                 styles[entry] = Enumerable.Range(0, pts.Count - 1).Select(i => mapping.Resolve(entry.Runs[ros[i]])).ToArray();
                 if (Overlaps.Through.Contains(entry))
@@ -722,7 +744,7 @@ public static class MapWriter
         foreach (var pl in placed)
             foreach (var pf in new[] { pl.First, pl.Last }.Distinct())
                 obstacles.Add((pf.Nodes.Select(n => n.Position).ToArray(), 8f));
-        foreach (var jp in junctionPlans) obstacles.Add((jp.NodePos, Junctions.IsGravel(jp.Def) || Junctions.IsSurfaceChange(jp.Def) ? 2.65f : 6f));
+        foreach (var jp in junctionPlans) obstacles.Add((jp.NodePos, OwnJunctions.Sites.TryGetValue(jp, out var site) ? site.Kinds.Max(k => k.Half) + 0.75f : Junctions.IsGravel(jp.Def) || Junctions.IsSurfaceChange(jp.Def) ? 2.65f : 6f));
         Driveways.Forks.Clear();
         Driveways.Forks.AddRange(junctionPlans.Where(p => p.NodePos.Length >= 3 && (p.Arms.All(a => Driveways.Is(a.Road))
             || p.Arms.All(a => (Junctions.StartsAt(a.Road, p.Anchor) ? a.Road.Runs[0] : a.Road.Runs[^1]).Role == MappingConfig.VisibleRole) && (p.Def == Junctions.TMM || p.Def == Junctions.TMINIM || p.Def == Junctions.XMM || p.Def == Junctions.XMINIM)))
@@ -882,6 +904,7 @@ public static class MapWriter
 
         if (Markings.Apply(valid, styles, mapping.Markings, input.CityLimits) is { Count: > 0 } lines)
             warnings.Add($"Info: Fahrbahnmarkierungen (km): {string.Join(", ", lines.Select(x => $"{x.Key} {x.Value:0.0}"))}");
+        OwnJunctions.Mark(styles);
 
         var speedInfo = new Dictionary<Road, SpeedLimits.Info>();
         foreach (var entry in valid)
@@ -1071,6 +1094,11 @@ public static class MapWriter
                                 if (ni == 0) pf.Nodes[0].Rotation = MathEx.GetNodeRotation(jp.Inward[jp.NodeOf[i]]);
                                 // Kette Rücken an Rücken: gemeinsamer Knoten schaut in das zuletzt gesetzte Prefab
                                 if (jp.Def == Junctions.B2BX || jp.SnapTo.Plan.Def == Junctions.B2BX) pf.Nodes[ni].Rotation = MathEx.GetNodeRotation(jp.Inward[jp.NodeOf[i]]);
+                            }
+                            else if (jp.Direct.TryGetValue(i, out var beside) && beside.Plan.Placed is { } next)
+                            {
+                                pf.Attach(ni, next, Junctions.NodeIndex(beside.Plan, beside.Plan.NodeOf[beside.Arm], next.Nodes.Count));
+                                if (ni == 0) pf.Nodes[0].Rotation = MathEx.GetNodeRotation(jp.Inward[jp.NodeOf[i]]);
                             }
                             continue;
                         }

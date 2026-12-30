@@ -888,9 +888,26 @@ from the `.scs` archives with `osm2ets-writer extract --game … --paths list.tx
   the carriageway would jump by 2.2 m. The two pieces are separate roads whose lanes meet; both end nodes get the same direction so that no wedge stays open. If the one-way road begins on a paved yard, edge lines and grass edge start only where the yard ends (`BareOnYard`). All other restrictions (no U-turn, straight on only, between two-way roads) change nothing.
 - A way that is only visible and ends beside a junction for lack of room (`YieldVisible`) dips under the road if it meets it at less than 40°, so it stays visible exactly up to the road edge
   (`Overlaps.TuckYields`). If a dead end branches off a road without a prefab, its barrier stands 0.5 m beside the asphalt (or sidewalk) of that road, across the whole mouth, instead of across the branch (`DeadEnds.AlongEdge`).
-- Own junction prefabs (`OwnTees.cs`, experimental; off: `OSM2ETS_NO_OWN_TEES=1`): where such a narrow road (`ger4`) meets a two-lane road at less than 40° and no prefab of the game fits, the writer
-  computes one: outline from both road widths with rounded corners, asphalt mesh, centre line, lanes (no turn over 100°), navigation network and terrain edge. The files are in `prefab2/osm2ets/` (`tee_N.ppd/.pmd/.pmg`,
-  own texture) and `def/world/prefab.osm2ets.sii` of the mod; no game file is copied. The model takes its look from the materials that `ger_r1_x_r1_narrow_tmpl` (`mod_ger_63`) names in its `.pmd`: road surface, line, and an untextured mesh under the whole surface that carries the wheels; the game only treats it as solid in a model part whose name starts with `coll`. Only their paths are written, read from the game at build time, so run the writer again after a game update. If that `.pmd` cannot be read, own textures are used instead, with `substance : "road"` in the asphalt material. The prefab is flat, so its three nodes may differ by at most 0.25 m in height.
+- Own junction prefabs (`OwnJunctions.cs`, `OwnShape.cs`, `OwnLanes.cs`; off: `OSM2ETS_NO_OWN_JUNCTIONS=1`): the junctions of the game have straight arms at right angles, so roads that meet differently had to swerve to
+  their nodes. If the game's prefab does not fit, the writer computes one whose arms lie exactly on the roads. It does not fit if a node lies more than 0.75 m beside its road or an arm is more than 5° off (15° over the
+  first 40 m), if an arm has another width or surface than the road, or if the link to the next junction is too short for both.
+  - Junctions with three or four two-way arms of country roads (`ger1`, `ger3`), narrow roads (`ger4`) and gravel tracks (`blke27`) in any combination. Junctions with traffic lights, one-way roads, turn lanes or
+    a bridge at the junction keep the game's prefabs.
+  - Corners are rounded (7 m on wide, 5.5 m on narrow, 4.5 m on gravel roads; less where the next junction is close). Two junctions share a short link between them, down to direct contact at one node.
+  - Lanes for every pair of arms, right of way for the through road, navigation network, terrain edges, sidewalks around the corners where a road has one, lines like the roads in front (centre line; outside of towns also edge
+    lines and a broken line across the mouth). Asphalt and gravel meet inside the prefab, so no transition prefab is needed there.
+  - Foot and cycle paths end at the back of such a corner, level with its surface (`WalkJoins.cs`). Before that they ran on below it or lay a few centimetres on top. Where a road covers the path right behind the corner, it stays below.
+  - The prefab lies in the plane of its roads (up to 9 % along the through road, 4 % across), and the road heights behind it are smoothed over 40 m. Without this there was a kink at the edge of the flat area that osm2ets keeps around junctions.
+  - Field tracks stay where they are in OSM: they are no longer moved along the road, led in at a right angle or split into two T junctions if an own prefab fits (off: `OSM2ETS_NO_KEEP=1`). Tracks for which the game had no
+    prefab at all get a junction, too.
+  - The files are in `prefab2/osm2ets/` (`k…`/`n…` = OSM node in base 36, `.ppd/.pmd/.pmg`) and `def/world/prefab.osm2ets.sii` of the mod; no game file is copied. The models take their look from materials that models of the
+    game name in their `.pmd` (`ger_r1_x_r1_narrow_tmpl`, `at_r1_x_r1_t_minim_field_tmpl`, `ger_r1_minim_x_r1_t_minim_tmpl_sw_a_narrow`): only their paths are written, read from the game at build time, so run the writer again after a
+    game update. The untextured mesh under the whole surface carries the wheels; the game only treats it as solid in a model part whose name starts with `coll`.
+  - For looking at the shapes without building the map: `OSM2ETS_OWNDUMP=file.json` writes all of them (outline, nodes, lanes, reason), with `OSM2ETS_OWNSTOP=1` the writer stops right after that. `OSM2ETS_OWNDBG=node,node`
+    prints the room per arm, `OSM2ETS_OWNDBG=keep` the tracks that are still moved.
+- Own prefab for a narrow road (`ger4`) that ends beside a junction (`OwnTees.cs`; off: `OSM2ETS_NO_OWN_TEES=1`, then there are no own junctions either): where it meets a two-lane road at less than 40° and no prefab of the game fits,
+  the writer computes a T of the same kind (files `tee_N`). If the materials of the game cannot be read, own textures are used instead, with `substance : "road"` in the asphalt material. It is flat, so its three nodes may
+  differ by at most 0.25 m in height.
 - Two carriageways of a classified road at most 9.5 m apart with crossings between them become one four-lane road (`ger29`) with the split `ch_4201a`, the
   transition `2i03b` and T junctions `un_1409t` (off: `OSM2ETS_NO_TWINMERGE=1`).
 - Two junctions close together: the one with the more important road is placed first, the other turns and slides until the curve between them is wide enough

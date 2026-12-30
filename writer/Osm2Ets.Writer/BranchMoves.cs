@@ -49,6 +49,10 @@ public static partial class Junctions
         return (float)l;
     }
 
+    /// <summary>Bleibt die Kreuzung an diesem Ende, wie sie ist, weil ein eigenes Prefab auf sie passt (<see cref="OwnJunctions.Keeps"/>)?</summary>
+    static bool KeptAt(List<RoadEntry> roads, (RoadEntry R, bool AtStart) e) => (e.AtStart ? e.R.Start : e.R.End) is { Kind: "node", OsmNode: long id } && OwnJunctions.Keeps(roads,
+        [.. roads.SelectMany(r => new[] { (R: r, AtStart: true), (R: r, AtStart: false) }).Where(x => (x.AtStart ? x.R.Start : x.R.End) is { Kind: "node" } i && i.OsmNode == id && (!IsMinorWay(RunAt(x.R, x.AtStart)) || IsDirtTrack(RunAt(x.R, x.AtStart))))]);
+
     /// <summary>
     /// Weg <paramref name="t"/> zweigt nicht mehr am gemeinsamen Knoten von <paramref name="m"/> ab, sondern <paramref name="from"/>
     /// bis <paramref name="to"/> m weiter: <paramref name="arm"/> m quer zur Straße hinaus (dort sitzt das Prefab), dann in Bögen mit
@@ -57,9 +61,10 @@ public static partial class Junctions
     /// sonst ist <paramref name="m"/> geteilt, <paramref name="node"/> der neue Knoten. Läuft der Weg erst neben der Straße her
     /// (<paramref name="beside"/>), zählt das Stück bis zur neuen Einmündung nicht als neu: Dort übernimmt ihn die Straße.
     /// </summary>
-    static bool MoveBranch(List<RoadEntry> roads, (RoadEntry R, bool AtStart) m, (RoadEntry R, bool AtStart) t, float arm, float from, float to, float mRest, float tRest, out long node, bool beside = false, float radius = BranchRadius)
+    static bool MoveBranch(List<RoadEntry> roads, (RoadEntry R, bool AtStart) m, (RoadEntry R, bool AtStart) t, float arm, float from, float to, float mRest, float tRest, out long node, bool beside = false, float radius = BranchRadius, bool natural = true)
     {
         node = 0;
+        if (natural && KeptAt(roads, m)) return false;
         if (!UseBranchMoves || m.R == t.R || m.R.Closed || t.R.Closed || IsAccess(m.R) || IsAccess(t.R)) return false;
         float ml = (float)Interchanges.ArcLengthOf(m.R), tl = (float)Interchanges.ArcLengthOf(t.R), mOwn = SameSurface(m.R, m.AtStart), tOwn = FirstRun(t.R, t.AtStart);
         to = MathF.Min(to, MathF.Min(mOwn - 5, ml - mRest));
@@ -228,6 +233,7 @@ public static partial class Junctions
         int k = 3 - i - j;
         bool paved = l.All(e => Small(RunAt(e.R, e.AtStart)));
         if (Vector2.Dot(d[i], d[j]) < MathF.Cos(FlatFork * MathF.PI / 180) || !paved && new[] { i, j }.Any(q => !IsDirtTrack(RunAt(l[q].R, l[q].AtStart)))) return false;
+        if (OwnJunctions.Keeps(roads, l)) return false;
         var third = RunAt(l[k].R, l[k].AtStart);
         if (!IsDirtTrack(third) && !Paved(third)) return false;
         int trunk = Vector2.Dot(d[i], d[k]) <= Vector2.Dot(d[j], d[k]) ? i : j;

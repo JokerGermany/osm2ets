@@ -11,7 +11,8 @@ namespace Osm2Ets.Writer;
 /// Eigene Einmündungs-Prefabs, wo keins des Spiels passt: Ein Weg trifft die Straße spitz und so dicht neben einer Kreuzung, dass
 /// er bisher nur an ihrem Rand endete (<see cref="Junctions.YieldEnds"/>). Form und Fahrspuren sind hier gerechnet; das Aussehen
 /// kommt über Verweise auf Materialien des Spiels (<see cref="Pattern"/>). Im Mod liegen je Stelle prefab2/osm2ets/tee_N.ppd/.pmd/.pmg und die Definition def/world/prefab.osm2ets.sii.
-/// Editor und Spiel nehmen solche Prefabs an, der Verkehr fährt darüber; ob die Fläche den eigenen Lkw trägt, ist noch nicht bestätigt. Aus: OSM2ETS_NO_OWN_TEES=1.
+/// Editor und Spiel nehmen solche Prefabs an, der Verkehr fährt darüber, und die Fläche trägt den eigenen Lkw. Kreuzungen nach dem Verlauf ihrer Straßen: <see cref="OwnJunctions"/>.
+/// Aus: OSM2ETS_NO_OWN_TEES=1.
 /// </summary>
 public static class OwnTees
 {
@@ -30,6 +31,18 @@ public static class OwnTees
     /// Netz ohne Bild unter der ganzen Fahrbahn, 6 der Asphalt wie auf ger1. Das Modell verweist nur auf diese Pfade; ins Mod kommt keine Datei des Spiels.</summary>
     internal const string Pattern = "/prefab2/cross_temp/ger/ger_r1_x_r1_narrow_tmpl.pmd", PatternLook = "ger_1";
     internal static string[]? GameMaterials; internal const string SolidPart = "coll_base";
+    /// <summary>Materialien des Spiels für <see cref="OwnJunctions"/>: Netz, Asphalt und Linien aus <see cref="Pattern"/>, Schotter und sein weicher Rand aus der
+    /// Feldweg-Einmündung (at_2i02y), Gehweg und Rinnstein aus einer Gehweg-Ecke.</summary>
+    internal sealed record Look(string Net, string Asphalt, string Line, string Dirt, string DirtRim, string Walk, string Gutter);
+    internal static Look? Materials;
+    internal const string DirtPattern = "/prefab2/cross_temp/at/at_r1_x_r1_t_minim_field_tmpl.pmd", WalkPattern = "/prefab2/corners/ger/ger_r1_minim_x_r1_t_minim_tmpl_sw_a_narrow.pmd";
+    /// <summary>Materialien nachschlagen; false, wenn ein Modell des Spiels fehlt oder anders aufgebaut ist.</summary>
+    internal static bool Load(Interchanges.PpdSource src)
+    {
+        GameMaterials = src.MaterialsOf(Pattern, PatternLook) is { Count: 8 } mats ? [mats[4], mats[6], mats[0]] : null;
+        Materials = GameMaterials is { } g && src.MaterialsOf(DirtPattern, PatternLook) is { Count: >= 8 } dirt && src.MaterialsOf(WalkPattern, PatternLook) is { Count: 3 } walk ? new(g[0], g[1], g[2], dirt[6], dirt[7], walk[1], walk[0]) : null;
+        return Materials is not null;
+    }
     /// <summary>Lage des Asphalts im Bild, an der Kreuzung gemessen: quer von der Straßenmitte zum Rand auf beiden Hälften gleich, längs 18 m je Kachel.</summary>
     internal const float MidU = 0.32f, EdgeU = 0.678f, TileV = 18f, LineU = 0.0625f, LineV = 0.2125f;
     static float U(float d) => MidU + (EdgeU - MidU) * MathF.Min(d / MainHalf, 1);
@@ -38,16 +51,17 @@ public static class OwnTees
     static Vector2 V(double[] p) => new((float)p[0], (float)p[2]);
     static Vector2 Left(Vector2 d) => new(d.Y, -d.X);       // x Ost, z Süd
 
-    /// <summary>Linie mit Bogenlängen.</summary>
-    sealed class Line
+    /// <summary>Linie mit Bogenlängen; vor dem Anfang und hinter dem Ende gerade verlängert.</summary>
+    internal sealed class Line
     {
         public readonly List<Vector2> P; public readonly List<double> Y; public readonly List<float> S = [0];
         public Line(IEnumerable<double[]> pts) { var l = pts.ToList(); P = [.. l.Select(V)]; Y = [.. l.Select(q => q[1])]; for (int i = 1; i < P.Count; i++) S.Add(S[^1] + Vector2.Distance(P[i - 1], P[i])); }
+        public Line(IEnumerable<Vector2> pts, IEnumerable<double> heights) { P = [.. pts]; Y = [.. heights]; for (int i = 1; i < P.Count; i++) S.Add(S[^1] + Vector2.Distance(P[i - 1], P[i])); }
         public float Length => S[^1];
-        (int I, float T) Find(float s) { int i = 0; while (i + 2 < P.Count && S[i + 1] < s) i++; return (i, (s - S[i]) / MathF.Max(S[i + 1] - S[i], 1e-5f)); }
+        (int I, float T) Find(float s) { int i = Math.Clamp(S.BinarySearch(s) is var k && k < 0 ? ~k - 1 : k - 1, 0, P.Count - 2); return (i, (s - S[i]) / MathF.Max(S[i + 1] - S[i], 1e-5f)); }
         public Vector2 At(float s) { var (i, t) = Find(s); return P[i] + (P[i + 1] - P[i]) * t; }
         public double Height(float s) { var (i, t) = Find(s); return Y[i] + (Y[i + 1] - Y[i]) * Math.Clamp(t, 0, 1); }
-        public Vector2 Dir(float s) => Vector2.Normalize(At(MathF.Min(s + 0.5f, Length)) - At(MathF.Max(s - 0.5f, 0)));
+        public Vector2 Dir(float s) { s = Math.Clamp(s, 0, Length); return Vector2.Normalize(At(MathF.Min(s + 0.5f, Length)) - At(MathF.Max(s - 0.5f, 0))); }
         public (float S, float D) Near(Vector2 q)
         {
             float best = float.MaxValue, at = 0;
@@ -72,7 +86,7 @@ public static class OwnTees
     public static int Apply(List<RoadEntry> roads, List<(RoadEntry From, RoadEntry To)> pairs, List<Junctions.Plan> plans, Func<RunEntry, ResolvedStyle> resolve, Interchanges.PpdSource src, List<string> notes)
     {
         Clear(); if (!Enabled) return 0;
-        GameMaterials = src.MaterialsOf(Pattern, PatternLook) is { Count: 8 } mats ? [mats[4], mats[6], mats[0]] : null;
+        Load(src);
         foreach (var (side, end) in Junctions.YieldEnds.ToList())
         {
             if (end is null || !roads.Contains(side)) continue;
@@ -197,7 +211,7 @@ public static class OwnTees
     }
 
     /// <summary>Nur Punkte, an denen der Rand sichtbar abknickt.</summary>
-    static List<Vector2> Thin(List<Vector2> l)
+    internal static List<Vector2> Thin(List<Vector2> l)
     {
         var res = new List<Vector2> { l[0] };
         for (int i = 1; i + 1 < l.Count; i++)
@@ -277,29 +291,29 @@ public static class OwnTees
         for (int k = 0; k < n; k++) ppd.MapPoints.Add(Point(local(pos[k]), 0x300u | 1u << k, 0, n)); ppd.MapPoints.Add(Point(local((pos[1] + pos[2]) / 2), 0x200u | (1u << n) - 1, 254, [.. Enumerable.Range(0, n)]));
     }
     /// <summary>Kartenpunkt: Größe „Auto“; das Navi-Feld (an welchem Knoten er liegt) hat TruckLib nicht als Eigenschaft, darum über die Bytes.</summary>
-    static MapPoint Point(Vector3 p, uint nav, byte ext, params int[] neighbours)
+    internal static MapPoint Point(Vector3 p, uint nav, byte ext, params int[] neighbours)
     {
         using var ms = new MemoryStream(); var w = new BinaryWriter(ms); w.Write((uint)RoadSize.Auto << 8 | ext); w.Write(nav); w.Write(p.X); w.Write(p.Y); w.Write(p.Z);
         for (int k = 0; k < 6; k++) w.Write(k < neighbours.Length ? neighbours[k] : -1); w.Write(neighbours.Length); ms.Position = 0;
         var m = new MapPoint(); m.Deserialize(new BinaryReader(ms)); return m;
     }
-    static Intersection Cross(int c, float at, float radius, uint flags)
+    internal static Intersection Cross(int c, float at, float radius, uint flags)
     {
         using var ms = new MemoryStream(); var w = new BinaryWriter(ms); w.Write((uint)c); w.Write(at); w.Write(radius); w.Write(flags); ms.Position = 0;
         var i = new Intersection(); i.Deserialize(new BinaryReader(ms)); return i;
     }
-    static NavNodeConnectionInfo Link(int to, float len, params int[] curves) { var c = new NavNodeConnectionInfo { TargetNodeIndex = (ushort)to, Length = len }; foreach (int x in curves) c.CurveIndices.Add((ushort)x); return c; }
+    internal static NavNodeConnectionInfo Link(int to, float len, params int[] curves) { var c = new NavNodeConnectionInfo { TargetNodeIndex = (ushort)to, Length = len }; foreach (int x in curves) c.CurveIndices.Add((ushort)x); return c; }
 
     /// <summary>Hermite-Kurve wie im Spiel: Tangenten so lang wie die Kurve.</summary>
-    static Vector2 Hermite(Vector2 a, Vector2 da, Vector2 b, Vector2 db, float len, float t)
+    internal static Vector2 Hermite(Vector2 a, Vector2 da, Vector2 b, Vector2 db, float len, float t)
     { float t2 = t * t, t3 = t2 * t; return (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * len * da + (3 * t2 - 2 * t3) * b + (t3 - t2) * len * db; }
-    static float Bend(Vector2 a, Vector2 da, Vector2 b, Vector2 db)
+    internal static float Bend(Vector2 a, Vector2 da, Vector2 b, Vector2 db)
     {
         float len = Vector2.Distance(a, b);
         for (int k = 0; k < 8; k++) { float l = len; len = Enumerable.Range(0, 32).Sum(i => Vector2.Distance(Hermite(a, da, b, db, l, i / 32f), Hermite(a, da, b, db, l, (i + 1) / 32f))); }
         return len;
     }
-    static List<(Vector3 P, float S)> Points(NavCurve c)
+    internal static List<(Vector3 P, float S)> Points(NavCurve c)
     {
         static Vector2 D(Quaternion q) { var v = Vector3.Transform(-Vector3.UnitZ, q); return new(v.X, v.Z); }
         Vector2 a = new(c.StartPosition.X, c.StartPosition.Z), b = new(c.EndPosition.X, c.EndPosition.Z);
@@ -403,20 +417,22 @@ public static class OwnTees
     public static int Write(string modRoot, string defDir)
     {
         var dir = Path.Combine([modRoot, .. Folder.Split('/')]); var def = Path.Combine(defDir, "world", DefFile);
-        if (Directory.Exists(dir)) Directory.Delete(dir, true); if (File.Exists(def)) File.Delete(def); if (Shapes.Count == 0) return 0;
+        if (Directory.Exists(dir)) Directory.Delete(dir, true); if (File.Exists(def)) File.Delete(def); if (Shapes.Count + OwnJunctions.Sites.Count == 0) return 0;
         Directory.CreateDirectory(dir); Directory.CreateDirectory(Path.GetDirectoryName(def)!);
         if (GameMaterials is null) foreach (var (name, size, rgba) in new[] { ("asphalt", 256, Asphalt(256)), ("white", 8, Enumerable.Repeat(new byte[] { 200, 196, 190, 255 }, 64).SelectMany(x => x).ToArray()) })
         {
             File.WriteAllBytes(Path.Combine(dir, name + ".dds"), Logos.Dds(size, size, rgba, mips: true)); File.WriteAllBytes(Path.Combine(dir, name + ".tobj"), Logos.Tobj($"/{Folder}/{name}.dds", mips: true));
             File.WriteAllText(Path.Combine(dir, name + ".mat"), Mat(name, name == "asphalt"), new UTF8Encoding(false));
         }
-        var sb = new StringBuilder("SiiNunit\n{\n# Eigene Einmündungen, erzeugt von osm2ets\n");
-        foreach (var s in Shapes)
+        var sb = new StringBuilder("SiiNunit\n{\n# Eigene Kreuzungen und Einmündungen, erzeugt von osm2ets\n");
+        void Save(string name, PrefabDescriptor ppd, HeightSignModel.Mesh[] parts, IEnumerable<string> mats)
         {
-            var parts = GameMaterials is null ? Parts(s) : GameParts(s); s.Ppd.Save(Path.Combine(dir, s.Name + ".ppd")); File.WriteAllBytes(Path.Combine(dir, s.Name + ".pmg"), HeightSignModel.Pmg(parts));
-            File.WriteAllBytes(Path.Combine(dir, s.Name + ".pmd"), HeightSignModel.Pmd(parts.Select(x => x.Part).Distinct().Count(), [.. (GameMaterials ?? [$"/{Folder}/asphalt.mat", $"/{Folder}/white.mat"]).Take(parts.Length)]));
-            sb.Append($"prefab_model : prefab.o2_{s.Name}\n{{\n\tname: \"osm2ets {s.Name}\"\n\tmodel_desc: \"/{Folder}/{s.Name}.pmd\"\n\tprefab_desc: \"/{Folder}/{s.Name}.ppd\"\n\tcategory: \"osm2ets\"\n}}\n\n");
+            ppd.Save(Path.Combine(dir, name + ".ppd")); File.WriteAllBytes(Path.Combine(dir, name + ".pmg"), HeightSignModel.Pmg(parts));
+            File.WriteAllBytes(Path.Combine(dir, name + ".pmd"), HeightSignModel.Pmd(parts.Select(x => x.Part).Distinct().Count(), [.. mats]));
+            sb.Append($"prefab_model : prefab.o2_{name}\n{{\n\tname: \"osm2ets {name}\"\n\tmodel_desc: \"/{Folder}/{name}.pmd\"\n\tprefab_desc: \"/{Folder}/{name}.ppd\"\n\tcategory: \"osm2ets\"\n}}\n\n");
         }
-        File.WriteAllText(def, sb.Append("}\n").ToString(), new UTF8Encoding(false)); return Shapes.Count;
+        foreach (var s in Shapes) { var parts = GameMaterials is null ? Parts(s) : GameParts(s); Save(s.Name, s.Ppd, parts, (GameMaterials ?? [$"/{Folder}/asphalt.mat", $"/{Folder}/white.mat"]).Take(parts.Length)); }
+        foreach (var o in OwnJunctions.Sites.Values.OrderBy(o => o.Name, StringComparer.Ordinal)) { var parts = OwnJunctions.Parts(o, Materials!, o.Lines); Save(o.Name, o.Ppd, [.. parts.Select(x => x.M)], parts.Select(x => x.Mat)); }
+        File.WriteAllText(def, sb.Append("}\n").ToString(), new UTF8Encoding(false)); return Shapes.Count + OwnJunctions.Sites.Count;
     }
 }

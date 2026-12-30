@@ -80,6 +80,14 @@ public static partial class Junctions
         return (set, skipped);
     }
 
+    /// <summary>Stellen, an denen Gleise eine Straße in ihrer Höhe kreuzen; Old: stillgelegt.</summary>
+    internal static List<(RoadEntry Road, Vector2 At, bool Old)> CrossingSpots(List<RoadEntry> roads, Func<RunEntry, float> offsetOf)
+    {
+        var res = new List<(RoadEntry, Vector2, bool)>(); if (!UseLevelCrossings) return res; var tried = new HashSet<(int, int)>();
+        while (NextCrossing(roads, offsetOf, tried) is var (road, _, tracks)) res.Add((road, tracks.Aggregate(Vector2.Zero, (s, t) => s + t.Mid) / tracks.Count, tracks.All(t => OldRails.Is(t.In))));
+        return res;
+    }
+
     static (RoadEntry Road, double Arc, List<Track> Tracks)? NextCrossing(List<RoadEntry> roads, Func<RunEntry, float> offsetOf, HashSet<(int, int)> tried)
     {
         var rails = roads.Where(r => MapWriter.IsRail(r) && r.Points.Count > 1).ToList();

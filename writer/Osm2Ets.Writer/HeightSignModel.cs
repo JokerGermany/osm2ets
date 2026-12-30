@@ -71,12 +71,14 @@ public static class HeightSignModel
     {
         public readonly List<(Vector3 P, Vector3 N, Vector2 T)> V = [];
         public readonly List<ushort> I = [];
+        /// <summary>Farbe einzelner Punkte, wo sie von <see cref="Colour"/> abweicht.</summary>
+        public readonly Dictionary<int, uint> Tint = [];
         /// <summary>Farbe der Punkte (ABGR); Teile ohne Bildkoordinaten (28 statt 36 Bytes je Punkt).</summary>
         public uint Colour = 0xFF7F7F7F; public bool Plain;
         public int Stride => Plain ? 28 : 36;
         /// <summary>Teil des Modells. Teile, deren Name mit „coll“ beginnt, sind für das Spiel feste Körper (so in den SCS Blender Tools und allen Kreuzungen des Spiels).</summary>
         public string Part = "defaultpart";
-        public int Add(Vector3 p, Vector3 n, Vector2 t) { V.Add((p, n, t)); return V.Count - 1; }
+        public int Add(Vector3 p, Vector3 n, Vector2 t, uint? colour = null) { V.Add((p, n, t)); if (colour is { } c) Tint[V.Count - 1] = c; return V.Count - 1; }
         /// <summary>Dreieck, von der Seite der Normale aus im Uhrzeigersinn (so in den Modellen des Spiels).</summary>
         public void Tri(int a, int b, int c)
         {
@@ -145,7 +147,7 @@ public static class HeightSignModel
             foreach (int x in new[] { v0, v0 + 12, p.Plain ? -1 : v0 + 28, v0 + 24, -1, -1, -1, -1, t0 }) w.Write(x);
             v0 += p.V.Count * p.Stride; t0 += p.I.Count * 2;
         }
-        foreach (var p in parts) foreach (var (pos, n, uv) in p.V) { Write(w, pos); Write(w, n); w.Write(p.Colour); if (!p.Plain) { w.Write(uv.X); w.Write(uv.Y); } }
+        foreach (var p in parts) for (int i = 0; i < p.V.Count; i++) { var (pos, n, uv) = p.V[i]; Write(w, pos); Write(w, n); w.Write(p.Tint.GetValueOrDefault(i, p.Colour)); if (!p.Plain) { w.Write(uv.X); w.Write(uv.Y); } }
         foreach (ushort i in parts.SelectMany(p => p.I)) w.Write(i);
     });
 

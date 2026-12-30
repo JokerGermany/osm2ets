@@ -218,7 +218,7 @@ internal static class WalksBeside
         foreach (var p in plans)
         {
             int n = p.NodePos.Length;
-            if (n < 2 || p.Inward.Length < n || Junctions.IsGravel(p.Def) || Junctions.IsSurfaceChange(p.Def) || RestAreas.IsTee(p.Def) || Junctions.OwnWalks(p.Def)) continue;
+            if (n < 2 || p.Inward.Length < n || Junctions.IsGravel(p.Def) || Junctions.IsSurfaceChange(p.Def) || RestAreas.IsTee(p.Def) || Junctions.OwnWalks(p.Def) || OwnJunctions.Is(p.Def)) continue;
             // Kreisverkehr: auch Ecken, um die in OSM ein eigener Fußweg führt
             bool round = SmallRounds.Is(p.Def) && roundPaths is { Count: > 0 };
             if (!round && !p.Arms.Any(a => a.Road is { Runs.Count: > 0 } r && r.Runs.Any(x => x.Sidewalk is not null))) continue;

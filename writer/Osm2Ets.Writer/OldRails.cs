@@ -43,7 +43,7 @@ public static class OldRails
 
     /// <summary>Straße (m) zwischen dem Bahnübergang und den Kreuzungen beiderseits; so weit (m) rückt das Gleis dafür höchstens zur Seite, so lang ist sein Bogen
     /// dorthin; zuletzt, so weit jede Kreuzung.</summary>
-    public const float Tail = 2.5f, Aside = 8f, Lead = 60f; const float ApartMax = 6f;
+    public const float Tail = 2f, Aside = 8f, Lead = 60f; const float ApartMax = 6f;
     /// <summary>So lang (m) muss die Straße zwischen zwei Kreuzungsknoten sein: beide Einmündungen (je 8 m), der Übergang (15 m) und die Stücke dazwischen.</summary>
     const float Between = 37f;
 
