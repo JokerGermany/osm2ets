@@ -6738,8 +6738,10 @@ static void OwnTee()
             float sum = 0; for (int t = 0; t < part.I.Count; t += 3) { var (a, b, c) = (part.V[part.I[t]].P, part.V[part.I[t + 1]].P, part.V[part.I[t + 2]].P); var x = System.Numerics.Vector3.Cross(b - a, c - a); sum += x.Length() / 2; Check(x.Y <= 1e-4f, "Dreieck zeigt nach unten"); }
             Check(Math.Abs(sum - area) < 0.6f, $"Teil {(part.Plain ? "Netz" : "Asphalt")}: {sum:0.0} statt {area:0.0} m²");
         }
-        Check(parts.Length == 3 && parts[1].Plain && parts[0].V.All(v => v.T.X is >= OwnTees.MidU - 0.001f and <= OwnTees.EdgeU + 0.001f), "Lage des Bildes");
-        int bytes = 112 + 24 + 300 + parts.Sum(x => x.V.Count * x.Stride + x.I.Count * 2); Check(HeightSignModel.Pmg(parts).Length == bytes, "Länge der .pmg");
+        Check(parts.Length == 3 && parts[0].Plain && parts[0].Part.StartsWith("coll") && parts[1].V.All(v => v.T.X is >= OwnTees.MidU - 0.001f and <= OwnTees.EdgeU + 0.001f), "Lage des Bildes");
+        int bytes = 112 + 48 + 300 + parts.Sum(x => x.V.Count * x.Stride + x.I.Count * 2); Check(HeightSignModel.Pmg(parts).Length == bytes, "Länge der .pmg");
+        var model = TruckLib.Models.Model.Load(new MemoryStream(HeightSignModel.Pmd(2, ["/a.mat", "/b.mat", "/c.mat"])), new MemoryStream(HeightSignModel.Pmg(parts)));
+        Check(string.Join(",", model.Parts.Select(x => $"{x.Name}:{x.Pieces.Count}")) == "coll_base:1,vis:2" && model.Looks[0].Materials.Count == 3, string.Join(",", model.Parts.Select(x => $"{x.Name}:{x.Pieces.Count}")));
         // Fahrspuren: jede hinein hat einen Weg hinaus, Verweise beidseitig, Anschlüsse ohne Sprung; zwischen den beiden spitzen Armen führt keiner
         Check(ppd.NavCurves.Count == 10 && ppd.NavNodes.Count == 6 && ppd.Nodes.All(n => ppd.NavCurves[n.InputLines[0]].NextLines.Count > 0 && ppd.NavCurves[n.OutputLines[0]].PreviousLines.Count > 0), $"{ppd.NavCurves.Count} Kurven");
         for (int c = 0; c < ppd.NavCurves.Count; c++)

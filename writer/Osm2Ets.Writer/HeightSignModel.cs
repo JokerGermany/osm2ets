@@ -74,6 +74,8 @@ public static class HeightSignModel
         /// <summary>Farbe der Punkte (ABGR); Teile ohne Bildkoordinaten (28 statt 36 Bytes je Punkt).</summary>
         public uint Colour = 0xFF7F7F7F; public bool Plain;
         public int Stride => Plain ? 28 : 36;
+        /// <summary>Teil des Modells. Teile, deren Name mit „coll“ beginnt, sind für das Spiel feste Körper (so in den SCS Blender Tools und allen Kreuzungen des Spiels).</summary>
+        public string Part = "defaultpart";
         public int Add(Vector3 p, Vector3 n, Vector2 t) { V.Add((p, n, t)); return V.Count - 1; }
         /// <summary>Dreieck, von der Seite der Normale aus im Uhrzeigersinn (so in den Modellen des Spiels).</summary>
         public void Tri(int a, int b, int c)
@@ -125,13 +127,15 @@ public static class HeightSignModel
     internal static byte[] Pmg(IReadOnlyList<Mesh> parts) => Bytes(w =>
     {
         const int Start = 112;
-        int pieces = Start + 24, verts = pieces + parts.Count * 100, tris = verts + parts.Sum(p => p.V.Count * p.Stride);
+        var names = parts.Select(p => p.Part).Distinct().ToList(); var first = names.Select(n => parts.TakeWhile(p => p.Part != n).Count()).ToList();
+        if (names.Where((n, i) => parts.Skip(first[i]).TakeWhile(p => p.Part == n).Count() != parts.Count(p => p.Part == n)).Any()) throw new ArgumentException("Teile nicht zusammenhängend");
+        int pieces = Start + 24 * names.Count, verts = pieces + parts.Count * 100, tris = verts + parts.Sum(p => p.V.Count * p.Stride);
         w.Write((byte)0x15); w.Write("gmP"u8);
-        w.Write(parts.Count); w.Write(1); w.Write(0); w.Write(0); w.Write(0); w.Write(0UL);
+        w.Write(parts.Count); w.Write(names.Count); w.Write(0); w.Write(0); w.Write(0); w.Write(0UL);
         Box(w, parts.SelectMany(p => p.V).Select(v => v.P));
         int size = parts.Sum(p => p.I.Count) * 2;
         foreach (int x in new[] { Start, Start, pieces, pieces, verts, 0, verts, tris - verts, tris, size }) w.Write(x);
-        w.Write(Tok("defaultpart")); w.Write(parts.Count); w.Write(0); w.Write(0); w.Write(0);
+        for (int i = 0; i < names.Count; i++) { w.Write(Tok(names[i])); w.Write(parts.Count(p => p.Part == names[i])); w.Write(first[i]); w.Write(0); w.Write(0); }
         int v0 = verts, t0 = tris;
         for (int m = 0; m < parts.Count; m++)
         {
@@ -145,14 +149,18 @@ public static class HeightSignModel
         foreach (ushort i in parts.SelectMany(p => p.I)) w.Write(i);
     });
 
-    public static byte[] Pmd(params string[] materials) => Bytes(w =>
+    public static byte[] Pmd(params string[] materials) => Pmd(1, materials);
+
+    /// <summary>.pmd mit einem Look, einer Variante und <paramref name="parts"/> sichtbaren Teilen (Namen und Reihenfolge stehen in der .pmg).</summary>
+    internal static byte[] Pmd(int parts, string[] materials) => Bytes(w =>
     {
         // Kopf 64 Bytes, dann Look, Variante, Teil, Eigenschaft „visible“ (Kopf und Wert), Verweise auf die Materialien
-        const int Look = 64, Variant = 72, Part = 80, Attr = 88, Value = 104, Paths = 108; int text = Paths + 4 * materials.Length;
+        const int Look = 64, Variant = 72, Part = 80; int Attr = Part + 8 * parts, Value = Attr + 16 * parts, Paths = Value + 4 * parts, text = Paths + 4 * materials.Length;
         var names = materials.Select(m => Encoding.ASCII.GetBytes(m + "\0")).ToArray();
-        foreach (int x in new[] { 4, materials.Length, 1, 0, 1, 1, 1, 4, names.Sum(n => n.Length), Look, Variant, Part, Value, Attr, Paths, text }) w.Write(x);
-        w.Write(Tok("default")); w.Write(Tok("default")); w.Write(0); w.Write(1);
-        w.Write(Tok("visible")); w.Write(0); w.Write(0); w.Write(1);
+        foreach (int x in new[] { 4, materials.Length, 1, 0, 1, parts, parts, 4 * parts, names.Sum(n => n.Length), Look, Variant, Part, Value, Attr, Paths, text }) w.Write(x);
+        w.Write(Tok("default")); w.Write(Tok("default")); for (int i = 0; i < parts; i++) { w.Write(i); w.Write(i + 1); }
+        for (int i = 0; i < parts; i++) { w.Write(Tok("visible")); w.Write(0); w.Write(4 * i); }
+        for (int i = 0; i < parts; i++) w.Write(1);
         foreach (var n in names) { w.Write(text); text += n.Length; }
         foreach (var n in names) w.Write(n);
     });

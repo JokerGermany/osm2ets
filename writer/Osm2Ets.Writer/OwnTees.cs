@@ -29,7 +29,7 @@ public static class OwnTees
     /// <summary>Vorbild fürs Aussehen: die Kreuzung des Spiels aus denselben beiden Straßen (mod_ger_63). Ihre .pmd nennt acht Materialien: 0 Linien, 4 das
     /// Netz ohne Bild unter der ganzen Fahrbahn, 6 der Asphalt wie auf ger1. Das Modell verweist nur auf diese Pfade; ins Mod kommt keine Datei des Spiels.</summary>
     internal const string Pattern = "/prefab2/cross_temp/ger/ger_r1_x_r1_narrow_tmpl.pmd", PatternLook = "ger_1";
-    internal static string[]? GameMaterials;
+    internal static string[]? GameMaterials; internal const string SolidPart = "coll_base";
     /// <summary>Lage des Asphalts im Bild, an der Kreuzung gemessen: quer von der Straßenmitte zum Rand auf beiden Hälften gleich, längs 18 m je Kachel.</summary>
     internal const float MidU = 0.32f, EdgeU = 0.678f, TileV = 18f, LineU = 0.0625f, LineV = 0.2125f;
     static float U(float d) => MidU + (EdgeU - MidU) * MathF.Min(d / MainHalf, 1);
@@ -72,7 +72,7 @@ public static class OwnTees
     public static int Apply(List<RoadEntry> roads, List<(RoadEntry From, RoadEntry To)> pairs, List<Junctions.Plan> plans, Func<RunEntry, ResolvedStyle> resolve, Interchanges.PpdSource src, List<string> notes)
     {
         Clear(); if (!Enabled) return 0;
-        GameMaterials = src.MaterialsOf(Pattern, PatternLook) is { Count: 8 } mats ? [mats[6], mats[4], mats[0]] : null;
+        GameMaterials = src.MaterialsOf(Pattern, PatternLook) is { Count: 8 } mats ? [mats[4], mats[6], mats[0]] : null;
         foreach (var (side, end) in Junctions.YieldEnds.ToList())
         {
             if (end is null || !roads.Contains(side)) continue;
@@ -150,7 +150,7 @@ public static class OwnTees
         var dashes = new List<Vector2[]>(); const float Dash = 1.4f, Period = 2f, Wide = 0.06f;
         for (float s = aE + 0.3f; s + Dash <= aW; s += Period) { var (a, b) = (m.At(s), m.At(s + Dash)); var n = Left(Vector2.Normalize(b - a)) * Wide; dashes.Add([.. new[] { a + n, b + n, b - n, a - n }.Select(q => q - c0)]); }
         // sichtbare Fläche: zwei Hälften der Straße, zwei des Wegs, jede mit dem Bild von ihrer Mitte zum Rand
-        var top = new HeightSignModel.Mesh { Colour = 0x00808080 }; float sW = wide.M - tw, sT = tight.M + tt; var mouth = Cross(0) is { } x0 && x0.M > sW + 0.1f && x0.M < sT - 0.1f ? x0 : ((sW + sT) / 2, shift);
+        var top = new HeightSignModel.Mesh { Colour = 0x00808080, Part = "vis" }; float sW = wide.M - tw, sT = tight.M + tt; var mouth = Cross(0) is { } x0 && x0.M > sW + 0.1f && x0.M < sT - 0.1f ? x0 : ((sW + sT) / 2, shift);
         var stops = new[] { aE, sW, mouth.Item1, sT, aW };
         foreach (float half in new[] { MainHalf, -MainHalf })
             for (int k = 0; k < 4; k++)
@@ -357,24 +357,25 @@ public static class OwnTees
     }
 
     /// <summary>Asphalt, Netz und Linien mit den Materialien des Spiels, aufgebaut wie <see cref="Pattern"/>. Das Netz deckt sich dort mit der ganzen Fahrbahn und hat
-    /// kein Bild; vermutlich ist es die Fläche, auf der die Räder stehen.</summary>
+    /// kein Bild. Es ist die Fläche, auf der die Räder stehen, und muss dafür in einem Teil liegen, dessen Name mit „coll“ beginnt: Im Teil „defaultpart“ sank der Lkw
+    /// ein; alle 155 Kreuzungen unter cross_temp/ger haben solch einen Teil.</summary>
     internal static HeightSignModel.Mesh[] GameParts(Shape s)
     {
-        var net = new HeightSignModel.Mesh { Plain = true, Colour = 0xFF000000 }; foreach (var p in s.Outline) net.Add(new(p.X, 0, p.Y), Vector3.UnitY, default); foreach (var (a, b, c) in Triangles(s.Outline)) net.Tri(a, b, c);
-        var line = new HeightSignModel.Mesh { Colour = 0xFF808080 };
+        var net = new HeightSignModel.Mesh { Plain = true, Colour = 0xFF000000, Part = SolidPart }; foreach (var p in s.Outline) net.Add(new(p.X, 0, p.Y), Vector3.UnitY, default); foreach (var (a, b, c) in Triangles(s.Outline)) net.Tri(a, b, c);
+        var line = new HeightSignModel.Mesh { Colour = 0xFF808080, Part = "vis" };
         foreach (var q in s.Dashes)
         {
             int f = line.V.Count; float v = Vector2.Distance(q[0], q[1]) * LineV; Vector2[] uv = [new(0, 0), new(0, v), new(LineU, v), new(LineU, 0)];
             for (int i = 0; i < 4; i++) line.Add(new(q[i].X, 0.01f, q[i].Y), Vector3.UnitY, uv[i]); line.Tri(f, f + 1, f + 2); line.Tri(f, f + 2, f + 3);
         }
-        return s.Dashes.Count > 0 ? [s.Road, net, line] : [s.Road, net];
+        return s.Dashes.Count > 0 ? [net, s.Road, line] : [net, s.Road];
     }
 
     /// <summary>Ersatz ohne die Materialien des Spiels: Asphalt und Linien mit eigenen Bildern; der Asphalt in Weltmaßen (4 m je Kachel).</summary>
     static HeightSignModel.Mesh[] Parts(Shape s)
     {
-        var road = new HeightSignModel.Mesh(); foreach (var p in s.Outline) road.Add(new(p.X, 0, p.Y), Vector3.UnitY, p / 4f); foreach (var (a, b, c) in Triangles(s.Outline)) road.Tri(a, b, c);
-        var white = new HeightSignModel.Mesh();
+        var road = new HeightSignModel.Mesh { Part = SolidPart }; foreach (var p in s.Outline) road.Add(new(p.X, 0, p.Y), Vector3.UnitY, p / 4f); foreach (var (a, b, c) in Triangles(s.Outline)) road.Tri(a, b, c);
+        var white = new HeightSignModel.Mesh { Part = "vis" };
         foreach (var q in s.Dashes) { int f = white.V.Count; foreach (var p in q) white.Add(new(p.X, 0.012f, p.Y), Vector3.UnitY, new(0.5f)); white.Tri(f, f + 1, f + 2); white.Tri(f, f + 2, f + 3); }
         return s.Dashes.Count > 0 ? [road, white] : [road];
     }
@@ -413,7 +414,7 @@ public static class OwnTees
         foreach (var s in Shapes)
         {
             var parts = GameMaterials is null ? Parts(s) : GameParts(s); s.Ppd.Save(Path.Combine(dir, s.Name + ".ppd")); File.WriteAllBytes(Path.Combine(dir, s.Name + ".pmg"), HeightSignModel.Pmg(parts));
-            File.WriteAllBytes(Path.Combine(dir, s.Name + ".pmd"), HeightSignModel.Pmd([.. (GameMaterials ?? [$"/{Folder}/asphalt.mat", $"/{Folder}/white.mat"]).Take(parts.Length)]));
+            File.WriteAllBytes(Path.Combine(dir, s.Name + ".pmd"), HeightSignModel.Pmd(parts.Select(x => x.Part).Distinct().Count(), [.. (GameMaterials ?? [$"/{Folder}/asphalt.mat", $"/{Folder}/white.mat"]).Take(parts.Length)]));
             sb.Append($"prefab_model : prefab.o2_{s.Name}\n{{\n\tname: \"osm2ets {s.Name}\"\n\tmodel_desc: \"/{Folder}/{s.Name}.pmd\"\n\tprefab_desc: \"/{Folder}/{s.Name}.ppd\"\n\tcategory: \"osm2ets\"\n}}\n\n");
         }
         File.WriteAllText(def, sb.Append("}\n").ToString(), new UTF8Encoding(false)); return Shapes.Count;
