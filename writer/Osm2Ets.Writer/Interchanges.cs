@@ -456,6 +456,19 @@ public static class Interchanges
             catch { return variants[pmd] = null; }
         }
 
+        /// <summary>Pfade der Materialien eines Modells im Look; null, wenn nicht lesbar.</summary>
+        internal List<string>? MaterialsOf(string pmd, Token look)
+        {
+            try
+            {
+                if (dir is not null && Path.Combine(dir, pmd.TrimStart('/')) is var f && File.Exists(f)) { using var s = File.OpenRead(f); return Of(s); }
+                foreach (var a in archives) if (a.TryGetEntry(pmd, out _) == EntryType.File) { using var s = a.Open(pmd); return Of(s); }
+            }
+            catch { /* nicht lesbar */ }
+            return null;
+            List<string>? Of(Stream s) => TruckLib.Models.Model.Load(s, Stream.Null).Looks.FirstOrDefault(x => x.Name == look)?.Materials.ToList();
+        }
+
         private readonly Dictionary<string, List<Token>> looks = [];
         /// <summary>Fehlt Look oder Variante eines gesetzten Prefabs im Modell? Der Editor meldet das als „Unknown look name …“.
         /// Rückgabe: Beschreibung des Fehlers, null = in Ordnung oder .pmd nicht lesbar.</summary>

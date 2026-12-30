@@ -71,6 +71,9 @@ public static class HeightSignModel
     {
         public readonly List<(Vector3 P, Vector3 N, Vector2 T)> V = [];
         public readonly List<ushort> I = [];
+        /// <summary>Farbe der Punkte (ABGR); Teile ohne Bildkoordinaten (28 statt 36 Bytes je Punkt).</summary>
+        public uint Colour = 0xFF7F7F7F; public bool Plain;
+        public int Stride => Plain ? 28 : 36;
         public int Add(Vector3 p, Vector3 n, Vector2 t) { V.Add((p, n, t)); return V.Count - 1; }
         /// <summary>Dreieck, von der Seite der Normale aus im Uhrzeigersinn (so in den Modellen des Spiels).</summary>
         public void Tri(int a, int b, int c)
@@ -121,8 +124,8 @@ public static class HeightSignModel
     /// <summary>.pmg aus Teilen, Reihenfolge wie die Materialien der .pmd.</summary>
     internal static byte[] Pmg(IReadOnlyList<Mesh> parts) => Bytes(w =>
     {
-        const int Start = 112, Stride = 36;
-        int pieces = Start + 24, verts = pieces + parts.Count * 100, tris = verts + parts.Sum(p => p.V.Count) * Stride;
+        const int Start = 112;
+        int pieces = Start + 24, verts = pieces + parts.Count * 100, tris = verts + parts.Sum(p => p.V.Count * p.Stride);
         w.Write((byte)0x15); w.Write("gmP"u8);
         w.Write(parts.Count); w.Write(1); w.Write(0); w.Write(0); w.Write(0); w.Write(0UL);
         Box(w, parts.SelectMany(p => p.V).Select(v => v.P));
@@ -133,12 +136,12 @@ public static class HeightSignModel
         for (int m = 0; m < parts.Count; m++)
         {
             var p = parts[m];
-            w.Write(p.I.Count); w.Write(p.V.Count); w.Write(0xFFFFFFF0u); w.Write(1); w.Write(m);
-            Box(w, p.V.Select(v => v.P)); w.Write(36);
-            foreach (int x in new[] { v0, v0 + 12, v0 + 28, v0 + 24, -1, -1, -1, -1, t0 }) w.Write(x);
-            v0 += p.V.Count * Stride; t0 += p.I.Count * 2;
+            w.Write(p.I.Count); w.Write(p.V.Count); w.Write(p.Plain ? 0xFFFFFFFFu : 0xFFFFFFF0u); w.Write(p.Plain ? 0 : 1); w.Write(m);
+            Box(w, p.V.Select(v => v.P)); w.Write(p.Stride);
+            foreach (int x in new[] { v0, v0 + 12, p.Plain ? -1 : v0 + 28, v0 + 24, -1, -1, -1, -1, t0 }) w.Write(x);
+            v0 += p.V.Count * p.Stride; t0 += p.I.Count * 2;
         }
-        foreach (var (pos, n, uv) in parts.SelectMany(p => p.V)) { Write(w, pos); Write(w, n); w.Write(0xFF7F7F7Fu); w.Write(uv.X); w.Write(uv.Y); }
+        foreach (var p in parts) foreach (var (pos, n, uv) in p.V) { Write(w, pos); Write(w, n); w.Write(p.Colour); if (!p.Plain) { w.Write(uv.X); w.Write(uv.Y); } }
         foreach (ushort i in parts.SelectMany(p => p.I)) w.Write(i);
     });
 

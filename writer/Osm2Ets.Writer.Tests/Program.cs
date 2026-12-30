@@ -6732,6 +6732,14 @@ static void OwnTee()
         float Ring(IReadOnlyList<System.Numerics.Vector2> l) => MathF.Abs(Enumerable.Range(0, l.Count).Sum(i => l[i].X * l[(i + 1) % l.Count].Y - l[(i + 1) % l.Count].X * l[i].Y)) / 2;
         float area = Ring(s.Outline), tris = OwnTees.Triangles(s.Outline).Sum(t => Ring([s.Outline[t.A], s.Outline[t.B], s.Outline[t.C]]));
         Check(area is > 130 and < 320 && Math.Abs(area - tris) < 0.5f, $"Fläche {area:0.0}, Dreiecke {tris:0.0} m²");
+        // sichtbare Fläche: genau so groß wie der Umriss, Bild von der Mitte zum Rand; das Netz darunter deckt sich mit ihr und hat keins
+        var parts = OwnTees.GameParts(s); foreach (var part in parts.Take(2))
+        {
+            float sum = 0; for (int t = 0; t < part.I.Count; t += 3) { var (a, b, c) = (part.V[part.I[t]].P, part.V[part.I[t + 1]].P, part.V[part.I[t + 2]].P); var x = System.Numerics.Vector3.Cross(b - a, c - a); sum += x.Length() / 2; Check(x.Y <= 1e-4f, "Dreieck zeigt nach unten"); }
+            Check(Math.Abs(sum - area) < 0.6f, $"Teil {(part.Plain ? "Netz" : "Asphalt")}: {sum:0.0} statt {area:0.0} m²");
+        }
+        Check(parts.Length == 3 && parts[1].Plain && parts[0].V.All(v => v.T.X is >= OwnTees.MidU - 0.001f and <= OwnTees.EdgeU + 0.001f), "Lage des Bildes");
+        int bytes = 112 + 24 + 300 + parts.Sum(x => x.V.Count * x.Stride + x.I.Count * 2); Check(HeightSignModel.Pmg(parts).Length == bytes, "Länge der .pmg");
         // Fahrspuren: jede hinein hat einen Weg hinaus, Verweise beidseitig, Anschlüsse ohne Sprung; zwischen den beiden spitzen Armen führt keiner
         Check(ppd.NavCurves.Count == 10 && ppd.NavNodes.Count == 6 && ppd.Nodes.All(n => ppd.NavCurves[n.InputLines[0]].NextLines.Count > 0 && ppd.NavCurves[n.OutputLines[0]].PreviousLines.Count > 0), $"{ppd.NavCurves.Count} Kurven");
         for (int c = 0; c < ppd.NavCurves.Count; c++)
