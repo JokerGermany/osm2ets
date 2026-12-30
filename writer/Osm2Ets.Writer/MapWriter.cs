@@ -366,7 +366,7 @@ public static class MapWriter
             Junctions.SidewalkEnds.Clear(); Junctions.SidewalkCornersSet = 0; Junctions.RoadSidewalkCorners = 0; Junctions.SidewalksLifted = 0;
             int cut = Junctions.CutSidewalks(valid, junctionPlans);
             if (cut > 0) warnings.Add($"Info: {cut} Gehweg-Abschnitte an Kreuzungen unterbrochen, {Junctions.SidewalkEnds.Values.Sum(l => l.Count)} Enden an Kreuzungen (Gehweg-Ecke), {Junctions.SidewalksLifted} angehoben (Feldweg-Einmündung/Prefab-Rand, {Junctions.SidewalkLift:0.00} m), {Junctions.SidewalksExtended} offene Enden bis an die Kreuzung verlängert, {Junctions.SidewalksLedIn} am Straßenrand bis an einen Seitenarm geführt");
-            if (OwnJunctions.Walks() is > 0 and var ownWalks) warnings.Add($"Info: {ownWalks} Ecken eigener Kreuzungen mit Gehweg");
+            if (OwnJunctions.Walks() is > 0 and var ownWalks) warnings.Add($"Info: {ownWalks} Ecken eigener Kreuzungen mit Gehweg, an {OwnJunctions.WalksOver} Zufahrten und Feldwegen läuft er durch, an {OwnJunctions.WalksRound} fehlt der Platz dafür");
         }
         FieldTransPlaced = 0;
         TransBends.Clear();
@@ -609,6 +609,7 @@ public static class MapWriter
         if (SmallRounds.ReachUnder(valid, junctionPlans) is > 0 and var onRing) warnings.Add($"Info: {onRing} Wege ohne eigenen Arm bis unter den Rand eines kleinen Kreisverkehrs geführt");
         if (Overlaps.FootFromRoadEnds(valid, run => mapping.Resolve(run).Width / 2) is > 0 and var fromEnds) warnings.Add($"Info: {fromEnds} Fuß-/Radwege beginnen am Rand des Endes einer Straße oder eines Feldwegs");
         if (WalkJoins.Apply(valid, pairs, junctionLanes, run => mapping.Resolve(run).Width / 2) is > 0 and var onWalks) warnings.Add($"Info: {onWalks} Fuß-/Radwege schließen bündig an Gehweg-Ecken eigener Kreuzungen an");
+        if (WalkJoins.Level(valid, run => mapping.Resolve(run).Width / 2) is > 0 and var levelled) warnings.Add($"Info: Fuß-/Radwege laufen an {levelled} Zufahrten und Feldwegen auf Höhe der Fahrbahn durch");
         if (Overlaps.FootTeesPlaced > 0) warnings.Add($"Info: {Overlaps.FootTeesPlaced} Straßen und Feldwege enden rechtwinklig am Rand eines durchlaufenden Fuß-/Radwegs");
         if (Overlaps.StepEnds(valid, run => mapping.Resolve(run).Width / 2) is > 0 and var steps)
             warnings.Add($"Info: {steps} freie Straßenenden neben einer höheren oder tieferen Straße gekürzt (Platz für die Böschung)");

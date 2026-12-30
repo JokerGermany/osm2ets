@@ -34,6 +34,12 @@ internal sealed class OwnShape
         // Seitenarm: auf welcher Seite der durchgehenden Straße (1 links), Ecken zu ihrem Anfang und zu ihrem Ende (Stelle auf ihr, Stelle auf dem Arm, Tangentenlänge)
         internal int Hand; internal (float M, float D, float T) Back, Fore; internal (float M, float D) Mouth;
         internal int Node;
+        /// <summary>Zufahrt oder Feldweg an einer Straße mit Gehweg: Der Arm reicht, wenn Platz ist, bis hinter diesen.</summary>
+        public bool Yields;
+        /// <summary>Der Gehweg der durchgehenden Straße läuft über die Mündung durch, der Arm beginnt dahinter.</summary>
+        public bool Over;
+        /// <summary>So weit (m) reicht der Arm über den Rand der durchgehenden Straße hinaus.</summary>
+        internal float Behind => A - MathF.Max(Back.D, Fore.D);
         public Vector2 Pos => Line.At(A); public Vector2 Dir => Line.Dir(A);
     }
 
@@ -146,7 +152,7 @@ internal sealed class OwnShape
         foreach (var d in Sides)
         {
             float After(float d0, float t, float room) => MathF.Min(d0 + t + Beyond, MathF.Max(room, d0 + t + TightBeyond));
-            d.Need = MathF.Max(After(d.Back.D, d.Back.T, d.Room), After(d.Fore.D, d.Fore.T, d.Room)); lo = MathF.Min(lo, Mid - After(Mid - d.Back.M, d.Back.T, A.Room)); hi = MathF.Max(hi, Mid + After(d.Fore.M - Mid, d.Fore.T, B.Room));
+            d.Need = MathF.Max(After(d.Back.D, d.Back.T, d.Room), After(d.Fore.D, d.Fore.T, d.Room)); if (d.Yields) d.Need = MathF.Max(d.Need, MathF.Min(d.Room, MathF.Max(d.Back.D, d.Fore.D) + WalkWidth + 0.3f)); lo = MathF.Min(lo, Mid - After(Mid - d.Back.M, d.Back.T, A.Room)); hi = MathF.Max(hi, Mid + After(d.Fore.M - Mid, d.Fore.T, B.Room));
         }
         A.Need = Mid - lo; B.Need = hi - Mid; return ("", null);
     }
@@ -317,25 +323,65 @@ internal sealed class OwnShape
     /// <summary>Gehweg am Rand wie ger_sw_3m_a: 3 m breit, Bordstein 0,1 m hoch, davor 0,6 m dunkler Rinnstein.</summary>
     internal const float WalkWidth = 3f, KerbHeight = 0.1f, Gutter = 0.6f;
 
-    /// <summary>Gehweg an einer Randlinie (Border): sichtbar mit Bordstein, dunkler Rinnstein davor, fester Körper (nur die Oberseite, wie im Spiel).</summary>
-    internal static (Mesh Walk, Mesh Gutter, Mesh Solid) Pavement(List<Vector2> kerb, Func<Vector2, Vector3> at)
+    /// <summary>Oberseite des Gehwegs (m) vor einer Zufahrt: auf Höhe der Straße, nur so viel darüber, dass er nicht mit ihr flimmert; auf so vielen m senkt er sich dorthin.</summary>
+    internal const float Level = 0.02f, Lower = 1f;
+
+    /// <summary>
+    /// Vordere Kante des Gehwegs am Rand k und seine Höhe je Punkt. An einem Arm, über den er läuft (<see cref="Branch.Over"/>), biegt er nicht mit der Ecke ein, sondern
+    /// folgt der durchgehenden Straße bis zur Mitte der Mündung, dort trifft er den der anderen Seite.
+    /// </summary>
+    internal (List<Vector2> P, List<float> Up) WalkLine(int k)
+    {
+        var b = Border[k]; List<Vector2> pts = [.. b]; var up = Enumerable.Repeat(KerbHeight, b.Count).ToList();
+        foreach (bool first in new[] { true, false })
+        {
+            var d = Nodes[first ? k : (k + Nodes.Count - 1) % Nodes.Count]; if (d == A || d == B || !d.Over) continue;
+            bool back = first == d.Hand > 0; float from = back ? d.Back.M - d.Back.T : d.Fore.M + d.Fore.T; var p = Edge(from, d.Hand); int cut = Enumerable.Range(0, pts.Count).MinBy(i => Vector2.DistanceSquared(pts[i], p));
+            var ss = Steps(from, d.Mouth.M, 0.5f); var l = ss.Select(x => Edge(x, d.Hand)).ToList(); var h = ss.Select(x => KerbHeight + (Level - KerbHeight) * MathF.Min(1, MathF.Abs(x - from) / Lower)).ToList();
+            if (first) { l.Reverse(); h.Reverse(); (pts, up) = ([.. l, .. pts.Skip(cut + 1)], [.. h, .. up.Skip(cut + 1)]); } else (pts, up) = ([.. pts.Take(cut), .. l], [.. up.Take(cut), .. h]);
+        }
+        return (pts, up);
+    }
+
+    /// <summary>Fläche des Gehwegs am Rand k.</summary>
+    internal List<Vector2> WalkArea(int k) { var l = WalkLine(k).P; return [.. l, .. Enumerable.Reverse(Outer(l, WalkWidth))]; }
+    /// <summary>Höhe seiner Oberseite an einem Punkt.</summary>
+    internal float WalkTop(int k, Vector2 q) { var (l, up) = WalkLine(k); var line = new OwnTees.Line(l, up.Select(u => (double)u)); return (float)line.Height(line.Near(q).S); }
+
+    /// <summary>Rand zum Gelände: Kante der Fahrbahn oder, mit Gehweg, dessen Außenkante; hinter einem durchlaufenden Gehweg die des Arms.</summary>
+    internal List<(Vector2 P, float Up)> Rim(int k, bool walk)
+    {
+        if (!walk) return [.. OwnTees.Thin(Border[k]).Select(q => (q, 0f))];
+        Branch a = Nodes[k], b = Nodes[(k + Nodes.Count - 1) % Nodes.Count]; bool Over(Branch d) => d != A && d != B && d.Over;
+        if (!Over(a) && !Over(b)) return [.. OwnTees.Thin(Outer(Border[k], WalkWidth)).Select(q => (q, KerbHeight))];
+        var (l, up) = WalkLine(k); var line = new OwnTees.Line(l, up.Select(u => (double)u)); var res = Outer(l, WalkWidth).Where(q => !Inside(q)).Select(q => (q, (float)line.Height(line.Near(q).S))).ToList();
+        bool Behind(Vector2 q) { var (s, d) = M.Near(q); return d > Half(s) + WalkWidth; }
+        if (Over(a)) res.InsertRange(0, Border[k].TakeWhile(Behind).Select(q => (q, 0f))); if (Over(b)) res.AddRange(Enumerable.Reverse(Border[k]).TakeWhile(Behind).Reverse().Select(q => (q, 0f)));
+        return res;
+    }
+
+    /// <summary>Gehweg an seiner vorderen Kante (<see cref="WalkLine"/>): sichtbar mit Bordstein, dunkler Rinnstein davor, fester Körper (nur die Oberseite, wie im Spiel).</summary>
+    internal static (Mesh Walk, Mesh Gutter, Mesh Solid) Pavement(List<Vector2> kerb, List<float> up, Func<Vector2, Vector3> at)
     {
         Mesh walk = new() { Part = "vis", Colour = 0xFF808080 }, gutter = new() { Part = "vis", Colour = 0xFF808080 }, solid = new() { Part = OwnTees.SolidPart, Colour = 0xFF808080 };
         var len = new List<float> { 0 }; for (int i = 1; i < kerb.Count; i++) len.Add(len[^1] + Vector2.Distance(kerb[i - 1], kerb[i]));
         Vector2 N(int i) => -Left(Vector2.Normalize(kerb[Math.Min(i + 1, kerb.Count - 1)] - kerb[Math.Max(i - 1, 0)]));
-        void Rows(Mesh m, (float Out, float Up, float V, uint C, bool Side)[] rows, Func<int, float, Vector2> uv)
+        // Up als Anteil der Bordsteinhöhe
+        void Rows(Mesh m, (float Out, float Up, float V, uint C, bool Side)[] rows, Func<int, float, Vector2> uv, bool lowered)
         {
             int f = m.V.Count, w = rows.Length;
-            for (int i = 0; i < kerb.Count; i++) foreach (var r in rows) { var n = N(i); m.Add(at(kerb[i] + n * r.Out) + new Vector3(0, r.Up, 0), r.Side ? new Vector3(-n.X, 0, -n.Y) : Vector3.UnitY, uv(i, r.V), r.C); }
+            for (int i = 0; i < kerb.Count; i++) foreach (var r in rows) { var n = N(i); m.Add(at(kerb[i] + n * r.Out) + new Vector3(0, lowered ? r.Up * up[i] / KerbHeight : r.Up, 0), r.Side ? new Vector3(-n.X, 0, -n.Y) : Vector3.UnitY, uv(i, r.V), r.C); }
             for (int i = 0; i + 1 < kerb.Count; i++) for (int j = 0; j + 1 < w; j++) { int q = f + i * w + j; m.Tri(q, q + 1, q + w + 1); m.Tri(q, q + w + 1, q + w); }
         }
-        const uint Low = 0xFF404040, High = 0xFF878787; Rows(walk, [(0, 0, 1, Low, true), (0, 0.09f, 0.994f, High, true), (0.01f, KerbHeight, 0.993f, High, false), (0.1f, KerbHeight, 0.987f, 0xFF808080, false)], (i, v) => new(len[i] / 8, v));
-        Rows(gutter, [(0, 0.01f, 0.008f, 0xFF808080, false), (-Gutter, 0.01f, 0.619f, 0xFF808080, false)], (i, u) => new(u, len[i] * 0.193f));
-        var rim = Outer(kerb, WalkWidth);
+        const uint Low = 0xFF404040, High = 0xFF878787; Rows(walk, [(0, 0, 1, Low, true), (0, 0.09f, 0.994f, High, true), (0.01f, KerbHeight, 0.993f, High, false), (0.1f, KerbHeight, 0.987f, 0xFF808080, false)], (i, v) => new(len[i] / 8, v), true);
+        Rows(gutter, [(0, 0.01f, 0.008f, 0xFF808080, false), (-Gutter, 0.01f, 0.619f, 0xFF808080, false)], (i, u) => new(u, len[i] * 0.193f), false);
+        var rim = Outer(kerb, WalkWidth); var line = new OwnTees.Line(kerb, up.Select(u => (double)u));
         void Top(Mesh m, float from)
         {
-            var inner = Enumerable.Range(0, kerb.Count).Select(i => kerb[i] + N(i) * from).ToList(); var ring = inner.Concat(Enumerable.Reverse(rim)).ToList(); int f = m.V.Count; var line = new OwnTees.Line(kerb, Enumerable.Repeat(0.0, kerb.Count));
-            foreach (var q in ring) { var (s, d) = line.Near(q); m.Add(at(q) + new Vector3(0, KerbHeight, 0), Vector3.UnitY, new(s / 8, 0.993f - 0.064f * MathF.Min(d, WalkWidth))); }
+            int f = m.V.Count; void Put(Vector2 q) { var (s, d) = line.Near(q); m.Add(at(q) + new Vector3(0, (float)line.Height(s), 0), Vector3.UnitY, new(s / 8, 0.993f - 0.064f * MathF.Min(d, WalkWidth))); }
+            // von Querschnitt zu Querschnitt, damit die Absenkung eben ist; in einer engen Ecke fehlen außen Punkte
+            if (rim.Count == kerb.Count) { for (int i = 0; i < kerb.Count; i++) { Put(kerb[i] + N(i) * from); Put(rim[i]); } for (int i = 0; i + 1 < kerb.Count; i++) { int q = f + 2 * i; m.Tri(q, q + 1, q + 3); m.Tri(q, q + 3, q + 2); } return; }
+            var ring = Enumerable.Range(0, kerb.Count).Select(i => kerb[i] + N(i) * from).Concat(Enumerable.Reverse(rim)).ToList(); foreach (var q in ring) Put(q);
             foreach (var (a, b, c) in OwnTees.Triangles(ring)) m.Tri(f + a, f + b, f + c);
         }
         Top(walk, 0.1f); Top(solid, 0); return (walk, gutter, solid);

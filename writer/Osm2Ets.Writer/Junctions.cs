@@ -1978,7 +1978,8 @@ public static partial class Junctions
         }
         LiftedIds.Clear();
         // Gehwege, die über eine Feldweg-Einmündung laufen, etwas anheben – sonst verdeckt sie das Prefab
-        var trackMouths = plans.Where(p => p.NodePos.Length > 0).SelectMany(p =>
+        // (die Flächen eigener Kreuzungen queren sie auf deren Höhe: WalkJoins.Level)
+        var trackMouths = plans.Where(p => p.NodePos.Length > 0 && !OwnJunctions.Is(p.Def)).SelectMany(p =>
             Enumerable.Range(0, p.NodePos.Length).Where(k => TrackArm(p, k)).Select(k => new Vector2(p.NodePos[k].X, p.NodePos[k].Z))).ToList();
         foreach (var r in roads.Where(r => !r.Closed && r.Runs.All(x => x.Service == "sidewalk")))
         {

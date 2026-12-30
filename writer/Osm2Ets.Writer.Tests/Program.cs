@@ -220,6 +220,7 @@ var tests = new List<(string Name, Action Body)>
     ("Zufahrt, die spitz am Fahrbahnrand endet: läuft unter die Straße, Sperre längs an deren Rand", EdgeEnds),
     ("Eigenes Prefab: spitze Einmündung dicht neben einer Kreuzung, Umriss, Fahrspuren, Netz, Straßen enden an den Knoten", OwnTee),
     ("Eigene Kreuzung nach dem Verlauf der Straßen: Knoten auf den Straßen, Flächen, Fahrspuren, Gehweg, direkt am Nachbarn", OwnJunction),
+    ("Eigene Kreuzung: Gehwege laufen an Zufahrten und Feldwegen auf Höhe der Straße durch, an Straßen biegen sie ein", WalkOverEntry),
     ("Eigene Kreuzung: Fuß- und Radwege enden bündig an der Rückseite ihrer Gehweg-Ecken, unter Fahrbahnen bleiben sie", WalkCornerJoined),
     ("Abbiege-Relation: Einbahnstraße quer bekommt oneway in/out, spitz von rechts die flache Einmündung", TurnRestrictions),
     ("S-Bogen hinter Kreuzungen: weiter geführt, Enden bleiben, nicht an die Nachbarstraße heran", SharpLinkRelaxed),
@@ -6754,6 +6755,29 @@ static void OwnTee()
     }
     Check(OwnTees.Mat("asphalt", true).Contains("\tsubstance : \"road\"\n") && !OwnTees.Mat("white", false).Contains("substance"), "Stoff des Asphalts fehlt");
     OwnTees.Clear(); Junctions.Reset(); Junctions.YieldEnds.Clear();
+}
+
+static void WalkOverEntry()
+{
+    static Vector2 V(double[] q) => new((float)q[0], (float)q[2]); static RoadEntry At(double y, RoadEntry r) { foreach (var q in r.Points) q[1] = y; return r; }
+    foreach (string side in new[] { "service", "residential" })
+    {
+        using var src = new Interchanges.PpdSource(null, null); Junctions.Reset(); OwnJunctions.Reset(); var n = OwnShape.Narrow;
+        var arms = new[] { At(5, TwoWay("a", "residential", 1, 60, null, (0, 0), (-40, 0), (-80, 0))), At(5, TwoWay("b", "residential", 1, 61, null, (0, 0), (40, 0), (80, 0))), At(5, TwoWay("c", side, 1, 62, null, (0, 0), (0, 40), (0, 80))) };
+        foreach (var r in arms[..2]) foreach (var x in r.Runs) x.Sidewalk = "both";
+        var o = new OwnJunctions.Site { P = new Junctions.Plan { OsmNode = 1, Anchor = new(0, 5, 0), Def = Junctions.TMM, Arms = [new(arms[0], new(-1, 0)), new(arms[1], new(1, 0)), new(arms[2], new(0, 1))] }, Kinds = [n, n, n] };
+        Check(OwnJunctions.Place(o, src), o.Why); OwnJunctions.Walks(); var d = o.Shape!.Sides[0]; bool entry = side == "service"; int k = d.Node, l = (k + 1) % 3;
+        Check(o.Walk.All(w => w) && d.Over == entry && OwnJunctions.WalksOver == (entry ? 1 : 0), $"{side}: läuft durch {d.Over}");
+        // vor der Mündung: Gehweg 3 m breit und eben mit der Straße; an der Straßenecke liegt dort Asphalt
+        bool On(Vector2 q) => CarParks.InRing(o.Shape.WalkArea(k), q) || CarParks.InRing(o.Shape.WalkArea(l), q); Check(On(new(0.3f, 3.5f)) == entry && On(new(-0.3f, 5.2f)) == entry && !On(new(0.3f, 5.8f)) && On(new(7.5f, 3.5f)) && On(new(-7.5f, 3.5f)), $"{side}: Fläche");
+        foreach (float x in new[] { 1.5f, -1.5f }) if (entry) Check(new[] { k, l }.Where(i => CarParks.InRing(o.Shape.WalkArea(i), new(x, 4))).All(i => o.Shape.WalkTop(i, new(x, 4)) < 0.03f), "Bordstein vor der Zufahrt");
+        // Rand zum Gelände: nie auf der Fahrbahn, am Knoten der Zufahrt auf ihrer Kante
+        foreach (int i in new[] { k, l }) { var rim = o.Shape.Rim(i, true); Vector2 mid = o.Centre; Check(rim.All(q => !o.Shape.Inside(q.P + Vector2.Normalize(q.P - mid) * 0.05f)), $"{side}: Rand auf der Fahrbahn"); if (entry) Check(rim.Any(q => q.Up == 0 && q.P.Y > d.A - 0.5f), "Kante der Zufahrt fehlt"); }
+        // ein eigener Gehweg daneben läuft auf Höhe der Fahrbahn über die Zufahrt, unter einer Straße bleibt er
+        var path = At(4.85, TwoWay("weg", "footway", 7, 8, null, (-40, 6), (40, 6))); int levelled = WalkJoins.Level([.. arms, path], x => x.Highway == "footway" ? 1.2f : 2.4f); double y = Junctions.HeightAt(path, true, 40);
+        Check(levelled == (entry ? 1 : 0) && Math.Abs(y - (entry ? 5.04 : 4.85)) < 0.005 && path.Points[0][1] == 4.85 && path.Points[^1][1] == 4.85, $"{side}: {levelled}, Höhe {y:0.00}");
+    }
+    Junctions.Reset(); OwnJunctions.Reset();
 }
 
 static void WalkCornerJoined()

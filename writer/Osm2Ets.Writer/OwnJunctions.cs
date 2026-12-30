@@ -260,6 +260,8 @@ internal static class OwnJunctions
         var m = OwnShape.Smooth(course, MathF.Min(o.Kinds[0].Radius, o.Kinds[1].Radius), mid - 15, mid + 15); mid = m.Near(V(a[0])).S;
         OwnShape.Branch Arm(int i, OwnTees.Line l) => new() { Line = l, K = o.Kinds[i], Room = room?[i] ?? OwnShape.Farthest };
         var sides = Enumerable.Range(2, p.Arms.Length - 2).Select(i => Arm(i, OwnShape.Smooth(Curve(Ahead(p.Arms[i].Road, St(i), Reach), null, Into(i)), o.Kinds[i].Radius, 0, 20))).ToList();
+        // eine Zufahrt oder ein Feldweg an einer Straße mit Gehweg braucht Platz, damit dieser vor ihr durchlaufen kann
+        if (Enumerable.Range(0, 2).Any(i => Run((p.Arms[i].Road, St(i))).Sidewalk is "both" or "left" or "right")) for (int i = 2; i < p.Arms.Length; i++) sides[i - 2].Yields = Entry(p.Arms[i].Road, St(i), o.Kinds[i]);
         OwnShape.Branch first = Arm(0, m), second = Arm(1, m); var s = OwnShape.Compute(first, second, sides, m, mid, least, out why, out var where); if (where is not null) tight = where == first ? 0 : where == second ? 1 : 2 + sides.IndexOf(where); return s;
     }
 
@@ -444,19 +446,30 @@ internal static class OwnJunctions
     {
         for (int k = 0; k < o.Ppd.Nodes.Count; k++)
         {
-            bool w = o.Walk[k]; var l = OwnTees.Thin(w ? OwnShape.Outer(o.Shape!.Border[k], OwnShape.WalkWidth) : o.Shape!.Border[k]);
-            o.Ppd.Nodes[k].TerrainPoints[0] = [.. l.Select(q => new TerrainPoint(new(q.X - o.Centre.X, w ? OwnShape.KerbHeight : 0, q.Y - o.Centre.Y), Vector3.UnitY))];
+            o.Ppd.Nodes[k].TerrainPoints[0] = [.. o.Shape!.Rim(k, o.Walk[k]).Select(q => new TerrainPoint(new(q.P.X - o.Centre.X, q.Up, q.P.Y - o.Centre.Y), Vector3.UnitY))];
         }
     }
+
+    /// <summary>Mündungen von Zufahrten und Feldwegen, über die der Gehweg läuft; solche, an denen der Platz dafür fehlt.</summary>
+    public static int WalksOver, WalksRound;
+    /// <summary>Ist dieser Seitenarm eine Zufahrt oder ein Feldweg ohne eigenen Gehweg?</summary>
+    static bool Entry(Site o, OwnShape.Branch d)
+    {
+        var a = o.P.Arms[o.Shape!.Sides.IndexOf(d) + 2]; return Entry(a.Road, Junctions.StartsAt(a.Road, o.P.NodePos[d.Node]), d.K);
+    }
+    static bool Entry(RoadEntry r, bool atStart, OwnShape.Kind k) => (Driveways.Is(r) || k.Gravel || Run((r, atStart)).Highway is "service" or "track") && Run((r, atStart)).Sidewalk is null or "none" or "no" or "";
 
     /// <summary>Gehwege an den Ecken, an denen eine der beiden Straßen auf dieser Seite einen hat oder ein eigener Gehweg endet. Nach <see cref="Junctions.CutSidewalks"/>.</summary>
     public static int Walks()
     {
-        int set = 0;
+        int set = 0; WalksOver = WalksRound = 0;
         foreach (var o in Sites.Values)
         {
             var s = o.Shape!; int n = s.Nodes.Count; var ends = Junctions.SidewalkEnds.GetValueOrDefault(o.P, []);
             for (int k = 0; k < n; k++) if (Junctions.WalkAtCorner(o.P, k) || ends.Any(e => Enumerable.Range(0, n).MinBy(j => s.Border[j].Min(q => Vector2.DistanceSquared(q, e))) == k)) { o.Walk[k] = true; set++; }
+            // an Zufahrten und Feldwegen läuft er durch, wenn er auf beiden Seiten der Mündung liegt
+            foreach (var d in s.Sides) d.Over = o.Walk[d.Node] && o.Walk[(d.Node + 1) % n] && Entry(o, d) && d.Behind >= OwnShape.WalkWidth;
+            WalksOver += s.Sides.Count(d => d.Over); WalksRound += s.Sides.Count(d => !d.Over && o.Walk[d.Node] && o.Walk[(d.Node + 1) % n] && Entry(o, d));
             Edges(o); if (o.Walk.Any(x => x)) PrefabFootprint.OwnReach[$"o2_{o.Name}"] = s.Nodes.Max(b => b.K.Half - b.K.Lane) + OwnShape.WalkWidth + 0.2f;
         }
         return set;
@@ -464,13 +477,21 @@ internal static class OwnJunctions
 
     /// <summary>Liegt der Punkt auf oder höchstens so weit neben einer eigenen Kreuzung?</summary>
     public static bool Covers(Vector2 q, float margin) => Sites.Values.Any(o => Vector2.DistanceSquared(q, o.Centre) < 4 * OwnShape.Farthest * OwnShape.Farthest && Off(o, q) <= margin && !AtTrack(o, q));
-    /// <summary>Mündet dieser Arm als Feldweg in eine befestigte Straße?</summary>
-    public static bool IsTrackArm(Site o, int arm) => arm > 1 && o.Kinds[arm].Gravel && !o.Kinds[0].Gravel && !o.Kinds[1].Gravel;
-    /// <summary>Liegt der Punkt neben der Fahrbahn vor der Mündung eines Feldwegs? Dort läuft ein Gehweg durch, wie über die Feldweg-Einmündung des Spiels.</summary>
+    /// <summary>Mündet dieser Arm als Feldweg oder Zufahrt in eine befestigte Straße?</summary>
+    public static bool IsTrackArm(Site o, int arm) => arm > 1 && !o.Kinds[0].Gravel && !o.Kinds[1].Gravel && Entry(o, o.Shape!.Sides[arm - 2]);
+    /// <summary>Liegt der Punkt neben der Fahrbahn vor der Mündung eines Feldwegs oder einer Zufahrt? Dort läuft ein Gehweg durch.</summary>
     static bool AtTrack(Site o, Vector2 q)
     {
-        var s = o.Shape!; if (!Enumerable.Range(2, s.Sides.Count).Any(i => IsTrackArm(o, i))) return false; var (m, off) = s.M.Near(q); if (off < s.Half(m) + 0.3f) return false;
-        float hand = Vector2.Dot(q - s.M.At(m), Left(s.M.Dir(m))); var beside = s.Sides.Where(d => d.Hand * hand > 0).ToList(); return beside.Count > 0 && beside.All(d => d.K.Gravel);
+        var s = o.Shape!; if (!Enumerable.Range(2, s.Sides.Count).Any(i => IsTrackArm(o, i))) return false; var (m, off) = s.M.Near(q); if (off < s.Half(m) + Clear) return false;
+        float hand = Vector2.Dot(q - s.M.At(m), Left(s.M.Dir(m))); var beside = s.Sides.Where(d => d.Hand * hand > 0).ToList(); return beside.Count > 0 && beside.All(d => Entry(o, d));
+    }
+    /// <summary>So weit (m) neben der durchgehenden Fahrbahn liegt die Mitte eines Wegs, der über eine Mündung läuft.</summary>
+    const float Clear = 1f;
+    /// <summary>Die Zufahrt oder der Feldweg, auf deren Fläche im Prefab der Punkt liegt, abseits der durchgehenden Straße.</summary>
+    internal static OwnShape.Branch? EntryAt(Site o, Vector2 q, float half)
+    {
+        var s = o.Shape!; if (Off(o, q) > half || s.M.Near(q) is var (m, off) && off < s.Half(m) + Clear) return null;
+        var d = s.Sides.MinBy(x => x.Line.Near(q).D)!; return Entry(o, d) ? d : null;
     }
     /// <summary>Abstand (m) eines Punkts vom Rand einer eigenen Kreuzung, 0 auf ihr.</summary>
     internal static float Off(Site o, Vector2 q) { var r = o.Shape!.Ring; return o.Shape.Inside(q) ? 0 : Enumerable.Range(0, r.Count).Min(i => SegDist(q, r[i], r[(i + 1) % r.Count])); }
@@ -516,7 +537,7 @@ internal static class OwnJunctions
     {
         var s = o.Shape!; Vector3 At(Vector2 q) => new(q.X - o.Centre.X, 0, q.Y - o.Centre.Y); var res = new List<(Mesh, string)> { (s.Net(At), look.Net) }; var solid = new Mesh { Part = OwnTees.SolidPart }; var walk = new Mesh { Part = "vis" }; var gutter = new Mesh { Part = "vis" };
         static void Merge(Mesh to, Mesh from) { int f = to.V.Count; for (int i = 0; i < from.V.Count; i++) { var (p, n, t) = from.V[i]; to.Add(p, n, t, from.Tint.GetValueOrDefault(i, from.Colour)); } to.I.AddRange(from.I.Select(x => (ushort)(x + f))); }
-        for (int k = 0; k < o.Walk.Length; k++) if (o.Walk[k]) { var (w, g, c) = OwnShape.Pavement(s.Border[k], At); Merge(walk, w); Merge(gutter, g); Merge(solid, c); }
+        for (int k = 0; k < o.Walk.Length; k++) if (o.Walk[k]) { var (w, g, c) = OwnShape.Pavement(s.WalkLine(k).P, s.WalkLine(k).Up, At); Merge(walk, w); Merge(gutter, g); Merge(solid, c); }
         if (solid.V.Count > 0) res.Add((solid, look.Walk));
         var (paved, dirt) = s.Surfaces(At); if (paved is not null) res.Add((paved, look.Asphalt)); if (dirt is not null) res.Add((dirt, look.Dirt)); if (s.DirtEdge(At) is { } rim) res.Add((rim, look.DirtRim));
         if (walk.V.Count > 0) { res.Add((walk, look.Walk)); res.Add((gutter, look.Gutter)); }

@@ -25,9 +25,10 @@ internal static class WalkJoins
         int joined = 0;
         foreach (var o in OwnJunctions.Sites.Values.Where(o => o.Walk.Any(w => w)))
         {
-            var areas = Enumerable.Range(0, o.Walk.Length).Where(k => o.Walk[k]).Select(k => (List<Vector2>)[.. o.Shape!.Border[k], .. Enumerable.Reverse(OwnShape.Outer(o.Shape.Border[k], OwnShape.WalkWidth))]).ToList();
-            bool On(Vector2 q) => areas.Any(a => CarParks.InRing(a, q)); double Top(Vector2 q) => MapWriter.PlaneHeight(o.P.NodePos, new(q.X, 0, q.Y)) + OwnShape.KerbHeight - Flush;
-            Vector2 lo = new(areas.Min(a => a.Min(q => q.X)) - Reach, areas.Min(a => a.Min(q => q.Y)) - Reach), hi = new(areas.Max(a => a.Max(q => q.X)) + Reach, areas.Max(a => a.Max(q => q.Y)) + Reach);
+            var areas = Enumerable.Range(0, o.Walk.Length).Where(k => o.Walk[k]).Select(k => (K: k, Ring: o.Shape!.WalkArea(k))).ToList();
+            bool On(Vector2 q) => areas.Any(a => CarParks.InRing(a.Ring, q));
+            double Top(Vector2 q) => MapWriter.PlaneHeight(o.P.NodePos, new(q.X, 0, q.Y)) + o.Shape!.WalkTop(areas.OrderByDescending(a => CarParks.InRing(a.Ring, q)).ThenBy(a => a.Ring.Min(p => Vector2.DistanceSquared(p, q))).First().K, q) - Flush;
+            Vector2 lo = new(areas.Min(a => a.Ring.Min(q => q.X)) - Reach, areas.Min(a => a.Ring.Min(q => q.Y)) - Reach), hi = new(areas.Max(a => a.Ring.Max(q => q.X)) + Reach, areas.Max(a => a.Ring.Max(q => q.Y)) + Reach);
             // Fahrbahnen in der Nähe: Unter ihnen bleibt ein Weg, wie er ist
             var streets = new List<(Vector2 A, Vector2 B, float Half)>(); void Street(Vector2 a, Vector2 b, float half) { if (MathF.Min(a.X, b.X) < hi.X + 20 && MathF.Max(a.X, b.X) > lo.X - 20 && MathF.Min(a.Y, b.Y) < hi.Y + 20 && MathF.Max(a.Y, b.Y) > lo.Y - 20) streets.Add((a, b, half)); }
             foreach (var r in roads.Where(r => !MapWriter.IsRail(r))) foreach (var x in r.Runs.Where(x => !Overlaps.IsFoot(x))) for (int i = x.From; i < x.To && i + 1 < r.Points.Count; i++) Street(V(r.Points[i]), V(r.Points[i + 1]), halfWidth(x));
@@ -81,6 +82,49 @@ internal static class WalkJoins
         }
         return joined;
     }
+
+    /// <summary>
+    /// Wege, die an einer eigenen Kreuzung nur eine Zufahrt oder einen Feldweg queren, laufen auf Höhe der Fahrbahn über deren Mündung, statt darunter zu verschwinden.
+    /// Rückgabe: Zahl der Mündungen.
+    /// </summary>
+    public static int Level(List<RoadEntry> roads, Func<RunEntry, float> halfWidth)
+    {
+        int places = 0;
+        foreach (var o in OwnJunctions.Sites.Values.Where(o => Enumerable.Range(2, o.Shape!.Sides.Count).Any(i => OwnJunctions.IsTrackArm(o, i))))
+            foreach (var r in roads.Where(r => !r.Closed && r.Points.Count > 1 && r.Runs.All(Overlaps.IsFoot)))
+            {
+                float far = o.Shape!.Farther * 2 + 5; if (r.Points.Min(p => p[0]) > o.Centre.X + far || r.Points.Max(p => p[0]) < o.Centre.X - far || r.Points.Min(p => p[2]) > o.Centre.Y + far || r.Points.Max(p => p[2]) < o.Centre.Y - far) continue;
+                float half = halfWidth(r.Runs[0]), all = Length(r); int n = (int)(all / Step) + 1; var at = Enumerable.Range(0, n).Select(i => Junctions.PointAlong(r, true, i * Step)).ToArray(); var spans = new List<(int A, int B)>();
+                for (int i = 0; i < n; i++) if (Vector2.Distance(at[i], o.Centre) < far && OwnJunctions.EntryAt(o, at[i], half) is not null) { if (spans.Count > 0 && i == spans[^1].B + 1) spans[^1] = (spans[^1].A, i); else spans.Add((i, i)); }
+                double Top(float s) { var q = Junctions.PointAlong(r, true, s); return MapWriter.PlaneHeight(o.P.NodePos, new(q.X, 0, q.Y)) + OwnShape.Level + Flush; }
+                foreach (var (a, b) in Enumerable.Reverse(spans))
+                {
+                    // nur wer daneben beginnt und aufhört: Wer auf die durchgehende Straße weiterläuft, bleibt unter ihr
+                    bool Beside(int i) => i >= 0 && i < n && OwnJunctions.Off(o, at[i]) > half - 0.2f; if ((b - a) * Step < 1.5f || !Beside(a - 1) || !Beside(b + 1)) continue;
+                    float from = a * Step, to = b * Step; if (r.Runs.Any(x => (x.Bridge || x.Tunnel) && Arc(r, x.From) < to + Ease && Arc(r, x.To) > from - Ease)) continue; double da = Top(from) - Junctions.HeightAt(r, true, from), db = Top(to) - Junctions.HeightAt(r, true, to); if (Math.Max(Math.Abs(da), Math.Abs(db)) > Steep * Ease) continue;
+                    Insert(r, from); Insert(r, to); float s = 0;
+                    for (int i = 0; i < r.Points.Count; i++)
+                    {
+                        if (i > 0) s += Vector2.Distance(V(r.Points[i - 1]), V(r.Points[i])); var p = (double[])r.Points[i].Clone();
+                        if (s >= from - 0.6f && s <= to + 0.6f) p[1] = Top(s); else if (s < from) p[1] += da * MathF.Max(0, 1 - (from - s) / Ease); else p[1] += db * MathF.Max(0, 1 - (s - to) / Ease); r.Points[i] = p;
+                    }
+                    places++;
+                }
+            }
+        return places;
+    }
+
+    static float Arc(RoadEntry r, int k) { float s = 0; for (int i = 1; i <= k && i < r.Points.Count; i++) s += Vector2.Distance(V(r.Points[i - 1]), V(r.Points[i])); return s; }
+
+    /// <summary>Punkt an der Stelle s einfügen, wenn dort keiner in der Nähe liegt.</summary>
+    static void Insert(RoadEntry r, float at)
+    {
+        float s = 0; int k = 1; while (k < r.Points.Count - 1 && s + Vector2.Distance(V(r.Points[k - 1]), V(r.Points[k])) < at) s += Vector2.Distance(V(r.Points[k - 1]), V(r.Points[k++]));
+        float l = Vector2.Distance(V(r.Points[k - 1]), V(r.Points[k])), t = at - s;
+        if (t < MapWriter.MinSegment && t >= 0.6f && k > 1) r.Points[k - 1] = Along(r, k, t / l); else if (l - t < MapWriter.MinSegment && l - t >= 0.6f && k < r.Points.Count - 1) r.Points[k] = Along(r, k, t / l);
+        else if (t >= MapWriter.MinSegment && l - t >= MapWriter.MinSegment) { r.Points.Insert(k, Along(r, k, t / l)); r.Runs = [.. r.Runs.Select(x => x.Span(x.From >= k ? x.From + 1 : x.From, x.To >= k ? x.To + 1 : x.To))]; }
+    }
+    static double[] Along(RoadEntry r, int k, float t) => [.. r.Points[k - 1].Zip(r.Points[k], (a, b) => a + (b - a) * t)];
 
     /// <summary>Das Ende eines Wegs um <paramref name="dy"/> heben, über <paramref name="reach"/> m auslaufend; dahinter bleibt er.</summary>
     static void Rise(RoadEntry r, bool atStart, double dy, float reach)
