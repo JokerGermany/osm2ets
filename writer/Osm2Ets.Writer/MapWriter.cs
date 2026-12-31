@@ -4,7 +4,7 @@ using TruckLib.ScsMap;
 
 namespace Osm2Ets.Writer;
 
-/// <summary>Baut die Karte aus dem Zwischenformat: Gelände, Gewässer, Wald und Bäume, Bodenmaterial.</summary>
+/// <summary>Baut die Karte aus dem Zwischenformat: Straßen, Gelände, Gewässer, Wald und Bäume, Bodenmaterial.</summary>
 public static class MapWriter
 {
     /// <param name="Infos">Zusammenfassungen für die Ausgabe.</param>
@@ -22,17 +22,25 @@ public static class MapWriter
         var water = new Water.Index(input.Water);
         var waterways = new Waterways.Index(input.Waterways);
         water.ComputeLevels(grid.HeightAt);
-        waterways.ComputeLevels(grid.HeightAt);
-        grid.Post = (x, z, h) => water.Post(x, z, waterways.Post(x, z, h));
-        float Water(Vector2 p) => MathF.Max(water.Distance(p), waterways.Distance(p));
+        // Die Fahrbahnen geben das Gelände neben sich vor; Wasserläufe unterqueren sie im Durchlass
+        var roads = new Roads.Index(input.Roads);
+        waterways.ComputeLevels(grid.HeightAt, roads.Covers);
+        roads.Wet = (x, z, h) => water.Post(x, z, waterways.Post(x, z, h));
+        // Bäume: 3 m Abstand zum Fahrbahnrand, 2 m zum Ufer
+        float Closed(Vector2 p) => MathF.Max(MathF.Max(water.Distance(p), waterways.Distance(p)), 1 - roads.Distance(p));
 
-        var tf = TerrainFill.Build(map, grid, [.. water.ZoneRects(), .. waterways.ZoneRects()]);
+        var ro = Roads.Emit(map, roads, grid.HeightAt);
+        infos.Add($"Straßen: {input.Roads.Count} in {ro.Items} Stücken, {ro.Bridges} Brücken (nur Fahrbahn){Kinds(ro.Km, "0.0", " km")}" +
+                  (ro.Items > 0 ? $"; höchstens {ro.Aside:0.00} m neben den OSM-Punkten, engster Radius {ro.Radius:0} m" : ""));
+        grid.Post = roads.Fill;
+        var tf = TerrainFill.Build(map, grid, [.. water.ZoneRects(), .. waterways.ZoneRects(), .. roads.ZoneRects()]);
+        grid.Post = roads.Ground;
         infos.Add($"Gelände: {tf.Items} Stücke in {tf.Rows} Reihen, {tf.AreaKm2:0.0} km², offen {tf.Uncovered:P2}" +
                   (tf.Mismatch > 0 ? $", {tf.Mismatch} Seiten mit unerwartetem Raster (bleiben eben)" : ""));
         var ww = waterways.Emit(map, grid);
         waterways.PaintBeds(map);
         infos.Add($"Wasserläufe: {ww.Lines} von {input.Waterways.Count} gezeichnet, {ww.Km:0.0} km in {ww.Parts} Abschnitten ({ww.Items} Stücke)" +
-                  $"{Kinds(ww.KmByKind, "0.0", " km")}; {ww.CutKm:0.0} km ausgelassen (Spiegel zu tief unter dem Gelände)");
+                  $"{Kinds(ww.KmByKind, "0.0", " km")}; {ww.CutKm:0.0} km ausgelassen (Spiegel zu tief unter dem Gelände), {waterways.CoveredKm:0.0} km unter Straßen");
         var wr = water.Emit(map, grid);
         water.PaintBeds(map);
         infos.Add($"Wasserflächen: {wr.Bodies} von {input.Water.Count} gesetzt ({wr.Strips} Streifen, {wr.AreaM2 / 1e4:0.0} ha)" +
@@ -41,13 +49,19 @@ public static class MapWriter
         infos.Add($"Geländestufen: {sk.Items} Böschungen auf {sk.Metres:0} m, höchste Stufe {sk.Highest:0.0} m; {TerrainSkirts.Linings.Items} Unterlagen");
         var lc = Landcover.Apply(map, input.Landcover);
         infos.Add($"Bodenmaterial: {lc.Quads} Vierecke in {input.Landcover.Count} Flächen{Kinds(lc.ByKind.ToDictionary(kv => kv.Key, kv => (float)kv.Value))}");
-        var fr = Forests.Apply(map, input, grid.HeightAt, Water);
+        var fr = Forests.Apply(map, input, grid.HeightAt, Closed);
         infos.Add($"Wälder: {fr.Forests} Flächen, {fr.EdgeKm:0.0} km Waldrand, {fr.Items} Kurven in {fr.Rows} Reihen; " +
                   $"{fr.TreeRows} von {input.TreeRows.Count} Baumreihen ({fr.TreeRowKm:0.0} km)");
         infos.Add($"Einzelbäume: {fr.Trees} von {input.Trees.Count} gesetzt ({fr.TreesShifted} ans Ufer geschoben); " +
                   $"Obstwiesen: {fr.Orchards} von {input.Landcover.Count(e => e.Kind == "orchard")} mit {fr.OrchardTrees} Apfelbäumen");
 
-        // Startpunkt („Run Map“): Mitte der Karte auf dem Gelände
+        // Startpunkt („Run Map“): auf der ersten Straße, sonst Mitte der Karte auf dem Gelände
+        if (map.MapItems.Values.OfType<Road>().FirstOrDefault() is { } first)
+        {
+            map.StartPosition = first.ForwardNode.Position;
+            map.StartRotation = first.ForwardNode.Rotation;
+            return (map, new WriteResult(map.StartPosition, infos));
+        }
         float cx = (float)(grid.Origin[0] + grid.Cell * (grid.Nx - 1) / 2), cz = (float)(grid.Origin[1] + grid.Cell * (grid.Nz - 1) / 2);
         var start = new Vector3(cx, grid.HeightAt(cx, cz) + 1, cz);
         map.StartPosition = start;

@@ -187,6 +187,10 @@ public static class Landcover
             foreach (var t in map.MapItems.Values.OfType<Terrain>())
                 foreach (var side in new[] { t.Left.Terrain, t.Right.Terrain })
                     Paint(side, t.Node.Position, Dir(t.Node.Position, t.ForwardNode.Position), ix, byKind, ref quads, ref rotated);
+        if (ix.Count > 0)
+            foreach (var r in map.MapItems.Values.OfType<Road>())
+                foreach (var side in new[] { r.Left.Terrain, r.Right.Terrain })
+                    Paint(side, r.Node.Position, Dir(r.Node.Position, r.ForwardNode.Position), ix, byKind, ref quads, ref rotated);
         return new Result(quads, byKind, ix.Fields, rotated);
     }
 

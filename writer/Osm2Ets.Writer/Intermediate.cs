@@ -3,16 +3,18 @@ using System.Text.Json;
 
 namespace Osm2Ets.Writer;
 
-/// <summary>Zwischenformat von osm2ets (osm2ets/intermediate, Version 2: nur Landschaft).</summary>
+/// <summary>Zwischenformat von osm2ets (osm2ets/intermediate, Version 3: Landschaft und Straßen).</summary>
 public sealed class IntermediateFile
 {
     public const string ExpectedFormat = "osm2ets/intermediate";
-    public const int ExpectedVersion = 2;
+    public const int ExpectedVersion = 3;
 
     public string Format { get; set; } = "";
     public int Version { get; set; }
     public ProjectionInfo Projection { get; set; } = new();
     public TerrainGridEntry? TerrainGrid { get; set; }
+    /// <summary>Straßen (bisher Richtungsfahrbahnen der Autobahn ohne Kreuzungen).</summary>
+    public List<RoadEntry> Roads { get; set; } = [];
     public List<ForestEntry> Forests { get; set; } = [];
     public List<TreeRowEntry> TreeRows { get; set; } = [];
     public List<TreeEntry> Trees { get; set; } = [];
@@ -79,6 +81,22 @@ public sealed class TerrainGridEntry
         float h = (h00 * (1 - tx) + h10 * tx) * (1 - tz) + (h01 * (1 - tx) + h11 * tx) * tz;
         return Post is null || float.IsNaN(h) ? h : Post(x, z, h);
     }
+}
+
+/// <summary>Straße: Mitte der durchgehenden Spuren in Fahrtrichtung.</summary>
+public sealed class RoadEntry
+{
+    public long[] Osm { get; set; } = [];
+    public string Highway { get; set; } = "";
+    public string? Ref { get; set; }
+    /// <summary>Durchgehende Spuren (ohne Ein- und Ausfädelspuren).</summary>
+    public int Lanes { get; set; } = 2;
+    /// <summary>OSM-Punkte [x, z], nur zur Kontrolle.</summary>
+    public List<double[]> Points { get; set; } = [];
+    /// <summary>Glatte Mitte der durchgehenden Spuren, gleichmäßig etwa alle 5 m [x, y, z].</summary>
+    public List<double[]> Line { get; set; } = [];
+    /// <summary>Brücken [von, bis] in Metern entlang <see cref="Line"/>.</summary>
+    public List<double[]> Bridges { get; set; } = [];
 }
 
 /// <summary>Wald aus OSM (landuse=forest, natural=wood, landcover=trees): Außenring und Lichtungen in

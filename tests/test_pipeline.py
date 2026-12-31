@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Gesamtablauf (nur Landschaft): Kartengebiet, Gelände, Maßstab, Wald, Dateien, Kommandozeile."""
+"""Gesamtablauf (Landschaft und Autobahnen): Kartengebiet, Gelände, Maßstab, Wald, Dateien, Kommandozeile."""
 import json
 
 import numpy as np
@@ -19,9 +19,9 @@ def _land(tmp_path):
     box(nodes, ways, 202, 300, 100, 200, 100, tags={"natural": "water", "water": "pond"})
     box(nodes, ways, 203, -400, 100, 300, 200, tags={"landuse": "forest", "leaf_type": "needleleaved"})
     nodes[1] = (*pt(10, 20), {"natural": "tree", "height": "12"})
-    # Straßen, Gleise und Gebäude in der Datei stören nicht und kommen nicht vor
+    # andere Straßen, Gleise und Gebäude in der Datei stören nicht und kommen nicht vor
     nodes.update({2: pt(-900, 0), 3: pt(900, 0)})
-    ways += [(1, [2, 3], {"highway": "motorway"}), (2, [2, 3], {"railway": "rail"})]
+    ways += [(1, [2, 3], {"highway": "primary"}), (2, [2, 3], {"railway": "rail"})]
     box(nodes, ways, 204, 0, 300, 20, 10, tags={"building": "house"})
     return write_osm(tmp_path / "land.osm", nodes, sorted(ways, key=lambda w: w[0]))
 
@@ -35,8 +35,8 @@ def test_projector_roundtrip():
 
 def test_landscape_only(tmp_path, profile):
     m = build(str(_land(tmp_path)), profile)
-    assert m["version"] == 2
-    assert not {"roads", "junctions", "buildings", "companies", "lod"} & set(m)
+    assert m["version"] == 3 and m["roads"] == []
+    assert not {"junctions", "buildings", "companies", "lod"} & set(m)
     assert [e["osm"] for e in m["landcover"]] == ["w201"] and [e["osm"] for e in m["water"]] == ["w202"]
     assert m["forests"][0]["leaf"] == "needleleaved" and m["trees"][0]["height"] == 12
     b, g = m["stats"]["bounds_game"], m["terrain_grid"]

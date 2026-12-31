@@ -16,13 +16,14 @@ flowchart LR
 
 ## Stand (Dezember 2026) – bitte zuerst lesen
 
-**Neuanfang: Dieser Stand erzeugt nur die Landschaft.** Straßen, Wege, Kreuzungen, Depots, Gebäude und Gleise sind entfernt und
-werden Schritt für Schritt neu aufgebaut. Die Karte ist noch nicht befahrbar. Der frühere Generator liegt im Branch
-`alter-generator`.
+**Neuanfang: Dieser Stand erzeugt die Landschaft und die Autobahnen (`highway=motorway`).** Kreuzungen, Auf- und Abfahrten, alle
+anderen Straßen, Depots, Gebäude und Gleise fehlen noch und werden Schritt für Schritt neu aufgebaut. Der frühere Generator liegt
+im Branch `old`.
 
 | Teil | aus OSM bzw. Höhenmodell |
 |---|---|
 | Gelände | Höhenmodell (`--dem`, `--dtm`), Raster 10 m |
+| Autobahnen | Richtungsfahrbahnen genau auf der OSM-Linie, mit Dämmen, Einschnitten und einfachen Brücken |
 | Bodenmaterial | Äcker, Wiesen, Rasen, Höfe, Obst- und Rebanlagen, Heide, Gebüsch, offener Boden |
 | Wasserflächen | Teiche, Becken, Seen, Schwimmbecken, Flussflächen |
 | Wasserläufe | Flüsse, Kanäle, Bäche, Gräben |
@@ -117,7 +118,7 @@ Schritte 2 und 3 in einem: `scripts/build_map.sh test.osm.pbf osm_test --dem dgm
 ### 4. Im Editor ansehen
 
 Spiel mit dem Startparameter `-edit osm_test` starten oder in der Konsole `edit osm_test`. Die Begrenzungskörper berechnet der
-Writer selbst. Startpunkt ist die Mitte der Karte.
+Writer selbst. Startpunkt ist die erste Straße, ohne Straßen die Mitte der Karte.
 
 ## Maßstab und Koordinaten
 
@@ -125,6 +126,21 @@ Writer selbst. Startpunkt ist die Mitte der Karte.
   Getrennt erzeugte Teilgebiete passen dadurch später aneinander.
 - Spielachsen: x = Osten, z = Süden (Norden = −z), y = Höhe; Sektoren 4 × 4 km.
 - `--scale N` verkleinert Lage und Höhe (Höhe einzeln mit `--vertical-scale`).
+
+## Wie die Straßen entstehen
+
+Eine Regel für alle Richtungsfahrbahnen, ohne Sonderfälle:
+
+- **Linie** (`roads.py`): Wege ohne Abzweig derselben Klasse sind eine Straße. Eine glatte Kurve folgt den OSM-Punkten auf wenige
+  Dezimeter (der Bericht nennt die größte Abweichung); ganz genau durch jeden Punkt würde sie schlingern.
+- **Spuren**: Gebaut werden die durchgehenden Spuren. Ein- und Ausfädelspuren (`placement=*`) gehören zu den Kreuzungen.
+- **Höhe**: Längsprofil aus dem Geländemodell unter der Linie, geglättet; über Brücken führt es die Neigung beider Seiten weiter.
+- **Stücke** (`Roads.cs`): Straßenstücke des Spiels bis 100 m, höchstens 5 cm neben der Linie. Vorlagen `ger13` (2 Spuren) und
+  `ger16` (3 Spuren).
+- **Gelände**: Es richtet sich nach der Fahrbahn: am Rand auf Fahrbahnhöhe, nach 16 m wieder auf dem Raster. Unter Brücken liegt es
+  mindestens 1 m tiefer als die Fahrbahn. Brücken sind bisher nur Fahrbahn, ohne Bauwerk und Geländer.
+
+`roads.classes` im Profil bestimmt, welche `highway`-Werte gebaut werden.
 
 ## Wie die Landschaft entsteht
 
@@ -142,10 +158,11 @@ Writer selbst. Startpunkt ist die Mitte der Karte.
 
 Aussehen der Materialien, Wasserfarben und Tiefen sind Annahmen und teils nicht im Spiel geprüft.
 
-## Zwischenformat (`osm2ets/intermediate`, Version 2)
+## Zwischenformat (`osm2ets/intermediate`, Version 3)
 
-JSON mit `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` zeilenweise von Norden), `forests`, `tree_rows`,
-`trees`, `landcover`, `water` und `waterways`; Koordinaten [x, z] in Spielmetern. Dateien der Version 1 nimmt der Writer nicht an.
+JSON mit `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` zeilenweise von Norden), `roads` (`line` [x, y, z], `lanes`,
+`bridges` in Metern entlang der Linie), `forests`, `tree_rows`,
+`trees`, `landcover`, `water` und `waterways`; Koordinaten [x, z] in Spielmetern. Dateien älterer Versionen nimmt der Writer nicht an.
 
 ## Tests
 

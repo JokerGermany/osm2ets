@@ -14,10 +14,11 @@ dependencies = [
     "pyproj>=3.5",
     "numpy>=1.24",
     "PyYAML>=6.0",
+    "scipy>=1.10",
 ]
 
 [project.optional-dependencies]
-dem = ["rasterio>=1.3", "scipy>=1.10"]
+dem = ["rasterio>=1.3"]
 test = ["pytest>=7"]
 
 [project.scripts]

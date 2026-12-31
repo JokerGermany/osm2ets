@@ -36,6 +36,8 @@ def write_geojson(model: dict, path: Path) -> None:
     for layer, key in (("forests", "leaf"), ("landcover", "kind"), ("water", "kind")):
         for e in model[layer]:
             add(layer, e[key], e["osm"], "Polygon", [lonlat(r, close=True) for r in [e["outer"], *e["inner"]]])
+    for e in model["roads"]:
+        add("roads", e["ref"] or e["highway"], ",".join(f"w{i}" for i in e["osm"]), "LineString", lonlat([[x, z] for x, _, z in e["line"]]))
     for layer, key in (("waterways", "kind"), ("tree_rows", "leaf")):
         for e in model[layer]:
             add(layer, e[key], e["osm"], "LineString", lonlat(e["points"]))
@@ -61,6 +63,11 @@ def report_text(model: dict) -> str:
         f"Gelände:       {g['nx']} × {g['nz']} Punkte alle {g['cell']:g} m, Quelle {model['elevation']['source']}"
         + (f", {s['dem_missing_samples']} Punkte ohne Wert" if s["dem_missing_samples"] else ""),
     ]
+    ro = s["roads"]
+    if ro["roads"]:
+        lines.append(f"Straßen:       {ro['roads']} aus {ro['ways']} Wegen, {ro['bridges']} Brücken: "
+                     + ", ".join(f"{k} {v} km" for k, v in ro["km"].items())
+                     + f"; Linie höchstens {ro['max_offset_m']} m neben den OSM-Punkten")
     fo = s["forests"]
     leaf = ", ".join(f"{k} {v}" for k, v in fo["by_leaf"].items())
     lines.append(f"Wälder:        {fo['kept']} Flächen, {fo['area_km2']} km² (von {fo['read']} gelesen): {leaf}; "

@@ -16,13 +16,14 @@ flowchart LR
 
 ## Status (December 2026) – please read first
 
-**Fresh start: this version generates the landscape only.** Roads, paths, junctions, depots, buildings and railway tracks have been
-removed and are being rebuilt step by step. The map cannot be driven yet. The previous generator is in the branch
-`alter-generator`.
+**Fresh start: this version generates the landscape and the motorways (`highway=motorway`).** Junctions, slip roads, all other roads,
+depots, buildings and railway tracks are still missing and are being rebuilt step by step. The previous generator is in the branch
+`old`.
 
 | Part | from OSM or the elevation model |
 |---|---|
 | Terrain | elevation model (`--dem`, `--dtm`), 10 m grid |
+| Motorways | carriageways exactly on the OSM line, with embankments, cuttings and simple bridges |
 | Ground material | fields, meadows, lawns, farmyards, orchards and vineyards, heath, scrub, bare ground |
 | Water areas | ponds, basins, lakes, swimming pools, river areas |
 | Watercourses | rivers, canals, streams, ditches |
@@ -116,7 +117,7 @@ Steps 2 and 3 in one go: `scripts/build_map.sh test.osm.pbf osm_test --dem dgm_b
 ### 4. Look at it in the editor
 
 Start the game with the launch option `-edit osm_test` or type `edit osm_test` in the console. The writer computes the bounding
-volumes itself. The start point is the middle of the map.
+volumes itself. The start point is the first road, or the middle of the map if there are no roads.
 
 ## Scale and coordinates
 
@@ -124,6 +125,21 @@ volumes itself. The start point is the middle of the map.
   areas therefore fit together later.
 - Game axes: x = east, z = south (north = −z), y = height; sectors 4 × 4 km.
 - `--scale N` scales positions and heights (heights separately with `--vertical-scale`).
+
+## How the roads are made
+
+One rule for all carriageways, without special cases:
+
+- **Line** (`roads.py`): ways without a branch of the same class form one road. A smooth curve follows the OSM points to within a few
+  decimetres (the report states the largest offset); passing exactly through every point would make it wobble.
+- **Lanes**: the through lanes are built. Acceleration and deceleration lanes (`placement=*`) belong to the junctions.
+- **Height**: smoothed profile of the terrain model below the line; across bridges it continues the slope of both sides.
+- **Pieces** (`Roads.cs`): game road pieces of up to 100 m, at most 5 cm beside the line. Templates `ger13` (2 lanes) and `ger16`
+  (3 lanes).
+- **Terrain**: it follows the carriageway: road height at the edge, back on the grid after 16 m. Below bridges it lies at least 1 m
+  under the deck. Bridges are only a carriageway so far, without structure or railings.
+
+`roads.classes` in the profile selects the `highway` values that are built.
 
 ## How the landscape is made
 
@@ -140,10 +156,11 @@ volumes itself. The start point is the middle of the map.
 
 The look of materials, water colours and depths are assumptions and partly untested in the game.
 
-## Intermediate format (`osm2ets/intermediate`, version 2)
+## Intermediate format (`osm2ets/intermediate`, version 3)
 
-JSON with `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` row by row from the north), `forests`, `tree_rows`,
-`trees`, `landcover`, `water` and `waterways`; coordinates [x, z] in game metres. The writer rejects version 1 files.
+JSON with `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` row by row from the north), `roads` (`line` [x, y, z], `lanes`,
+`bridges` in metres along the line), `forests`, `tree_rows`,
+`trees`, `landcover`, `water` and `waterways`; coordinates [x, z] in game metres. The writer rejects files of older versions.
 
 ## Tests
 

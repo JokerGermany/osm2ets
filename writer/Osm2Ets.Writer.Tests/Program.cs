@@ -2,6 +2,7 @@
 using System.Numerics;
 using System.Text;
 using Osm2Ets.Writer;
+using TruckLib;
 using TruckLib.HashFs;
 using TruckLib.ScsMap;
 
@@ -17,6 +18,8 @@ var tests = new List<(string Name, Action Body)>
     ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
     ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
     ("Wasserläufe: Bach im Hang bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
+    ("Straßen: Stücke auf der Linie, Spurmitte auf OSM, Knoten durchgehend", RoadOnLine),
+    ("Straßen: Gelände nie über der Fahrbahn, am Rand auf ihrer Höhe, unter Brücken tiefer", RoadTerrain),
     ("Wald: Waldwände an Rändern und Lichtungen, innen leer", ForestWalls),
     ("Baumreihe: Bögen an der Reihe, am Wasser unterbrochen", TreeRowAsCurve),
     ("Einzelbaum: Modell nach Gattung/Blattwerk/Höhe, skaliert; aus dem Wasser geschoben", SingleTrees),
@@ -108,9 +111,9 @@ static void RejectsOtherFormats()
     {
         string? Error(string json) { File.WriteAllText(path, json); try { IntermediateFile.Load(path); return null; } catch (InvalidDataException ex) { return ex.Message; } }
         Check(Error("""{"format":"osm2ets/intermediate","version":1,"roads":[]}""")?.Contains("Formatversion 1") == true, "Fassung 1 angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":2}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
-        Check(Error("""{"format":"x","version":2}""")?.Contains("Format") == true, "fremdes Format angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":2,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
+        Check(Error("""{"format":"osm2ets/intermediate","version":3}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
+        Check(Error("""{"format":"x","version":3}""")?.Contains("Format") == true, "fremdes Format angenommen");
+        Check(Error("""{"format":"osm2ets/intermediate","version":3,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
     }
     finally { File.Delete(path); }
 }
@@ -383,6 +386,72 @@ static void WaterwayInMap()
     Check(result.Infos.Any(w => w.Contains("Wasserläufe: 1 von 1 gezeichnet")), "Info-Zeile fehlt");
 }
 
+/// <summary>Straße nach Osten im Bogen (Radius 600 m) mit fester Höhe; Brücke bei 200…260 m.</summary>
+static RoadEntry Curve600(float y, int lanes = 2, float shift = 0)
+{
+    var e = new RoadEntry { Osm = [1], Highway = "motorway", Ref = "A 1", Lanes = lanes, Bridges = [[200, 260]] };
+    for (int k = 0; k <= 80; k++)
+    {
+        float a = k * 5 / 600f;
+        e.Line.Add([-20 + (600 - shift) * MathF.Sin(a), y, -100 + shift + (600 - shift) * (1 - MathF.Cos(a))]);
+        if (k % 8 == 0) e.Points.Add([e.Line[^1][0], e.Line[^1][2]]);
+    }
+    return e;
+}
+
+static void RoadOnLine()
+{
+    foreach (int lanes in new[] { 2, 3 })
+    {
+        var input = Land(); input.Roads = [Curve600(8, lanes)];
+        var (map, _) = MapWriter.Build(input);
+        var roads = map.MapItems.Values.OfType<Road>().ToList();
+        Check(roads.Count >= 4 && roads.Count(r => r.ForwardNode.ForwardItem is null) == 1, $"{roads.Count} Stücke hängen nicht zusammen");
+        float centre = Roads.LookFor(lanes).Center, aside = 0;
+        foreach (var r in roads)
+            for (int k = 0; k <= 10; k++)
+            {
+                var p = HermiteSpline.InterpolatePolyline(r.Node, r.ForwardNode, k / 10f); var d = HermiteSpline.DerivativePolyline(r.Node, r.ForwardNode, k / 10f);
+                var f = Vector2.Normalize(new(d.X, d.Z)); var mid = new Vector2(p.X, p.Z) + new Vector2(-f.Y, f.X) * centre;
+                aside = MathF.Max(aside, MathF.Abs(Vector2.Distance(mid, new Vector2(-20, 500)) - 600));
+            }
+        Check(aside < 0.08f, $"{lanes} Spuren: Fahrspurmitte {aside:0.00} m neben der Linie");
+        Check(roads.Any(r => r.Right.Terrain.Size == 0) && roads.Any(r => r.Right.Terrain.Size > 0), "Brücke nicht vom Damm unterschieden");
+    }
+}
+
+static void RoadTerrain()
+{
+    // Gelände abwechselnd über und unter der Fahrbahn (Höhe 8 m), Gegenfahrbahn 14 m daneben
+    var input = Land((x, z) => 8 + 3 * MathF.Sin(x / 40));
+    var other = Curve600(8.3f, 2, 14); other.Osm = [2];
+    input.Roads = [Curve600(8), other];
+    var (map, _) = MapWriter.Build(input);
+    var g = new Ground(map);
+    var index = new Roads.Index(input.Roads);
+    foreach (var e in input.Roads)
+        for (int k = 4; k + 5 < e.Line.Count; k++)
+        {
+            var a = new Vector2((float)e.Line[k][0], (float)e.Line[k][2]); var b = new Vector2((float)e.Line[k + 1][0], (float)e.Line[k + 1][2]);
+            var t = Vector2.Normalize(b - a); float s = k * 5 * (e.Osm[0] == 2 ? 586f / 600 : 1), y = (float)e.Line[k][1];
+            bool bridge = s > 205 && s < 255, clear = s < 195 || s > 265;
+            for (float q = -4; q <= 7.5f; q += 0.5f)
+            {
+                var p = a + new Vector2(-t.Y, t.X) * q;
+                float top = g.At(p) ?? throw new Exception($"kein Gelände bei {p}");
+                if (bridge) Check(top < y - 0.5f, $"Gelände {top - y:0.00} m gegen die Brücke bei {p}");
+                else if (clear) Check(top < y + 0.01f, $"Gelände {top - y:0.00} m über der Fahrbahn bei {p}");
+            }
+            if (clear && e.Osm[0] == 1)
+            {
+                // Außenseite (links): ab dem Bankett auf Fahrbahnhöhe, weit draußen Raster
+                float edge = g.At(a - new Vector2(-t.Y, t.X) * 7) ?? float.NaN;
+                Check(MathF.Abs(edge - y) < 0.35f, $"Rand {edge - y:0.00} m neben der Fahrbahnhöhe");
+            }
+        }
+    Check(index.Distance(new((float)input.Roads[0].Line[10][0], (float)input.Roads[0].Line[10][2])) < 0, "Punkt auf der Fahrbahn nicht erkannt");
+}
+
 static void ForestWalls()
 {
     // Nadelwald x 0…400, z −150…150 mit Lichtung x 50…100, z −50…0: Waldwände an allen Rändern, Reihen 1,5 … 18,5 m innerhalb,
@@ -582,11 +651,14 @@ sealed class Ground
 
     public Ground(Map map)
     {
-        foreach (var t in map.MapItems.Values.OfType<Terrain>())
-            foreach (var q in new[] { t.Left.Terrain, t.Right.Terrain }.Where(s => s.Size > 0).Select(s => s.QuadData))
+        // Geländestücke und Geländestreifen der Straßen (deren Reihe 0 am Fahrbahnrand fehlt)
+        var sides = map.MapItems.Values.OfType<Terrain>().SelectMany(t => new[] { (t.Node, S: t.Left.Terrain), (t.Node, S: t.Right.Terrain) })
+            .Concat(map.MapItems.Values.OfType<Road>().SelectMany(r => new[] { (r.Node, S: r.Left.Terrain), (r.Node, S: r.Right.Terrain) }));
+        foreach (var (node, side) in sides)
+            if (side.Size > 0 && side.QuadData is var q)
             {
                 if (q.BrushMaterials[0].Name.ToString().StartsWith("wtr")) continue;
-                var at = q.Offsets.ToDictionary(o => ((int)o.X, (int)o.Y), o => t.Node.Position + o.Data);
+                var at = q.Offsets.ToDictionary(o => ((int)o.X, (int)o.Y), o => node.Position + o.Data);
                 for (int i = 0; i < q.Cols; i++)
                     for (int j = 0; j < q.Rows; j++)
                         if (at.TryGetValue((i, j), out var a) && at.TryGetValue((i + 1, j), out var b) && at.TryGetValue((i + 1, j + 1), out var c) && at.TryGetValue((i, j + 1), out var d))

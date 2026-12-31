@@ -117,10 +117,14 @@ public static class Waterways
             }
         }
 
+        /// <summary>Länge unter Straßen (km).</summary>
+        public float CoveredKm { get; private set; }
+
         static int Key(float v) => (int)MathF.Floor(v / Bucket);
 
-        /// <summary>Wasserspiegel aller Linien aus der Höhenfunktion, Abschnitte neu; danach sind Abfragen möglich.</summary>
-        public void ComputeLevels(Func<float, float, float> height)
+        /// <summary>Wasserspiegel aller Linien aus der Höhenfunktion, Abschnitte neu; danach sind Abfragen möglich.
+        /// <paramref name="covered"/>: Stellen, an denen der Lauf (halbe Breite) unter einer Straße verschwindet.</summary>
+        public void ComputeLevels(Func<float, float, float> height, Func<Vector2, float, bool>? covered = null)
         {
             float cut = 0;
             foreach (var l in Lines)
@@ -147,6 +151,7 @@ public static class Waterways
                 for (int k = 0; k < n; k++)
                 {
                     l.Lv[k] = MathF.Max(fwd[k], bwd[k]);
+                    if (covered?.Invoke(l.S[k], l.Half) == true) { l.Vis[k] = false; CoveredKm += Seg(l, k) / 1000; }
                     if (l.Vis[k] && g[k] - l.Lv[k] > l.Style.MaxCut)
                     {
                         l.Vis[k] = false;

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Gesamtablauf: OSM-Datei -> Zwischenmodell (Python-Dict, siehe export.py).
 
-Stand: nur Landschaft (Gelände, Bodenbedeckung, Wasser, Wasserläufe, Wald und Bäume)."""
+Stand: Landschaft (Gelände, Bodenbedeckung, Wasser, Wasserläufe, Wald und Bäume) und Autobahnen ohne Kreuzungen."""
 from __future__ import annotations
 
 import logging
@@ -19,6 +19,7 @@ from .elevation import dem_label, open_dem
 from .forests import forest_entries
 from .geometry import Projector
 from .landcover import landcover_entries
+from .roads import road_entries
 from .terrain import build_grid
 from .water import water_entries
 from .waterways import waterway_entries
@@ -26,7 +27,7 @@ from .waterways import waterway_entries
 log = logging.getLogger(__name__)
 
 FORMAT_NAME = "osm2ets/intermediate"
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 GRID_CELL_M = 10.0
 MAX_GRID_POINTS = 20_000_000     # etwa 45 × 45 km; darüber fehlt fast immer --bbox
 
@@ -76,6 +77,7 @@ def build(input_path: str, profile: Profile, bbox=None, dem_path=None) -> dict:
 
     dem = open_dem(dem_path, projector, (x0 * s, -z1 * s, x1 * s, -z0 * s), blend_m=profile.dem_blend_m)
     terrain_grid = build_grid(bounds, dem, profile, cell=GRID_CELL_M)
+    roads, road_stats = road_entries(input_path, profile, projector, bounds, dem, terrain_grid)
     greenery, forest_stats = forest_entries(input_path, profile, projector, bounds)
     landcover, landcover_stats = landcover_entries(input_path, profile, projector, bounds)
     water, water_stats = water_entries(input_path, profile, projector, bounds)
@@ -102,6 +104,7 @@ def build(input_path: str, profile: Profile, bbox=None, dem_path=None) -> dict:
         },
         "elevation": {"source": dem_label(dem_path, dem)},
         "terrain_grid": terrain_grid,
+        "roads": roads,
         "forests": greenery["forests"],
         "trees": greenery["trees"],
         "tree_rows": greenery["tree_rows"],
@@ -114,6 +117,7 @@ def build(input_path: str, profile: Profile, bbox=None, dem_path=None) -> dict:
         "bounds_game": {"x": [round(x0, 1), round(x1, 1)], "z": [round(z0, 1), round(z1, 1)],
                         "y": [round(float(h.min()), 1), round(float(h.max()), 1)]},
         "dem_missing_samples": getattr(dem, "missing", 0) if dem is not None else 0,
+        "roads": road_stats,
         "forests": forest_stats,
         "landcover": landcover_stats,
         "water": water_stats,

@@ -21,6 +21,7 @@ class Profile:
     origin_lonlat: tuple
     scale_h: float
     scale_v: float
+    roads: dict = field(default_factory=dict)
     forests: dict = field(default_factory=dict)
     landcover: dict = field(default_factory=dict)
     water: dict = field(default_factory=dict)
@@ -83,6 +84,14 @@ def parse_profile(data: dict, source: str = "<profil>") -> Profile:
 
     ele = data.get("elevation") or {}
 
+    ro = data.get("roads") or {}
+    if not isinstance(ro, dict):
+        raise ConfigError("roads: YAML-Objekt erwartet")
+    classes = ro.get("classes", ["motorway"])
+    if not isinstance(classes, list) or not all(isinstance(k, str) for k in classes):
+        raise ConfigError("roads.classes: Liste von highway-Werten erwartet")
+    roads = {"enabled": bool(ro.get("enabled", True)), "classes": list(classes)}
+
     fo = data.get("forests") or {}
     if not isinstance(fo, dict):
         raise ConfigError("forests: YAML-Objekt erwartet")
@@ -132,6 +141,7 @@ def parse_profile(data: dict, source: str = "<profil>") -> Profile:
         origin_lonlat=(lon0, lat0),
         scale_h=scale_h,
         scale_v=scale_v,
+        roads=roads,
         forests=forests,
         landcover=landcover,
         water=water,

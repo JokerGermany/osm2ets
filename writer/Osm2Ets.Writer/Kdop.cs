@@ -137,6 +137,17 @@ public static class Kdop
         if (!a.Any) return null;
         switch (it)
         {
+            case Road r:
+            {
+                // Fahrbahn und Bankett liegen höchstens 10 m neben der Vorlagenlinie; darunter Platz für Brücken
+                float around = 10f + Bulge * Chord(r.Node, r.ForwardNode);
+                a.AddH(r.Node.Position, around);
+                a.AddH(r.ForwardNode.Position, around);
+                AddSide(ref a, r.Node, r.ForwardNode, r.Left?.Terrain, around, exact: true);
+                AddSide(ref a, r.Node, r.ForwardNode, r.Right?.Terrain, around, exact: true);
+                a.Pad(0f, 60f, 40f);
+                break;
+            }
             case Terrain t:
             {
                 float bulge = Bulge * Chord(t.Node, t.ForwardNode);
