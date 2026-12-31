@@ -1,0 +1,622 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+using System.Numerics;
+using System.Text;
+using Osm2Ets.Writer;
+using TruckLib.HashFs;
+using TruckLib.ScsMap;
+
+// Kleiner Testlauf ohne Testframework. Rückgabewert 0 = alles bestanden.
+var tests = new List<(string Name, Action Body)>
+{
+    ("Zwischenformat: alte Fassung und fehlendes Gelände werden abgelehnt", RejectsOtherFormats),
+    ("Speichern und erneut laden: alle Items, Startpunkt, Maßstab, .layer-Dateien", SaveAndReopen),
+    ("Gelände: lückenlos auf den Rasterhöhen, um Gewässer feiner", TerrainCoversGrid),
+    ("Geländestufen: Böschung am freien Rand und um die Ecke herum; niedrige unterlegt, Spalt überbrückt", StepsClosed),
+    ("Geländematerial: überall Gras, Quads in OSM-Flächen nach Art (kleinere Fläche gewinnt)", LandcoverPaint),
+    ("Wasser: Abstandsraster, Nachbarbecken schmal, gemeinsame Kante kein Ufer, Becken-Profil, Projektion", WaterIndexRules),
+    ("Wasser: Teich und Schwimmbecken – Spiegel unter dem Ufer, Streifen decken die Fläche, Grund abgesenkt und bemalt", WaterPondAndPool),
+    ("Wasserläufe: Spiegel unabhängig von der Wegrichtung, Kuppe ausgeblendet, Rinne mit Böschung", WaterwayLevelsAndParts),
+    ("Wasserläufe: Bach im Hang bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
+    ("Wald: Waldwände an Rändern und Lichtungen, innen leer", ForestWalls),
+    ("Baumreihe: Bögen an der Reihe, am Wasser unterbrochen", TreeRowAsCurve),
+    ("Einzelbaum: Modell nach Gattung/Blattwerk/Höhe, skaliert; aus dem Wasser geschoben", SingleTrees),
+    ("Obstwiesen: Apfelbäume in Reihen entlang der Längsseite; Obstbäume nur über die Gattung", OrchardTrees),
+    ("Begrenzungskörper: Box, Diagonalen, gedrehtes Modell, Speichern/Laden", KdopBounds),
+    ("Mod: Manifest, Beschreibung und LIESMICH neben der Karte, eigene Dateien bleiben", ModFilesWritten),
+    ("Straßentypen aus .scs-Archiv lesen", LookListerReadsArchive),
+};
+
+int failed = 0, run = 0;
+// optional: nur Tests, deren Name den Text enthält (dotnet run -- <text>)
+var only = args.Length > 0 ? args[0] : null;
+foreach (var (name, body) in tests)
+{
+    if (only is not null && !name.Contains(only, StringComparison.OrdinalIgnoreCase)) continue;
+    run++;
+    try
+    {
+        body();
+        Console.WriteLine($"ok    {name}");
+    }
+    catch (Exception ex)
+    {
+        failed++;
+        Console.WriteLine($"FEHLER {name}: {ex.GetType().Name}: {ex.Message}");
+    }
+}
+Console.WriteLine(failed == 0 ? $"{run} Tests bestanden." : $"{failed} von {run} Tests fehlgeschlagen.");
+return failed == 0 ? 0 : 1;
+
+// ---------------------------------------------------------------- Hilfen
+
+static void Check(bool condition, string message)
+{
+    if (!condition) throw new Exception(message);
+}
+
+/// <summary>Geländehöhe von <see cref="Land"/>: Hang nach Osten und Süden.</summary>
+static float LandHeight(float x, float z) => 0.01f * x + 0.02f * z;
+
+/// <summary>Leere Landschaft: Raster x −100…500, z −200…200 (10 m).</summary>
+static IntermediateFile Land(Func<float, float, float>? height = null)
+{
+    int nx = 61, nz = 41; var h = new float[nx * nz];
+    for (int j = 0; j < nz; j++)
+        for (int i = 0; i < nx; i++) h[j * nx + i] = (height ?? LandHeight)(-100 + i * 10, -200 + j * 10);
+    return new IntermediateFile
+    {
+        Format = IntermediateFile.ExpectedFormat, Version = IntermediateFile.ExpectedVersion,
+        TerrainGrid = new TerrainGridEntry { Origin = [-100, -200], Cell = 10, Nx = nx, Nz = nz, Heights = h },
+    };
+}
+
+static IEnumerable<(Vector3 C, string Mat, bool NoGrass)> TerrainQuads(Map map)
+{
+    foreach (var it in map.MapItems.Values)
+    {
+        if (it is not Terrain t) continue;
+        var origin = t.Node.Position;
+        foreach (var s in new[] { t.Left.Terrain, t.Right.Terrain })
+        {
+            var q = s.QuadData;
+            if (q.Offsets.Count == 0 || q.Quads.Count != q.Cols * q.Rows) continue;
+            var at = new Dictionary<(int, int), Vector3>();
+            foreach (var o in q.Offsets) at[(o.X, o.Y)] = origin + o.Data;
+            for (int i = 0; i < q.Cols; i++)
+                for (int j = 0; j < q.Rows; j++)
+                    if (at.TryGetValue((i, j), out var a) && at.TryGetValue((i + 1, j), out var b) &&
+                        at.TryGetValue((i, j + 1), out var c) && at.TryGetValue((i + 1, j + 1), out var d))
+                    {
+                        var quad = q.Quads[i * q.Rows + j];
+                        yield return ((a + b + c + d) / 4, q.BrushMaterials[(int)quad.MainMaterial].Name.ToString(), quad.NoDetailVegetation);
+                    }
+        }
+    }
+}
+
+static List<(Vector2 P, string Model)> CurveNodes(Map map) =>
+    map.MapItems.Values.OfType<Curve>()
+       .SelectMany(c => new[] { c.Node.Position, c.ForwardNode.Position }.Select(v => (new Vector2(v.X, v.Z), c.Subcurves[0].Model.ToString())))
+       .ToList();
+
+// ---------------------------------------------------------------- Tests
+
+static void RejectsOtherFormats()
+{
+    var path = Path.GetTempFileName();
+    try
+    {
+        string? Error(string json) { File.WriteAllText(path, json); try { IntermediateFile.Load(path); return null; } catch (InvalidDataException ex) { return ex.Message; } }
+        Check(Error("""{"format":"osm2ets/intermediate","version":1,"roads":[]}""")?.Contains("Formatversion 1") == true, "Fassung 1 angenommen");
+        Check(Error("""{"format":"osm2ets/intermediate","version":2}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
+        Check(Error("""{"format":"x","version":2}""")?.Contains("Format") == true, "fremdes Format angenommen");
+        Check(Error("""{"format":"osm2ets/intermediate","version":2,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
+    }
+    finally { File.Delete(path); }
+}
+
+static void SaveAndReopen()
+{
+    var input = Land();
+    input.Projection.Scale = 3;
+    input.Water.Add(new WaterEntry { Osm = "w1", Kind = "pond", Outer = [[60, 30], [100, 30], [100, 60], [60, 60]] });
+    input.Trees.Add(new TreeEntry { Osm = "n1", Pos = [300, 0] });
+    var (map, result) = MapWriter.Build(input);
+    Check(result.StartPosition is { X: 200, Z: 0 } p && MathF.Abs(p.Y - LandHeight(200, 0) - 1) < 0.01f, $"Startpunkt {result.StartPosition}");
+    var dir = Directory.CreateTempSubdirectory("osm2ets-karte").FullName;
+    try
+    {
+        map.Save(dir, "test", true);
+        int layers = MapWriter.EnsureLayerFiles(Path.Combine(dir, "test"));
+        Check(layers == Directory.GetFiles(Path.Combine(dir, "test"), "*.base").Length && layers > 0, $"{layers} .layer-Dateien");
+        var re = Map.Open(Path.Combine(dir, "test.mbd"));
+        Check(re.MapItems.Count == map.MapItems.Count && re.Nodes.Count == map.Nodes.Count, $"{re.MapItems.Count} statt {map.MapItems.Count} Items");
+        Check(re.NormalScale == 3 && re.CityScale == 3, "Maßstab");
+    }
+    finally { Directory.Delete(dir, true); }
+}
+
+static void TerrainCoversGrid()
+{
+    // Hügel, Mulde und Kante im Raster; Teich und Bach mit feinen Reihen dazwischen
+    static float H(float x, float z) => 20 * MathF.Exp(-(x * x + z * z) / 5000) + (x > 250 ? 6 : 0) + 0.02f * z;
+    var input = Land(H);
+    var plain = MapWriter.Build(input).Map; int before = plain.MapItems.Values.OfType<Terrain>().Count();
+    input.Water.Add(new WaterEntry { Osm = "w1", Kind = "pond", Outer = [[400, 80], [440, 80], [440, 120], [400, 120]] });
+    input.Waterways.Add(new WaterwayEntry { Osm = "1", Kind = "stream", Points = [[150, 170], [150, -170]] });
+    foreach (bool wet in new[] { false, true })
+    {
+        var map = wet ? MapWriter.Build(input).Map : plain;
+        var g = new Ground(map); var grid = input.TerrainGrid!;
+        if (!wet) grid.Post = null;
+        float worst = 0;
+        // Reihen beginnen 30 m vom Rand des Rasters, die äußeren reichen 22 m darüber hinaus
+        for (float x = -88; x < 488; x += 3.7f)
+            for (float z = -165; z < 165; z += 3.3f)
+            {
+                Check(g.At(new(x, z)) is { } y, $"Loch bei ({x:0.0}, {z:0.0})");
+                if (MathF.Abs(x - 250) > 12 && MathF.Abs(x - 150) > 12 && !(x is > 385 and < 455 && z is > 65 and < 135)) worst = MathF.Max(worst, MathF.Abs(g.At(new(x, z))!.Value - grid.HeightAt(x, z)));
+            }
+        Check(worst < 0.8f, $"{worst:0.00} m neben dem Raster");
+        if (wet) Check(map.MapItems.Values.OfType<Terrain>().Count() > before + 20, "keine feinen Reihen um die Gewässer");
+    }
+}
+
+static void StepsClosed()
+{
+    // ebenes Gelände als eigenes Stück: x 0…len, z von a bis b
+    static void Sheet(Map map, float x, float len, float a, float b, float y)
+    {
+        var o = new Vector3(x, y, a); var t = Terrain.Add(map, o, o + new Vector3(len, 0, 0), TerrainFill.Material(), 0, b - a);
+        var q = t.Right.Terrain.QuadData; q.Offsets.Clear();
+        for (int i = 0; i <= q.Cols; i++) for (int j = 0; j <= q.Rows; j++)
+            q.Offsets.Add(new VertexData { X = (ushort)i, Y = (ushort)j, Data = new(len * i / q.Cols, 0, (b - a) * j / q.Rows) });
+    }
+    // niedrige Stufen bleiben offen, hohe nicht
+    foreach (var (step, closed) in new[] { (0.5f, false), (1.8f, false), (2.5f, true) })
+    {
+        var map = new Map(); Sheet(map, 0, 20, 0, 10, step); Sheet(map, -20, 60, -20, 30, 0);
+        var res = TerrainSkirts.Apply(map, TerrainFill.Material());
+        Check(res.Items > 0 == closed, $"{step} m: {res.Items} Böschungen");
+        // 1:1 bis auf den Boden, auch über Eck
+        if (closed)
+            foreach (var (x, z) in new[] { (10f, 11f), (21f, 5f), (-1f, 5f), (20.7f, 10.7f) })
+                Check(new Ground(map).At(new(x, z)) is > 0.8f and < 2.2f, $"Böschung bei ({x}, {z}) auf {new Ground(map).At(new(x, z)):0.00}");
+    }
+    // zwei Stücke stoßen aneinander, eines 0,15 m höher: Der untere Boden läuft unter dem oberen weiter – liegt dort schon Boden, nicht
+    foreach (bool ground in new[] { false, true })
+    {
+        var map = new Map(); Sheet(map, 0, 20, 0, 10, 0); Sheet(map, 0, 20, 10, 20, 0.15f); if (ground) Sheet(map, 0, 20, 10, 20, -0.1f);
+        int before = map.MapItems.Count; TerrainSkirts.Apply(map, TerrainFill.Material());
+        var add = map.MapItems.Values.OfType<Terrain>().Skip(before).ToList();
+        Check(ground == (add.Count == 0) && (ground || add.All(t => t.Right.Terrain.QuadData.Offsets.All(v => t.Node.Position.Y + v.Data.Y is > -0.1f and < 0.01f && t.Node.Position.Z + v.Data.Z is > 9.8f and < 11.2f))), $"Unterlage ({ground}): {add.Count}");
+        Check(MathF.Abs(new Ground(map).At(new(10, 10.5f)) ?? 9) is > 0.14f and < 0.16f, "Unterlage ragt heraus");
+    }
+    // 0,6 m breiter Spalt ohne Gelände zwischen zwei Stücken, eines 0,2 m höher
+    var gap = new Map(); Sheet(gap, 0, 20, 0, 10, 0); Sheet(gap, 0, 20, 10.6f, 20, 0.2f);
+    Check(new Ground(gap).At(new(10, 10.3f)) is null, "Spalt fehlt");
+    TerrainSkirts.Apply(gap, TerrainFill.Material());
+    Check(new Ground(gap).At(new(10, 10.3f)) is > -0.1f and < 0.2f, $"Spalt offen oder falsch überbrückt: {new Ground(gap).At(new(10, 10.3f)):0.00}");
+}
+
+static void LandcoverPaint()
+{
+    // Geländestreifen x 0…100 bei z = 0, links (Norden, −z) 40 m, rechts 40 m, 10 × 4 Quads je Seite.
+    // Acker (Mais, Längsseite 30°) x 0…60 über die ganze Breite, darin eine Wiese x 20…40, z −20…0 (kleiner,
+    // gewinnt); Baumschule (Reihen −90°) x 70…90, z 0…30.
+    var map = new Map();
+    var t = Terrain.Add(map, new Vector3(0, 0, 0), new Vector3(100, 0, 0), TerrainFill.Material(), 40, 40);
+    foreach (var (side, sign) in new[] { (t.Left.Terrain, -1f), (t.Right.Terrain, 1f) })
+    {
+        var q = side.QuadData;
+        q.Cols = 10; q.Rows = 4;
+        q.Quads = Enumerable.Range(0, 40).Select(_ => new TerrainQuad()).ToList();
+        q.Offsets.Clear();
+        for (int i = 0; i <= 10; i++)
+            for (int j = 0; j <= 4; j++)
+                q.Offsets.Add(new VertexData { X = (ushort)i, Y = (ushort)j, Data = new Vector3(10 * i, 0, sign * 10 * j) });
+    }
+    var input = new IntermediateFile
+    {
+        Landcover =
+        [
+            new LandcoverEntry { Osm = "w1", Kind = "farmland", Outer = [[0, -50], [60, -50], [60, 50], [0, 50]], Crop = "maize", Angle = 30 },
+            new LandcoverEntry { Osm = "w2", Kind = "meadow", Outer = [[20, -20], [40, -20], [40, 0], [20, 0]] },
+            new LandcoverEntry { Osm = "w3", Kind = "nursery", Outer = [[70, 0], [90, 0], [90, 30], [70, 30]], Angle = -90 },
+        ],
+    };
+    var r = Landcover.Apply(map, input.Landcover);
+    string corn = Landcover.FieldLooks.First(f => f.Name == "corn").Material;
+    var L = t.Left.Terrain.QuadData; var R = t.Right.Terrain.QuadData;
+    Check(L.BrushMaterials[0].Name.ToString() == Landcover.Default && R.BrushMaterials[0].Name.ToString() == Landcover.Default, "Grundmaterial");
+    string Mat(TerrainQuadData q, int i, int j) => q.BrushMaterials[(int)q.Quads[i * q.Rows + j].MainMaterial].Name.ToString();
+    // links: Quad (Spalte 2, Reihe 0) liegt bei x 20…30, z −10…0 → Wiese; (Spalte 2, Reihe 3) z −40…−30 → Acker
+    Check(Mat(L, 2, 0) == Landcover.Materials["meadow"] && Mat(L, 2, 1) == Landcover.Materials["meadow"], "Wiese links");
+    float Rot(TerrainQuadData q, int i, int j) => q.BrushMaterials[(int)q.Quads[i * q.Rows + j].MainMaterial].Rotation;
+    Check(Mat(L, 2, 3) == corn && Mat(L, 0, 0) == corn, $"Acker links: {Mat(L, 2, 3)}");
+    Check(Mat(L, 7, 0) == Landcover.Default && Mat(R, 9, 3) == Landcover.Default && Mat(R, 7, 3) == Landcover.Default, "außerhalb nicht Gras");
+    Check(Mat(R, 2, 0) == corn, "rechts Acker, nicht Wiese");
+    // Reihen an der Längsseite: Streifen läuft nach +x (0°) → Acker 30°, Baumschule −90° = 90°
+    Check(Rot(L, 2, 3) == 30 && Rot(R, 0, 0) == 30 && Rot(L, 2, 0) == 0, $"Drehung Acker {Rot(L, 2, 3)}, Wiese {Rot(L, 2, 0)}");
+    Check(Mat(R, 7, 0) == Landcover.Materials["nursery"] && Rot(R, 8, 2) == 90, $"Baumschule {Mat(R, 7, 0)} {Rot(R, 8, 2)}");
+    Check(Landcover.Rotation(30, 45) == 165 && Landcover.Rotation(100, -80) == 0 && Landcover.Rotation(52, 0) == 45, "Drehung: Rest auf 0…180°, 15°-Schritte");
+    Check(r.Quads == 6 * 4 * 2 + 6 && r.ByKind["meadow"] == 4 && r.ByKind["farmland"] == 44 && r.ByKind["nursery"] == 6,
+          $"{r.Quads} Quads, Wiese {r.ByKind.GetValueOrDefault("meadow")}");
+    Check(r.Fields.GetValueOrDefault("corn") == 1 && r.Rotated == 44 + 6, $"Feldbilder {string.Join(",", r.Fields)} gedreht {r.Rotated}");
+    // ohne crop: fest nach der OSM-Kennung gestreut, alle Feldbilder kommen vor
+    var looks = Enumerable.Range(0, 2000).Select(k => Landcover.LookFor($"w{k}", null).Name).GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
+    Check(looks.Count == Landcover.FieldLooks.Length && Landcover.LookFor("w5", null) == Landcover.LookFor("w5", null), "Streuung: " + string.Join(",", looks));
+    Check(Landcover.LookFor("w9", "barley").Name.StartsWith("wheat") || Landcover.LookFor("w9", "barley").Name == "stubble", "Getreide");
+}
+
+static void WaterIndexRules()
+{
+    // A und B mit 3 m Damm dazwischen → beide 1-m-Streifen; C stößt an A (gemeinsame Kante x = 0): dort kein
+    // Ufer. D (See) allein → 4-m-Streifen.
+    var ix = new Water.Index([
+        new WaterEntry { Osm = "a", Kind = "pond", Outer = [[-30, 0], [0, 0], [0, 20], [-30, 20]] },
+        new WaterEntry { Osm = "b", Kind = "pond", Outer = [[-30, 23], [0, 23], [0, 40], [-30, 40]] },
+        new WaterEntry { Osm = "c", Kind = "pond", Outer = [[0, 0], [30, 0], [30, 20], [0, 20]] },
+        new WaterEntry { Osm = "d", Kind = "lake", Outer = [[200, 0], [260, 0], [260, 60], [200, 60]] },
+    ]);
+    var by = ix.Bodies.ToDictionary(b => b.Osm);
+    Check(by["a"].Half == Water.Narrow && by["b"].Half == Water.Narrow && by["d"].Half == Water.Wide, "Streifenbreite");
+    Check(by["a"].SignedDistance(-1, 10) > 8.5f, $"gemeinsame Kante zählt als Ufer: {by["a"].SignedDistance(-1, 10):0.0}");
+    Check(by["a"].SignedDistance(-15, 1) is > 0.9f and < 1.1f, "Ufer bei z = 0");
+    Check(by["d"].SignedDistance(230, -5) is > -5.1f and < -4.9f, "außen 5 m");
+    // Spiegel: Gelände h = x/10 → tiefster Uferpunkt bei x = 200
+    ix.ComputeLevels((x, z) => x / 10f);
+    float lv = by["d"].Level;
+    Check(MathF.Abs(lv - (20 - Water.LevelBelow)) < 1e-3f, $"Spiegel {lv}");
+    Check(MathF.Abs(ix.Post(230, 30, 50) - (lv - by["d"].Style.Depth)) < 1e-3f, "Grund in der Mitte");
+    Check(MathF.Abs(ix.Post(201, 30, 50) - (lv + Water.ShoreAbove - by["d"].Style.Bank)) < 0.05f, "Böschung 1 m vom Ufer");
+    Check(ix.Post(230, -1, 0) >= lv + Water.ShoreAbove - 1e-3f, "außen nicht auf Ufer-Höhe angehoben");
+    Check(ix.Post(230, -1, 100) < 100 && ix.Post(230, -1, 100) >= lv + Water.ShoreAbove && ix.Post(230, -30, 100) == 100, "Neigung zum Ufer");
+    // Projektion: U-Form, Band über beide Arme → zwei Intervalle
+    var u = new[] { new[] { new Vector2(0, 0), new Vector2(30, 0), new Vector2(30, 20), new Vector2(20, 20), new Vector2(20, 5),
+                            new Vector2(10, 5), new Vector2(10, 20), new Vector2(0, 20) } };
+    var iv = Water.Projection(u, 8, 12);
+    Check(iv.Count == 2 && MathF.Abs(iv[0].A) < 1e-3f && MathF.Abs(iv[0].B - 10) < 1e-3f && MathF.Abs(iv[1].A - 20) < 1e-3f && MathF.Abs(iv[1].B - 30) < 1e-3f,
+          "Projektion U-Form: " + string.Join(" ", iv));
+    // Band über eine schräge Kante: genau der x-Bereich im Band
+    var tri = new[] { new[] { new Vector2(0, 0), new Vector2(40, 0), new Vector2(0, 40) } };
+    var it = Water.Projection(tri, 10, 14);
+    Check(it.Count == 1 && MathF.Abs(it[0].A) < 1e-3f && MathF.Abs(it[0].B - 30) < 1e-3f, "Projektion Dreieck: " + string.Join(" ", it));
+}
+
+static void WaterPondAndPool()
+{
+    TerrainSkirts.Lining = false;      // hier zählt nur der gemalte Grund
+    try { PondAndPool(); } finally { TerrainSkirts.Lining = true; }
+}
+
+static void PondAndPool()
+{
+    // Teich x 60…100, z 30…60; Schwimmbecken x 300…320, z −100…−90; Baum mitten im Teich.
+    var input = Land();
+    input.Water.AddRange([
+        new WaterEntry { Osm = "w1", Kind = "pond", Outer = [[60, 30], [100, 30], [100, 60], [60, 60]] },
+        new WaterEntry { Osm = "w2", Kind = "pool", Outer = [[300, -100], [320, -100], [320, -90], [300, -90]] },
+    ]);
+    input.Trees.Add(new TreeEntry { Osm = "n1", Leaf = "broadleaved", Pos = [80, 45] });
+    var (map, result) = MapWriter.Build(input);
+    var strips = map.MapItems.Values.OfType<Terrain>().Where(t => t.Left.Terrain.QuadData.BrushMaterials[0].Name.ToString().StartsWith("wtr_tran")).ToList();
+    var pond = strips.Where(t => t.Node.Position.X < 200).ToList();
+    var pool = strips.Where(t => t.Node.Position.X >= 200).ToList();
+    Check(pond.Count >= 7 && pool.Count >= 2, $"Wasserstreifen: Teich {pond.Count}, Becken {pool.Count}");
+    float level = LandHeight(60, 30) - Water.LevelBelow;                      // tiefster Uferpunkt (60, 30)
+    Check(pond.All(t => MathF.Abs(t.Node.Position.Y - level) < 0.02f && MathF.Abs(t.ForwardNode.Position.Y - level) < 0.02f),
+          $"Spiegel {pond[0].Node.Position.Y:0.00} statt {level:0.00}");
+    var pc = pond[0].Left.Terrain.QuadData.BrushColors[0];
+    var bc = pool[0].Right.Terrain.QuadData.BrushColors[0];
+    Check((pc.R, pc.G, pc.B) == (25, 2, 0) && (bc.R, bc.G, bc.B) == (8, 5, 0), $"Farben {pc} / {bc}");
+    Check(strips.All(t => !t.Collision && !t.Left.DetailVegetation && !t.Right.DetailVegetation && !t.Boundary), "Wasser mit Kollision, Rand oder Detailvegetation");
+    bool Wet(float x, float z) => pond.Any(t => x >= t.Node.Position.X && x <= t.ForwardNode.Position.X && MathF.Abs(z - t.Node.Position.Z) <= t.Left.Terrain.Size + 1e-3f);
+    for (float x = 60.5f; x < 100; x += 2)
+        for (float z = 30.5f; z < 60; z += 2) Check(Wet(x, z), $"Teich bei ({x}, {z}) ohne Wasser");
+    Check(pond.All(t => t.Node.Position.X >= 59.7f && t.ForwardNode.Position.X <= 100.3f &&
+                        t.Node.Position.Z - t.Left.Terrain.Size >= 30 - 4.1f && t.Node.Position.Z + t.Right.Terrain.Size <= 60 + 4.1f), "Wasser ragt weit über den Teich");
+    // Becken: Grund abgesenkt, Ufer und Umgebung über dem Spiegel
+    var g = input.TerrainGrid!;
+    Check(g.HeightAt(80, 45) < level - 1.2f, $"Grund {g.HeightAt(80, 45):0.00} nicht abgesenkt (Spiegel {level:0.00})");
+    Check(g.HeightAt(56, 45) >= level + Water.ShoreAbove - 0.01f && g.HeightAt(80, 26) >= level + Water.ShoreAbove - 0.01f, "Ufer unter dem Spiegel");
+    // Grund: Schlamm im Teich, Fliesen im Becken, ohne Detailvegetation
+    var quads = TerrainQuads(map).ToList();
+    var inPond = quads.Where(q => q.C.X > 61 && q.C.X < 99 && q.C.Z > 31 && q.C.Z < 59).ToList();
+    var inPool = quads.Where(q => q.C.X > 301 && q.C.X < 319 && q.C.Z > -99 && q.C.Z < -91).ToList();
+    Check(inPond.Count > 20 && inPond.All(q => q.Mat == "20" && q.NoGrass), $"Teichgrund: {inPond.Count} Quads, Materialien {string.Join(",", inPond.Select(q => q.Mat).Distinct())}");
+    Check(inPool.Count > 5 && inPool.All(q => q.Mat == "share_27" && q.NoGrass), $"Beckengrund: {inPool.Count} Quads, Materialien {string.Join(",", inPool.Select(q => q.Mat).Distinct())}");
+    Check(!map.MapItems.Values.OfType<Model>().Any(), "Baum im Teich gesetzt");
+    Check(result.Infos.Any(w => w.Contains("Wasserflächen: 2 von 2 gesetzt")), "Info-Zeile fehlt");
+}
+
+static void WaterwayLevelsAndParts()
+{
+    // A gegen das Gefälle gezeichnet (Gelände steigt nach +x): kein Graben, Abschnitt bergab gerichtet.
+    // B (z = 100) über eine 20 m hohe Kuppe bei x = 200: dort ausgeblendet.
+    static float G(float x, float z) => z < 50 ? 0.05f * x : z < 150 ? 10 + 20 * MathF.Exp(-MathF.Pow((x - 200) / 30, 2)) : 5;
+    var ix = new Waterways.Index([
+        new WaterwayEntry { Osm = "a", Kind = "stream", Width = 2, Points = [[0, 0], [400, 0]] },
+        new WaterwayEntry { Osm = "b", Kind = "stream", Width = 2, Points = [[0, 100], [400, 100]] },
+    ]);
+    ix.ComputeLevels(G);
+    var parts = ix.Parts.GroupBy(p => p.Line.Osm).ToDictionary(g => g.Key, g => g.ToList());
+    var a = parts["a"].Single();
+    Check(a.P[0].X > 399 && a.P[^1].X < 1, $"A nicht bergab gerichtet: {a.P[0]} → {a.P[^1]}");
+    for (int i = 0; i < a.P.Length; i++)
+    {
+        float cut = G(a.P[i].X, 0) - a.L[i];
+        Check(cut > 0.4f && cut < 1f, $"A: Spiegel {cut:0.00} m unter dem Gelände bei x {a.P[i].X:0}");
+    }
+    var stream = Waterways.StyleOf("stream");
+    Check(parts["b"].Count == 2 && parts["b"].All(p => p.P.All(q => MathF.Abs(q.X - 200) > 30)), "B: Kuppe nicht ausgeblendet");
+    Check(parts["b"].All(p => p.P.Zip(p.L).All(t => G(t.First.X, 100) - t.Second <= stream.MaxCut + 1e-3f)), "B: Spiegel zu tief");
+    // Gelände an A bei x = 200: Grund, Böschung über dem Spiegel, am Rand der Zone ohne Stufe zurück aufs Gelände
+    int k = Array.FindIndex(a.P, q => q.X < 200);
+    float lv = a.L[k - 1] + (a.L[k] - a.L[k - 1]) * (200 - a.P[k - 1].X) / (a.P[k].X - a.P[k - 1].X);
+    float half = MathF.Max(1, Waterways.MinHalf);
+    Check(MathF.Abs(ix.Post(200, 0, 10) - (lv - stream.Depth)) < 0.02f, $"Grund {ix.Post(200, 0, 10):0.00} statt {lv - stream.Depth:0.00}");
+    Check(ix.Post(200, half + 1, lv) >= lv + Water.ShoreAbove - 1e-3f, "Böschung unter dem Ufer");
+    Check(MathF.Abs(ix.Post(200, half + Waterways.Bank, lv + 20) - (lv + Water.ShoreAbove + Waterways.BankSlope * Waterways.Bank)) < 0.02f, "Böschung nicht geneigt");
+    float rim = half + Waterways.Bank + Waterways.RimFade;
+    Check(MathF.Abs(ix.Post(200, rim - 0.01f, lv + 20) - (lv + 20)) < 0.1f && ix.Post(200, rim + 0.01f, lv + 20) == lv + 20,
+          $"Stufe am Zonenrand: {ix.Post(200, rim - 0.01f, lv + 20):0.00} / {lv + 20:0.00}");
+    Check(ix.Distance(new Vector2(200, 0.5f)) > 0 && ix.Distance(new Vector2(200, 30)) < 0, "Abstand zum Wasser");
+}
+
+static void WaterwayInMap()
+{
+    // Bach bei x = 100 gegen das Gefälle gezeichnet (Nord nach Süd, das Gelände steigt nach Süden)
+    var input = Land();
+    input.Waterways.Add(new WaterwayEntry { Osm = "s", Kind = "stream", Width = 2, Points = [[100, -150], [100, 50], [100, 150]] });
+    var (map, result) = MapWriter.Build(input);
+    var items = map.MapItems.Values.OfType<Terrain>().Where(t => t.Left.Terrain.QuadData.BrushMaterials[0].Name.ToString() == "wtr_tran_02").ToList();
+    Check(items.Count >= 10, $"Wasser-Items: {items.Count}");
+    Check(items.All(t => t.Node.Position.Y >= t.ForwardNode.Position.Y - 1e-3f), "Wasser-Item läuft bergauf");
+    Check(items.All(t => MathF.Abs(t.Node.Position.X - 100) < 0.01f), "Wasser neben der Linie");
+    var c = items.First(t => t.Node.Position.Z > 40 && t.ForwardNode.Position.Z < 60 || t.ForwardNode.Position.Z > 40 && t.Node.Position.Z < 60);
+    float level = c.Node.Position.Y + (c.ForwardNode.Position.Y - c.Node.Position.Y) * (c.Node.Position.Z - 50) / (c.Node.Position.Z - c.ForwardNode.Position.Z);
+    var g = input.TerrainGrid!;
+    Check(g.HeightAt(100, 50) < level - 0.2f, $"Rinne nicht abgesenkt: {g.HeightAt(100, 50):0.00} (Spiegel {level:0.00})");
+    Check(g.HeightAt(100 + Waterways.MinHalf + 1, 50) >= level + Water.ShoreAbove - 0.01f, "Böschung unter dem Spiegel");
+    Check(MathF.Abs(level - (LandHeight(100, 50) - Waterways.StyleOf("stream").Below)) < 0.25f, $"Spiegel {level:0.00} bei Gelände {LandHeight(100, 50):0.00}");
+    Check(result.Infos.Any(w => w.Contains("Wasserläufe: 1 von 1 gezeichnet")), "Info-Zeile fehlt");
+}
+
+static void ForestWalls()
+{
+    // Nadelwald x 0…400, z −150…150 mit Lichtung x 50…100, z −50…0: Waldwände an allen Rändern, Reihen 1,5 … 18,5 m innerhalb,
+    // vorn Unterholz, dahinter Fichte/Tanne; das Innere bleibt leer.
+    var input = Land();
+    input.Forests.Add(new ForestEntry
+    {
+        Osm = "w1", Leaf = "needleleaved",
+        Outer = [[0, -150], [400, -150], [400, 150], [0, 150]],
+        Inner = [[[50, -50], [100, -50], [100, 0], [50, 0]]],
+    });
+    var (map, result) = MapWriter.Build(input);
+    var nodes = CurveNodes(map);
+    float Edge(Vector2 p) => new[] { p.X, 400 - p.X, p.Y + 150, 150 - p.Y }.Min();
+    float Hole(Vector2 p) => MathF.Max(MathF.Max(50 - p.X, p.X - 100), MathF.Max(-50 - p.Y, p.Y));
+    Check(nodes.Count > 0 && nodes.All(n => Edge(n.P) >= 0.5f), "keine Waldwand oder Knoten außerhalb des Waldes");
+    Check(nodes.All(n => MathF.Min(Edge(n.P), Hole(n.P) > 0 ? Hole(n.P) : 99) <= Forests.RowOffsets[^1] + 0.6f), "Bäume im Waldinneren");
+    foreach (var (name, on) in new (string, Func<Vector2, bool>)[] { ("West", p => p.X < 5), ("Ost", p => p.X > 395), ("Nord", p => p.Y < -145), ("Süd", p => p.Y > 145) })
+        Check(nodes.Any(n => on(n.P) && n.Model == Forests.Undergrowth.Model), $"kein Unterholz am Rand {name}");
+    Check(nodes.Any(n => n.Model == "3l02v") && nodes.Any(n => n.Model == "3l00j"), "keine Fichten/Tannen");
+    Check(nodes.Any(n => Hole(n.P) > 0 && Hole(n.P) < 20), "keine Wand an der Lichtung");
+    Check(result.Infos.Any(w => w.Contains("Wälder: 1 Flächen")), "Info-Zeile fehlt");
+}
+
+static void TreeRowAsCurve()
+{
+    // Kurvenkette in einem Bogen um ein Hindernis: Stücke kürzen nicht darüber ab
+    var arc = Enumerable.Range(0, 19).Select(i => new Vector2(40 * MathF.Cos(i * MathF.PI / 18), 40 * MathF.Sin(i * MathF.PI / 18))).ToList();
+    bool Clear(Vector2 a, Vector2 b) => Enumerable.Range(0, 21).All(i => Vector2.Lerp(a, b, i / 20f).Length() > 39);
+    var ma = new Map(); int plain = Forests.Chain(ma, arc, Forests.Undergrowth, "a", (x, z) => 0); var mb = new Map(); int kept = Forests.Chain(mb, arc, Forests.Undergrowth, "b", (x, z) => 0, Clear);
+    static bool All(Map m, Func<Vector2, Vector2, bool> f) => m.MapItems.Values.OfType<Curve>().All(c => f(new(c.Node.Position.X, c.Node.Position.Z), new(c.ForwardNode.Position.X, c.ForwardNode.Position.Z)));
+    Check(!All(ma, Clear) && All(mb, Clear) && kept >= plain && kept < 18, $"Bogen: {plain} bzw. {kept} Stücke");
+    // Knick in einer langen Reihe: Auch der Bogen nach den Knotenrichtungen bleibt an der Reihe
+    var bend = Enumerable.Range(0, 11).Select(i => new Vector2(5 * i, 0)).Concat(Enumerable.Range(1, 10).Select(i => new Vector2(50 + 2.5f * i, 4.33f * i))).ToList();
+    var mc = new Map(); Forests.Chain(mc, bend, Forests.Undergrowth, "c", (x, z) => 0);
+    foreach (var c in mc.MapItems.Values.OfType<Curve>())
+        for (int i = 0; i <= 20; i++)
+        {
+            float t = i / 20f, t2 = t * t, t3 = t2 * t; Vector3 pa = c.Node.Position, pb = c.ForwardNode.Position; float len = Vector3.Distance(pa, pb);
+            Vector3 F(INode n) => Vector3.Transform(-Vector3.UnitZ, n.Rotation) * len;
+            var q = (2 * t3 - 3 * t2 + 1) * pa + (t3 - 2 * t2 + t) * F(c.Node) + (3 * t2 - 2 * t3) * pb + (t3 - t2) * F(c.ForwardNode);
+            var w = new Vector2(q.X, q.Z) - new Vector2(50, 0); float off = MathF.Min(w.X <= 0 ? MathF.Abs(w.Y) : w.Length(), Vector2.Dot(w, new(0.5f, 0.866f)) >= 0 ? MathF.Abs(w.X * 0.866f - w.Y * 0.5f) : w.Length());
+            Check(off < Forests.MaxBulge + 0.1f, $"Knick: Bogen {off:0.0} m neben der Reihe bei {q}");
+        }
+    // Laubbaum-Reihe quer über einen Bach: eine Reihe Buchen, am Wasser unterbrochen
+    var input = Land();
+    input.Waterways.Add(new WaterwayEntry { Osm = "1", Kind = "river", Width = 8, Points = [[200, 180], [200, -180]] });
+    input.TreeRows.Add(new TreeRowEntry { Osm = "w3", Leaf = "broadleaved", Points = [[100, 0], [300, 0]] });
+    var (map, _) = MapWriter.Build(input);
+    var nodes = CurveNodes(map);
+    Check(nodes.Count >= 4 && nodes.All(n => n.Model == Forests.TreeRow["broadleaved"].Model && MathF.Abs(n.P.Y) < 0.01f), "Baumreihe");
+    Check(nodes.Any(n => n.P.X < 200) && nodes.Any(n => n.P.X > 200) && nodes.All(n => MathF.Abs(n.P.X - 200) >= 5.9f), "Bach nicht frei");
+}
+
+static void SingleTrees()
+{
+    // Eiche (genus), Tanne (needleleaved), toter Baum (leafless), 20-m-Laubbaum (Höhe → Eichenmodell, skaliert), Laubbaum ohne
+    // Angaben (Buche oder Eiche, ±15 %), Baum im Wasser 3 m vor dem Ufer (verschoben), Baum außerhalb des Geländes
+    var input = Land();
+    input.Water.Add(new WaterEntry { Osm = "w1", Kind = "lake", Outer = [[0, 50], [80, 50], [80, 130], [0, 130]] });
+    input.Trees.AddRange([
+        new TreeEntry { Osm = "n1", Leaf = "broadleaved", Genus = "Quercus", Pos = [100, 0] },
+        new TreeEntry { Osm = "n2", Leaf = "needleleaved", Pos = [120, 0] },
+        new TreeEntry { Osm = "n3", Leaf = "leafless", Pos = [140, 0], Height = 8 },
+        new TreeEntry { Osm = "n4", Leaf = "broadleaved", Pos = [160, 0], Height = 20 },
+        new TreeEntry { Osm = "n5", Leaf = "broadleaved", Pos = [180, 0] },
+        new TreeEntry { Osm = "n6", Leaf = "broadleaved", Genus = "Fagus", Pos = [40, 53] },
+        new TreeEntry { Osm = "n7", Leaf = "broadleaved", Pos = [2000, 0] },
+    ]);
+    var (map, result) = MapWriter.Build(input);
+    var all = map.MapItems.Values.OfType<Model>().ToList(); var models = all.Where(m => m.Node.Position.Z == 0).ToDictionary(m => (int)MathF.Round(m.Node.Position.X));
+    Check(all.Count == 6 && models.Count == 5, $"{all.Count} Bäume");
+    var moved = all.Single(m => m.Node.Position.Z != 0);
+    Check(moved.Name.ToString() == "1036" && moved.Node.Position.Z is <= 49.1f and > 45, $"verschobener Baum {moved.Node.Position} {moved.Name}");
+    Check(models[100].Name.ToString() == "122" && models[120].Name.ToString() == "ibe_1u25" && models[140].Name.ToString() == "shr_1z870", "Modellwahl");
+    Check(models[160].Name.ToString() == "122" && MathF.Abs(models[160].Scale.Y - 20 / 19.58f) < 0.01f, $"20-m-Baum: {models[160].Name} {models[160].Scale}");
+    Check(models[180].Name.ToString() is "122" or "1036" && models[180].Scale.X is >= 0.85f and <= 1.15f, "Laubbaum ohne Angaben");
+    Check(all.All(m => m.Look.ToString() == "default" && m.Variant.ToString() == "default" && m.Scale.X == m.Scale.Z), "Look/Variante/Maßstab");
+    Check(models.All(m => MathF.Abs(m.Value.Node.Position.Y - LandHeight(m.Key, 0)) < 0.02f), "nicht auf dem Gelände");
+    Check(result.Infos.Any(w => w.Contains("Einzelbäume: 6 von 7 gesetzt (1 ans Ufer geschoben)")), "Info-Zeile");
+}
+
+static void OrchardTrees()
+{
+    // Obstwiese x 20…120, z 20…80, Längsseite 0°: Reihen in x-Richtung, 100 m / 10 m = 10 Bäume je Reihe, 60 m / 12 m = 5 Reihen (z 26 … 74)
+    var input = Land();
+    input.Landcover.Add(new LandcoverEntry { Osm = "w1", Kind = "orchard", Outer = [[20, 20], [120, 20], [120, 80], [20, 80]], Angle = 0 });
+    var (map, result) = MapWriter.Build(input);
+    var apples = map.MapItems.Values.OfType<Model>().Where(m => m.Name.ToString() is "dlc_fr_314" or "dlc_fr_315").ToList();
+    Check(apples.Count is >= 45 and <= 50, $"{apples.Count} Apfelbäume");
+    Check(apples.All(m => m.Node.Position.X is >= 22 and <= 118 && m.Node.Position.Z is >= 22 and <= 78), "außerhalb der Obstwiese oder am Rand");
+    Check(apples.Select(m => m.Name.ToString()).Distinct().Count() == 2, "nicht beide Apfelbäume");
+    Check(apples.All(m =>
+    {
+        float r = ((m.Node.Position.Z - 26) % Forests.OrchardRowGap + Forests.OrchardRowGap) % Forests.OrchardRowGap;
+        return r <= Forests.OrchardJitter + 0.01f || r >= Forests.OrchardRowGap - Forests.OrchardJitter - 0.01f;
+    }), "nicht in Reihen");
+    Check(result.Infos.Any(w => w.Contains("Obstwiesen: 1 von 1 mit")), "Info-Zeile");
+    // Obstbäume vertreten keine anderen Laubbäume; Gattung Malus → Apfelbaum
+    Check(Forests.PickTree(new TreeEntry { Osm = "n1", Leaf = "broadleaved", Height = 6 }).Model.Token is "1036" or "122", "6-m-Laubbaum ohne Gattung als Apfelbaum");
+    Check(Forests.PickTree(new TreeEntry { Osm = "n2", Leaf = "broadleaved", Genus = "Malus" }).Model.Token is "dlc_fr_314" or "dlc_fr_315", "Malus kein Apfelbaum");
+}
+
+static void KdopBounds()
+{
+    // Begrenzungskörper: Box um Knoten/Gelände, Diagonalen aus den Ecken der Box (wie der Editor), gedrehtes Modell
+    // mit seiner Modellbox; überstehen Speichern und Laden
+    var map = new Map();
+    var strip = Terrain.Add(map, new Vector3(100, 50, 200), new Vector3(140, 52, 200), TerrainFill.Material(), 0, 20);
+    var model = Model.Add(map, new Vector3(500, 10, -300), "test_model", "default", "default");
+    model.Node.Rotation = Quaternion.CreateFromYawPitchRoll(MathF.PI / 2, 0, 0);   // 90° um die Hochachse
+    Kdop.Reset();
+    Kdop.ModelBoxes[model] = (new Vector3(-10, 0, -2), new Vector3(10, 6, 2));      // 20 m lang in x, 4 m in z
+    Check(Kdop.Available, "kein Zugriff auf die Begrenzungskörper");
+    int n = Kdop.Apply(map);
+    Check(n == map.MapItems.Count, $"{n} von {map.MapItems.Count} gesetzt");
+    var k = Kdop.Get(strip)!;
+    Check(k.Minimums[0] <= 100 && k.Maximums[0] >= 140 && k.Maximums[2] >= 220, "Gelände: Spanne zu klein");
+    Check(k.Minimums[1] <= 50 - 30 && k.Maximums[1] >= 52 + 30, "Gelände: Höhen zu knapp");
+    Check(MathF.Abs(k.Minimums[3] - (k.Minimums[0] + k.Minimums[2]) / 2) < 1e-3f && MathF.Abs(k.Maximums[4] - (k.Maximums[0] - k.Minimums[2]) / 2) < 1e-3f,
+          "Diagonalen nicht aus der Box");
+    var km = Kdop.Get(model)!;
+    float wx = km.Maximums[0] - km.Minimums[0], wz = km.Maximums[2] - km.Minimums[2];
+    Check(wx < 8 && wz > 20 && wz < 24, $"gedrehtes Modell: Box {wx:0.0} × {wz:0.0} m (erwartet ≈ 6 × 22)");
+    Check(km.Minimums[1] <= 9 && km.Maximums[1] >= 16, "Modell: Höhe nicht enthalten");
+    var dir = Path.Combine(Path.GetTempPath(), "osm2ets-kdop-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        map.Save(dir, "kdop", true);
+        var re = Map.Open(Path.Combine(dir, "kdop.mbd"));
+        var k2 = Kdop.Get(re.MapItems[strip.Uid])!;
+        Check(Enumerable.Range(0, 5).All(i => MathF.Abs(k2.Minimums[i] - k.Minimums[i]) < 1e-3f && MathF.Abs(k2.Maximums[i] - k.Maximums[i]) < 1e-3f),
+              "Begrenzungskörper nach Speichern/Laden verändert");
+    }
+    finally { Kdop.Reset(); if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+}
+
+static void ModFilesWritten()
+{
+    var dir = Directory.CreateTempSubdirectory("osm2ets-mod").FullName;
+    try
+    {
+        Check(ModFiles.Write(dir, "karte", "v1 \"x\"").Count == 3, "nicht drei Dateien");
+        var m = File.ReadAllBytes(Path.Combine(dir, "manifest.sii")); var t = Encoding.UTF8.GetString(m);
+        Check(m[0] == (byte)'S' && t.StartsWith("SiiNunit\n{") && t.Contains("package_version: \"v1 x\"") && t.Contains("category[]: \"map\"") && t.Count(c => c == '{') == 2 && t.Count(c => c == '}') == 2, t);
+        Check(File.ReadAllText(Path.Combine(dir, "mod_description.txt")).Contains("OpenStreetMap contributors"), "Quelle fehlt");
+        File.WriteAllText(Path.Combine(dir, "manifest.sii"), "eigenes"); File.Delete(Path.Combine(dir, "LIESMICH.txt"));
+        Check(ModFiles.Write(dir, "karte", "v2") is ["LIESMICH.txt"] && File.ReadAllText(Path.Combine(dir, "manifest.sii")) == "eigenes", "eigenes Manifest überschrieben");
+    }
+    finally { Directory.Delete(dir, true); }
+}
+
+static void LookListerReadsArchive()
+{
+    var dir = Path.Combine(Path.GetTempPath(), "osm2ets-looks-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(dir);
+    try
+    {
+        const string sii = """
+            SiiNunit
+            {
+            road_look : road.ger4 {
+             name: "ger 1+1 test"
+             road_size: 9.5
+            }
+            road_look : road.tmpl_test {
+             name: "Vorlage Test"
+            }
+            }
+            """;
+        var writer = new HashFsV2Writer();
+        writer.Add(Encoding.UTF8.GetBytes(sii), "/def/world/road_look.template.sii");
+        writer.Add(Encoding.UTF8.GetBytes("SiiNunit\n{\n}\n"), "/def/world/other.sii");
+        writer.Save(Path.Combine(dir, "def.scs"));
+        File.WriteAllText(Path.Combine(dir, "kaputt.scs"), "kein Archiv");
+
+        var warnings = new List<string>();
+        var looks = LookLister.List(dir, null, false, warnings);
+        Check(looks.Count == 2, $"2 Straßentypen erwartet, gefunden {looks.Count}");
+        Check(looks.Any(l => l.TokenCandidate == "ger4" && l.ValidToken && l.Summary.Contains("road_size")), "ger4");
+        Check(looks.Any(l => l.TokenCandidate == "tmpl_test"), "tmpl_test");
+        Check(warnings.Any(w => w.Contains("kaputt.scs")), "Warnung für kaputtes Archiv fehlt");
+        var filtered = LookLister.List(dir, "vorlage", false, []);
+        Check(filtered.Count == 1 && filtered[0].TokenCandidate == "tmpl_test", "Filter");
+    }
+    finally
+    {
+        Directory.Delete(dir, true);
+    }
+}
+
+/// <summary>Oberste Geländefläche an einem Punkt (ohne Wasser).</summary>
+sealed class Ground
+{
+    const float Cell = 20f;
+    readonly Dictionary<(int, int), List<(Vector3 A, Vector3 B, Vector3 C)>> cells = [];
+
+    public Ground(Map map)
+    {
+        foreach (var t in map.MapItems.Values.OfType<Terrain>())
+            foreach (var q in new[] { t.Left.Terrain, t.Right.Terrain }.Where(s => s.Size > 0).Select(s => s.QuadData))
+            {
+                if (q.BrushMaterials[0].Name.ToString().StartsWith("wtr")) continue;
+                var at = q.Offsets.ToDictionary(o => ((int)o.X, (int)o.Y), o => t.Node.Position + o.Data);
+                for (int i = 0; i < q.Cols; i++)
+                    for (int j = 0; j < q.Rows; j++)
+                        if (at.TryGetValue((i, j), out var a) && at.TryGetValue((i + 1, j), out var b) && at.TryGetValue((i + 1, j + 1), out var c) && at.TryGetValue((i, j + 1), out var d))
+                        { Add(a, b, c); Add(a, c, d); }
+            }
+    }
+
+    void Add(Vector3 a, Vector3 b, Vector3 c)
+    {
+        var lo = Vector3.Min(a, Vector3.Min(b, c)); var hi = Vector3.Max(a, Vector3.Max(b, c));
+        for (int i = (int)MathF.Floor(lo.X / Cell); i <= (int)MathF.Floor(hi.X / Cell); i++)
+            for (int j = (int)MathF.Floor(lo.Z / Cell); j <= (int)MathF.Floor(hi.Z / Cell); j++)
+            {
+                if (!cells.TryGetValue((i, j), out var l)) cells[(i, j)] = l = [];
+                l.Add((a, b, c));
+            }
+    }
+
+    public float? At(Vector2 p)
+    {
+        float? best = null;
+        foreach (var (a, b, c) in cells.GetValueOrDefault(((int)MathF.Floor(p.X / Cell), (int)MathF.Floor(p.Y / Cell))) ?? [])
+        {
+            float det = (b.Z - c.Z) * (a.X - c.X) + (c.X - b.X) * (a.Z - c.Z);
+            if (MathF.Abs(det) < 1e-7f) continue;
+            float u = ((b.Z - c.Z) * (p.X - c.X) + (c.X - b.X) * (p.Y - c.Z)) / det, v = ((c.Z - a.Z) * (p.X - c.X) + (a.X - c.X) * (p.Y - c.Z)) / det;
+            if (u < -1e-4f || v < -1e-4f || u + v > 1.0001f) continue;
+            float y = u * a.Y + v * b.Y + (1 - u - v) * c.Y;
+            if (best is null || y > best) best = y;
+        }
+        return best;
+    }
+}

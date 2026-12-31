@@ -1,9 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Reflection;
-using TruckLib.Models.Ppd;
 using TruckLib.ScsMap;
-using Sign = TruckLib.ScsMap.Sign;
 
 namespace Osm2Ets.Writer;
 
@@ -14,7 +12,7 @@ namespace Osm2Ets.Writer;
 /// geladen, wie sie gemeint ist.
 /// Format laut den Editor-Karten acker, wald, feldwege und autobahnauffahrt: fünf Achsen x, y, z, (x+z)/2, (x−z)/2;
 /// die Diagonalen leitet der Editor aus den Ecken der achsparallelen Box ab. Hier ebenso, die achsparallele Box aus
-/// Knoten, Kurvenbogen, Geländeseiten, .ppd-Punkten bzw. Modellmaßen mit großzügigen Rändern: zu groß kostet beim
+/// Knoten, Kurvenbogen, Geländeseiten bzw. Modellmaßen mit großzügigen Rändern: zu groß kostet beim
 /// Abfragen nur Rechenzeit, zu klein ließe Teile vorzeitig verschwinden. Die Ränder sind an den Editor-Karten geprüft
 /// (Befehl <c>kdopcheck</c>: die Editor-Box muss in unserer liegen).
 /// </summary>
@@ -25,19 +23,14 @@ public static class Kdop
     private static readonly MethodInfo? NodesMethod =
         typeof(MapItem).GetMethod("GetItemNodes", BindingFlags.NonPublic | BindingFlags.Instance);
 
-    /// <summary>Halbe Fahrbahnbreite samt Bankett/Leitplanke, großzügig (Autobahn-Richtungsfahrbahn ≈ 7–8 m).</summary>
-    public const float RoadHalfWidth = 16f;
     /// <summary>Ausbuchtung des Kurvenbogens zwischen zwei Knoten, als Anteil der Sehne.</summary>
     public const float Bulge = 0.25f;
 
     /// <summary>Box im Modellraum (vor Skalierung) je gesetztem Modell – von den Stellen, die Modelle setzen
-    /// (Gebäude aus dem Katalog, Bäume).</summary>
+    /// (Bäume).</summary>
     public static readonly Dictionary<Model, (Vector3 Min, Vector3 Max)> ModelBoxes = [];
 
-    /// <summary>Stützen unter Brücken: reichen von ihrem Knoten bis zu 50 m hinunter.</summary>
-    public static readonly HashSet<Sign> Pillars = [];
-
-    public static void Reset() { ModelBoxes.Clear(); Pillars.Clear(); }
+    public static void Reset() => ModelBoxes.Clear();
 
     /// <summary>Kann TruckLib-intern auf die Begrenzungskörper zugegriffen werden (Reflection)?</summary>
     public static bool Available => KdopProp is not null && NodesMethod is not null;
@@ -48,13 +41,13 @@ public static class Kdop
         NodesMethod?.Invoke(it, null) is IEnumerable<INode> e ? e.Where(n => n is not null).ToList() : [];
 
     /// <summary>Setzt die Begrenzungskörper aller Items. Rückgabe: Zahl der gesetzten, −1 ohne Zugriff.</summary>
-    public static int Apply(Map map, Func<Prefab, PrefabDescriptor?>? ppdOf = null)
+    public static int Apply(Map map)
     {
         if (!Available) return -1;
         int n = 0;
         foreach (var it in map.MapItems.Values)
         {
-            if (Get(it) is not { } k || Box(it, ppdOf) is not { } b) continue;
+            if (Get(it) is not { } k || Box(it) is not { } b) continue;
             Set(k, b.Lo, b.Hi);
             n++;
         }
@@ -100,7 +93,7 @@ public static class Kdop
     /// <summary>
     /// Gelände einer Seite in die Box: geformtes Gelände über die Quad-Ecken (Offsets = Lage zum ersten Knoten),
     /// sonst über die Geländebreite um die Knoten. Die Offsets stehen je nach Stelle in Weltachsen (Geländestreifen
-    /// nach Osten, ShapeRoadSide Modus C/D) oder im lokalen System des Stücks (x entlang, z quer) – daher ohne
+    /// nach Osten) oder im lokalen System des Stücks (x entlang, z quer) – daher ohne
     /// <paramref name="exact"/> ein Kreis um den ersten Knoten mit der größten waagrechten Reichweite der Offsets,
     /// der beide Lesarten abdeckt. Liefert die Höhenspanne der Quad-Ecken mit.
     /// </summary>
@@ -136,7 +129,7 @@ public static class Kdop
     private static Vector2 XZ(Vector3 v) => new(v.X, v.Z);
 
     /// <summary>Achsparallele Box eines Items (Spielkoordinaten) oder null ohne Knoten.</summary>
-    public static (Vector3 Lo, Vector3 Hi)? Box(MapItem it, Func<Prefab, PrefabDescriptor?>? ppdOf = null)
+    public static (Vector3 Lo, Vector3 Hi)? Box(MapItem it)
     {
         var nodes = NodesOf(it);
         var a = new Acc();
@@ -144,18 +137,6 @@ public static class Kdop
         if (!a.Any) return null;
         switch (it)
         {
-            case Road r:
-            {
-                float bulge = Bulge * Chord(r.Node, r.ForwardNode);
-                a.AddH(r.Node.Position, RoadHalfWidth + bulge);
-                a.AddH(r.ForwardNode.Position, RoadHalfWidth + bulge);
-                AddSide(ref a, r.Node, r.ForwardNode, r.Left?.Terrain, RoadHalfWidth + bulge, exact: false);
-                AddSide(ref a, r.Node, r.ForwardNode, r.Right?.Terrain, RoadHalfWidth + bulge, exact: false);
-                // senkrecht großzügig: Brückenpfeiler, Böschungen, Bäume am Rand (Editor-Karten: bis 15 m unter
-                // dem tieferen Knoten, bis 19 m darüber)
-                a.Pad(0f, 60f + bulge, 40f + bulge);
-                break;
-            }
             case Terrain t:
             {
                 float bulge = Bulge * Chord(t.Node, t.ForwardNode);
@@ -169,9 +150,6 @@ public static class Kdop
                 a.Pad(0f, 30f + bulge, 40f + bulge);
                 break;
             }
-            case Prefab p:
-                PrefabBox(ref a, p, ppdOf);
-                break;
             case Model m:
                 if (ModelBoxes.TryGetValue(m, out var mb))
                 {
@@ -183,49 +161,11 @@ public static class Kdop
             case Curve c:
                 a.Pad(10 + Bulge * Chord(c.Node, c.ForwardNode), 20, 45);
                 break;
-            case Buildings b:
-                a.Pad(25 + Bulge * Chord(b.Node, b.ForwardNode), 20, 50);
-                break;
-            case Sign s:
-                a.Pad(20, Pillars.Contains(s) ? 60 : 20, 20);
-                break;
-            case CityArea ca:
-                a.Pad(MathF.Max(ca.Width, ca.Height) + 10, 50, 50);
-                break;
-            case TrafficArea or Trigger or MapArea:
-                a.Pad(5, 110, 110);
-                break;
             default:
                 a.Pad(20, 30, 30);
                 break;
         }
         return (a.Lo, a.Hi);
-    }
-
-    private static void PrefabBox(ref Acc a, Prefab p, Func<Prefab, PrefabDescriptor?>? ppdOf)
-    {
-        float terr = 0f;
-        if (p.PrefabNodes is { } pn) foreach (var n in pn) terr = MathF.Max(terr, Size(n?.Terrain));
-        var d = ppdOf?.Invoke(p) ?? PrefabFootprint.Descriptor(p);
-        if (d is not null)
-        {
-            var local = new List<Vector2>();
-            foreach (var n in d.Nodes) local.Add(XZ(n.Position));
-            foreach (var c in d.NavCurves) { local.Add(XZ(c.StartPosition)); local.Add(XZ(c.EndPosition)); }
-            foreach (var mp in d.MapPoints) local.Add(XZ(mp.Position));
-            foreach (var sp in d.SpawnPoints) local.Add(XZ(sp.Position));
-            foreach (var tp in d.TriggerPoints) local.Add(XZ(tp.Position));
-            foreach (var s in d.Semaphores) local.Add(XZ(s.Position));
-            if (PrefabFootprint.ToWorld(p, d, local) is { } world)
-            {
-                float y = (a.Lo.Y + a.Hi.Y) / 2;
-                foreach (var w in world) a.Add(new Vector3(w.X, y, w.Y));
-                a.Pad(40 + terr, 40 + terr / 2, 40 + terr / 2);
-                return;
-            }
-        }
-        // ohne .ppd oder ohne passende Knoten: großzügig um die Knoten
-        a.Pad(80 + terr, 40 + terr / 2, 40 + terr / 2);
     }
 
     private static void ModelBox(ref Acc a, Model m, (Vector3 Min, Vector3 Max) b)
@@ -245,7 +185,7 @@ public static class Kdop
     /// Prüft unsere Boxen an einer im Editor nachgerechneten Karte: je Item muss die Editor-Box (achsparallel, Achsen
     /// 0–2) in unserer liegen (Toleranz <paramref name="tol"/> m). Rückgabe: Zeilen je Item-Typ.
     /// </summary>
-    public static List<string> Check(Map map, Func<Prefab, PrefabDescriptor?>? ppdOf, float tol = 0.5f)
+    public static List<string> Check(Map map, float tol = 0.5f)
     {
         var lines = new List<string>();
         if (!Available) { lines.Add("kein Zugriff auf die Begrenzungskörper (TruckLib-Version?)"); return lines; }
@@ -258,7 +198,7 @@ public static class Kdop
             float worstD = 0;
             foreach (var it in g)
             {
-                if (Get(it) is not { } k || Box(it, ppdOf) is not { } b) continue;
+                if (Get(it) is not { } k || Box(it) is not { } b) continue;
                 var eLo = new Vector3(k.Minimums[0], k.Minimums[1], k.Minimums[2]);
                 var eHi = new Vector3(k.Maximums[0], k.Maximums[1], k.Maximums[2]);
                 if (eHi.X - eLo.X <= 1.01f && eLo.X >= 0.99f && eLo.X <= 1.01f) { placeholder++; continue; }
@@ -273,7 +213,7 @@ public static class Kdop
                 Cmp(b.Lo.Y, eLo.Y, "y-", true); Cmp(b.Hi.Y, eHi.Y, "y+", false);
                 Cmp(b.Lo.Z, eLo.Z, "z-", true); Cmp(b.Hi.Z, eHi.Z, "z+", false);
                 if (d <= tol) ok++;
-                if (d > worstD) { worstD = d; worst = string.Create(inv, $"{axis} {d:0.0} m bei {it.Uid:X} ({(it is Model mo ? mo.Name.ToString() : it is Prefab pf ? pf.Model.ToString() : it is Road rd ? rd.RoadType.ToString() : "")})"); }
+                if (d > worstD) { worstD = d; worst = string.Create(inv, $"{axis} {d:0.0} m bei {it.Uid:X} ({(it is Model mo ? mo.Name.ToString() : "")})"); }
                 float ea = MathF.Max(1f, (eHi.X - eLo.X) * (eHi.Z - eLo.Z)), ma = (b.Hi.X - b.Lo.X) * (b.Hi.Z - b.Lo.Z);
                 ratio += ma / ea;
             }

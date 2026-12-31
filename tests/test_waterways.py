@@ -5,9 +5,7 @@ import dataclasses
 from osm2ets.pipeline import build
 from osm2ets.waterways import hidden, parse_width
 
-from .conftest import write_osm
-from .test_buildings import _box
-from .test_visible import _motorway, _pt
+from .conftest import box, pt, write_osm
 
 
 def test_parse_width_and_hidden():
@@ -22,7 +20,7 @@ def test_parse_width_and_hidden():
 def _line(nodes, ways, wid, pts, tags):
     ids = []
     for k, (x, y) in enumerate(pts):
-        nodes[wid * 10 + k] = _pt(x, y)
+        nodes[wid * 10 + k] = pt(x, y)
         ids.append(wid * 10 + k)
     ways.append((wid, ids, tags))
 
@@ -31,7 +29,6 @@ def test_waterways_in_intermediate(tmp_path, profile):
     """Arten mit Breite aus width=* bzw. Profil; Durchlass, Druckrohr und aufgegebener Kanal entfallen; der Teil in
     einem Teich entfällt, der Bach wird dort geteilt."""
     nodes, ways = {}, []
-    _motorway(nodes, ways)
     _line(nodes, ways, 601, [(-300, 200), (300, 200)], {"waterway": "river", "name": "Roter Main"})
     _line(nodes, ways, 602, [(-300, 300), (0, 300), (300, 300)], {"waterway": "stream", "width": "3"})
     _line(nodes, ways, 603, [(-300, 400), (300, 400)], {"waterway": "ditch"})
@@ -39,8 +36,8 @@ def test_waterways_in_intermediate(tmp_path, profile):
     _line(nodes, ways, 605, [(-300, 600), (300, 600)], {"waterway": "canal", "usage": "penstock"})
     _line(nodes, ways, 606, [(-300, 700), (300, 700)], {"waterway": "derelict_canal"})
     _line(nodes, ways, 607, [(-300, 800), (300, 800)], {"waterway": "drain", "usage": "irrigation"})
-    _box(nodes, ways, 608, 0, 300, 60, 40, tags={"natural": "water", "water": "pond"})     # über dem Bach 602
-    model = build(str(write_osm(tmp_path / "ww.osm", nodes, ways)), profile, "L1")
+    box(nodes, ways, 608, 0, 300, 60, 40, tags={"natural": "water", "water": "pond"})     # über dem Bach 602
+    model = build(str(write_osm(tmp_path / "ww.osm", nodes, ways)), profile)
     ww = {}
     for e in model["waterways"]:
         ww.setdefault(e["osm"].split("/")[0], []).append(e)
@@ -60,10 +57,9 @@ def test_waterways_in_intermediate(tmp_path, profile):
 def test_waterway_kinds_from_profile(tmp_path, profile):
     """water.waterways.kinds schränkt die Arten ein."""
     nodes, ways = {}, []
-    _motorway(nodes, ways)
     _line(nodes, ways, 601, [(-300, 200), (300, 200)], {"waterway": "river"})
     _line(nodes, ways, 603, [(-300, 400), (300, 400)], {"waterway": "ditch"})
     water = dict(profile.water)
     water["waterways"] = dict(water["waterways"], kinds=["river"])
-    model = build(str(write_osm(tmp_path / "k.osm", nodes, ways)), dataclasses.replace(profile, water=water), "L1")
+    model = build(str(write_osm(tmp_path / "k.osm", nodes, ways)), dataclasses.replace(profile, water=water))
     assert [e["kind"] for e in model["waterways"]] == ["river"]

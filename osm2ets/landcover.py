@@ -17,8 +17,8 @@ Spielkoordinaten; Flächen mit Reihen zusätzlich ``angle`` – Richtung der Lä
 * ``heath`` – natural=heath; ``scrub`` – natural=scrub
 * ``bare`` – offener Boden: landuse=quarry/landfill/construction/brownfield, natural=bare_rock/scree/sand
 
-Umrisse auf ``simplify_m`` vereinfacht, Flächen unter ``min_area_m2`` (Echt-m²) entfallen. Ganze Datei
-(das Gelände deckt die ganze Karte ab).
+Umrisse auf ``simplify_m`` vereinfacht, Flächen unter ``min_area_m2`` (Echt-m²) entfallen. Ganzes
+Kartengebiet.
 """
 from __future__ import annotations
 
@@ -28,8 +28,8 @@ import math
 import numpy as np
 import osmium
 
-from .buildings import min_rect
 from .forests import _area, _simplify
+from .geometry import min_rect, touches
 from .multipolygon import read_areas
 
 log = logging.getLogger(__name__)
@@ -79,7 +79,7 @@ class _Reader(osmium.SimpleHandler):
             return
 
 
-def landcover_entries(input_path: str, profile, projector) -> tuple[list, dict]:
+def landcover_entries(input_path: str, profile, projector, bounds=None) -> tuple[list, dict]:
     cfg = getattr(profile, "landcover", None) or {}
     stats = {"read": 0, "kept": 0, "by_kind": {}, "area_km2": {}}
     if not cfg.get("enabled"):
@@ -109,7 +109,7 @@ def landcover_entries(input_path: str, profile, projector) -> tuple[list, dict]:
             continue
         g = to_game(o)
         a = _area(g) * scale * scale
-        if a < min_area:
+        if a < min_area or not touches(g, bounds):
             continue
         holes = [rnd(_simplify(to_game(r), tol)) for r in inner if len(r) >= 4]
         s = _simplify(g, tol)

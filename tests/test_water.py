@@ -3,9 +3,7 @@
 from osm2ets.pipeline import build
 from osm2ets.water import kind_of
 
-from .conftest import write_osm
-from .test_buildings import _box
-from .test_visible import _motorway
+from .conftest import box, write_osm
 
 
 def test_kind_of_rules():
@@ -32,17 +30,16 @@ def test_kind_of_rules():
 
 
 def test_water_polygons_in_intermediate(tmp_path, profile):
-    """Ganze Datei, Multipolygone mit Inseln; Becken im Haus und Flächen unter water.min_area_m2 entfallen."""
+    """Ganzes Kartengebiet, Multipolygone mit Inseln; Becken im Haus und Flächen unter water.min_area_m2 entfallen."""
     nodes, ways = {}, []
-    _motorway(nodes, ways)
-    _box(nodes, ways, 401, 0, 300, 60, 40, tags={"natural": "water", "water": "pond"})
-    _box(nodes, ways, 402, 0, 3000, 25, 12, tags={"leisure": "swimming_pool"})                  # weit weg – trotzdem
-    _box(nodes, ways, 403, 100, 300, 25, 12, tags={"leisure": "swimming_pool", "indoor": "yes"})
-    _box(nodes, ways, 404, 200, 300, 4, 4, tags={"natural": "water"})                            # 16 m² – zu klein
-    _box(nodes, ways, 405, -400, 500, 300, 200, tags={})                                         # See
-    _box(nodes, ways, 406, -400, 500, 40, 30, tags={})                                           # Insel
+    box(nodes, ways, 401, 0, 300, 60, 40, tags={"natural": "water", "water": "pond"})
+    box(nodes, ways, 402, 0, 3000, 25, 12, tags={"leisure": "swimming_pool"})                  # weit weg – trotzdem
+    box(nodes, ways, 403, 100, 300, 25, 12, tags={"leisure": "swimming_pool", "indoor": "yes"})
+    box(nodes, ways, 404, 200, 300, 4, 4, tags={"natural": "water"})                            # 16 m² – zu klein
+    box(nodes, ways, 405, -400, 500, 300, 200, tags={})                                         # See
+    box(nodes, ways, 406, -400, 500, 40, 30, tags={})                                           # Insel
     rel = (501, [("w", 405, "outer"), ("w", 406, "inner")], {"type": "multipolygon", "natural": "water", "water": "lake"})
-    model = build(str(write_osm(tmp_path / "w.osm", nodes, ways, [rel])), profile, "L1")
+    model = build(str(write_osm(tmp_path / "w.osm", nodes, ways, [rel])), profile)
     wa = {e["osm"]: e for e in model["water"]}
     assert set(wa) == {"w401", "w402", "r501"}, sorted(wa)
     assert wa["w401"]["kind"] == "pond" and len(wa["w401"]["outer"]) >= 4

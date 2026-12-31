@@ -6,27 +6,23 @@ using TruckLib.ScsMap;
 namespace Osm2Ets.Writer;
 
 /// <summary>
-/// Schließt Stufen im Gelände: Endet ein Geländestreifen in der Luft (Straßengelände am Brückenende oder an einem Prefab,
-/// Füllreihen mit verschiedenen Höhen), sieht man von der Seite unter ihn, denn Gelände ist nur von oben sichtbar. Jede
-/// solche Kante, die mehr als <see cref="Limit"/> über der nächsten Fläche liegt, bekommt eine Böschung 1:1 bis auf den
-/// Boden darunter; vor einer Fahrbahn wird sie so steil wie nötig. Sie besteht aus eigenen Geländestücken, deren Eckpunkte
-/// wie beim Füllgelände als feste Lagen gespeichert sind. Aus: OSM2ETS_NO_SKIRTS=1.
+/// Schließt Stufen im Gelände: Endet ein Geländestreifen in der Luft (Füllreihen mit verschiedenen Höhen), sieht man von der
+/// Seite unter ihn, denn Gelände ist nur von oben sichtbar. Jede solche Kante, die mehr als <see cref="Limit"/> über der
+/// nächsten Fläche liegt, bekommt eine Böschung 1:1 bis auf den Boden darunter. Sie besteht aus eigenen Geländestücken, deren
+/// Eckpunkte wie beim Füllgelände als feste Lagen gespeichert sind.
 /// </summary>
 public static class TerrainSkirts
 {
-    public static bool Enabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_SKIRTS") is null;
     /// <summary>Kleinere Stufen bleiben (m).</summary>
     public const float Limit = 0.3f;
     /// <summary>Kanten, deren Stufe nirgends höher ist (m), bleiben offen: Man sieht dort meist nur den Boden darunter, eine kurze steile Böschung
     /// fiele als dunkler Keil im Gras auf. Spalten ganz ohne Gelände werden immer geschlossen.</summary>
-    public static float Low = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_SKIRT_LOW"), System.Globalization.CultureInfo.InvariantCulture, out var low) ? low : 2f;
+    public const float Low = 2f;
     /// <summary>Größte waagrechte Ausdehnung einer Böschung (m).</summary>
     const float Reach = 12f;
-    /// <summary>Platz zwischen Böschungsfuß und Fahrbahn (m).</summary>
-    const float RoadGap = 0.25f;
     /// <summary>Spalten ohne jedes Gelände zwischen zwei Rändern werden bis zu dieser Breite (m) überbrückt.</summary>
     const float Slit = 1.5f;
-    /// <summary>Flächen so weit (m) über einer Kante sind Brücken.</summary>
+    /// <summary>Flächen so weit (m) über einer Kante verdecken sie nicht.</summary>
     const float Headroom = 3f;
     const float Spacing = 1.5f, Cell = 8f;
     /// <summary>Winkel zwischen zwei Richtungen eines Fächers an einer Ecke (rad).</summary>
@@ -36,20 +32,20 @@ public static class TerrainSkirts
     public sealed record Result(int Items, float Metres, float Highest);
 
     /// <summary>Kleinste Stufe (m), die eine Unterlage bekommt, und deren Tiefe unter die obere Fläche: Stufe × Faktor in Grenzen (m).</summary>
-    static readonly float LiningMin = float.TryParse(Environment.GetEnvironmentVariable("OSM2ETS_LMIN"), System.Globalization.CultureInfo.InvariantCulture, out var lm) ? lm : 0.05f; const float LiningDeep = 7f, LiningLeast = 0.6f, LiningMost = 6f;
+    const float LiningMin = 0.05f, LiningDeep = 7f, LiningLeast = 0.6f, LiningMost = 6f;
     /// <summary>Unterlagen beim letzten Lauf: Stücke und Länge (m).</summary>
     public static (int Items, float Metres) Linings { get; private set; }
-    public static bool Lining = Environment.GetEnvironmentVariable("OSM2ETS_NO_LININGS") is null;
+    public static bool Lining = true;
 
-    readonly record struct Tri(Vector3 A, Vector3 B, Vector3 C, bool Road);
+    readonly record struct Tri(Vector3 A, Vector3 B, Vector3 C);
 
-    /// <summary>Alle Flächen von oben: Gelände, Fahrbahnen, Prefabs; gesucht wird die oberste an einem Punkt.</summary>
+    /// <summary>Alle Geländeflächen von oben; gesucht wird die oberste an einem Punkt.</summary>
     sealed class Surfaces
     {
         readonly List<Tri> tris = [];
         int[] start = [], index = []; int nx, nz; float x0, z0;
 
-        public void Add(Vector3 a, Vector3 b, Vector3 c, bool road) => tris.Add(new(a, b, c, road));
+        public void Add(Vector3 a, Vector3 b, Vector3 c) => tris.Add(new(a, b, c));
 
         (int I0, int I1, int J0, int J1) Cells(in Tri t) => (
             (int)((MathF.Min(t.A.X, MathF.Min(t.B.X, t.C.X)) - x0) / Cell), (int)((MathF.Max(t.A.X, MathF.Max(t.B.X, t.C.X)) - x0) / Cell),
@@ -76,7 +72,7 @@ public static class TerrainSkirts
             if (x < x0 || z < z0 || i >= nx || j >= nz) return false;
             for (int k = start[j * nx + i]; k < start[j * nx + i + 1]; k++)
             {
-                var (a, b, c, _) = tris[index[k]];
+                var (a, b, c) = tris[index[k]];
                 float det = (b.Z - c.Z) * (a.X - c.X) + (c.X - b.X) * (a.Z - c.Z);
                 if (MathF.Abs(det) < 1e-7f) continue;
                 float u = ((b.Z - c.Z) * (x - c.X) + (c.X - b.X) * (z - c.Z)) / det, v = ((c.Z - a.Z) * (x - c.X) + (a.X - c.X) * (z - c.Z)) / det, w = 1 - u - v;
@@ -87,53 +83,37 @@ public static class TerrainSkirts
             return false;
         }
 
-        /// <summary>Höhe der obersten Fläche höchstens <see cref="Headroom"/> über y (NaN: keine) und ob sie eine Fahrbahn ist: Eine
-        /// Brücke darüber verdeckt nichts.</summary>
-        public (float Y, bool Road) Top(float x, float z, float y)
+        /// <summary>Höhe der obersten Fläche höchstens <see cref="Headroom"/> über y (NaN: keine): Was
+        /// weiter darüber liegt, verdeckt nichts.</summary>
+        public float Top(float x, float z, float y)
         {
-            float best = float.NaN, most = y + Headroom; bool road = false;
+            float best = float.NaN, most = y + Headroom;
             int i = (int)((x - x0) / Cell), j = (int)((z - z0) / Cell);
-            if (x < x0 || z < z0 || i >= nx || j >= nz) return (best, false);
+            if (x < x0 || z < z0 || i >= nx || j >= nz) return best;
             for (int k = start[j * nx + i]; k < start[j * nx + i + 1]; k++)
             {
-                var (a, b, c, r) = tris[index[k]];
+                var (a, b, c) = tris[index[k]];
                 float det = (b.Z - c.Z) * (a.X - c.X) + (c.X - b.X) * (a.Z - c.Z);
                 if (MathF.Abs(det) < 1e-7f) continue;
                 float u = ((b.Z - c.Z) * (x - c.X) + (c.X - b.X) * (z - c.Z)) / det, v = ((c.Z - a.Z) * (x - c.X) + (a.X - c.X) * (z - c.Z)) / det, w = 1 - u - v;
                 if (u < -1e-4f || v < -1e-4f || w < -1e-4f) continue;
                 float h = u * a.Y + v * b.Y + w * c.Y;
-                if (!(h <= best) && h <= most) { best = h; road = r; }
+                if (!(h <= best) && h <= most) best = h;
             }
-            return (best, road);
+            return best;
         }
     }
 
     /// <summary>Freie Kante eines Geländestreifens: Punkte und die Seite, auf der der Streifen liegt.</summary>
     sealed record Edge(List<Vector3> P, List<Vector3> Inner);
 
-    public static Result Apply(Map map, IReadOnlyDictionary<Road, ResolvedStyle> styles, Token material)
+    public static Result Apply(Map map, Token material)
     {
         var s = new Surfaces(); var edges = new List<Edge>();
-        foreach (var it in map.MapItems.Values)
+        foreach (var t in map.MapItems.Values.OfType<Terrain>())
         {
-            if (it is Road r)
-            {
-                var line = Line(r); var (el, er) = styles.TryGetValue(r, out var st) ? TerrainClearance.Paved(st) : (TerrainClearance.PavedHalf, TerrainClearance.PavedHalf);
-                Strip(line, el, er, s);
-                Grid(s, edges, r.Left?.Terrain, r.Node.Position, line, -el);
-                Grid(s, edges, r.Right?.Terrain, r.Node.Position, line, er);
-            }
-            else if (it is Terrain t)
-            {
-                Grid(s, edges, t.Left?.Terrain, t.Node.Position, null, 0, t.Right?.Terrain.Size > 0);
-                Grid(s, edges, t.Right?.Terrain, t.Node.Position, null, 0, t.Left?.Terrain.Size > 0);
-            }
-            else if (it is Prefab pf && PrefabFootprint.Outline(pf) is { Count: > 2 } o)
-            {
-                var (h0, g, c0) = PrefabFootprint.Plane(pf); Vector3 H(Vector2 p) => new(p.X, h0 + Vector2.Dot(g, p - c0), p.Y);
-                var c = o.Aggregate(Vector2.Zero, (a, b) => a + b) / o.Count;
-                for (int k = 0; k < o.Count; k++) s.Add(H(c), H(o[k]), H(o[(k + 1) % o.Count]), true);
-            }
+            Grid(s, edges, t.Left?.Terrain, t.Node.Position, t.Right?.Terrain.Size > 0);
+            Grid(s, edges, t.Right?.Terrain, t.Node.Position, t.Left?.Terrain.Size > 0);
         }
         s.Build();
         int items = 0; float metres = 0, highest = 0;
@@ -150,51 +130,21 @@ public static class TerrainSkirts
         return new(items, metres, highest);
     }
 
-    static (Vector3 P, Vector2 R)[] Line(Road r)
-    {
-        int n = Math.Max(4, (int)MathF.Ceiling(Vector3.Distance(r.Node.Position, r.ForwardNode.Position) / 1.5f));
-        return Enumerable.Range(0, n + 1).Select(k => AreaCheck.Hermite(r, k / (float)n)).ToArray();
-    }
-
-    static Vector3 At((Vector3 P, Vector2 R) q, float w) => q.P + new Vector3(q.R.X, 0, q.R.Y) * w;
-
-    static void Strip((Vector3 P, Vector2 R)[] line, float left, float right, Surfaces s)
-    {
-        for (int k = 0; k + 1 < line.Length; k++)
-        {
-            Vector3 a = At(line[k], -left), b = At(line[k + 1], -left), c = At(line[k + 1], right), d = At(line[k], right);
-            s.Add(a, b, c, true); s.Add(a, c, d, true);
-        }
-    }
-
-    /// <summary>Flächen und Ränder einer Geländeseite. Straßen (<paramref name="line"/>): Reihe 0 fehlt in den Daten, das Spiel
-    /// setzt sie an den Fahrbahnrand bei <paramref name="edge"/>.</summary>
-    static void Grid(Surfaces s, List<Edge> edges, RoadTerrain? t, Vector3 origin, (Vector3 P, Vector2 R)[]? line, float edge, bool other = true)
+    /// <summary>Flächen und Ränder einer Geländeseite; ohne <paramref name="other"/> Seite ist auch die Mittellinie ein Rand.</summary>
+    static void Grid(Surfaces s, List<Edge> edges, RoadTerrain? t, Vector3 origin, bool other)
     {
         if (t?.QuadData?.Offsets is not { Count: > 0 } off) return;
         int cols = t.QuadData.Cols, rows = t.QuadData.Rows;
         var v = new Vector3[(cols + 1) * (rows + 1)]; var has = new bool[v.Length];
         foreach (var o in off)
             if (o.X <= cols && o.Y <= rows) { int k = o.Y * (cols + 1) + o.X; v[k] = origin + o.Data; has[k] = true; }
-        if (line is not null)
-            for (int i = 0; i <= cols; i++)
-                if (!has[i] && rows >= 1 && has[cols + 1 + i])
-                {
-                    var p = v[cols + 1 + i]; float best = float.MaxValue;
-                    foreach (var q in line)
-                    {
-                        float d = MathF.Abs((p.X - q.P.X) * q.R.Y - (p.Z - q.P.Z) * q.R.X);
-                        if (d < best) { best = d; v[i] = At(q, edge); }
-                    }
-                    has[i] = true;
-                }
         bool Q(int i, int j) => has[j * (cols + 1) + i];
         Vector3 V(int i, int j) => v[j * (cols + 1) + i];
         for (int j = 0; j < rows; j++)
             for (int i = 0; i < cols; i++)
                 if (Q(i, j) && Q(i + 1, j) && Q(i + 1, j + 1) && Q(i, j + 1))
                 {
-                    s.Add(V(i, j), V(i + 1, j), V(i + 1, j + 1), false); s.Add(V(i, j), V(i + 1, j + 1), V(i, j + 1), false);
+                    s.Add(V(i, j), V(i + 1, j), V(i + 1, j + 1)); s.Add(V(i, j), V(i + 1, j + 1), V(i, j + 1));
                 }
         void Side(IEnumerable<(int I, int J, int K, int L)> pts)
         {
@@ -211,7 +161,7 @@ public static class TerrainSkirts
         Side(Enumerable.Range(0, rows + 1).Select(j => (0, j, 1, j))
              .Concat(Enumerable.Range(0, cols + 1).Select(i => (i, rows, i, rows - 1)))
              .Concat(Enumerable.Range(0, rows + 1).Select(j => (cols, rows - j, cols - 1, rows - j))));
-        if (line is null && !other) Side(Enumerable.Range(0, cols + 1).Select(i => (i, 0, i, 1)));
+        if (!other) Side(Enumerable.Range(0, cols + 1).Select(i => (i, 0, i, 1)));
     }
 
     readonly record struct Foot(Vector3 Top, Vector3 Bottom, float Gap);
@@ -227,9 +177,9 @@ public static class TerrainSkirts
         for (int i = 0; i < p.Count; i++)
         {
             low[i] = float.NaN;
-            if (s.Top(p[i].X - o[i].X * 0.04f, p[i].Z - o[i].Y * 0.04f, p[i].Y).Y > p[i].Y + 0.06f) continue;   // unter einer anderen Fläche
-            var (y, road) = s.Top(p[i].X + o[i].X * 0.08f, p[i].Z + o[i].Y * 0.08f, p[i].Y);
-            if (float.IsNaN(y) || road) continue;
+            if (s.Top(p[i].X - o[i].X * 0.04f, p[i].Z - o[i].Y * 0.04f, p[i].Y) > p[i].Y + 0.06f) continue;   // unter einer anderen Fläche
+            float y = s.Top(p[i].X + o[i].X * 0.08f, p[i].Z + o[i].Y * 0.08f, p[i].Y);
+            if (float.IsNaN(y)) continue;
             low[i] = y; float gap = p[i].Y - y;
             need[i] = gap > LiningMin && gap <= Low && !s.Below(p[i].X - o[i].X * 0.15f, p[i].Z - o[i].Y * 0.15f, p[i].Y - 0.005f, gap + 1);
         }
@@ -238,7 +188,7 @@ public static class TerrainSkirts
             float gap = float.IsNaN(low[i]) ? 0 : MathF.Max(0, p[i].Y - low[i]), deep = Math.Clamp(gap * LiningDeep, LiningLeast, LiningMost), y = p[i].Y - gap - 0.015f, to = y;
             // unter der oberen Fläche bleiben, auch wenn sie nach innen fällt
             for (float w = 0.25f; w <= 1; w += 0.25f)
-                if (s.Top(p[i].X - o[i].X * deep * w, p[i].Z - o[i].Y * deep * w, p[i].Y).Y is var h && !float.IsNaN(h)) to = MathF.Min(to, y + (h - 0.04f - y) / w);
+                if (s.Top(p[i].X - o[i].X * deep * w, p[i].Z - o[i].Y * deep * w, p[i].Y) is var h && !float.IsNaN(h)) to = MathF.Min(to, y + (h - 0.04f - y) / w);
             return new(new(p[i].X + o[i].X * 0.06f, y, p[i].Z + o[i].Y * 0.06f), new(p[i].X - o[i].X * deep, to, p[i].Z - o[i].Y * deep), gap);
         }
         for (int i = 0; i < p.Count; i++)
@@ -292,8 +242,8 @@ public static class TerrainSkirts
         var gap = new float[p.Count]; var slit = new float[p.Count]; bool any = false;
         for (int i = 0; i < p.Count; i++)
         {
-            if (s.Top(p[i].X - o[i].X * 0.04f, p[i].Z - o[i].Y * 0.04f, p[i].Y).Y > p[i].Y + 0.06f) continue;   // unter einer anderen Fläche
-            float Y(float d) => s.Top(p[i].X + o[i].X * d, p[i].Z + o[i].Y * d, p[i].Y).Y;
+            if (s.Top(p[i].X - o[i].X * 0.04f, p[i].Z - o[i].Y * 0.04f, p[i].Y) > p[i].Y + 0.06f) continue;   // unter einer anderen Fläche
+            float Y(float d) => s.Top(p[i].X + o[i].X * d, p[i].Z + o[i].Y * d, p[i].Y);
             float y = Y(0.08f);
             if (!float.IsNaN(y)) gap[i] = p[i].Y - y;
             else
@@ -332,9 +282,8 @@ public static class TerrainSkirts
             float max = MathF.Min(Reach, gap[i] * 1.3f + 0.5f);
             for (float d = 0.15f + slit[i]; d <= max; d += 0.15f)
             {
-                var (y, road) = s.Top(p[i].X + o[i].X * d, p[i].Z + o[i].Y * d, p[i].Y);
+                float y = s.Top(p[i].X + o[i].X * d, p[i].Z + o[i].Y * d, p[i].Y);
                 if (float.IsNaN(y)) break;
-                if (road) { t[k] = MathF.Max(t[k], d - 0.15f - RoadGap); break; }
                 t[k] = d;
                 if (y >= p[i].Y - d) break;
             }
@@ -345,7 +294,7 @@ public static class TerrainSkirts
         var res = new List<Foot>(n);
         for (int k = 0; k < n; k++)
         {
-            int i = a + k; float x = p[i].X + o[i].X * t[k], z = p[i].Z + o[i].Y * t[k]; float y = s.Top(x, z, p[i].Y).Y;
+            int i = a + k; float x = p[i].X + o[i].X * t[k], z = p[i].Z + o[i].Y * t[k]; float y = s.Top(x, z, p[i].Y);
             if (float.IsNaN(y)) y = p[i].Y - MathF.Max(gap[i], 0);
             // über einen Spalt hinweg auch hinauf, knapp unter die Fläche gegenüber
             if (gap[i] > Limit || slit[i] == 0) y = MathF.Min(y, p[i].Y) - 0.12f; else y -= 0.04f;

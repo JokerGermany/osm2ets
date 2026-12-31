@@ -1,27 +1,24 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Wälder, Baumreihen und Einzelbäume nahe der Strecke fürs Zwischenformat.
+"""Wälder, Baumreihen und Einzelbäume fürs Zwischenformat.
 
 * Wälder: Flächen mit ``landuse=forest``, ``natural=wood`` oder ``landcover=trees`` (auch Multipolygone mit
   Lichtungen) als Ringe in Spielkoordinaten [x, z], vereinfacht (Douglas-Peucker ``simplify_m``); Flächen
-  unter ``min_area_m2`` (Echt-m²) entfallen. Der Writer setzt an ihre Ränder Waldwände aus Bäumen – nur bis
-  ``near_m`` neben den Straßen der Karte; das Innere bleibt leer, außer an Straßen, die hindurchführen.
+  unter ``min_area_m2`` (Echt-m²) entfallen. Der Writer setzt an ihre Ränder Waldwände aus Bäumen; das Innere bleibt leer.
 * Baumreihen: Wege mit ``natural=tree_row``.
 * Einzelbäume: Knoten mit ``natural=tree`` (mit ``height``, ``genus``).
 
 Blattwerk aus ``leaf_type`` (broadleaved, needleleaved, mixed, leafless); fehlt es, bei Bäumen aus
 ``leaf_cycle=evergreen`` bzw. bekannten Gattungen, sonst ``mixed`` (Wald) bzw. ``broadleaved`` (Baum).
-Ins Zwischenformat kommt nur, was höchstens ``near_m`` (Spielmeter) neben einer Straße der Karte liegt
-(ohne Gleise) – Wälder auch, wenn eine Straße der Karte durch sie hindurchführt.
 """
 from __future__ import annotations
 
 import logging
-import math
 import re
 
 import numpy as np
 import osmium
 
+from .geometry import touches
 from .multipolygon import read_areas
 
 log = logging.getLogger(__name__)
@@ -129,35 +126,7 @@ class _Reader(osmium.SimpleHandler):
             return
 
 
-class _Near:
-    """Raster der Zellen bis ``near`` neben den Straßen der Karte (ohne Gleise)."""
-
-    def __init__(self, roads: list[dict], near: float):
-        self.cell = cell = 50.0
-        self.near = near
-        self.cells: set[tuple[int, int]] = set()
-        self.pts: list[tuple[float, float]] = []
-        r = int(math.ceil((near + cell) / cell))
-        for road in roads:
-            if road.get("role") == "rail":
-                continue
-            pts = [(p[0], p[2]) for p in road["points"]]
-            for (ax, az), (bx, bz) in zip(pts, pts[1:]):
-                n = max(1, int(math.hypot(bx - ax, bz - az) // 20))
-                for k in range(n + 1):
-                    x, z = ax + (bx - ax) * k / n, az + (bz - az) * k / n
-                    self.pts.append((x, z))
-                    gx, gz = int(x // cell), int(z // cell)
-                    for i in range(-r, r + 1):
-                        for j in range(-r, r + 1):
-                            if (i * i + j * j) * cell * cell <= (near + cell) ** 2:
-                                self.cells.add((gx + i, gz + j))
-
-    def __call__(self, x: float, z: float) -> bool:
-        return (int(x // self.cell), int(z // self.cell)) in self.cells
-
-
-def forest_entries(input_path: str, profile, projector, roads: list[dict] | None = None) -> tuple[dict, dict]:
+def forest_entries(input_path: str, profile, projector, bounds=None) -> tuple[dict, dict]:
     """Rückgabe: ({"forests": [...], "trees": [...], "tree_rows": [...]}, Kennzahlen)."""
     cfg = getattr(profile, "forests", None) or {}
     stats = {"read": 0, "kept": 0, "area_km2": 0.0, "by_leaf": {}, "trees": 0, "tree_rows": 0}
@@ -173,7 +142,6 @@ def forest_entries(input_path: str, profile, projector, roads: list[dict] | None
     scale = profile.scale_h
     tol = float(cfg["simplify_m"]) / scale
     min_area = float(cfg["min_area_m2"])
-    near = _Near(roads or [], float(cfg["near_m"])) if roads is not None else None
 
     def to_game(ll):
         arr = np.array(ll, float)
@@ -183,33 +151,13 @@ def forest_entries(input_path: str, profile, projector, roads: list[dict] | None
     def rnd(pts):
         return [[round(float(x), 1), round(float(z), 1)] for x, z in pts]
 
-    def ring_near(g: np.ndarray) -> bool:
-        if near is None:
-            return True
-        closed = np.vstack([g, g[:1]])
-        for a, b in zip(closed, closed[1:]):
-            n = max(1, int(np.hypot(*(b - a)) // 40))
-            for k in range(n + 1):
-                q = a + (b - a) * k / n
-                if near(q[0], q[1]):
-                    return True
-        return False
-
-    def road_inside(g: np.ndarray) -> bool:
-        if near is None:
-            return False
-        lo, hi = g.min(axis=0), g.max(axis=0)
-        return any(lo[0] <= x <= hi[0] and lo[1] <= z <= hi[1] and _in_ring(g, x, z) for x, z in near.pts)
-
     out = []
     stats["read"] = len(rd.forests)
     for oid, leaf, o, inner in rd.forests:
         if len(o) < 4:
             continue
         g = to_game(o)
-        if _area(g) * scale * scale < min_area:
-            continue
-        if not ring_near(g) and not road_inside(g):
+        if _area(g) * scale * scale < min_area or not touches(g, bounds):
             continue
         g = _simplify(g, tol)
         holes = []
@@ -223,16 +171,16 @@ def forest_entries(input_path: str, profile, projector, roads: list[dict] | None
         stats["area_km2"] += _area(g) * scale * scale / 1e6
     trees = []
     for oid, leaf, genus, h, ll in rd.trees:
-        x, z = to_game([ll])[0]
-        if near is None or near(x, z):
-            trees.append({"osm": oid, "leaf": leaf, "genus": genus, "pos": [round(float(x), 2), round(float(z), 2)],
-                          "height": round(h / profile.scale_v, 1) if h else None})
+        if not touches(p := to_game([ll]), bounds):
+            continue
+        x, z = p[0]
+        trees.append({"osm": oid, "leaf": leaf, "genus": genus, "pos": [round(float(x), 2), round(float(z), 2)],
+                      "height": round(h / profile.scale_v, 1) if h else None})
     rows = []
     for oid, leaf, ll in rd.rows:
-        g = to_game(ll)
-        if near is None or any(near(x, z) for x, z in g):
+        if touches(g := to_game(ll), bounds):
             rows.append({"osm": oid, "leaf": leaf, "points": rnd(g)})
     stats.update(kept=len(out), area_km2=round(stats["area_km2"], 2), trees=len(trees), tree_rows=len(rows))
-    log.info("Wälder: %d Flächen nahe der Strecke (%.1f km²), %d Baumreihen, %d Einzelbäume",
+    log.info("Wälder: %d Flächen (%.1f km²), %d Baumreihen, %d Einzelbäume",
              len(out), stats["area_km2"], len(rows), len(trees))
     return {"forests": out, "trees": trees, "tree_rows": rows}, stats

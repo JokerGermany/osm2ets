@@ -1,0 +1,70 @@
+# osm2ets – Länderprofil Deutschland
+
+name: de
+description: Deutschland
+
+projection:
+  # ETRS89 / UTM Zone 32N. Für ganz Deutschland brauchbar (Maßstabsfehler am
+  # Ostrand etwa 0,2 %).
+  crs: "EPSG:25832"
+  # Fester Ursprung (Längengrad, Breitengrad) = Spielkoordinate (0, 0).
+  # Bewusst fest statt "Mitte des Ausschnitts": So passen Teilgebiete, die
+  # getrennt erzeugt werden, später nahtlos zusammen.
+  # Wert: geographischer Mittelpunkt Deutschlands (Niederdorla).
+  origin_lonlat: [10.4477, 51.1634]
+
+scale:
+  # Maßstab 1:N. 1.0 = Echtgröße. Vanilla-ETS2 nutzt etwa 1:19.
+  horizontal: 1.0
+  # Höhenmaßstab; null = gleich dem horizontalen (Steigungen bleiben erhalten).
+  vertical: null
+
+elevation:
+  # Nur für Geländemodelle (DGM, z. B. `osm2ets dgm-bayern` oder --dtm): Glättung des
+  # Geländerasters (Gauß, Spielmeter). Oberflächenmodelle wie Copernicus werden fest mit
+  # einem 25-%-Perzentil über 60 m und Gauß 40 m geglättet (Bäume, Gebäude).
+  dtm_terrain_sigma_m: 8.0
+  # Mehrere Höhenmodelle (--dtm/--dem mehrfach): Breite des Übergangs am Rand einer Quelle
+  # (Echtmeter), damit an Landesgrenzen oder Lücken keine Stufe entsteht.
+  dem_blend_m: 300.0
+
+# Wälder (landuse=forest, natural=wood, landcover=trees), Baumreihen (natural=tree_row) und
+# Einzelbäume (natural=tree). Der Writer setzt an Waldränder Waldwände (mehrere Reihen 3D-Bäume
+# nach leaf_type), das Innere bleibt leer.
+forests:
+  enabled: true
+  # Umrisse vereinfachen (Echtmeter) und kleine Flächen weglassen (Echt-m²)
+  simplify_m: 5
+  min_area_m2: 500
+
+# Bodenbedeckung fürs Geländematerial. Das Gelände ist überall Gras; Flächen mit
+# gepflegtem Gras (Rasen, Parks, Grünstreifen), Wiesen, Äckern (Feldmaterial, an der Längsseite
+# ausgerichtet, nach crop=*), Hofflächen, Obst- und Rebanlagen, Baumschulen, Gewächshausflächen,
+# Heide, Gebüsch und offenem Boden bekommen ein passendes Material (landcover.py).
+landcover:
+  enabled: true
+  simplify_m: 3
+  min_area_m2: 100
+
+# Wasserflächen (natural=water mit water=*, landuse=basin/reservoir, Schwimmbecken im Freien,
+# Kneippbecken). Der Writer senkt das Gelände zum Becken ab und legt eine ebene,
+# durchsichtige Wasserfläche darüber (water.py).
+water:
+  enabled: true
+  simplify_m: 1.5
+  min_area_m2: 20
+  # Wasserläufe (Linien, OSM waterway=*): kinds = gezeichnete Arten, width = Breite in m je Art, wenn width=*
+  # fehlt. Nicht gezeichnet: unterirdisch (tunnel=*, location=underground), Druckrohrleitungen (usage=penstock),
+  # aufgegebene Kanäle (waterway=derelict_canal, meist trocken), Abschnitte in Wasserflächen.
+  waterways:
+    enabled: true
+    kinds: [river, canal, tidal_channel, stream, ditch, drain]
+    simplify_m: 0.5
+    width:
+      river: 12
+      canal: 10
+      tidal_channel: 4
+      stream: 2
+      ditch: 1.5
+      drain: 1.5
+

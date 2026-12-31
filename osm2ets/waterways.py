@@ -18,6 +18,7 @@ import numpy as np
 import osmium
 
 from .forests import _in_ring, _simplify
+from .geometry import touches
 
 log = logging.getLogger(__name__)
 
@@ -93,7 +94,7 @@ def _split_outside(pts: np.ndarray, rings: list, step: float = 2.0) -> list:
     return parts
 
 
-def waterway_entries(input_path: str, profile, projector, water_areas=None) -> tuple[list, dict]:
+def waterway_entries(input_path: str, profile, projector, water_areas=None, bounds=None) -> tuple[list, dict]:
     cfg = (getattr(profile, "water", None) or {}).get("waterways") or {}
     stats = {"read": 0, "kept": 0, "hidden": 0, "km": {}, "in_areas": 0}
     if not (getattr(profile, "water", None) or {}).get("enabled") or not cfg.get("enabled"):
@@ -119,6 +120,8 @@ def waterway_entries(input_path: str, profile, projector, water_areas=None) -> t
         arr = np.array(ll, float)
         xy = projector.forward(arr[:, 0], arr[:, 1]) / scale
         g = np.column_stack([xy[:, 0], -xy[:, 1]])
+        if not touches(g, bounds):
+            continue
         if hid:
             stats["hidden"] += 1
             km = float(np.sum(np.hypot(*np.diff(g, axis=0).T))) * scale / 1000

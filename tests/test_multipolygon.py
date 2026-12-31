@@ -5,9 +5,7 @@ import logging
 from osm2ets.multipolygon import close_rings, partial_areas
 from osm2ets.pipeline import build
 
-from .conftest import write_osm
-from .test_buildings import _box
-from .test_visible import _motorway
+from .conftest import box, write_osm
 
 
 def test_close_rings_joins_ways_in_any_direction():
@@ -21,12 +19,11 @@ def test_forest_with_members_outside_the_extract(tmp_path, profile, caplog):
     """Fehlt nur eine Lichtung weit draußen, zählt der Wald samt der vorhandenen Lichtung – auch aus zwei Außenwegen;
     ohne geschlossenen Außenring fehlt er mit einer Meldung. Vollständige Relationen bleiben bei osmium."""
     nodes, ways = {}, []
-    _motorway(nodes, ways)
-    _box(nodes, ways, 401, 0, 300, 400, 200, tags={})                       # Außenring
-    _box(nodes, ways, 402, 50, 300, 60, 40, tags={})                        # Lichtung
-    _box(nodes, ways, 403, -500, 300, 300, 200, tags={})                    # zweiter Wald: Ring in zwei Hälften
+    box(nodes, ways, 401, 0, 300, 400, 200, tags={})                       # Außenring
+    box(nodes, ways, 402, 50, 300, 60, 40, tags={})                        # Lichtung
+    box(nodes, ways, 403, -500, 300, 300, 200, tags={})                    # zweiter Wald: Ring in zwei Hälften
     ways[-1:] = [(403, [4030, 4031, 4032], {}), (404, [4030, 4033, 4032], {})]
-    _box(nodes, ways, 405, 500, 300, 200, 200, tags={})                     # dritter Wald: vollständig
+    box(nodes, ways, 405, 500, 300, 200, 200, tags={})                     # dritter Wald: vollständig
     mp = {"type": "multipolygon", "landuse": "forest"}
     rel = [(501, [("w", 401, "outer"), ("w", 402, "inner"), ("w", 999, "inner")], mp),
            (502, [("w", 403, "outer"), ("w", 404, "outer"), ("w", 999, "inner")], mp),
@@ -38,7 +35,7 @@ def test_forest_with_members_outside_the_extract(tmp_path, profile, caplog):
     assert set(part) == {501, 502}
     assert len(list(part[501].inner_rings(next(part[501].outer_rings())))) == 1
     assert "r504" in caplog.text and "smart" in caplog.text
-    model = build(path, profile, "L1")
+    model = build(path, profile)
     f = {e["osm"]: e for e in model["forests"]}
     assert set(f) == {"r501", "r502", "r503"}, sorted(f)
     assert len(f["r501"]["inner"]) == 1 and not f["r502"]["inner"]

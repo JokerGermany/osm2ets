@@ -9,8 +9,7 @@ namespace Osm2Ets.Writer;
 /// <summary>
 /// Wasserflächen aus OSM (Zwischenformat: water – Teiche, Becken, Seen, Schwimm- und Kneippbecken, Flussflächen).
 /// <list type="bullet">
-/// <item>Wasserspiegel je Fläche: <see cref="LevelBelow"/> unter dem tiefsten Punkt des Ufers (Geländeraster samt
-/// Prefab-Böschungen, Straßen am Ufer zählen mit ihrer Fahrbahnhöhe); bei Flussflächen je Ort das Minimum des Ufers
+/// <item>Wasserspiegel je Fläche: <see cref="LevelBelow"/> unter dem tiefsten Punkt des Ufers (Geländeraster); bei Flussflächen je Ort das Minimum des Ufers
 /// im Umkreis von <see cref="RiverReach"/>.</item>
 /// <item>Becken: Nachbearbeitung jeder Rasterhöhe (<see cref="Post"/>): innen vom Ufer mit der Böschungsneigung der
 /// Art bis auf die Tiefe abgesenkt; außen bis zum Überstand der Wasserstreifen mindestens Ufer-Höhe, darüber
@@ -18,17 +17,14 @@ namespace Osm2Ets.Writer;
 /// <item>Wasser: ebene Terrain-Streifen in Ost-West-Richtung (4 m breit, neben anderem Wasser 1 m), je Streifen
 /// so lang, wie die Fläche im Streifen reicht; Material durchsichtiges Wasser, Farbe nach terrain_color.water.sii
 /// (Rot = Palette, Grün = Sichttiefe in m, Blau = Schaum in cm), ohne Kollision und Detailvegetation.</item>
-/// <item>Damit das Ufer der Umrisslinie folgt: feine Füllreihen um die Fläche (<see cref="TerrainFill.ExtraZoneRects"/>),
-/// Straßengelände endet vor dem Wasser (<see cref="ClampRoadTerrain"/>; seine Reihen werden nach außen grob),
+/// <item>Damit das Ufer der Umrisslinie folgt: feine Füllreihen um die Fläche (<see cref="ZoneRects"/>),
 /// Grund mit eigenem Material und ohne Detailvegetation (<see cref="PaintBeds"/>).</item>
 /// </list>
 /// Annahmen (im Spiel ungeprüft): SCS baut Wasser so als ebenes Gelände mit Wassermaterial; Farbwerte und Tiefen.
-/// Aus: OSM2ETS_NO_WATER=1.
+///
 /// </summary>
 public static class Water
 {
-    public static bool Enabled = Environment.GetEnvironmentVariable("OSM2ETS_NO_WATER") != "1";
-
     /// <summary>Darstellung einer Art: Wassermaterial, Wasserfarbe, Material des Grunds, Tiefe (m), Neigung der
     /// Böschung unter Wasser (Höhe je Meter vom Ufer).</summary>
     public sealed record Style(string Material, DColor Color, string Bed, float Depth, float Bank);
@@ -59,8 +55,8 @@ public static class Water
 
     /// <summary>Wasserspiegel so weit unter dem tiefsten Uferpunkt (m).</summary>
     public const float LevelBelow = 0.15f;
-    /// <summary>Gelände am Ufer so weit über dem Wasserspiegel – Füllgelände liegt noch <see cref="TerrainFill.FillDrop"/> tiefer.</summary>
-    public const float ShoreAbove = 0.35f;
+    /// <summary>Gelände am Ufer so weit über dem Wasserspiegel.</summary>
+    public const float ShoreAbove = 0.2f;
     /// <summary>Außen: Gelände über dem Ufer mit dieser Neigung zum Ufer hin gesenkt, ausklingend bis SmoothReach.</summary>
     public const float SmoothSlope = 0.5f, SmoothReach = 8f;
     /// <summary>Außen: Anhebung auf Ufer-Höhe klingt nach dem Überstand der Streifen über so viele Meter aus.</summary>
@@ -69,10 +65,6 @@ public static class Water
     public const float Wide = 2f, Narrow = 0.5f, NeighbourGap = 6f;
     /// <summary>Feine Füllreihen im Rechteck um die Fläche, so weit über sie hinaus (dazu TerrainFill.ZoneMargin).</summary>
     public const float ZoneReach = 3f;
-    /// <summary>Straßengelände endet so weit vor dem Ufer, aber nicht schmaler als RoadMin (dort 1-m-Reihen).</summary>
-    public const float RoadKeep = 7f, RoadMin = 3f;
-    /// <summary>Straßen bis Fahrbahnrand + so viel neben dem Ufer begrenzen den Wasserspiegel.</summary>
-    public const float RoadShore = 12f;
     public const float RiverReach = 150f;
     /// <summary>Becken schmaler als so viele Meter bekommen das feine 2-m-Raster.</summary>
     public const float FineBelow = 15f;
@@ -310,32 +302,9 @@ public static class Water
         /// <summary>Abstand zum nächsten Wasser (innen positiv), für die Bäume.</summary>
         public float Distance(Vector2 p) => At(p.X, p.Y).Dist;
 
-        /// <summary>Wasserspiegel aller Flächen aus den Rasterhöhen am Ufer (alle 2 m) und den Fahrbahnhöhen von
-        /// Straßen (ohne Brücken und Tunnel), die bis Fahrbahnrand + <see cref="RoadShore"/> ans Ufer reichen.</summary>
-        public void ComputeLevels(Func<float, float, float> height, List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles)
+        /// <summary>Wasserspiegel aller Flächen aus den Rasterhöhen am Ufer (alle 2 m).</summary>
+        public void ComputeLevels(Func<float, float, float> height)
         {
-            const float RCell = 32f;
-            var rp = new Dictionary<(int, int), List<(Vector2 P, float Y, float Reach)>>();
-            foreach (var r in roads)
-            {
-                if (r.Role == "rail" || !styles.TryGetValue(r, out var st) || st.Length == 0) continue;
-                for (int k = 0; k + 1 < r.Points.Count; k++)
-                {
-                    var run = r.Runs.FirstOrDefault(x => x.From <= k && k < x.To);
-                    if (run is { Bridge: true } || run is { Tunnel: true }) continue;
-                    var a = new Vector3((float)r.Points[k][0], (float)r.Points[k][1], (float)r.Points[k][2]);
-                    var b = new Vector3((float)r.Points[k + 1][0], (float)r.Points[k + 1][1], (float)r.Points[k + 1][2]);
-                    float reach = st[Math.Min(k, st.Length - 1)].Width / 2 + RoadShore;
-                    int n = Math.Max(1, (int)(Vector3.Distance(a, b) / 4));
-                    for (int s = 0; s <= n; s++)
-                    {
-                        var q = Vector3.Lerp(a, b, s / (float)n);
-                        var key = ((int)MathF.Floor(q.X / RCell), (int)MathF.Floor(q.Z / RCell));
-                        if (!rp.TryGetValue(key, out var l)) rp[key] = l = [];
-                        l.Add((new Vector2(q.X, q.Z), q.Y, reach));
-                    }
-                }
-            }
             foreach (var b in Bodies)
             {
                 var samples = new List<(Vector2 P, float H)>();
@@ -347,12 +316,6 @@ public static class Water
                         var p = Vector2.Lerp(a, c, k / (float)n);
                         float hh = height(p.X, p.Y);
                         if (float.IsNaN(hh)) continue;
-                        int gi = (int)MathF.Floor(p.X / RCell), gj = (int)MathF.Floor(p.Y / RCell);
-                        for (int i = gi - 1; i <= gi + 1; i++)
-                            for (int j = gj - 1; j <= gj + 1; j++)
-                                if (rp.TryGetValue((i, j), out var l))
-                                    foreach (var (q, y, reach) in l)
-                                        if (y - 0.5f < hh && Vector2.DistanceSquared(p, q) < reach * reach) hh = y - 0.5f;
                         samples.Add((p, hh));
                     }
                 }
@@ -407,53 +370,6 @@ public static class Water
         public List<(Vector2 Min, Vector2 Max, bool Fine)> ZoneRects() =>
             Bodies.Where(b => b.Valid).Select(b => (b.Min - new Vector2(ZoneReach), b.Max + new Vector2(ZoneReach),
                 b.Half < Wide || b.Kind is "pool" or "kneipp" || MathF.Min(b.Max.X - b.Min.X, b.Max.Y - b.Min.Y) < FineBelow)).ToList();
-
-        /// <summary>Straßengelände endet <see cref="RoadKeep"/> vor dem Ufer (nicht schmaler als <see cref="RoadMin"/>):
-        /// seine Reihen werden nach außen 6–10 m breit, seine Spalten sind 5–15 m lang – zu grob für ein Ufer. Dort
-        /// übernimmt das Füllgelände mit feinen Reihen. Rückgabe: Anzahl gekürzter Seiten.</summary>
-        public int ClampRoadTerrain(List<RoadEntry> roads, Dictionary<RoadEntry, ResolvedStyle[]> styles)
-        {
-            int n = 0;
-            foreach (var r in roads)
-            {
-                if (!styles.TryGetValue(r, out var st)) continue;
-                for (int k = 0; k + 1 < r.Points.Count && k < st.Length; k++)
-                {
-                    var s = st[k];
-                    if (s.TerrainLeft <= RoadMin && s.TerrainRight <= RoadMin) continue;
-                    var a = new Vector2((float)r.Points[k][0], (float)r.Points[k][2]);
-                    var b = new Vector2((float)r.Points[k + 1][0], (float)r.Points[k + 1][2]);
-                    if (Vector2.DistanceSquared(a, b) < 1e-4f) continue;
-                    var dir = Vector2.Normalize(b - a);
-                    var right = new Vector2(-dir.Y, dir.X);
-                    var (el, er) = TerrainClearance.Edges(s);
-                    float left = s.TerrainLeft, rgt = s.TerrainRight;
-                    foreach (var t in new[] { 0f, 0.25f, 0.5f, 0.75f, 1f })
-                    {
-                        var p = Vector2.Lerp(a, b, t);
-                        if (rgt > RoadMin) rgt = MathF.Min(rgt, Free(p, right, er, rgt));
-                        if (left > RoadMin) left = MathF.Min(left, Free(p, -right, el, left));
-                    }
-                    left = left < s.TerrainLeft ? MathF.Max(left, RoadMin) : left;
-                    rgt = rgt < s.TerrainRight ? MathF.Max(rgt, RoadMin) : rgt;
-                    if (left < s.TerrainLeft) n++;
-                    if (rgt < s.TerrainRight) n++;
-                    if (left < s.TerrainLeft || rgt < s.TerrainRight) st[k] = s with { TerrainLeft = left, TerrainRight = rgt };
-                }
-            }
-            return n;
-        }
-
-        /// <summary>Breite ab dem Fahrbahnrand, bis zu der das Gelände RoadKeep vom Wasser entfernt bleibt.</summary>
-        float Free(Vector2 p, Vector2 n, float edge, float size)
-        {
-            for (float s = 0; s <= size; s += 1)
-            {
-                var q = p + n * (edge + s);
-                if (At(q.X, q.Y).Dist > -RoadKeep) return MathF.Max(0, s - 1);
-            }
-            return size;
-        }
 
         public const float WaterMinPiece = 1.5f;
 
@@ -522,7 +438,7 @@ public static class Water
             return new Result(bodies, skipped, strips, narrow, area, byKind);
         }
 
-        /// <summary>Grund bemalen: Quads der Straßen- und Füllgelände mit der Mitte im Wasser bekommen das Material
+        /// <summary>Grund bemalen: Quads des Geländes mit der Mitte im Wasser bekommen das Material
         /// des Grunds, bis 1,5 m vom Ufer keine Detailvegetation. Vor der Bodenbedeckung (die bemalte Quads
         /// auslässt). Rückgabe: (Quads mit Grund, Quads ohne Detailvegetation).</summary>
         public (int Bed, int NoGrass) PaintBeds(Map map)
@@ -532,10 +448,6 @@ public static class Water
             {
                 switch (it)
                 {
-                    case Road r:
-                        Paint(r.Left.Terrain, r.Node.Position, ref bed, ref noGrass);
-                        Paint(r.Right.Terrain, r.Node.Position, ref bed, ref noGrass);
-                        break;
                     case Terrain t:
                         Paint(t.Left.Terrain, t.Node.Position, ref bed, ref noGrass);
                         Paint(t.Right.Terrain, t.Node.Position, ref bed, ref noGrass);

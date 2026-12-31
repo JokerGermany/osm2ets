@@ -5,9 +5,7 @@ import pytest
 from osm2ets.landcover import kind_of
 from osm2ets.pipeline import build
 
-from .conftest import write_osm
-from .test_buildings import _box
-from .test_visible import _motorway
+from .conftest import box, write_osm
 
 
 def test_kind_of_rules():
@@ -27,13 +25,12 @@ def test_kind_of_rules():
 
 
 def test_landcover_polygons_in_intermediate(tmp_path, profile):
-    """Ganze Datei (nicht nur nahe der Strecke); Flächen unter landcover.min_area_m2 entfallen."""
+    """Ganzes Kartengebiet; Flächen unter landcover.min_area_m2 entfallen."""
     nodes, ways = {}, []
-    _motorway(nodes, ways)
-    _box(nodes, ways, 301, 0, 400, 300, 200, angle_deg=20, tags={"landuse": "farmland", "crop": "maize"})
-    _box(nodes, ways, 302, 0, 3000, 100, 80, tags={"landuse": "meadow"})        # weit weg – trotzdem
-    _box(nodes, ways, 303, 300, 400, 8, 8, tags={"landuse": "grass"})            # 64 m² – zu klein
-    model = build(str(write_osm(tmp_path / "l.osm", nodes, ways)), profile, "L1")
+    box(nodes, ways, 301, 0, 400, 300, 200, angle_deg=20, tags={"landuse": "farmland", "crop": "maize"})
+    box(nodes, ways, 302, 0, 3000, 100, 80, tags={"landuse": "meadow"})        # weit weg – trotzdem
+    box(nodes, ways, 303, 300, 400, 8, 8, tags={"landuse": "grass"})            # 64 m² – zu klein
+    model = build(str(write_osm(tmp_path / "l.osm", nodes, ways)), profile)
     lc = {e["osm"]: e for e in model["landcover"]}
     assert set(lc) == {"w301", "w302"}
     assert lc["w301"]["kind"] == "farmland" and len(lc["w301"]["outer"]) >= 4

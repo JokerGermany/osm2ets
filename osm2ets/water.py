@@ -11,7 +11,7 @@ Höhe des Ufers darüber. Arten (``kind``):
 * ``river`` – fließendes Wasser: water=river/stream/canal/ditch/drain, waterway=riverbank
 * ``water`` – natural=water ohne (bekanntes) water=*
 
-Ganze Datei; Umrisse auf ``simplify_m`` vereinfacht, Flächen unter ``min_area_m2`` (Echt-m²) entfallen.
+Ganzes Kartengebiet; Umrisse auf ``simplify_m`` vereinfacht, Flächen unter ``min_area_m2`` (Echt-m²) entfallen.
 """
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ import numpy as np
 import osmium
 
 from .forests import _area, _simplify
+from .geometry import touches
 from .multipolygon import read_areas
 
 log = logging.getLogger(__name__)
@@ -68,7 +69,7 @@ class _Reader(osmium.SimpleHandler):
             return
 
 
-def water_entries(input_path: str, profile, projector) -> tuple[list, dict]:
+def water_entries(input_path: str, profile, projector, bounds=None) -> tuple[list, dict]:
     cfg = getattr(profile, "water", None) or {}
     stats = {"read": 0, "kept": 0, "by_kind": {}, "area_km2": 0.0}
     if not cfg.get("enabled"):
@@ -98,7 +99,7 @@ def water_entries(input_path: str, profile, projector) -> tuple[list, dict]:
             continue
         g = to_game(o)
         a = _area(g) * scale * scale
-        if a < min_area:
+        if a < min_area or not touches(g, bounds):
             continue
         holes = [rnd(_simplify(to_game(r), tol)) for r in inner if len(r) >= 4]
         out.append({"osm": oid, "kind": kind, "outer": rnd(_simplify(g, tol)), "inner": holes})

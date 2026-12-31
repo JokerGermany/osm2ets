@@ -3,7 +3,7 @@
 
 osmium setzt eine Fläche nur zusammen, wenn alle ihre Wege da sind. Ein Ausschnitt über die Karten-Schnittstelle
 (Overpass „map“, JOSM) oder mit ``osmium extract`` ohne ``-s smart`` enthält zu einer Relation aber nur die Wege, die
-einen Knoten im Ausschnitt haben – es fehlt eine Lichtung weit draußen, und der ganze Wald neben der Strecke
+einen Knoten im Ausschnitt haben – es fehlt eine Lichtung weit draußen, und der ganze Wald
 verschwindet. Hier zählt eine solche Fläche, soweit sie bekannt ist: jeder Außenring, der sich aus den vorhandenen
 Wegen schließt, mit den vorhandenen Innenringen. Bleibt ein Außenring offen, fehlt er weiterhin (Meldung)."""
 from __future__ import annotations

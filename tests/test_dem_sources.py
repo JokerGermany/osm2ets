@@ -6,18 +6,10 @@ import pytest
 from osm2ets.geometry import Projector
 from osm2ets.pipeline import build
 
-from .conftest import write_osm
+from .conftest import LAT, pt, write_osm
 
 rasterio = pytest.importorskip("rasterio")
 from rasterio.transform import from_origin  # noqa: E402
-
-LAT = 50.0
-DX = 1 / 71_500
-DY = 1 / 111_200
-
-
-def _pt(x_m, y_m, lon0=11.5):
-    return (lon0 + x_m * DX, LAT + y_m * DY)
 
 
 def _write_tif(path, data, x0, y1, cell, crs="EPSG:25832", tags=None, nodata=None):
@@ -155,15 +147,13 @@ def test_stack_skips_source_outside_area(tmp_path, caplog):
 
 # --- Geländemodell im Pipeline-Lauf -------------------------------------------------------------------
 
-def _two_roads_osm(tmp_path):
-    nodes = {1: _pt(-800, -350), 2: _pt(800, -350), 3: _pt(-800, 350), 4: _pt(800, 350)}
-    ways = [(1, [1, 2], {"highway": "motorway", "ref": "A 1", "oneway": "no"}),
-            (2, [3, 4], {"highway": "motorway", "ref": "A 2", "oneway": "no"})]
-    return write_osm(tmp_path / "zwei.osm", nodes, ways)
+def _field_osm(tmp_path):
+    nodes = {1: pt(-800, -350), 2: pt(800, -350), 3: pt(-800, 350), 4: pt(800, 350)}
+    return write_osm(tmp_path / "acker.osm", nodes, [(1, [1, 2, 4, 3, 1], {"landuse": "farmland"})])
 
 
 def _terrace_dem(tmp_path, profile, kind_tag):
-    """Hang mit 6 % nach Norden und einer ebenen Terrasse (120 × 120 m) in der Mitte zwischen den Straßen."""
+    """Hang mit 6 % nach Norden und einer ebenen Terrasse (120 × 120 m) in der Mitte."""
     pr = Projector(profile.crs, profile.origin_lonlat)
     c = pr.forward(np.array([11.5]), np.array([LAT]))[0] + np.array(pr.origin)
     x0, y1, cell = c[0] - 1500.0, c[1] + 1000.0, 2.0
@@ -190,11 +180,11 @@ def _grid_relief(model, pr, half=40.0):
 
 
 def test_dtm_terrain_keeps_flat_terrace(tmp_path, profile):
-    osm = _two_roads_osm(tmp_path)
+    osm = _field_osm(tmp_path)
     dtm_path, pr = _terrace_dem(tmp_path, profile, "dtm")
     dsm_path, _ = _terrace_dem(tmp_path, profile, None)
-    m_dtm = build(str(osm), profile, "L1", dem_path=str(dtm_path))
-    m_dsm = build(str(osm), profile, "L1", dem_path=str(dsm_path))
+    m_dtm = build(str(osm), profile, dem_path=str(dtm_path))
+    m_dsm = build(str(osm), profile, dem_path=str(dsm_path))
     assert m_dtm["elevation"]["source"] == "dem:terrasse_dtm.tif(dtm)"
     assert m_dsm["elevation"]["source"] == "dem:terrasse_dsm.tif"
     r_dtm, r_dsm = _grid_relief(m_dtm, pr), _grid_relief(m_dsm, pr)
@@ -203,5 +193,5 @@ def test_dtm_terrain_keeps_flat_terrace(tmp_path, profile):
     assert r_dtm < 1.0
     assert r_dsm > 2.0 * r_dtm and r_dsm > 1.5
     # explizit per (Pfad, "dtm") wie mit dem Tag
-    m_expl = build(str(osm), profile, "L1", dem_path=[(str(dsm_path), "dtm")])
+    m_expl = build(str(osm), profile, dem_path=[(str(dsm_path), "dtm")])
     assert _grid_relief(m_expl, pr) == pytest.approx(r_dtm, abs=1e-6)

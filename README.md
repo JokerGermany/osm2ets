@@ -1,0 +1,168 @@
+# osm2ets – OpenStreetMap → Euro Truck Simulator 2
+
+[Deutsch](README.de.md) · **English**
+
+Generates ETS2 map files from OpenStreetMap data at a selectable scale (default 1:1).
+
+```mermaid
+flowchart LR
+    A[OSM file<br>.osm.pbf] --> B[osm2ets build<br>Python]
+    B --> C[map.ets.json<br>intermediate format]
+    B --> D[map.geojson<br>check in QGIS]
+    B --> E[map.report.txt]
+    C --> F[osm2ets-writer write<br>C# + TruckLib]
+    F --> H[name.mbd + sectors<br>ETS2 map]
+```
+
+## Status (December 2026) – please read first
+
+**Fresh start: this version generates the landscape only.** Roads, paths, junctions, depots, buildings and railway tracks have been
+removed and are being rebuilt step by step. The map cannot be driven yet. The previous generator is in the branch
+`alter-generator`.
+
+| Part | from OSM or the elevation model |
+|---|---|
+| Terrain | elevation model (`--dem`, `--dtm`), 10 m grid |
+| Ground material | fields, meadows, lawns, farmyards, orchards and vineyards, heath, scrub, bare ground |
+| Water areas | ponds, basins, lakes, swimming pools, river areas |
+| Watercourses | rivers, canals, streams, ditches |
+| Forest and trees | forest edges, tree rows, single trees, orchards |
+
+## Requirements
+
+- Python ≥ 3.10
+- .NET 10 SDK (TruckLib 0.5.1 targets .NET 10). On Ubuntu 24.04-based systems
+  `dotnet-sdk-10.0` is in the package sources (`sudo apt install dotnet-sdk-10.0`).
+- ETS2 **1.59–1.61**: TruckLib 0.5.1 writes map format 907 only. After a game update
+  with a new map format, a new TruckLib version is required.
+- Optional: `osmium-tool` to cut large OSM files, `rasterio` for terrain models.
+
+## Installation
+
+```sh
+python3 -m venv .venv && . .venv/bin/activate
+pip install .              # or: pip install '.[dem,test]'
+dotnet build writer/Osm2Ets.Writer -c Release
+```
+
+## Workflow
+
+### 1. Get and cut OSM data
+
+Country and state extracts are available e.g. from Geofabrik (download.geofabrik.de).
+Start with a small extract:
+
+```sh
+osmium extract -s smart -b 11.48,50.02,11.62,50.06 bayern-latest.osm.pbf -o test.osm.pbf
+```
+
+`-s smart` keeps forests, fields and water at the edge complete. Downloads via Overpass ("map") or JOSM and extracts without this
+option contain only those ways of such multipolygons that touch the extract. An area that only lacks inner rings far outside is
+assembled by osm2ets from what is there; if part of the outer ring is missing, the area is left out with a warning.
+
+### 2. Build the intermediate format
+
+```sh
+osm2ets build -i test.osm.pbf -o build/test \
+    [--bbox minLon,minLat,maxLon,maxLat] [--dem terrain.tif …] [--dtm dgm.tif …] [--scale 1] [--origin lon,lat]
+```
+
+Output: `map.ets.json`, `map.geojson` and `map.report.txt`. The GeoJSON file shows the areas, lines and trees that go into the game
+(colour it in QGIS by `layer` and `kind`). The map area is `--bbox`; without it, the extent from the OSM file header. Without an
+elevation model the terrain is flat.
+
+Elevation model: e.g. the free Copernicus DEM GLO-30 tiles (1° × 1°, GeoTIFF). Attribution
+is required for distributed maps (see the Copernicus licence). GLO-30 is a surface model
+(DSM): forest and buildings raise it by several metres, which the pipeline only partly
+compensates (low percentile, strong smoothing) – terraces, embankments and narrow valleys are
+lost on the way. A bare-earth model (DTM) is better; in Bavaria the DGM1 of the Bavarian
+surveying administration (1 m, free under CC BY 4.0):
+
+```sh
+osm2ets dgm-bayern -i test.osm.pbf -o dgm_bayern.tif        # --res 2 (default), --margin 1000
+osm2ets build -i test.osm.pbf -o build/test --dem dgm_bayern.tif
+```
+
+`dgm-bayern` determines the 1 km tiles (EPSG:25832, name = easting/northing in km, e.g.
+`681_5542.tif`) for the extent from the OSM file header (or `--bbox`) plus a margin, downloads
+missing ones from `download1.bayernwolke.de` into a cache folder (`<out>.kacheln`, existing
+tiles are not downloaded again), mosaics them, averages to `--res` metres and writes a GeoTIFF
+tagged `OSM2ETS_DEM_KIND=dtm`. Needs internet access and `rasterio`; there are no tiles outside
+Bavaria (they stay empty). For the Bayreuth-Nord test area that is 182 tiles with a 1000 m
+margin (132 with `--margin 500`).
+
+`build` recognises a DTM by the tag or via `--dtm file` and filters it only lightly: Gaussian
+8 m (`dtm_terrain_sigma_m`)
+instead of a 60 m percentile and 40 m Gaussian. Rasters finer than 2 m are averaged on read.
+Several models (`--dem`/`--dtm` repeated) apply in the given order: at each point the first
+source with data, blending softly into the next over `dem_blend_m` (300 m) at its edge (state
+border, gap, end of file) – e.g. `--dem dgm_bayern.tif --dem glo30.tif`. Attribution for
+distributed maps: "Datenquelle: Bayerische Vermessungsverwaltung – www.geodaten.bayern.de",
+licence CC BY 4.0, modified (averaged, smoothed).
+
+### 3. Write the map
+
+```sh
+osm2ets-writer write --input build/test/map.ets.json \
+    --out "<ETS2 user folder>/mod/user_map/map" --name osm_test --verify
+```
+
+User folder on Windows: `Documents\Euro Truck Simulator 2`; under Proton (Linux) inside the Wine prefix:
+`steamapps/compatdata/227300/pfx/drive_c/users/steamuser/Documents/Euro Truck Simulator 2`. `--force` overwrites an existing
+map. Exit codes: 0 = written, 2 = usage or input error, 3 = `--verify` failed.
+
+Steps 2 and 3 in one go: `scripts/build_map.sh test.osm.pbf osm_test --dem dgm_bayern.tif`.
+
+### 4. Look at it in the editor
+
+Start the game with the launch option `-edit osm_test` or type `edit osm_test` in the console. The writer computes the bounding
+volumes itself. The start point is the middle of the map.
+
+## Scale and coordinates
+
+- Projection `EPSG:25832` (ETRS89/UTM 32N), fixed origin = centre of Germany (override with `--origin`). Separately generated
+  areas therefore fit together later.
+- Game axes: x = east, z = south (north = −z), y = height; sectors 4 × 4 km.
+- `--scale N` scales positions and heights (heights separately with `--vertical-scale`).
+
+## How the landscape is made
+
+- **Terrain** (`TerrainFill.cs`): terrain strips in west-east rows on the grid heights, 40 m apart; narrow rows with a fine grid
+  around water, 1 m rows for what is left. Steps above 2 m between two strips get a slope (`TerrainSkirts.cs`).
+- **Water areas** (`Water.cs`): level 15 cm below the lowest point of the bank, basins 0.5–5 m deep by kind and size, covered by
+  flat strips of transparent water material.
+- **Watercourses** (`Waterways.cs`): the level follows the terrain and falls in one direction; the drawing direction in OSM does not
+  matter. Where it would lie more than 2.5 m (rivers and canals 4 m) below the terrain, that part is left out.
+- **Forest** (`Forests.cs`): five rows along the forest edge – undergrowth in front, trees by `leaf_type` behind; the inside stays
+  empty. Single trees by `genus`, `leaf_type` and `height`.
+- **Ground material** (`Landcover.cs`): grass everywhere, the matching material inside OSM areas; fields by `crop`, otherwise fixed
+  by OSM id, furrows along the long side.
+
+The look of materials, water colours and depths are assumptions and partly untested in the game.
+
+## Intermediate format (`osm2ets/intermediate`, version 2)
+
+JSON with `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` row by row from the north), `forests`, `tree_rows`,
+`trees`, `landcover`, `water` and `waterways`; coordinates [x, z] in game metres. The writer rejects version 1 files.
+
+## Tests
+
+```sh
+python -m pytest
+dotnet run --project writer/Osm2Ets.Writer.Tests -c Release
+```
+
+## Licences
+
+- Python part (`osm2ets/`, `tests/`, `scripts/`): GPL-3.0-or-later (`LICENSE`).
+- Writer (`writer/`): GPL-2.0-or-later (`writer/LICENSE`), because TruckLib is licensed
+  "GPL v2" without "or later". GPL-3.0 code may not be distributed combined with
+  GPL-2.0-only code. This is an assessment, not legal advice.
+- Map data: © OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright). A map
+  generated from it needs this attribution. Whether a distributed ETS2 map counts as a
+  "Produced Work" or a derivative database (then share-alike) is not settled here.
+- Heights: depending on the model used, e.g. Copernicus DEM GLO-30 (© DLR e.V. 2010–2014 and
+  © Airbus Defence and Space GmbH 2014–2018, Copernicus programme) or DGM1 Bayern
+  ("Datenquelle: Bayerische Vermessungsverwaltung – www.geodaten.bayern.de", CC BY 4.0, with a
+  note that the data was modified). `osm2ets dgm-bayern` writes source and licence as tags into
+  the GeoTIFF.
