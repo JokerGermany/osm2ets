@@ -374,6 +374,15 @@ def _end_heights(line: np.ndarray, half: float, built: list) -> tuple:
     return tuple(res)
 
 
+def _maxheight(ways: list, x: np.ndarray) -> str | None:
+    """``maxheight`` des OSM-Wegs, der an der Stelle x liegt."""
+    def far(p):
+        a, d = p[:-1], np.diff(p, axis=0)
+        t = np.clip(((x - a) * d).sum(axis=1) / np.maximum((d ** 2).sum(axis=1), 1e-9), 0, 1)
+        return float(np.hypot(*(a + t[:, None] * d - x).T).min())
+    return min(ways, key=lambda w: far(w["p"]))["maxheight"]
+
+
 def _separated(line: np.ndarray, bridges: list, road: dict, half: float, built: list, sv: float) -> list:
     """Kreuzungen der Linie mit schon gebauten Straßen in anderer Höhe, siehe :func:`road_heights`."""
     s, res = _length(line), []
@@ -389,12 +398,12 @@ def _separated(line: np.ndarray, bridges: list, road: dict, half: float, built: 
             v = float(s[np.argmin(np.hypot(*(line - x).T))])
             far = np.where(np.abs(s - v) < 200, far, np.inf)
             if any(a - 1 <= u <= b + 1 for a, b in r["bridges"]):      # die andere ist oben
-                zone = r["half"] + ZONE
-                level = float(y[near][_apart(q[near], line) < zone].min()) - (BODY + clearance(road["highway"], road["maxheight"])) / sv
+                zone = r["half"] + max(half, ZONE) + 0.5
+                level = float(y[near][_apart(q[near], line) < zone].min()) - (BODY + clearance(road["highway"], _maxheight(road["ways"], x))) / sv
                 res.append((far, zone, level, True))
             elif any(a - 1 <= v <= b + 1 for a, b in bridges):
-                zone = r["half"] + ZONE
-                level = float(y[near][_apart(q[near], line) < zone].max()) + (BODY + clearance(r["highway"], None)) / sv
+                zone = r["half"] + max(half, ZONE) + 0.5
+                level = float(y[near][_apart(q[near], line) < zone].max()) + (BODY + clearance(r["highway"], _maxheight(r["ways"], x))) / sv
                 res.append((far, zone, level, False))
     return res
 
@@ -441,7 +450,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
                 on = np.interp(at, np.arange(len(line)), s)
                 bridges = [[float(on[a]), float(on[b])] for a, b in _runs(br)]
                 road = {"osm": [c["id"] for c in chain], "highway": w["highway"], "ref": w["ref"], "lanes": lanes, "paved": paved,
-                        "oneway": w["highway"] in DIVIDED, "half": half, "maxheight": w["maxheight"]}
+                        "oneway": w["highway"] in DIVIDED, "half": half, "ways": chain}
                 h = road_heights(line, bridges, dem, grid, profile, wave_h, _separated(line, bridges, road, half, out, profile.scale_v),
                                  _end_heights(line, half, out) if w["highway"] not in DIVIDED else (None, None))
                 near = np.column_stack([np.interp(at, np.arange(len(line)), line[:, k]) for k in (0, 1)])
@@ -461,6 +470,6 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
     stats["roads"] = len(out)
     stats["crossings"] = add_crossings(input_path, out, profile, projector, (lambda p: _grid_heights(grid, p)) if grid else (lambda p: np.zeros(len(p))))
     for r in out:
-        del r["half"], r["maxheight"]
+        del r["half"], r["ways"]
     log.info("Straßen: %d (%s)", len(out), ", ".join(f"{k} {v} km" for k, v in stats["km"].items()))
     return out, stats

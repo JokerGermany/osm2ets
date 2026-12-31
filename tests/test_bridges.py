@@ -30,9 +30,9 @@ def test_clearance_and_ramps(tmp_path, profile):
                                         (12, [11, 13], {"highway": "service"})])
     p = np.array(c["points"])
     assert c["osm"] == "w10" and c["lowers"] and np.abs(p[:, 0]).max() < 5       # Gitter leicht gedreht
-    # Fahrbahn auf 0: Überbau 1,7 m, licht 4,5 m; danach höchstens 8 % bis ans Gelände
+    # Fahrbahn auf 0: Überbau 1,7 m, licht 4,7 m; danach höchstens 8 % bis ans Gelände
     deep = p[np.abs(p[:, 2]) < 9, 1]
-    assert deep.max() < -6.18 and deep.min() > -6.6
+    assert deep.max() < -6.38 and deep.min() > -6.8
     for side in (p[p[:, 2] < -40], p[p[:, 2] > 40]):
         assert np.abs(np.diff(side[:, 1]) / np.diff(side[:, 2])).max() < 0.09
 
@@ -41,11 +41,11 @@ def test_kinds(tmp_path, profile):
     def level(tags):
         c, = _crossings(tmp_path, profile, [(10, [10, 11, 12], tags)])
         return round(min(p[1] for p in c["points"]), 1), c["lowers"]
-    for tags, y in (({"maxheight": "3.8"}, -5.5), ({"maxheight": "default"}, -6.2)):
+    for tags, y in (({"maxheight": "3.8"}, -5.5), ({"maxheight": "default"}, -6.4)):
         got, lowers = level({"highway": "primary", **tags})        # gebaute Straße: ihr Längsprofil
         assert lowers and y - 0.4 < got <= y
     assert level({"railway": "rail"}) == (-7.4, True)
-    assert level({"highway": "path"}) == (-4.7, True)
+    assert level({"highway": "path"}) == (-6.4, True)
     assert level({"waterway": "stream"})[1] is False
 
 
@@ -64,6 +64,30 @@ def test_roads_below_are_built(tmp_path, profile):
     assert [sorted(r["osm"]) for r in st] == [[10, 11]] and not st[0]["oneway"] and st[0]["lanes"] == 2
     track = [r for r in roads if r["highway"] == "track"]
     assert track and not track[0]["paved"] and not [r for r in roads if r["highway"] == "tertiary"]
+
+
+def test_maxheight_counts_only_for_its_way(tmp_path, profile):
+    def low(first, below):
+        ways = [(10, [10, 11], {"highway": "secondary", **first}), (11, [11, 12], {"highway": "secondary", **below})]
+        r, = [r for r in _roads(tmp_path, profile, ways) if r["highway"] == "secondary"]
+        return min(p[1] for p in r["line"] if abs(p[2]) < 9)
+    assert -6.8 < low({"maxheight": "3.8"}, {}) <= -6.38
+    assert -5.9 < low({}, {"maxheight": "3.8"}) <= -5.48
+
+
+def test_bridge_spans_the_way_below(tmp_path, profile):
+    def spans(x):
+        extra = {30: pt(x, -300), 31: pt(x, 300)}
+        r = _roads(tmp_path, profile, [(10, [30, 31], {"highway": "path"})], extra)[0]
+        (a, b), = r["bridges"]
+        c, = r["crossings"]
+        line = np.array(r["line"])
+        at = np.interp([a, b], np.r_[0, np.cumsum(np.hypot(*np.diff(line[:, [0, 2]], axis=0).T))], line[:, 0])
+        return at[0], at[1], c["half"]
+    a, b, _ = spans(0)
+    assert abs(a + 20) < 1 and abs(b - 20) < 1                                    # genug Platz: Länge aus OSM
+    a, b, half = spans(18)                                                        # Weg 2 m vor dem Widerlager
+    assert abs(a + 20) < 1 and b > 18 + half + 6.4 / 3 and b < 30
 
 
 def test_minor_road_stops_at_junction(tmp_path, profile):

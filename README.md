@@ -143,9 +143,11 @@ The same rules for all roads, without special cases:
   game. Bridges up to 140 m are one road piece with abutments at both ends. Longer ones carry only the centre part of the model in
   between, otherwise there would be an abutment at every joint. Pillars stand from 60 m of length on, beside the ways below,
   on common axes for both carriageways; tall bridges have one per carriageway and spans of up to 60 m.
-- **Underpasses** (`bridges.py`): elevation models fill short underpasses. Below every bridge 4.5 m of height therefore stay free above
-  roads and tracks from OSM (`maxheight=*` takes precedence), 5.7 m above railways, 3 m above foot and cycle paths. To both sides the
-  terrain rises again by at most 8 %.
+- **Underpasses** (`bridges.py`): elevation models fill short underpasses. Below every bridge the height from `maxheight=*` therefore stays
+  free above roads and paths from OSM, without a value 4.7 m as for new bridges (the required minimum is 4.5 m), 5.7 m above railways.
+  The superstructure is assumed to be 1.7 m deep. To both sides the terrain rises again by at most 8 %.
+  The height applies across the full width of the way. Where a bridge ends so close to it in OSM that the abutment slope would
+  reach in, the bridge is extended by up to 20 m.
 
 - **Roads below the bridges** (`below_bridges`): at every node they continue in the straightest way of the same class and number.
   Templates `ger1` (classified roads), `ger4` (narrow) and `blke27` (gravel). Turn lanes belong to the junctions. At a more

@@ -216,10 +216,10 @@ public static class Bridges
 
     // ------------------------------------------------------------------ Durchfahrten
 
-    /// <summary>Höchste erlaubte Geländehöhe in den Durchfahrten: ebene Sohle, daneben Böschung 1:1,5.</summary>
+    /// <summary>Höchste erlaubte Geländehöhe in den Durchfahrten: ebene Sohle und <see cref="Beside"/> m daneben, dann Böschung 1:1,5.</summary>
     internal sealed class Passages
     {
-        const float Cell = 16f, Slope = 1.5f, Reach = 14f;
+        const float Cell = 16f, Slope = 1.5f, Reach = 14f, Beside = 1f;
         readonly List<(Vector3 A, Vector3 B, float Half)> segs = [];
         readonly Dictionary<(int, int), List<int>> cells = [];
 
@@ -247,7 +247,7 @@ public static class Bridges
             {
                 var (a, b, half) = segs[i];
                 float d = Vector2.Distance(p, Nearest(p, new(a.X, a.Z), new(b.X, b.Z), out float u));
-                if (d < half + Reach) y = MathF.Min(y, a.Y + (b.Y - a.Y) * u + MathF.Max(0, d - half) / Slope);
+                if (d < half + Reach) y = MathF.Min(y, a.Y + (b.Y - a.Y) * u + MathF.Max(0, d - half - Beside) / Slope);
             }
             return y;
         }
