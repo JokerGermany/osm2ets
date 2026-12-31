@@ -20,6 +20,8 @@ var tests = new List<(string Name, Action Body)>
     ("Wasserläufe: Bach im Hang bergab, Rinne im Raster, Wasser-Items", WaterwayInMap),
     ("Straßen: Stücke auf der Linie, Spurmitte auf OSM, Knoten durchgehend", RoadOnLine),
     ("Straßen: Gelände nie über der Fahrbahn, am Rand auf ihrer Höhe, unter Brücken tiefer", RoadTerrain),
+    ("Brücken: Überbau und Geländer, kurze in einem Stück, lange nur an den Enden mit Widerlager", BridgeBodies),
+    ("Brücken: Durchfahrt frei, Stützen in gleichen Feldern neben den unteren Wegen", BridgePassage),
     ("Wald: Waldwände an Rändern und Lichtungen, innen leer", ForestWalls),
     ("Baumreihe: Bögen an der Reihe, am Wasser unterbrochen", TreeRowAsCurve),
     ("Einzelbaum: Modell nach Gattung/Blattwerk/Höhe, skaliert; aus dem Wasser geschoben", SingleTrees),
@@ -111,9 +113,9 @@ static void RejectsOtherFormats()
     {
         string? Error(string json) { File.WriteAllText(path, json); try { IntermediateFile.Load(path); return null; } catch (InvalidDataException ex) { return ex.Message; } }
         Check(Error("""{"format":"osm2ets/intermediate","version":1,"roads":[]}""")?.Contains("Formatversion 1") == true, "Fassung 1 angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":3}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
-        Check(Error("""{"format":"x","version":3}""")?.Contains("Format") == true, "fremdes Format angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":3,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
+        Check(Error("""{"format":"osm2ets/intermediate","version":4}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
+        Check(Error("""{"format":"x","version":4}""")?.Contains("Format") == true, "fremdes Format angenommen");
+        Check(Error("""{"format":"osm2ets/intermediate","version":4,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
     }
     finally { File.Delete(path); }
 }
@@ -450,6 +452,51 @@ static void RoadTerrain()
             }
         }
     Check(index.Distance(new((float)input.Roads[0].Line[10][0], (float)input.Roads[0].Line[10][2])) < 0, "Punkt auf der Fahrbahn nicht erkannt");
+}
+
+/// <summary>Gerade Straße nach Osten, x −60…460, z 0, Höhe 10, eine Brücke.</summary>
+static RoadEntry Straight(double from, double to, int lanes = 2) => new()
+{
+    Osm = [1], Highway = "motorway", Lanes = lanes, Bridges = [[from, to]],
+    Line = [.. Enumerable.Range(0, 105).Select(k => new double[] { -60 + k * 5, 10, 0 })],
+};
+
+static void BridgeBodies()
+{
+    foreach (int lanes in new[] { 2, 3 })
+    {
+        var input = Land((x, z) => 0); input.Roads = [Straight(200, 230, lanes)];
+        var decks = MapWriter.Build(input).Map.MapItems.Values.OfType<Road>().Where(r => r.Right.Terrain.Size == 0).ToList();
+        Check(decks.Count == 1 && MathF.Abs(decks[0].Length - 30) < 0.1f, "kurze Brücke nicht in einem Stück");
+        var look = Roads.LookFor(lanes); var (l, r) = (decks[0].Left.Railings, decks[0].Right.Railings);
+        Check(l.Models[1].Model.ToString() == (lanes == 2 ? "dlc_it_13" : "dlc_it_4") && l.Models[1].Offset == 0 && !l.CenterPartOnly, "Überbau");
+        Check(MathF.Abs(l.Models[0].Offset - look.Left - 1) < 0.02f && MathF.Abs(r.Models[0].Offset - 9) < 0.02f, "Lage der Geländer");
+    }
+    var lang = Land((x, z) => -20); lang.Roads = [Straight(50, 400)];
+    var map = MapWriter.Build(lang).Map;
+    var parts = map.MapItems.Values.OfType<Road>().Where(r => r.Right.Terrain.Size == 0).OrderBy(r => r.Node.Position.X).ToList();
+    Check(parts.Count >= 5 && !parts[0].Left.Railings.CenterPartOnly && !parts[^1].Left.Railings.CenterPartOnly && parts[1..^1].All(r => r.Left.Railings.CenterPartOnly), "Widerlager an den Stößen");
+    Check(map.MapItems.Values.OfType<Road>().Where(r => r.Right.Terrain.Size > 0).All(r => r.Left.Railings.Models.All(m => m.Model.ToString() == "")), "Überbau neben der Brücke");
+}
+
+static void BridgePassage()
+{
+    // Gelände auf Fahrbahnhöhe: Der Durchlass entsteht erst durch den unteren Weg
+    var input = Land((x, z) => 9.9f); var road = Straight(200, 280);
+    road.Crossings = [new() { Kind = "secondary", Half = 5, Points = [[180, 9.9, -90], [180, 3.8, -13], [180, 3.8, 13], [180, 9.9, 90]] }];
+    input.Roads = [road];
+    var map = MapWriter.Build(input).Map; var g = new Ground(map);
+    for (float z = -13; z <= 13; z++)
+        for (float x = 176; x <= 184; x++) Check(g.At(new(x, z)) <= 3.9f, $"Durchfahrt bei {x},{z}: {g.At(new(x, z))}");
+    for (float x = 142; x <= 218; x++) Check(g.At(new(x, 0)) <= 10 - 1.5f, $"Gelände im Überbau bei {x}");
+    Check(g.At(new(180, 100)) is { } far && MathF.Abs(far - 9.9f) < 0.1f, "Gelände außerhalb verändert");
+
+    var hoch = Land((x, z) => 0); var b = Straight(100, 240); b.Crossings = [new() { Kind = "secondary", Half = 5, Points = [[110, 3.8, -50], [110, 3.8, 50]] }];
+    hoch.Roads = [b];
+    var at = MapWriter.Build(hoch).Map.MapItems.Values.OfType<Sign>().Select(s => s.Node.Position).OrderBy(p => p.X).ToList();
+    Check(at.Count == 3 && at.All(p => MathF.Abs(p.X - 110) >= 6.7f && MathF.Abs(p.Z - 1.7f) < 0.05f), $"Stützen: {string.Join(" ", at)}");
+    var ends = new List<float> { 40 }; ends.AddRange(at.Select(p => p.X)); ends.Add(180);
+    Check(ends.Zip(ends.Skip(1)).All(p => p.Second - p.First <= 45.1f), "Feld zu lang");
 }
 
 static void ForestWalls()

@@ -9,7 +9,7 @@ namespace Osm2Ets.Writer;
 /// Straßen genau auf der OSM-Linie: Die Mitte der Fahrspuren liegt auf der glatten Linie des Zwischenformats
 /// (<see cref="Line"/>), Straßenstücke des Spiels bilden sie nach (<see cref="Fit"/>). Das Gelände richtet sich nach der
 /// Fahrbahn, nie umgekehrt (<see cref="Index"/>): neben ihr auf Fahrbahnhöhe, dann stetig in das Geländeraster.
-/// Brücken tragen nur die Fahrbahn; das Gelände bleibt darunter, wie es ist, aber mindestens <see cref="Drop"/> tiefer.
+/// Brücken siehe <see cref="Bridges"/>.
 /// </summary>
 public static class Roads
 {
@@ -96,11 +96,11 @@ public static class Roads
         }
     }
 
-    static (Vector3 P, Vector3 D) Hermite(Vector3 a, Vector3 ta, Vector3 b, Vector3 tb, float u) =>
+    internal static (Vector3 P, Vector3 D) Hermite(Vector3 a, Vector3 ta, Vector3 b, Vector3 tb, float u) =>
         (HermiteSpline.Interpolate(a, b, ta, tb, u), HermiteSpline.Derivative(a, b, ta, tb, u));
 
     /// <summary>Kurve eines Straßenstücks wie im Spiel: Tangenten so lang wie der Knotenabstand.</summary>
-    static (Vector3 P, Vector3 D) Piece((Vector3 P, Vector3 T) a, (Vector3 P, Vector3 T) b, float u)
+    internal static (Vector3 P, Vector3 D) Piece((Vector3 P, Vector3 T) a, (Vector3 P, Vector3 T) b, float u)
     {
         float l = Vector3.Distance(a.P, b.P);
         return Hermite(a.P, a.T * l, b.P, b.T * l, u);
@@ -117,6 +117,7 @@ public static class Roads
         for (int k = 0; k + 1 < breaks.Count; k++)
         {
             float at = breaks[k], end = breaks[k + 1];
+            if (line.Bridge((at + end) / 2)) { res.AddRange(Bridges.Pieces(line, at, end)); continue; }
             while (end - at > 1e-3f)
             {
                 float len = MathF.Min(MaxPiece, end - at);
@@ -130,7 +131,8 @@ public static class Roads
         return res;
     }
 
-    static bool Follows(Line line, float from, float to)
+    /// <summary>Bleibt ein Stück von <paramref name="from"/> bis <paramref name="to"/> dicht genug an der Linie?</summary>
+    internal static bool Follows(Line line, float from, float to, float maxAside = MaxAside, float maxHeight = MaxHeight)
     {
         var a = line.Node(from); var b = line.Node(to);
         int n = Math.Max(4, (int)((to - from) / 5));
@@ -141,7 +143,7 @@ public static class Roads
             var c = line.Node(from + (to - from) * u);
             var d = new Vector2(p.X - c.P.X, p.Z - c.P.Z); var t = Vector2.Normalize(new Vector2(c.T.X, c.T.Z));
             float along = Vector2.Dot(d, t);
-            if (MathF.Abs(d.X * t.Y - d.Y * t.X) > MaxAside || MathF.Abs(p.Y - c.P.Y - along * c.T.Y) > MaxHeight) return false;
+            if (MathF.Abs(d.X * t.Y - d.Y * t.X) > maxAside || MathF.Abs(p.Y - c.P.Y - along * c.T.Y) > maxHeight) return false;
         }
         return true;
     }
@@ -168,9 +170,12 @@ public static class Roads
 
         /// <summary>Senkt eine Geländehöhe in die Gewässer ab (x, z, h) → h.</summary>
         public Func<float, float, float, float> Wet = (_, _, h) => h;
+        /// <summary>Durchfahrten unter den Brücken.</summary>
+        readonly Bridges.Passages passages;
 
-        public Index(IEnumerable<RoadEntry> roads)
+        public Index(IReadOnlyList<RoadEntry> roads)
         {
+            passages = new(roads.SelectMany(r => r.Crossings));
             foreach (var line in roads.Select(e => new Line(e)))
             {
                 var nodes = Fit(line);
@@ -294,19 +299,42 @@ public static class Roads
 
         float Surface(List<Hit> near, float x, float z, float h)
         {
-            if (near.Count == 0) return UnderBridge(x, z, Wet(x, z, h));
+            if (near.Count == 0) return Below(x, z, near, Wet(x, z, h));
             // Gewässer schneiden in den Damm ein, aber nie bis an die Fahrbahn
             float g = Blend(near, h), k = Math.Clamp((near.Min(n => n.Edge) - Flat) / (Side - Flat), 0, 1);
-            return UnderBridge(x, z, g + (Wet(x, z, g) - g) * k);
+            return Below(x, z, near, g + (Wet(x, z, g) - g) * k);
         }
 
-        /// <summary>Unter einer Brücke und bis <see cref="DropFull"/> neben ihr liegt das Gelände mindestens <see cref="Drop"/> tiefer als
-        /// ihre Fahrbahn, weiter außen steigt diese Grenze 1:1 an.</summary>
-        float UnderBridge(float x, float z, float y)
+        /// <summary>Grenzen unter den Brücken: Das Gelände liegt unter dem Überbau und lässt die Durchfahrten frei. Neben der Straße
+        /// steigt es höchstens 1:1 zu ihrem Rand an, unter der Brücke bis 3:1 zum Widerlager.</summary>
+        float Below(float x, float z, List<Hit> near, float y)
         {
+            float low = passages.Level(x, z), aside = Reach;
             foreach (var n in Near(new(x, z), true))
-                if (n.Bridge && n.Beyond == 0) y = MathF.Min(y, n.Y - Drop + MathF.Max(0, n.Edge - DropFull));
-            return y;
+                if (n.Bridge && n.Beyond == 0)
+                {
+                    aside = MathF.Min(aside, n.Edge);
+                    y = MathF.Min(y, n.Y - Bridges.Under + MathF.Max(0, n.Edge - 1.5f));
+                }
+            if (low >= y) return y;
+            float steep = 3 - 2 * Math.Clamp(aside / 3, 0, 1);
+            foreach (var n in near) low = MathF.Max(low, n.Y - steep * MathF.Max(0, n.Edge - 0.5f));
+            return MathF.Min(y, low);
+        }
+
+        /// <summary>Platz links der Fahrbahn bis zur nächsten anderen Fahrbahn (m, höchstens <see cref="Reach"/>) über die Brücke, zu der ein Stück gehört.</summary>
+        internal float RoomLeft(int road, int piece)
+        {
+            var (line, nodes, _) = Lines[road];
+            float at = (nodes[piece] + nodes[piece + 1]) / 2, room = Reach;
+            var bridge = line.Entry.Bridges.First(b => at > b[0] && at < b[1]);
+            for (float s = (float)bridge[0]; s <= bridge[1]; s += Step)
+            {
+                var (p, d) = line.Node(s); var t = Vector2.Normalize(new Vector2(d.X, d.Z));
+                foreach (var n in Near(new Vector2(p.X, p.Z) + new Vector2(t.Y, -t.X) * line.Look.Left, true))
+                    if (n.Road != road) room = MathF.Min(room, n.Edge);
+            }
+            return room;
         }
 
         static float Blend(List<Hit> near, float h)
@@ -358,7 +386,7 @@ public static class Roads
         /// <summary>Rechtecke entlang der Fahrbahnen für feine Geländereihen.</summary>
         public List<(Vector2 Min, Vector2 Max, bool Fine)> ZoneRects()
         {
-            var res = new List<(Vector2, Vector2, bool)>();
+            var res = passages.ZoneRects();
             foreach (var p in parts)
             {
                 var r = new Vector2(MathF.Max(p.Q.Max(q => q.Left), p.Right) + Reach);
@@ -375,12 +403,12 @@ public static class Roads
     // ------------------------------------------------------------------ Karte
 
     /// <param name="Aside">Größter Abstand eines OSM-Punkts von der Fahrspurmitte (m).</param>
-    public sealed record Result(int Items, Dictionary<string, float> Km, int Bridges, float Aside, float Radius);
+    public sealed record Result(int Items, Dictionary<string, float> Km, int Bridges, int Pillars, float Aside, float Radius);
 
     /// <summary>Straßen setzen; <paramref name="raw"/> liefert die Geländehöhe ohne Straßen und Gewässer.</summary>
     public static Result Emit(Map map, Index index, Func<float, float, float> raw)
     {
-        int items = 0, bridges = 0; float aside = 0, radius = float.PositiveInfinity;
+        int items = 0, bridges = 0, pillars = 0; float aside = 0, radius = float.PositiveInfinity;
         var km = new Dictionary<string, float>();
         for (int id = 0; id < index.Lines.Count; id++)
         {
@@ -400,6 +428,7 @@ public static class Roads
                 r.Right.LeftEdge = shoulder[i] ? Shoulder : "";
                 r.Right.RightEdge = Shoulder;
                 r.ViewDistance = 1400;
+                if (bridge) Bridges.Dress(r, line, nodes[i], nodes[i + 1], index.RoomLeft(id, i));
                 foreach (var side in new[] { r.Left.Terrain, r.Right.Terrain })
                 {
                     side.Noise = TerrainNoise.Percent0;
@@ -425,8 +454,9 @@ public static class Roads
             foreach (var o in e.Points)
                 if (Aside(line, at, o) is var d && d > aside) aside = d;
             items += made.Count;
+            pillars += Bridges.Pillars(map, line, index.Ground, raw);
         }
-        return new(items, km, bridges, aside, radius);
+        return new(items, km, bridges, pillars, aside, radius);
     }
 
     /// <summary>Eckpunkte des Geländestreifens in Weltachsen ab dem Anfangsknoten; Reihe 0 setzt das Spiel an den Modellrand.</summary>

@@ -65,7 +65,7 @@ def report_text(model: dict) -> str:
     ]
     ro = s["roads"]
     if ro["roads"]:
-        lines.append(f"Straßen:       {ro['roads']} aus {ro['ways']} Wegen, {ro['bridges']} Brücken: "
+        lines.append(f"Straßen:       {ro['roads']} aus {ro['ways']} Wegen, {ro['bridges']} Brücken über {ro['crossings']} Wege, Gleise und Gewässer: "
                      + ", ".join(f"{k} {v} km" for k, v in ro["km"].items())
                      + f"; Linie höchstens {ro['max_offset_m']} m neben den OSM-Punkten")
     fo = s["forests"]

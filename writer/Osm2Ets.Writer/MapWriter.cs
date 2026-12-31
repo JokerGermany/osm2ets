@@ -30,7 +30,7 @@ public static class MapWriter
         float Closed(Vector2 p) => MathF.Max(MathF.Max(water.Distance(p), waterways.Distance(p)), 1 - roads.Distance(p));
 
         var ro = Roads.Emit(map, roads, grid.HeightAt);
-        infos.Add($"Straßen: {input.Roads.Count} in {ro.Items} Stücken, {ro.Bridges} Brücken (nur Fahrbahn){Kinds(ro.Km, "0.0", " km")}" +
+        infos.Add($"Straßen: {input.Roads.Count} in {ro.Items} Stücken, {ro.Bridges} Brücken mit {ro.Pillars} Stützen{Kinds(ro.Km, "0.0", " km")}" +
                   (ro.Items > 0 ? $"; höchstens {ro.Aside:0.00} m neben den OSM-Punkten, engster Radius {ro.Radius:0} m" : ""));
         grid.Post = roads.Fill;
         var tf = TerrainFill.Build(map, grid, [.. water.ZoneRects(), .. waterways.ZoneRects(), .. roads.ZoneRects()]);

@@ -23,7 +23,7 @@ im Branch `old`.
 | Teil | aus OSM bzw. Höhenmodell |
 |---|---|
 | Gelände | Höhenmodell (`--dem`, `--dtm`), Raster 10 m |
-| Autobahnen | Richtungsfahrbahnen genau auf der OSM-Linie, mit Dämmen, Einschnitten und einfachen Brücken |
+| Autobahnen | Richtungsfahrbahnen genau auf der OSM-Linie, mit Dämmen, Einschnitten und Brücken |
 | Bodenmaterial | Äcker, Wiesen, Rasen, Höfe, Obst- und Rebanlagen, Heide, Gebüsch, offener Boden |
 | Wasserflächen | Teiche, Becken, Seen, Schwimmbecken, Flussflächen |
 | Wasserläufe | Flüsse, Kanäle, Bäche, Gräben |
@@ -138,7 +138,13 @@ Eine Regel für alle Richtungsfahrbahnen, ohne Sonderfälle:
 - **Stücke** (`Roads.cs`): Straßenstücke des Spiels bis 100 m, höchstens 5 cm neben der Linie. Vorlagen `ger13` (2 Spuren) und
   `ger16` (3 Spuren).
 - **Gelände**: Es richtet sich nach der Fahrbahn: am Rand auf Fahrbahnhöhe, nach 16 m wieder auf dem Raster. Unter Brücken liegt es
-  mindestens 1 m tiefer als die Fahrbahn. Brücken sind bisher nur Fahrbahn, ohne Bauwerk und Geländer.
+  mindestens 1,9 m tiefer als die Fahrbahn.
+- **Brücken** (`Bridges.cs`): Überbau, Geländer und Stützen wie an den deutschen Autobahnbrücken der SCS-Karte, alles aus dem
+  Grundspiel. Brücken bis 140 m sind ein Straßenstück mit Widerlagern an beiden Enden. Längere tragen dazwischen nur das
+  Mittelteil des Modells, sonst stünde an jedem Stoß ein Widerlager. Stützen gibt es ab 60 m Länge, neben den unteren Wegen.
+- **Durchfahrten** (`bridges.py`): Höhenmodelle schütten kurze Unterführungen zu. Unter jeder Brücke bleibt deshalb über Straßen
+  und Wegen aus OSM 4,5 m Höhe frei (`maxheight=*` geht vor), über Gleisen 5,7 m, über Fuß- und Radwegen 3 m. Nach beiden Seiten
+  steigt das Gelände mit höchstens 8 % wieder an.
 
 `roads.classes` im Profil bestimmt, welche `highway`-Werte gebaut werden.
 
@@ -158,10 +164,10 @@ Eine Regel für alle Richtungsfahrbahnen, ohne Sonderfälle:
 
 Aussehen der Materialien, Wasserfarben und Tiefen sind Annahmen und teils nicht im Spiel geprüft.
 
-## Zwischenformat (`osm2ets/intermediate`, Version 3)
+## Zwischenformat (`osm2ets/intermediate`, Version 4)
 
 JSON mit `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` zeilenweise von Norden), `roads` (`line` [x, y, z], `lanes`,
-`bridges` in Metern entlang der Linie), `forests`, `tree_rows`,
+`bridges` in Metern entlang der Linie, `crossings` = was darunter hindurchführt), `forests`, `tree_rows`,
 `trees`, `landcover`, `water` und `waterways`; Koordinaten [x, z] in Spielmetern. Dateien älterer Versionen nimmt der Writer nicht an.
 
 ## Tests

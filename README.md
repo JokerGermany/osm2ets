@@ -23,7 +23,7 @@ depots, buildings and railway tracks are still missing and are being rebuilt ste
 | Part | from OSM or the elevation model |
 |---|---|
 | Terrain | elevation model (`--dem`, `--dtm`), 10 m grid |
-| Motorways | carriageways exactly on the OSM line, with embankments, cuttings and simple bridges |
+| Motorways | carriageways exactly on the OSM line, with embankments, cuttings and bridges |
 | Ground material | fields, meadows, lawns, farmyards, orchards and vineyards, heath, scrub, bare ground |
 | Water areas | ponds, basins, lakes, swimming pools, river areas |
 | Watercourses | rivers, canals, streams, ditches |
@@ -136,8 +136,14 @@ One rule for all carriageways, without special cases:
 - **Height**: smoothed profile of the terrain model below the line; across bridges it continues the slope of both sides.
 - **Pieces** (`Roads.cs`): game road pieces of up to 100 m, at most 5 cm beside the line. Templates `ger13` (2 lanes) and `ger16`
   (3 lanes).
-- **Terrain**: it follows the carriageway: road height at the edge, back on the grid after 16 m. Below bridges it lies at least 1 m
-  under the deck. Bridges are only a carriageway so far, without structure or railings.
+- **Terrain**: it follows the carriageway: road height at the edge, back on the grid after 16 m. Below bridges it lies at least 1.9 m
+  under the deck.
+- **Bridges** (`Bridges.cs`): superstructure, railings and pillars as on the German motorway bridges of the SCS map, all from the base
+  game. Bridges up to 140 m are one road piece with abutments at both ends. Longer ones carry only the centre part of the model in
+  between, otherwise there would be an abutment at every joint. Pillars stand from 60 m of length on, beside the ways below.
+- **Underpasses** (`bridges.py`): elevation models fill short underpasses. Below every bridge 4.5 m of height therefore stay free above
+  roads and tracks from OSM (`maxheight=*` takes precedence), 5.7 m above railways, 3 m above foot and cycle paths. To both sides the
+  terrain rises again by at most 8 %.
 
 `roads.classes` in the profile selects the `highway` values that are built.
 
@@ -156,10 +162,10 @@ One rule for all carriageways, without special cases:
 
 The look of materials, water colours and depths are assumptions and partly untested in the game.
 
-## Intermediate format (`osm2ets/intermediate`, version 3)
+## Intermediate format (`osm2ets/intermediate`, version 4)
 
 JSON with `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` row by row from the north), `roads` (`line` [x, y, z], `lanes`,
-`bridges` in metres along the line), `forests`, `tree_rows`,
+`bridges` in metres along the line, `crossings` = what passes below), `forests`, `tree_rows`,
 `trees`, `landcover`, `water` and `waterways`; coordinates [x, z] in game metres. The writer rejects files of older versions.
 
 ## Tests

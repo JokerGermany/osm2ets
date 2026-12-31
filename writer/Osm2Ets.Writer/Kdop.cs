@@ -169,6 +169,9 @@ public static class Kdop
                 }
                 else a.Pad(50, 60, 60);
                 break;
+            case Sign:
+                a.Pad(10, 60, 10);      // Brückenstützen
+                break;
             case Curve c:
                 a.Pad(10 + Bulge * Chord(c.Node, c.ForwardNode), 20, 45);
                 break;

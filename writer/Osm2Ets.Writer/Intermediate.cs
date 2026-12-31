@@ -3,11 +3,11 @@ using System.Text.Json;
 
 namespace Osm2Ets.Writer;
 
-/// <summary>Zwischenformat von osm2ets (osm2ets/intermediate, Version 3: Landschaft und Straßen).</summary>
+/// <summary>Zwischenformat von osm2ets (osm2ets/intermediate, Version 4: Landschaft und Straßen).</summary>
 public sealed class IntermediateFile
 {
     public const string ExpectedFormat = "osm2ets/intermediate";
-    public const int ExpectedVersion = 3;
+    public const int ExpectedVersion = 4;
 
     public string Format { get; set; } = "";
     public int Version { get; set; }
@@ -97,6 +97,21 @@ public sealed class RoadEntry
     public List<double[]> Line { get; set; } = [];
     /// <summary>Brücken [von, bis] in Metern entlang <see cref="Line"/>.</summary>
     public List<double[]> Bridges { get; set; } = [];
+    /// <summary>Wege, Gleise und Gewässer unter den Brücken.</summary>
+    public List<CrossingEntry> Crossings { get; set; } = [];
+}
+
+/// <summary>Was unter einer Brücke hindurchführt.</summary>
+public sealed class CrossingEntry
+{
+    public string Osm { get; set; } = "";
+    public string Kind { get; set; } = "";
+    /// <summary>Halbe Breite der Sohle (m).</summary>
+    public double Half { get; set; } = 4.5;
+    /// <summary>Das Gelände liegt höchstens auf den Höhen von <see cref="Points"/> (Gewässer senken nichts ab).</summary>
+    public bool Lowers { get; set; } = true;
+    /// <summary>Punkte [x, y, z] entlang des unteren Wegs.</summary>
+    public List<double[]> Points { get; set; } = [];
 }
 
 /// <summary>Wald aus OSM (landuse=forest, natural=wood, landcover=trees): Außenring und Lichtungen in

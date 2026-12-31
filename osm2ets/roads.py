@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Straßen aus OSM: ``roads[]`` mit ``osm`` (Weg-IDs), ``highway``, ``ref``, ``lanes``, ``line`` (Mitte der
 durchgehenden Spuren in Fahrtrichtung, gleichmäßig etwa alle 5 m [x, y, z] in Spielkoordinaten), ``bridges`` (Abschnitte
-[von, bis] in Metern entlang ``line``) und ``points`` (die OSM-Punkte [x, z], zur Kontrolle).
+[von, bis] in Metern entlang ``line``), ``crossings`` (was darunter hindurchführt, siehe bridges.py) und ``points`` (die OSM-Punkte [x, z], zur Kontrolle).
 
 ``line`` ist die glatte Kurve durch die OSM-Punkte: Ihre Krümmung ändert sich so gleichmäßig wie möglich, dabei weicht
 sie nur wenige Dezimeter ab (``max_offset_m`` im Bericht). Eine Kurve genau durch jeden Punkt schlingerte, weil die
@@ -19,6 +19,8 @@ import re
 
 import numpy as np
 import osmium
+
+from .bridges import add_crossings
 
 log = logging.getLogger(__name__)
 
@@ -204,7 +206,7 @@ def _runs(mask: np.ndarray) -> list:
 
 def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=None) -> tuple[list, dict]:
     cfg = getattr(profile, "roads", None) or {}
-    stats = {"ways": 0, "roads": 0, "km": {}, "bridges": 0, "max_offset_m": 0.0}
+    stats = {"ways": 0, "roads": 0, "km": {}, "bridges": 0, "crossings": 0, "max_offset_m": 0.0}
     if not cfg.get("enabled"):
         return [], stats
     rd = _Reader(set(cfg["classes"]))
@@ -238,5 +240,6 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
             stats["km"][key] = round(stats["km"].get(key, 0) + km, 2)
             stats["bridges"] += len(bridges)
     stats["roads"] = len(out)
+    stats["crossings"] = add_crossings(input_path, out, profile, projector, (lambda p: _grid_heights(grid, p)) if grid else (lambda p: np.zeros(len(p))))
     log.info("Straßen: %d (%s)", len(out), ", ".join(f"{k} {v} km" for k, v in stats["km"].items()))
     return out, stats
