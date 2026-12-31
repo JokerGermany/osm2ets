@@ -87,11 +87,11 @@ def parse_profile(data: dict, source: str = "<profil>") -> Profile:
     ro = data.get("roads") or {}
     if not isinstance(ro, dict):
         raise ConfigError("roads: YAML-Objekt erwartet")
-    classes = ro.get("classes", ["motorway"])
-    if not isinstance(classes, list) or not all(isinstance(k, str) for k in classes):
-        raise ConfigError("roads.classes: Liste von highway-Werten erwartet")
-    roads = {"enabled": bool(ro.get("enabled", True)), "classes": list(classes),
-             "below_bridges": bool(ro.get("below_bridges", True)),
+    level = str(ro.get("level", "L1")).upper()
+    if level not in ("L1", "L2", "L3", "L4", "L5"):
+        raise ConfigError("roads.level: L1 bis L5 erwartet")
+    roads = {"enabled": bool(ro.get("enabled", True)), "level": level,
+             "near_m": float(ro.get("near_m", 60)), "sight_m": float(ro.get("sight_m", 300)),
              "skip": {hw: {k: [str(x) for x in v] for k, v in tags.items()} for hw, tags in (ro.get("skip") or {}).items()}}
 
     fo = data.get("forests") or {}

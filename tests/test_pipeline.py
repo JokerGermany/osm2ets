@@ -107,7 +107,7 @@ def test_command_line_writes_all_files(tmp_path, capsys):
     m = json.loads((tmp_path / "out/map.ets.json").read_text(encoding="utf-8"))
     assert m["format"] == "osm2ets/intermediate" and not any(k.startswith("_") for k in m)
     gj = json.loads((tmp_path / "out/map.geojson").read_text(encoding="utf-8"))
-    assert {f["properties"]["layer"] for f in gj["features"]} == {"forests", "landcover", "water", "trees", "roads"}
+    assert {f["properties"]["layer"] for f in gj["features"]} == {"forests", "landcover", "water", "trees"}
     ring = next(f for f in gj["features"] if f["properties"]["layer"] == "water")["geometry"]["coordinates"][0]
     assert ring[0] == ring[-1] and any(np.allclose(p, pt(200, 50), atol=2e-7) for p in ring)
     assert main(["build", "-i", str(tmp_path / "fehlt.osm"), "-o", str(tmp_path)]) == 2

@@ -11,6 +11,7 @@ BBOX = (*pt(-600, -400), *pt(600, 400))
 
 def _roads(tmp_path, profile, ways, extra=None):
     profile.origin_lonlat = pt(0, 0)
+    profile.roads["level"] = "L5"
     nodes = {1: pt(-500, 0), 2: pt(-20, 0), 3: pt(20, 0), 4: pt(500, 0), 10: pt(0, -300), 11: pt(0, -30), 12: pt(0, 300), 13: pt(200, -30)}
     nodes.update(extra or {})
     mw = {"highway": "motorway", "oneway": "yes", "lanes": "2"}
@@ -54,7 +55,6 @@ def test_ways_above_do_not_count(tmp_path, profile):
 
 
 def test_roads_below_are_built(tmp_path, profile):
-    profile.roads["classes"] = ["motorway"]
     ways = [(10, [10, 11], {"highway": "secondary", "ref": "St 1"}), (11, [11, 12], {"highway": "secondary", "ref": "St 1", "lanes": "3"}),
             (12, [11, 13], {"highway": "secondary", "ref": "St 2"}), (13, [14, 15, 16], {"highway": "track"}),
             (14, [17, 18], {"highway": "tertiary"})]
@@ -62,9 +62,9 @@ def test_roads_below_are_built(tmp_path, profile):
     extra = {14: pt(-12, -200), 15: pt(-12, 100), 16: pt(60, 200), 17: pt(300, -200), 18: pt(300, -100), 12: pt(0, 300)}
     roads = _roads(tmp_path, profile, ways, extra)
     st = [r for r in roads if r["highway"] == "secondary"]
-    assert [sorted(r["osm"]) for r in st] == [[10, 11]] and not st[0]["oneway"] and st[0]["lanes"] == 2
+    assert [sorted(r["osm"]) for r in st] == [[10, 11], [12]] and not st[0]["oneway"] and st[0]["lanes"] == 2
     track = [r for r in roads if r["highway"] == "track"]
-    assert track and not track[0]["paved"] and not [r for r in roads if r["highway"] == "tertiary"]
+    assert track and not track[0]["paved"]
 
 
 def test_maxheight_counts_only_for_its_way(tmp_path, profile):

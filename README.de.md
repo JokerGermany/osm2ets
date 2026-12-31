@@ -16,7 +16,7 @@ flowchart LR
 
 ## Stand (Dezember 2026) – bitte zuerst lesen
 
-**Neuanfang: Dieser Stand erzeugt die Landschaft und alle Straßen, noch ohne Kreuzungen.** Kreuzungsflächen,
+**Neuanfang: Dieser Stand erzeugt die Landschaft und die Straßen der Stufe L1 (Autobahnen), noch ohne Kreuzungen.** Kreuzungsflächen,
 Abbiege-, Ein- und Ausfädelspuren, Fuß- und Radwege, Depots, Gebäude und Gleise fehlen noch und werden Schritt für Schritt neu aufgebaut. Der frühere Generator liegt
 im Branch `old`.
 
@@ -24,7 +24,7 @@ im Branch `old`.
 |---|---|
 | Gelände | Höhenmodell (`--dem`, `--dtm`), Raster 10 m |
 | Autobahnen | Richtungsfahrbahnen genau auf der OSM-Linie, mit Dämmen, Einschnitten und Brücken |
-| Übrige Straßen | Bundes-, Staats- und Kreisstraßen, Rampen, Kreisverkehre, Gemeinde- und Wohnstraßen, Zufahrten, Feldwege |
+| Übrige Straßen (in L1: was man von der Strecke aus sieht) | Bundes-, Staats- und Kreisstraßen, Rampen, Kreisverkehre, Gemeinde- und Wohnstraßen, Zufahrten, Feldwege |
 | Bodenmaterial | Äcker, Wiesen, Rasen, Höfe, Obst- und Rebanlagen, Heide, Gebüsch, offener Boden |
 | Wasserflächen | Teiche, Becken, Seen, Schwimmbecken, Flussflächen |
 | Wasserläufe | Flüsse, Kanäle, Bäche, Gräben |
@@ -66,7 +66,7 @@ Innenringe weit draußen fehlen, setzt osm2ets aus dem Rest zusammen; fehlt ein 
 
 ```sh
 osm2ets build -i test.osm.pbf -o build/test \
-    [--bbox minLon,minLat,maxLon,maxLat] [--dem gelaende.tif …] [--dtm dgm.tif …] [--scale 1] [--origin lon,lat]
+    [--bbox minLon,minLat,maxLon,maxLat] [--dem gelaende.tif …] [--dtm dgm.tif …] [--level L1] [--scale 1] [--origin lon,lat]
 ```
 
 Ergebnis: `map.ets.json`, `map.geojson` und `map.report.txt`. Die GeoJSON-Datei zeigt die Flächen, Linien und Bäume, die ins
@@ -159,8 +159,25 @@ Dieselben Regeln für alle Straßen, ohne Sonderfälle:
   Dicht neben einer wichtigeren richtet sie sich nach deren Höhe.
 - **Höhen an Kreuzungen in zwei Ebenen**: Die weniger wichtige Straße weicht aus, nach unten oder oben, mit Rampen von etwa 8 %.
 
-`roads.classes` im Profil bestimmt, welche `highway`-Werte gebaut werden, `roads.skip` die Ausnahmen: Grundstückszufahrten,
-Parkplatzgassen und Graswege (`tracktype=grade5`), außer unter Autobahnbrücken (`below_bridges`).
+### Stufen
+
+`roads.level` im Profil oder `--level` bestimmt das Kernnetz, das ganz gebaut wird. Jede Stufe enthält die vorige, maßgeblich ist
+die OSM-Klasse:
+
+| Stufe | Kernnetz (mit Rampen) |
+|---|---|
+| L1 (Vorgabe) | `motorway`, `trunk` |
+| L2 | + `primary` |
+| L3 | + `secondary` |
+| L4 | + `tertiary` |
+| L5 | alle Straßen und Feldwege |
+
+Von den anderen Straßen kommen die Abschnitte dazu, die man vom Kernnetz aus sieht (`sight.py`): alles bis 60 m daneben (`near_m`) und
+bis 300 m bei freier Sicht (`sight_m`); Gelände und Wald verdecken. Lücken bis 150 m werden geschlossen, bis zur nächsten Kreuzung
+geht es höchstens 100 m weiter, Stücke unter 50 m entfallen.
+
+`roads.skip` nennt die Ausnahmen in allen Stufen: Grundstückszufahrten, Parkplatzgassen und Graswege (`tracktype=grade5`), außer unter
+Autobahnbrücken.
 
 ## Wie die Landschaft entsteht
 

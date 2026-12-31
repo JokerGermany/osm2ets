@@ -16,7 +16,7 @@ flowchart LR
 
 ## Status (December 2026) – please read first
 
-**Fresh start: this version generates the landscape and all roads, still without junctions.**
+**Fresh start: this version generates the landscape and the roads of level L1 (motorways), still without junctions.**
 Junction areas, turn, acceleration and deceleration lanes, foot and cycle paths, depots, buildings and railway tracks are still missing and are being rebuilt step by step. The previous generator is in the branch
 `old`.
 
@@ -24,7 +24,7 @@ Junction areas, turn, acceleration and deceleration lanes, foot and cycle paths,
 |---|---|
 | Terrain | elevation model (`--dem`, `--dtm`), 10 m grid |
 | Motorways | carriageways exactly on the OSM line, with embankments, cuttings and bridges |
-| Other roads | classified roads, ramps, roundabouts, local and residential roads, service roads, tracks |
+| Other roads (in L1: what is visible from the route) | classified roads, ramps, roundabouts, local and residential roads, service roads, tracks |
 | Ground material | fields, meadows, lawns, farmyards, orchards and vineyards, heath, scrub, bare ground |
 | Water areas | ponds, basins, lakes, swimming pools, river areas |
 | Watercourses | rivers, canals, streams, ditches |
@@ -66,7 +66,7 @@ assembled by osm2ets from what is there; if part of the outer ring is missing, t
 
 ```sh
 osm2ets build -i test.osm.pbf -o build/test \
-    [--bbox minLon,minLat,maxLon,maxLat] [--dem terrain.tif …] [--dtm dgm.tif …] [--scale 1] [--origin lon,lat]
+    [--bbox minLon,minLat,maxLon,maxLat] [--dem terrain.tif …] [--dtm dgm.tif …] [--level L1] [--scale 1] [--origin lon,lat]
 ```
 
 Output: `map.ets.json`, `map.geojson` and `map.report.txt`. The GeoJSON file shows the areas, lines and trees that go into the game
@@ -159,8 +159,25 @@ The same rules for all roads, without special cases:
   out along that part. Close beside a more important road it follows its height.
 - **Heights where roads cross on two levels**: the less important road gives way, downwards or upwards, with ramps of about 8 %.
 
-`roads.classes` in the profile selects the `highway` values that are built, `roads.skip` the exceptions: driveways, parking aisles and
-grass tracks (`tracktype=grade5`), except below motorway bridges (`below_bridges`).
+### Levels
+
+`roads.level` in the profile or `--level` selects the core network, which is built completely. Each level includes the previous one; the
+OSM class decides:
+
+| Level | Core network (with ramps) |
+|---|---|
+| L1 (default) | `motorway`, `trunk` |
+| L2 | + `primary` |
+| L3 | + `secondary` |
+| L4 | + `tertiary` |
+| L5 | all roads and tracks |
+
+Of the other roads, the parts visible from the core network are added (`sight.py`): everything within 60 m (`near_m`) and up to 300 m with
+a clear view (`sight_m`); terrain and forest block it. Gaps of up to 150 m are closed, parts continue to the next junction if it is at
+most 100 m away, parts below 50 m are left out.
+
+`roads.skip` lists the exceptions at all levels: driveways, parking aisles and grass tracks (`tracktype=grade5`), except below motorway
+bridges.
 
 ## How the landscape is made
 

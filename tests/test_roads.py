@@ -12,8 +12,10 @@ from .conftest import box, pt, write_osm
 BBOX = (*pt(-1000, -500), *pt(1000, 500))
 
 
-def _build(tmp_path, profile, nodes, ways, **kw):
+def _build(tmp_path, profile, nodes, ways, level="L5", **kw):
     profile.origin_lonlat = pt(0, 0)
+    profile.roads["level"] = level
+    ways = list(ways)
     box(nodes, ways, 900, 0, 0, 100, 100, tags={"landuse": "meadow"})
     return build(str(write_osm(tmp_path / "r.osm", nodes, sorted(ways, key=lambda w: w[0]))), profile, bbox=BBOX, **kw)
 
@@ -143,3 +145,24 @@ def test_skipped_ways(tmp_path, profile):
     m = _build(tmp_path, profile, nodes, [(1, [1, 2], {"highway": "service", "service": "driveway"}),
                                           (2, [3, 4], {"highway": "track", "tracktype": "grade5"}), (3, [5, 6], {"highway": "track", "tracktype": "grade2"})])
     assert [r["osm"] for r in m["roads"]] == [[3]]
+
+
+def test_level_one_shows_only_what_is_seen_from_the_motorway(tmp_path, profile):
+    nodes = {1: pt(-900, 0), 2: pt(900, 0), 3: pt(0, -480), 4: pt(0, 480), 5: pt(-900, 200), 6: pt(900, 200), 7: pt(-900, 400), 8: pt(900, 400),
+             9: pt(-900, -200), 10: pt(900, -200)}
+    ways = [(1, [1, 2], {"highway": "motorway", "oneway": "yes"}), (3, [5, 6], {"highway": "secondary"}), (4, [7, 8], {"highway": "secondary"}),
+            (5, [9, 10], {"highway": "residential"})]
+    box(nodes, ways, 800, 0, -120, 1900, 60, tags={"landuse": "forest"})
+    assert {r["osm"][0] for r in _build(tmp_path, profile, nodes, ways, "L5")["roads"]} == {1, 3, 4, 5}
+    # 400 m entfernt: zu weit; 200 m: gesehen, auf der anderen Seite steht Wald davor
+    m = _build(tmp_path, profile, nodes, ways, "L1")
+    assert m["level"] == "L1" and {r["osm"][0] for r in m["roads"]} == {1, 3}
+
+
+def test_crossing_road_is_cut_beside_the_motorway(tmp_path, profile):
+    nodes = {1: pt(-900, 0), 2: pt(900, 0), 3: pt(0, -480), 4: pt(0, -20), 5: pt(0, 20), 6: pt(0, 480)}
+    road = {"highway": "tertiary"}
+    ways = [(1, [1, 2], {"highway": "motorway", "oneway": "yes"}), (2, [3, 4], road), (3, [4, 5], {**road, "bridge": "yes", "layer": "1"}), (4, [5, 6], road)]
+    r, = [r for r in _build(tmp_path, profile, nodes, ways, "L1")["roads"] if r["highway"] == "tertiary"]
+    z = [p[2] for p in r["line"]]
+    assert 280 < max(z) < 310 and -310 < min(z) < -280 and len(r["bridges"]) == 1

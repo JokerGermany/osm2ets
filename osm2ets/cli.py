@@ -39,6 +39,8 @@ def main(argv=None) -> int:
     b.add_argument("--dtm", action="append", dest="dems", type=lambda t: (t, "dtm"), metavar="DATEI",
                    help="Geländemodell ohne Bäume und Gebäude (z. B. DGM1), wie --dem, aber nur leicht "
                         "geglättet; Reihenfolge mit --dem = Vorrang")
+    b.add_argument("--level", choices=["L1", "L2", "L3", "L4", "L5"],
+                   help="Straßen: Stufe des Kernnetzes, L1 = Autobahnen bis L5 = alles (Standard: Profil)")
     b.add_argument("--scale", type=float, help="Maßstab 1:N (überschreibt Profil; Standard 1)")
     b.add_argument("--vertical-scale", type=float, help="Höhenmaßstab 1:N (Standard: wie --scale)")
     b.add_argument("--origin", type=lambda t: _floats(t, 2, "--origin"),
@@ -65,6 +67,8 @@ def main(argv=None) -> int:
     try:
         profile = load_profile(args.profile)
         profile = with_overrides(profile, args.scale, args.vertical_scale, args.origin)
+        if args.level:
+            profile.roads = {**profile.roads, "level": args.level}
         if not Path(args.input).exists():
             raise FileNotFoundError(f"Eingabedatei nicht gefunden: {args.input}")
         model = build(args.input, profile, bbox=args.bbox, dem_path=args.dems)

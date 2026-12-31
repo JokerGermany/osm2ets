@@ -28,17 +28,20 @@ elevation:
   # (Echtmeter), damit an Landesgrenzen oder Lücken keine Stufe entsteht.
   dem_blend_m: 300.0
 
-# Straßen (roads.py): Die Fahrbahn folgt der OSM-Linie, noch ohne Kreuzungen. classes = gebaute highway-Werte;
-# skip: davon ausgenommen je Klasse nach Merkmal (Grundstückszufahrten und Parkplätze kommen mit den Gebäuden, Graswege
-# sind im Gelände nicht als Straße zu sehen); below_bridges: trotzdem alles, was unter Autobahnbrücken hindurchführt.
+# Straßen (roads.py): Die Fahrbahn folgt der OSM-Linie, noch ohne Kreuzungen.
 roads:
   enabled: true
-  classes: [motorway, trunk, primary, secondary, tertiary, motorway_link, trunk_link, primary_link, secondary_link,
-            tertiary_link, unclassified, residential, living_street, service, track]
+  # Kernnetz, ganz gebaut (auch --level): L1 = motorway, trunk; L2 + primary; L3 + secondary; L4 + tertiary, je mit Rampen;
+  # L5 = alles. Von den anderen Straßen kommt dazu, was höchstens near_m daneben liegt oder man bis sight_m weit sieht
+  # (Echtmeter; Gelände und Wald verdecken).
+  level: L1
+  near_m: 60
+  sight_m: 300
+  # Ausgenommen je Klasse nach Merkmal, außer unter Autobahnbrücken: Grundstückszufahrten und Parkplätze kommen mit den
+  # Gebäuden, Graswege sind im Gelände nicht als Straße zu sehen
   skip:
     service: {service: [driveway, parking_aisle, drive-through]}
     track: {tracktype: [grade5], surface: [grass]}
-  below_bridges: true
 
 # Wälder (landuse=forest, natural=wood, landcover=trees), Baumreihen (natural=tree_row) und
 # Einzelbäume (natural=tree). Der Writer setzt an Waldränder Waldwände (mehrere Reihen 3D-Bäume

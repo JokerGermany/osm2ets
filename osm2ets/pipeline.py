@@ -77,8 +77,8 @@ def build(input_path: str, profile: Profile, bbox=None, dem_path=None) -> dict:
 
     dem = open_dem(dem_path, projector, (x0 * s, -z1 * s, x1 * s, -z0 * s), blend_m=profile.dem_blend_m)
     terrain_grid = build_grid(bounds, dem, profile, cell=GRID_CELL_M)
-    roads, road_stats = road_entries(input_path, profile, projector, bounds, dem, terrain_grid)
     greenery, forest_stats = forest_entries(input_path, profile, projector, bounds)
+    roads, road_stats = road_entries(input_path, profile, projector, bounds, dem, terrain_grid, greenery["forests"])
     landcover, landcover_stats = landcover_entries(input_path, profile, projector, bounds)
     water, water_stats = water_entries(input_path, profile, projector, bounds)
     waterways, waterway_stats = waterway_entries(input_path, profile, projector, water, bounds)
@@ -104,6 +104,7 @@ def build(input_path: str, profile: Profile, bbox=None, dem_path=None) -> dict:
         },
         "elevation": {"source": dem_label(dem_path, dem)},
         "terrain_grid": terrain_grid,
+        "level": profile.roads.get("level"),
         "roads": roads,
         "forests": greenery["forests"],
         "trees": greenery["trees"],
