@@ -140,7 +140,18 @@ def test_line_does_not_swing_between_distant_points():
     assert q[:, 0].max() < 102.5 and q[:, 1].max() < 102.5 and q[:, 0].min() > -2.5
 
 
+def test_paths_and_change_of_surface(tmp_path, profile):
+    nodes = {1: pt(-300, 0), 2: pt(0, 0), 3: pt(300, 20), 4: pt(-300, 100), 5: pt(300, 100), 6: pt(-300, 200), 7: pt(300, 200)}
+    m = _build(tmp_path, profile, nodes, [(1, [1, 2], {"highway": "track", "tracktype": "grade5"}), (2, [2, 3], {"highway": "service", "service": "driveway"}),
+                                          (3, [4, 5], {"highway": "path"}), (4, [6, 7], {"highway": "footway"})])
+    (a,), (b,), (c,), (d,) = (_by(m, i) for i in (1, 2, 3, 4))
+    assert a["ground"] and not a["paved"] and b["paved"] and not c["paved"] and d["paved"]
+    ends = [(p, q) for p in (a["line"][0], a["line"][-1]) for q in (b["line"][0], b["line"][-1])]
+    assert min(math.dist(p, q) for p, q in ends) < 0.05                       # der Belag wechselt ohne Lücke
+
+
 def test_skipped_ways(tmp_path, profile):
+    profile.roads["skip"] = {"service": {"service": ["driveway"]}, "track": {"tracktype": ["grade5"]}}
     nodes = {1: pt(-300, 0), 2: pt(300, 0), 3: pt(-300, 100), 4: pt(300, 100), 5: pt(-300, 200), 6: pt(300, 200)}
     m = _build(tmp_path, profile, nodes, [(1, [1, 2], {"highway": "service", "service": "driveway"}),
                                           (2, [3, 4], {"highway": "track", "tracktype": "grade5"}), (3, [5, 6], {"highway": "track", "tracktype": "grade2"})])

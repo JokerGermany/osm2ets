@@ -114,9 +114,9 @@ static void RejectsOtherFormats()
     {
         string? Error(string json) { File.WriteAllText(path, json); try { IntermediateFile.Load(path); return null; } catch (InvalidDataException ex) { return ex.Message; } }
         Check(Error("""{"format":"osm2ets/intermediate","version":1,"roads":[]}""")?.Contains("Formatversion 1") == true, "Fassung 1 angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":6}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
-        Check(Error("""{"format":"x","version":6}""")?.Contains("Format") == true, "fremdes Format angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":6,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
+        Check(Error("""{"format":"osm2ets/intermediate","version":7}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
+        Check(Error("""{"format":"x","version":7}""")?.Contains("Format") == true, "fremdes Format angenommen");
+        Check(Error("""{"format":"osm2ets/intermediate","version":7,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
     }
     finally { File.Delete(path); }
 }
@@ -509,7 +509,7 @@ static void BridgePassage()
 
 static void RoadBelowBridge()
 {
-    foreach (var (highway, paved, type, edge) in new[] { ("secondary", true, "ger1", 5.25f), ("service", true, "ger4", 2.4f), ("track", false, "blke27", 2.4f) })
+    foreach (var (highway, paved, type, edge) in new[] { ("secondary", true, "ger1", 5.25f), ("service", true, "ger4", 2.4f), ("track", false, "blke27", 2.4f), ("footway", true, "un11_sw", 1.5f) })
     {
         // untere Straße nach Süden, 6,5 m unter der Brücke und schräg; das Raster liegt auf Höhe der oberen Fahrbahn
         var input = Land((x, z) => 9.9f); var upper = Straight(200, 240);

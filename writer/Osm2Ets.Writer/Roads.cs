@@ -18,13 +18,22 @@ public static class Roads
     /// dem Geländerabstand der SCS-Karte); an den Knoten der Kreuzungsmodelle ger4 und blke27 ±2,4, ger9 ±4,75, ger2 −5,5…2,5 m mit
     /// der Spur links der Vorlagenlinie. <paramref name="Surface"/>, <paramref name="Variant"/>
     /// (Markierung) und <paramref name="Shoulder"/> (Bankett, 1 m breit, eben) wie meist auf deutschen Straßen der SCS-Karte.</remarks>
-    public sealed record Look(string Type, float Center, float Left, float Right, string Surface = "ger_1", string Variant = "", string Shoulder = "ger_sh_15");
+    public sealed record Look(string Type, float Center, float Left, float Right, string Surface = "ger_1", string Variant = "", string Shoulder = "ger_sh_15")
+    {
+        /// <summary>Breite des Banketts (m).</summary>
+        public float Rim { get; init; } = 1;
+        /// <summary>Belag einer Vorlage alter Bauart (road_material.sii).</summary>
+        public string Material { get; init; } = "";
+    }
 
     static readonly Look TwoLanes = new("ger13", 0.1f, 4.5f, 8f), ThreeLanes = new("ger16", -2.14f, 9f, 8f),
         Country = new("ger1", 0, 5.25f, 5.25f, Variant: "broken_de"), Narrow = new("ger4", 0, 2.4f, 2.4f, Variant: "no_lanes"),
         Gravel = new("blke27", 0, 2.4f, 2.4f, "1_blke", "no_lanes", "blke_sh_dirt"),
         Ramp = new("ger2", -2.25f, 5.5f, 2.5f, Variant: "it_lin"), OneLane = Ramp with { Type = "ger2a" },
-        TwoLanesNarrow = new("ger9", 0, 4.75f, 4.75f, Variant: "default");
+        TwoLanesNarrow = new("ger9", 0, 4.75f, 4.75f, Variant: "default"),
+        Earth = new("un11_min_d", 0, 2.4f, 2.4f, "mud_01", "no_lines", "un_sh_15_d"), Path = new("un11_sw", 0, 1.5f, 1.5f, "asph_new_01", "no_lines", "un_sh_15"),
+        // „narrow way walkers“: je Seite 0,4 m und 0,2 m Rand, Belag 32 = Erde
+        Trail = new("look29", 0, 0.4f, 0.4f, "", "", "") { Rim = 0.2f, Material = "32" };
 
     /// <summary>Vorlage: Autobahn nach der Zahl durchgehender Spuren (mehr als drei hat keine deutsche Vorlage ohne Ausfahrt),
     /// Bundes-, Staats- und Kreisstraßen und Rampen als Landstraße, in einer Richtung mit einer oder zwei Spuren, alles darunter schmal.</summary>
@@ -32,8 +41,9 @@ public static class Roads
         e.Highway == "motorway" ? e.Lanes <= 2 ? TwoLanes : ThreeLanes :
         e.Highway is "trunk" or "primary" or "secondary" or "tertiary" || e.Highway.EndsWith("_link")
             ? !e.Oneway ? Country : e.Lanes >= 2 ? TwoLanesNarrow : e.Highway == "motorway_link" ? Ramp : OneLane
-            : e.Paved ? Narrow : Gravel;
-    public const float ShoulderWidth = 1f;
+            : IsFoot(e) ? e.Paved ? Path : Trail : e.Paved ? Narrow : e.Ground ? Earth : Gravel;
+    /// <summary>Fuß-, Rad- und Reitwege.</summary>
+    static bool IsFoot(RoadEntry e) => e.Highway is "pedestrian" or "cycleway" or "footway" or "path" or "bridleway" or "steps";
 
     /// <summary>Größte Abweichung der Straßenstücke von der glatten Linie: seitlich, in der Höhe (m).</summary>
     public const float MaxAside = 0.05f, MaxHeight = 0.05f;
@@ -57,6 +67,8 @@ public static class Roads
     {
         public readonly RoadEntry Entry;
         public readonly Look Look;
+        /// <summary>Vorlage auf Brücken: Für Fuß- und Radwege gibt es keinen eigenen Überbau, sie führen über den der schmalen Straße.</summary>
+        public readonly Look Deck;
         readonly Vector3[] p, t;
         readonly float[] s;
         public float Length => s[^1];
@@ -65,6 +77,7 @@ public static class Roads
         {
             Entry = e;
             Look = LookFor(e);
+            Deck = IsFoot(e) ? Narrow : Look;
             p = [.. e.Line.Select(q => new Vector3((float)q[0], (float)q[1], (float)q[2]))];
             int n = p.Length;
             if (n < 2) throw new InvalidDataException($"Straße {string.Join(",", e.Osm)}: Linie fehlt");
@@ -209,7 +222,7 @@ public static class Roads
                     for (int k = 0; k <= 20; k++)
                     {
                         var (p, d) = Piece(a, b, k / 20f); var t = Vector2.Normalize(new Vector2(d.X, d.Z));
-                        var edge = new Vector2(p.X, p.Z) + new Vector2(t.Y, -t.X) * (line.Look.Left + ShoulderWidth);
+                        var edge = new Vector2(p.X, p.Z) + new Vector2(t.Y, -t.X) * (line.Look.Left + line.Look.Rim);
                         if (Near(edge, true).Any(n => n.Road != road && n.Edge < 0.3f && MathF.Abs(n.Y - p.Y) < Level)) { narrow.Add((shoulder, i)); break; }
                     }
                 }
@@ -229,21 +242,22 @@ public static class Roads
                 for (int first = 0, i = 1; i < nodes.Count; i++)
                     if (i == nodes.Count - 1 || Bridge(i) != Bridge(first))
                     {
-                        Add(new(road, Sections(road, first, i), line.Look.Right + ShoulderWidth, Bridge(first)));
+                        var look = Bridge(first) ? line.Deck : line.Look;
+                        Add(new(road, Sections(road, first, i, look), look.Right + look.Rim, Bridge(first)));
                         first = i;
                     }
             }
         }
 
         /// <summary>Querschnitte der Stücke zwischen zwei Knoten.</summary>
-        Section[] Sections(int road, int from, int to)
+        Section[] Sections(int road, int from, int to, Look look)
         {
             var (line, nodes, shoulder) = Lines[road];
             var q = new List<Section>();
             for (int i = from; i < to; i++)
             {
                 var a = line.Node(nodes[i]); var b = line.Node(nodes[i + 1]);
-                float left = line.Look.Left + (shoulder[i] ? ShoulderWidth : 0);
+                float left = look.Left + (shoulder[i] ? look.Rim : 0);
                 int n = Math.Max(1, (int)MathF.Ceiling((nodes[i + 1] - nodes[i]) / Step));
                 for (int k = i == from ? 0 : 1; k <= n; k++)
                 {
@@ -354,7 +368,7 @@ public static class Roads
             for (float s = (float)bridge[0]; s <= bridge[1]; s += Step)
             {
                 var (p, d) = line.Node(s); var t = Vector2.Normalize(new Vector2(d.X, d.Z));
-                foreach (var n in Near(new Vector2(p.X, p.Z) + new Vector2(t.Y, -t.X) * line.Look.Left, true))
+                foreach (var n in Near(new Vector2(p.X, p.Z) + new Vector2(t.Y, -t.X) * line.Deck.Left, true))
                     if (n.Road != road && MathF.Abs(n.Y - p.Y) < Level) room = MathF.Min(room, n.Edge);
             }
             return room;
@@ -442,7 +456,7 @@ public static class Roads
         for (int id = 0; id < index.Lines.Count; id++)
         {
             var (line, nodes, shoulder) = index.Lines[id];
-            var e = line.Entry; var look = line.Look;
+            var e = line.Entry;
             var at = nodes.Select(line.Node).ToList();
             bridges += e.Bridges.Count;
             string key = e.Ref ?? e.Highway;
@@ -451,12 +465,14 @@ public static class Roads
             for (int i = 0; i + 1 < at.Count; i++)
             {
                 bool bridge = line.Bridge((nodes[i] + nodes[i + 1]) / 2);
-                float size = bridge ? 0 : Side;
+                float size = bridge ? 0 : Side; var look = bridge ? line.Deck : line.Look;
                 var r = made.Count == 0 ? Road.Add(map, at[0].P, at[1].P, look.Type, size, size) : made[^1].Append(at[i + 1].P, look.Type, size, size);
                 r.Right.Look = look.Surface;
                 if (look.Variant != "") r.Right.Variant = look.Variant;
                 r.Right.LeftEdge = shoulder[i] ? look.Shoulder : "";
                 r.Right.RightEdge = look.Shoulder;
+                if (look.Material != "") r.Material = look.Material;
+                if (IsFoot(e)) { r.ShowInUiMap = false; r.GpsAvoid = true; }
                 r.ViewDistance = 1400;
                 if (bridge) Bridges.Dress(r, line, nodes[i], nodes[i + 1], index.RoomLeft(id, i));
                 foreach (var side in new[] { r.Left.Terrain, r.Right.Terrain })
@@ -476,9 +492,10 @@ public static class Roads
             }
             for (int i = 0; i < made.Count; i++)
             {
+                var look = line.Look;
                 made[i].Recalculate();
-                Shape(made[i].Left.Terrain, index, id, at[i], at[i + 1], -1, look.Left + (shoulder[i] ? ShoulderWidth : 0), raw);
-                Shape(made[i].Right.Terrain, index, id, at[i], at[i + 1], +1, look.Right + ShoulderWidth, raw);
+                Shape(made[i].Left.Terrain, index, id, at[i], at[i + 1], -1, look.Left + (shoulder[i] ? look.Rim : 0), raw);
+                Shape(made[i].Right.Terrain, index, id, at[i], at[i + 1], +1, look.Right + look.Rim, raw);
                 radius = MathF.Min(radius, Radius(at[i], at[i + 1]));
             }
             foreach (var o in e.Points)

@@ -36,7 +36,9 @@ STEP = 5.0               # Abstand der Punkte auf der Linie (Spielmeter)
 DIVIDED = ("motorway",)  # Klassen mit einer Linie je Richtungsfahrbahn
 # die übrigen nach Rang
 LINKS = ("motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link")
-ORDER = ["trunk", "primary", "secondary", "tertiary", *LINKS, "unclassified", "residential", "living_street", "service", "track"]
+ORDER = ["trunk", "primary", "secondary", "tertiary", *LINKS, "unclassified", "residential", "living_street", "service", "track",
+         "pedestrian", "cycleway", "footway", "path", "bridleway", "steps"]
+FOOT = tuple(ORDER[-6:])
 # Kernnetz je Stufe; in L5 alles
 LEVELS = {"L1": ("motorway", "trunk", "motorway_link", "trunk_link")}
 LEVELS["L2"] = (*LEVELS["L1"], "primary", "primary_link")
@@ -49,7 +51,8 @@ LOOK, GAP, ROUND, SHORTEST, BEHIND = 10.0, 150.0, 100.0, 50.0, 20.0
 CLASSIFIED = ("trunk", "primary", "secondary", "tertiary", *LINKS)
 # Glättung von Lage und Höhe: Wellen, die kürzer sind, werden mindestens halbiert (Echtmeter)
 WAVES = {"motorway": (100.0, 150.0), "trunk": (60.0, 120.0), "primary": (40.0, 100.0), "secondary": (40.0, 100.0), "tertiary": (40.0, 80.0), **{k: (30.0, 80.0) for k in LINKS}, "else": (15.0, 50.0)}
-UNPAVED = ("track",)     # ohne Angabe unbefestigt
+UNPAVED = ("track", "path", "bridleway")   # ohne Angabe unbefestigt
+GROUND = ("grass", "ground", "dirt", "earth", "mud", "sand", "woodchips")
 MIN_ROAD = 10.0          # kürzere Reste zwischen zwei Kreuzungen entfallen (Spielmeter)
 SAMPLE = 1.0             # Abstand der Stellen, an denen die Breiten zweier Straßen verglichen werden (Spielmeter)
 # so weit weicht die Linie zwischen zwei OSM-Punkten höchstens von deren Verbindung ab: Anteil der Welle oder des
@@ -57,6 +60,7 @@ SAMPLE = 1.0             # Abstand der Stellen, an denen die Breiten zweier Stra
 BULGE, ARC, MAX_ARC = 1 / 30, 0.045, 2.0
 NARROW, STEP_BESIDE = 5.0, 0.3   # so nah neben einer anderen Straße (Spielmeter) richtet sich die Höhe nach ihr, mit so viel Spiel (Echtmeter)
 TURN = 100.0             # schärfer knickt keine Straße ab (Grad)
+JOIN = 4.0               # so nah liegen die Enden zweier Straßen, die ineinander übergehen (Spielmeter)
 SHOULDER = 1.0           # Bankett (Spielmeter)
 ZONE = 3.0               # so weit neben der anderen Fahrbahn gilt die volle lichte Höhe (Spielmeter)
 EMBANKMENT_SIDE = 12.0   # so weit neben ihr zeigt das Geländemodell ihren Damm (Echtmeter)
@@ -76,10 +80,12 @@ def through_lanes(lanes, placement) -> int:
     return int(lanes) if str(lanes or "").isdigit() and int(lanes) > 0 else 2
 
 
-def half_width(highway: str, lanes: int, oneway: bool) -> float:
+def half_width(highway: str, lanes: int, oneway: bool, paved: bool = True) -> float:
     """Halbe Breite der Straßenvorlage samt Bankett (m), wie der Writer sie baut."""
     if highway in DIVIDED:
         return 9.0 if lanes <= 2 else 11.2
+    if highway in FOOT:
+        return 2.5 if paved else 0.6
     if highway not in CLASSIFIED:
         return 3.4
     return 6.25 if not oneway else 5.75
@@ -100,6 +106,7 @@ class _Reader(osmium.SimpleHandler):
         surface = t.get("surface")
         paved = surface.split(":")[0] in ("asphalt", "paved", "concrete", "sett", "paving_stones", "cobblestone", "chipseal") if surface \
             else hw not in UNPAVED or t.get("tracktype") == "grade1"
+        ground = not paved and (surface in GROUND or not surface and t.get("tracktype") == "grade5")
         try:
             pts = [(n.lon, n.lat) for n in w.nodes]
         except osmium.InvalidLocationError:
@@ -116,7 +123,7 @@ class _Reader(osmium.SimpleHandler):
         self.ways.append({"id": w.id, "highway": hw, "ref": t.get("ref"), "refs": refs, "ll": pts,
                           "lanes": lanes, "oneway": oneway, "ring": ring,
                           "skip": any(t.get(k) in v for k, v in self.skip.get(hw, {}).items()),
-                          "bridge": t.get("bridge") not in (None, "no"), "paved": paved, "maxheight": t.get("maxheight")})
+                          "bridge": t.get("bridge") not in (None, "no"), "paved": paved, "ground": ground, "maxheight": t.get("maxheight")})
 
 
 def _chains(ways: list) -> list:
@@ -344,7 +351,7 @@ def _straight_chains(ways: list) -> list:
     Nummer und Bauart fort (höchstens 45° Knick), auch wenn dort andere abzweigen; treffen sich nur zwei, auch um die Ecke.
     Einbahnstraßen nur in Fahrtrichtung."""
     def fits(a, b):
-        return a[0] is not b[0] and all(a[0][k] == b[0][k] for k in ("highway", "ref", "oneway", "lanes", "paved")) \
+        return a[0] is not b[0] and all(a[0][k] == b[0][k] for k in ("highway", "ref", "oneway", "lanes", "paved", "ground")) \
             and (not a[0]["oneway"] or a[1] != b[1])
     at: dict = {}
     for w in ways:
@@ -461,6 +468,16 @@ def _pieces(p: np.ndarray, bridge: np.ndarray, refs: np.ndarray, half: float, bu
         return np.any([o[0] for o in on], axis=0), on
 
     near = [k for k, r in enumerate(built) if r.touches(p, half + 1)]
+
+    def joined(i, by):
+        """Ende einer anderen Straße, das diese hier geradeaus fortsetzt: Beide schließen lückenlos aneinander an."""
+        out = d[i] / max(np.hypot(*d[i]), 1e-9) * (1 if i > len(x) / 2 else -1)
+        for r in ([built[by]] if by is not None else [built[k] for k in near]):
+            for k, sign in ((0, 1), (-1, -1)):
+                v = r.p[k] - x[i]
+                if np.hypot(*v) < JOIN and out @ r.t[k] * sign > 0.8 and abs(v[0] * out[1] - v[1] * out[0]) < 1.0:
+                    return r.p[k]
+        return None
     for k in near:
         r = built[k]
         wide, on = cover(r, half, r.half + 0.3)
@@ -481,13 +498,13 @@ def _pieces(p: np.ndarray, bridge: np.ndarray, refs: np.ndarray, half: float, bu
                 if hits(r.p[max(0, j.min() - 1):j.max() + 2], x[max(0, a - 1):b + 1]):
                     continue
             if tight is None:
-                tight = cover(r, half - SHOULDER, r.half - SHOULDER)[0]
+                tight = cover(r, max(half - SHOULDER, 0.3), max(r.half - SHOULDER, 0.3))[0]
             cut[a:b][tight[a:b]] = k
     res = []
     for a, b in _runs(cut < 0):
         if (b - 1 - a) * step < MIN_ROAD:
             continue
-        ends = []
+        ends, meet = [], []
         for i, by in ((a, cut[a - 1] if a else -1), (b - 1, cut[b] if b < len(cut) else -1)):
             y = None
             if by >= 0:
@@ -498,11 +515,16 @@ def _pieces(p: np.ndarray, bridge: np.ndarray, refs: np.ndarray, half: float, bu
                     _, j, k = min(far)
                     y = float(built[k].y[j])
             ends.append(y)
+            meet.append(joined(i, by if by >= 0 else None))
         u, v = at[a], at[b - 1]
         inner = (s > u + 0.05) & (s < v - 0.05)
         q = np.concatenate([[u], s[inner], [v]])
         seg = np.clip(np.searchsorted(s, (q[1:] + q[:-1]) / 2) - 1, 0, len(bridge) - 1)
-        res.append((np.column_stack([np.interp(q, s, p[:, k]) for k in (0, 1)]), bridge[seg], tuple(ends)))
+        line = np.column_stack([np.interp(q, s, p[:, k]) for k in (0, 1)])
+        for k, to in zip((0, -1), meet):
+            if to is not None:
+                line[k] = to
+        res.append((line, bridge[seg], tuple(ends)))
     return res
 
 
@@ -523,8 +545,8 @@ def _shown(p: np.ndarray, bridge: np.ndarray, refs: np.ndarray, sight: Sight, jo
     for a, b in spans:
         before, after = stops[stops <= a + 0.1].max(), stops[stops >= b - 0.1].min()
         a, b = before if a - before <= ROUND else a, after if after - b <= ROUND else b
-        for i, j in _runs(bridge):                     # kein Ende mitten auf einer Brücke
-            if s[i] < b and s[j] > a:
+        for i, j in _runs(bridge):                     # kein Ende auf oder dicht vor einer Brücke
+            if s[i] < b + BEHIND and s[j] > a - BEHIND:
                 a, b = min(a, max(0.0, s[i] - BEHIND)), max(b, min(s[-1], s[j] + BEHIND))
         if b - a < min(SHORTEST, s[-1] - 0.1):
             continue
@@ -653,7 +675,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         s = _length(line)
         on = np.interp(at, np.arange(len(line)), s)
         bridges = [[float(on[a]), float(on[b])] for a, b in _runs(br)]
-        road = {"osm": [c["id"] for c in chain], "highway": w["highway"], "ref": w["ref"], "lanes": w["lanes"], "paved": w["paved"],
+        road = {"osm": [c["id"] for c in chain], "highway": w["highway"], "ref": w["ref"], "lanes": w["lanes"], "paved": w["paved"], "ground": w["ground"],
                 "oneway": w["oneway"], "half": half, "ways": chain}
         h = height(line, bridges, road)
         near = np.column_stack([np.interp(at, np.arange(len(line)), line[:, k]) for k in (0, 1)])
@@ -707,7 +729,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         w = chain[0]
         wave, wave_h = WAVES.get(w["highway"], WAVES["else"])
         p, bridge, refs = _joined(chain)
-        half = half_width(w["highway"], w["lanes"], w["oneway"])
+        half = half_width(w["highway"], w["lanes"], w["oneway"], w["paved"])
         parts = _parts(p, bridge, refs) if len(p) > 1 else []
         if sight and w["highway"] not in core:
             parts = [q for part in parts for q in _shown(*part, sight, joints, sh)]

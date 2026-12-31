@@ -17,14 +17,14 @@ flowchart LR
 ## Stand (Dezember 2026) – bitte zuerst lesen
 
 **Neuanfang: Dieser Stand erzeugt die Landschaft und die Straßen der Stufe L1 (Autobahnen), noch ohne Kreuzungen.** Kreuzungsflächen,
-Abbiege-, Ein- und Ausfädelspuren, Fuß- und Radwege, Depots, Gebäude und Gleise fehlen noch und werden Schritt für Schritt neu aufgebaut. Der frühere Generator liegt
+Abbiege-, Ein- und Ausfädelspuren, Depots, Gebäude und Gleise fehlen noch und werden Schritt für Schritt neu aufgebaut. Der frühere Generator liegt
 im Branch `old`.
 
 | Teil | aus OSM bzw. Höhenmodell |
 |---|---|
 | Gelände | Höhenmodell (`--dem`, `--dtm`), Raster 10 m |
 | Autobahnen | Richtungsfahrbahnen genau auf der OSM-Linie, mit Dämmen, Einschnitten und Brücken |
-| Übrige Straßen (in L1: was man von der Strecke aus sieht) | Bundes-, Staats- und Kreisstraßen, Rampen, Kreisverkehre, Gemeinde- und Wohnstraßen, Zufahrten, Feldwege |
+| Übrige Straßen (in L1: was man von der Strecke aus sieht) | Bundes-, Staats- und Kreisstraßen, Rampen, Kreisverkehre, Gemeinde- und Wohnstraßen, Zufahrten, Parkplatzgassen, Feldwege, Fuß- und Radwege |
 | Bodenmaterial | Äcker, Wiesen, Rasen, Höfe, Obst- und Rebanlagen, Heide, Gebüsch, offener Boden |
 | Wasserflächen | Teiche, Becken, Seen, Schwimmbecken, Flussflächen |
 | Wasserläufe | Flüsse, Kanäle, Bäche, Gräben |
@@ -153,7 +153,9 @@ Dieselben Regeln für alle Straßen, ohne Sonderfälle:
 
 - **Übrige Straßen**: Sie laufen an jedem Knoten im geradesten Weg gleicher Klasse, Nummer und Bauart weiter. Vorlagen `ger1`
   (Bundes-, Staats-, Kreisstraßen), `ger2`/`ger2a` (Rampen und Einbahnstraßen dieser Klassen mit einer Spur), `ger9` (mit zwei),
-  `ger4` (alle kleineren) und `blke27` (Schotter). Abbiegespuren gehören zu den Kreuzungen. Kreisverkehre sind geschlossene Ringe.
+  `ger4` (alle kleineren), `blke27` (Schotter) und `un11_min_d` (Erd- und Graswege, `grade5`). Wechselt nur der Belag, schließen sie lückenlos an. Abbiegespuren gehören zu den Kreuzungen. Kreisverkehre sind geschlossene Ringe.
+- **Fuß- und Radwege**: befestigt 3 m breit (`un11_sw`), sonst als 1,2 m breiter Erdpfad (`look29`); nicht auf Karte und Navi. Über
+  Brücken führt sie die schmale Straße `ger4`, für Wege gibt es keinen Überbau.
 - **Einmündungen**: Gebaut wird nach Rang. Wo die Fläche einer Straße samt Bankett eine schon gebaute berührt, endet sie, auf deren
   Höhe. Liegen zwei Straßen in OSM enger nebeneinander, als die Vorlagen breit sind, entfällt die unwichtigere auf diesem Stück.
   Dicht neben einer wichtigeren richtet sie sich nach deren Höhe.
@@ -170,14 +172,13 @@ die OSM-Klasse:
 | L2 | + `primary` |
 | L3 | + `secondary` |
 | L4 | + `tertiary` |
-| L5 | alle Straßen und Feldwege |
+| L5 | alle Straßen und Wege |
 
 Von den anderen Straßen kommen die Abschnitte dazu, die man vom Kernnetz aus sieht (`sight.py`): alles bis 60 m daneben (`near_m`) und
 bis 300 m bei freier Sicht (`sight_m`); Gelände und Wald verdecken. Lücken bis 150 m werden geschlossen, bis zur nächsten Kreuzung
 geht es höchstens 100 m weiter, Stücke unter 50 m entfallen.
 
-`roads.skip` nennt die Ausnahmen in allen Stufen: Grundstückszufahrten, Parkplatzgassen und Graswege (`tracktype=grade5`), außer unter
-Autobahnbrücken.
+`roads.skip` kann Wege nach Merkmal ausnehmen (Vorgabe: nichts), außer unter Autobahnbrücken.
 
 ## Wie die Landschaft entsteht
 
@@ -195,7 +196,7 @@ Autobahnbrücken.
 
 Aussehen der Materialien, Wasserfarben und Tiefen sind Annahmen und teils nicht im Spiel geprüft.
 
-## Zwischenformat (`osm2ets/intermediate`, Version 6)
+## Zwischenformat (`osm2ets/intermediate`, Version 7)
 
 JSON mit `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` zeilenweise von Norden), `roads` (`line` [x, y, z], `lanes`, `oneway`, `paved`,
 `bridges` in Metern entlang der Linie, `crossings` = was darunter hindurchführt), `forests`, `tree_rows`,

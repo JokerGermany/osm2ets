@@ -7,7 +7,7 @@ namespace Osm2Ets.Writer;
 public sealed class IntermediateFile
 {
     public const string ExpectedFormat = "osm2ets/intermediate";
-    public const int ExpectedVersion = 6;
+    public const int ExpectedVersion = 7;
 
     public string Format { get; set; } = "";
     public int Version { get; set; }
@@ -95,6 +95,8 @@ public sealed class RoadEntry
     public bool Oneway { get; set; } = true;
     /// <summary>Befestigt (Asphalt, Pflaster), sonst Schotter.</summary>
     public bool Paved { get; set; } = true;
+    /// <summary>Unbefestigt auf Erde oder Gras statt Schotter.</summary>
+    public bool Ground { get; set; }
     /// <summary>OSM-Punkte [x, z], nur zur Kontrolle.</summary>
     public List<double[]> Points { get; set; } = [];
     /// <summary>Glatte Mitte der durchgehenden Spuren, gleichmäßig etwa alle 5 m [x, y, z].</summary>

@@ -133,7 +133,7 @@ def add_crossings(input_path: str, roads: list, profile, projector, ground) -> i
     lines = {id(b): np.array(b["line"]) for b in roads}
     for r in roads:
         own = set(r["osm"])
-        half_deck = r["half"] + 1.5
+        half_deck = max(r["half"], 3.4) + 1.5        # Fuß- und Radwege führen über schmale Straßenbrücken
         line = np.array(r["line"])
         q, y = line[:, [0, 2]], line[:, 1]
         at = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(q, axis=0).T))])

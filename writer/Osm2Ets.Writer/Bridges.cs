@@ -54,12 +54,12 @@ public static class Bridges
         var (a, b) = Extent(line, (from + to) / 2);
         bool whole = from <= a + 0.01f && to >= b - 0.01f, end = from <= a + 0.01f && a > 1 || to >= b - 0.01f && b < line.Length - 1;     // am Kartenrand kein Widerlager
         // links 1 m neben der Fahrbahn, bei wenig Platz knapp vor der Mitte zur Gegenfahrbahn
-        float left = Math.Clamp(room / 2 - 0.1f, 0.1f, Roads.ShoulderWidth);
-        r.Left.Railings.Models[0] = new Railing { Model = new Token(Railing), Offset = line.Look.Left + left };
-        r.Left.Railings.Models[1] = new Railing { Model = new Token(For(line.Look).Railing), Offset = 0 };
+        float left = Math.Clamp(room / 2 - 0.1f, 0.1f, 1f);
+        r.Left.Railings.Models[0] = new Railing { Model = new Token(Railing), Offset = line.Deck.Left + left };
+        r.Left.Railings.Models[1] = new Railing { Model = new Token(For(line.Deck).Railing), Offset = 0 };
         r.Left.Railings.CenterPartOnly = !whole && !end;
-        if (For(line.Look).Parapet) r.Left.Railings.Models[0] = default;
-        else r.Right.Railings.Models[0] = new Railing { Model = new Token(Railing), Offset = line.Look.Right + Roads.ShoulderWidth };
+        if (For(line.Deck).Parapet) r.Left.Railings.Models[0] = default;
+        else r.Right.Railings.Models[0] = new Railing { Model = new Token(Railing), Offset = line.Deck.Right + 1 };
     }
 
     /// <summary>Anfang und Ende der Brücke an einer Stelle der Linie.</summary>
@@ -81,7 +81,7 @@ public static class Bridges
 
         public Span(Roads.Line line, float from, float length, Func<Vector3, float> height)
         {
-            (Line, From, Length, this.height, body) = (line, from, length, height, For(line.Look));
+            (Line, From, Length, this.height, body) = (line, from, length, height, For(line.Deck));
             Tall = Enumerable.Range(0, (int)length / 5).Max(k => height(At(k * 5).P)) > TallFrom;
             var lower = line.Entry.Crossings.Select(c => (Half: (float)c.Half, P: c.Points.Select(p => new Vector2((float)p[0], (float)p[2])).ToArray())).ToList();
             free = [.. Enumerable.Range(0, (int)length + 1).Select(k => k > 5 && k < length - 5 &&

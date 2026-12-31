@@ -46,7 +46,8 @@ def test_kinds(tmp_path, profile):
         got, lowers = level({"highway": "primary", **tags})        # gebaute Straße: ihr Längsprofil
         assert lowers and y - 0.4 < got <= y
     assert level({"railway": "rail"}) == (-7.4, True)
-    assert level({"highway": "path"}) == (-4.2, True)
+    got, lowers = level({"highway": "path"})
+    assert lowers and -4.6 < got <= -4.2
     assert level({"waterway": "stream"})[1] is False
 
 

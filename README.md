@@ -17,14 +17,14 @@ flowchart LR
 ## Status (December 2026) – please read first
 
 **Fresh start: this version generates the landscape and the roads of level L1 (motorways), still without junctions.**
-Junction areas, turn, acceleration and deceleration lanes, foot and cycle paths, depots, buildings and railway tracks are still missing and are being rebuilt step by step. The previous generator is in the branch
+Junction areas, turn, acceleration and deceleration lanes, depots, buildings and railway tracks are still missing and are being rebuilt step by step. The previous generator is in the branch
 `old`.
 
 | Part | from OSM or the elevation model |
 |---|---|
 | Terrain | elevation model (`--dem`, `--dtm`), 10 m grid |
 | Motorways | carriageways exactly on the OSM line, with embankments, cuttings and bridges |
-| Other roads (in L1: what is visible from the route) | classified roads, ramps, roundabouts, local and residential roads, service roads, tracks |
+| Other roads (in L1: what is visible from the route) | classified roads, ramps, roundabouts, local and residential roads, service roads, parking aisles, tracks, foot and cycle paths |
 | Ground material | fields, meadows, lawns, farmyards, orchards and vineyards, heath, scrub, bare ground |
 | Water areas | ponds, basins, lakes, swimming pools, river areas |
 | Watercourses | rivers, canals, streams, ditches |
@@ -152,8 +152,10 @@ The same rules for all roads, without special cases:
   reach in, the bridge is extended by up to 20 m.
 
 - **Other roads**: at every node they continue in the straightest way of the same class, number and type. Templates `ger1` (classified
-  roads), `ger2`/`ger2a` (ramps and one-way roads of these classes with one lane), `ger9` (with two), `ger4` (all smaller ones) and
-  `blke27` (gravel). Turn lanes belong to the junctions. Roundabouts are closed rings.
+  roads), `ger2`/`ger2a` (ramps and one-way roads of these classes with one lane), `ger9` (with two), `ger4` (all smaller ones),
+  `blke27` (gravel) and `un11_min_d` (earth and grass tracks, `grade5`). Where only the surface changes they join without a gap. Turn lanes belong to the junctions. Roundabouts are closed rings.
+- **Foot and cycle paths**: paved ones 3 m wide (`un11_sw`), others as an earth trail 1.2 m wide (`look29`); not on the map or in the
+  GPS. Across bridges they use the narrow road `ger4`, there is no superstructure for paths.
 - **Where roads meet**: they are built by rank. Where the surface of a road including its shoulder touches one already built, it ends
   at the height of that road. Where two roads are closer together in OSM than the templates are wide, the less important one is left
   out along that part. Close beside a more important road it follows its height.
@@ -170,14 +172,13 @@ OSM class decides:
 | L2 | + `primary` |
 | L3 | + `secondary` |
 | L4 | + `tertiary` |
-| L5 | all roads and tracks |
+| L5 | all roads and paths |
 
 Of the other roads, the parts visible from the core network are added (`sight.py`): everything within 60 m (`near_m`) and up to 300 m with
 a clear view (`sight_m`); terrain and forest block it. Gaps of up to 150 m are closed, parts continue to the next junction if it is at
 most 100 m away, parts below 50 m are left out.
 
-`roads.skip` lists the exceptions at all levels: driveways, parking aisles and grass tracks (`tracktype=grade5`), except below motorway
-bridges.
+`roads.skip` can leave out ways by tag (default: none), except below motorway bridges.
 
 ## How the landscape is made
 
@@ -194,7 +195,7 @@ bridges.
 
 The look of materials, water colours and depths are assumptions and partly untested in the game.
 
-## Intermediate format (`osm2ets/intermediate`, version 6)
+## Intermediate format (`osm2ets/intermediate`, version 7)
 
 JSON with `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` row by row from the north), `roads` (`line` [x, y, z], `lanes`, `oneway`, `paved`,
 `bridges` in metres along the line, `crossings` = what passes below), `forests`, `tree_rows`,

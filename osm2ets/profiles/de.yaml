@@ -32,16 +32,13 @@ elevation:
 roads:
   enabled: true
   # Kernnetz, ganz gebaut (auch --level): L1 = motorway, trunk; L2 + primary; L3 + secondary; L4 + tertiary, je mit Rampen;
-  # L5 = alles. Von den anderen Straßen kommt dazu, was höchstens near_m daneben liegt oder man bis sight_m weit sieht
+  # L5 = alles, auch Fuß- und Radwege. Von den anderen Straßen kommt dazu, was höchstens near_m daneben liegt oder man bis sight_m weit sieht
   # (Echtmeter; Gelände und Wald verdecken).
   level: L1
   near_m: 60
   sight_m: 300
-  # Ausgenommen je Klasse nach Merkmal, außer unter Autobahnbrücken: Grundstückszufahrten und Parkplätze kommen mit den
-  # Gebäuden, Graswege sind im Gelände nicht als Straße zu sehen
-  skip:
-    service: {service: [driveway, parking_aisle, drive-through]}
-    track: {tracktype: [grade5], surface: [grass]}
+  # Ausnahmen je Klasse nach Merkmal, außer unter Autobahnbrücken, z. B. {service: {service: [parking_aisle]}}
+  skip: {}
 
 # Wälder (landuse=forest, natural=wood, landcover=trees), Baumreihen (natural=tree_row) und
 # Einzelbäume (natural=tree). Der Writer setzt an Waldränder Waldwände (mehrere Reihen 3D-Bäume
