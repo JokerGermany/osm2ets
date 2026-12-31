@@ -146,7 +146,7 @@ Dieselben Regeln für alle Straßen, ohne Sonderfälle:
   unteren Wegen, beide Fahrbahnen auf gemeinsamen Achsen; unter hohen Brücken eine je Fahrbahn und Felder bis 60 m.
 - **Durchfahrten** (`bridges.py`): Höhenmodelle schütten kurze Unterführungen zu. Unter jeder Brücke bleibt deshalb über Straßen
   und Wegen aus OSM die Höhe aus `maxheight=*` frei, ohne Angabe 4,7 m wie bei neuen Brücken (mindestens nötig sind 4,5 m), über
-  Gleisen 5,7 m. Der Überbau ist dabei mit 1,7 m angenommen. Nach beiden Seiten steigt das Gelände mit höchstens 8 % wieder an.
+  Gleisen 5,7 m, über Fuß- und Radwegen 2,5 m. Der Überbau ist dabei mit 1,7 m angenommen. Nach beiden Seiten steigt das Gelände mit höchstens 8 % wieder an.
   Die Höhe gilt über die ganze Breite des Wegs. Endet eine Brücke in OSM so knapp neben ihm, dass die Böschung des Widerlagers
   hineinragte, wird sie um bis zu 20 m verlängert.
 

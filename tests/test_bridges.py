@@ -45,7 +45,7 @@ def test_kinds(tmp_path, profile):
         got, lowers = level({"highway": "primary", **tags})        # gebaute Straße: ihr Längsprofil
         assert lowers and y - 0.4 < got <= y
     assert level({"railway": "rail"}) == (-7.4, True)
-    assert level({"highway": "path"}) == (-6.4, True)
+    assert level({"highway": "path"}) == (-4.2, True)
     assert level({"waterway": "stream"})[1] is False
 
 
@@ -87,7 +87,7 @@ def test_bridge_spans_the_way_below(tmp_path, profile):
     a, b, _ = spans(0)
     assert abs(a + 20) < 1 and abs(b - 20) < 1                                    # genug Platz: Länge aus OSM
     a, b, half = spans(18)                                                        # Weg 2 m vor dem Widerlager
-    assert abs(a + 20) < 1 and b > 18 + half + 6.4 / 3 and b < 30
+    assert abs(a + 20) < 1 and b > 18 + half + 4.2 / 3 and b < 30
 
 
 def test_minor_road_stops_at_junction(tmp_path, profile):

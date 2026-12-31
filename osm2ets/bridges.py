@@ -22,8 +22,10 @@ MAX_LENGTH = 150.0      # höchstens je Seite
 WALL = 3.0              # so steil fällt das Gelände vom Widerlager zum unteren Weg ab (3:1, wie im Writer)
 BESIDE = 1.0            # so breit bleibt es neben der Sohle eben (m), wie im Writer: Das Geländenetz ist nicht feiner
 LONGER = 20.0           # höchstens so viel länger als in OSM wird eine Brücke je Ende
-# lichte Höhe ohne Angabe (m): neue Brücken haben 4,7 m, damit bleiben die mindestens nötigen 4,5 m sicher frei; Gleise mit Fahrdraht
-CLEARANCE, RAILWAY = 4.7, 5.7
+# lichte Höhe ohne Angabe (m): neue Brücken haben 4,7 m, damit bleiben die mindestens nötigen 4,5 m sicher frei; Gleise mit
+# Fahrdraht; Fuß- und Radwege nach ihrem Lichtraumprofil
+CLEARANCE, RAILWAY, FOOT = 4.7, 5.7, 2.5
+FOOTWAYS = ("path", "footway", "cycleway", "pedestrian", "steps")
 # halbe Breite der Sohle (Fahrbahn und Seitenstreifen), Meter; sonst wie tertiary
 HALF = {"railway": 4.0, "motorway_link": 6.0, "trunk": 6.0, "primary": 5.5, "secondary": 5.5, "service": 3.5, "track": 3.0, "motorway": 9.0,
         "path": 2.0, "footway": 2.0, "cycleway": 2.0, "pedestrian": 2.0, "bridleway": 2.0, "steps": 2.0, "waterway": 3.0}
@@ -31,7 +33,7 @@ HALF = {"railway": 4.0, "motorway_link": 6.0, "trunk": 6.0, "primary": 5.5, "sec
 
 def clearance(kind: str, maxheight) -> float:
     """Lichte Höhe über einem Weg dieser Art (m)."""
-    return _height(maxheight) or (RAILWAY if kind == "railway" else CLEARANCE)
+    return _height(maxheight) or (RAILWAY if kind == "railway" else FOOT if kind in FOOTWAYS else CLEARANCE)
 
 
 class _Lower(osmium.SimpleHandler):
