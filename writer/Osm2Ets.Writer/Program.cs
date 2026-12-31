@@ -27,6 +27,8 @@ public static class Program
                  Listet Modelle (/def/world/model*.sii) – z. B. Brückenteile.
           extract --game <ETS2-Spielordner> --paths <datei mit Pfaden, Ordner mit / am Ende> --out <ordner>
                  Kopiert einzelne Dateien (z. B. /prefab2/…/x.ppd) aus den .scs-Archiven.
+          junctions --input <junctions.json> --game <ETS2-Spielordner> --out <ordner>
+                 Schreibt eigene Kreuzungs-Prefabs (.pmd, .pmg, .ppd) aus osm2ets/junctions.py, siehe docs/junctions.md.
           info   --map <karte.mbd>
                  Öffnet eine Karte und zeigt Kennzahlen.
           kdopcheck --map <karte.mbd>
@@ -55,6 +57,7 @@ public static class Program
                 "railings" => Looks(opts, "railing"),
                 "models" => Looks(opts, "model"),
                 "extract" => Extract(opts),
+                "junctions" => Junctions(opts),
                 "info" => Info(opts),
                 "kdopcheck" => KdopCheck(opts),
                 _ => throw new UsageException($"Unbekannter Befehl '{args[0]}'"),
@@ -170,6 +173,24 @@ public static class Program
         foreach (var w in warnings)
             Console.Error.WriteLine($"Warnung: {w}");
         Console.Error.WriteLine($"{looks.Count} Einträge.");
+        return 0;
+    }
+
+    private static int Junctions(Dictionary<string, string?> o)
+    {
+        var outDir = Required(o, "--out");
+        using var input = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Required(o, "--input")));
+        using var game = TruckLib.HashFs.HashFsReader.Open(Path.Combine(Required(o, "--game"), "base.scs"));
+        Directory.CreateDirectory(outDir);
+        int n = 0;
+        foreach (var j in input.RootElement.EnumerateArray())
+        {
+            var (ppd, model) = JunctionPrefab.Create(j, game);
+            var name = $"junction_{n++:0000}";
+            model.Save(outDir, name);
+            ppd.Save(Path.Combine(outDir, name + ".ppd"));
+        }
+        Console.WriteLine($"{n} Kreuzungen: {outDir}");
         return 0;
     }
 
