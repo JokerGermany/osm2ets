@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Gesamtablauf: OSM-Datei -> Zwischenmodell (Python-Dict, siehe export.py).
 
-Stand: Landschaft (Gelände, Bodenbedeckung, Wasser, Wasserläufe, Wald und Bäume) und Autobahnen ohne Kreuzungen."""
+Stand: Landschaft (Gelände, Bodenbedeckung, Wasser, Wasserläufe, Wald und Bäume) und Straßen ohne Kreuzungen."""
 from __future__ import annotations
 
 import logging
@@ -27,7 +27,7 @@ from .waterways import waterway_entries
 log = logging.getLogger(__name__)
 
 FORMAT_NAME = "osm2ets/intermediate"
-FORMAT_VERSION = 5
+FORMAT_VERSION = 6
 GRID_CELL_M = 10.0
 MAX_GRID_POINTS = 20_000_000     # etwa 45 × 45 km; darüber fehlt fast immer --bbox
 

@@ -16,15 +16,15 @@ flowchart LR
 
 ## Status (December 2026) – please read first
 
-**Fresh start: this version generates the landscape, the motorways (`highway=motorway`) and the roads below their bridges.**
-Junctions, slip roads, all other roads, depots, buildings and railway tracks are still missing and are being rebuilt step by step. The previous generator is in the branch
+**Fresh start: this version generates the landscape and all roads, still without junctions.**
+Junction areas, turn, acceleration and deceleration lanes, foot and cycle paths, depots, buildings and railway tracks are still missing and are being rebuilt step by step. The previous generator is in the branch
 `old`.
 
 | Part | from OSM or the elevation model |
 |---|---|
 | Terrain | elevation model (`--dem`, `--dtm`), 10 m grid |
 | Motorways | carriageways exactly on the OSM line, with embankments, cuttings and bridges |
-| Roads below the motorway bridges | classified roads, narrow roads and tracks over their whole length |
+| Other roads | classified roads, ramps, roundabouts, local and residential roads, service roads, tracks |
 | Ground material | fields, meadows, lawns, farmyards, orchards and vineyards, heath, scrub, bare ground |
 | Water areas | ponds, basins, lakes, swimming pools, river areas |
 | Watercourses | rivers, canals, streams, ditches |
@@ -132,7 +132,8 @@ volumes itself. The start point is the first road, or the middle of the map if t
 The same rules for all roads, without special cases:
 
 - **Line** (`roads.py`): ways without a branch of the same class form one road. A smooth curve follows the OSM points to within a few
-  decimetres (the report states the largest offset); passing exactly through every point would make it wobble.
+  decimetres (the report states the largest offset); passing exactly through every point would make it wobble. Between
+  two points it stays close to the straight connection as well.
 - **Lanes**: the through lanes are built. Acceleration and deceleration lanes (`placement=*`) belong to the junctions.
 - **Height**: smoothed profile of the terrain model below the line; across bridges it continues the slope of both sides.
 - **Pieces** (`Roads.cs`): game road pieces of up to 100 m, at most 5 cm beside the line. Templates `ger13` (2 lanes) and `ger16`
@@ -150,12 +151,16 @@ The same rules for all roads, without special cases:
   The height applies across the full width of the way. Where a bridge ends so close to it in OSM that the abutment slope would
   reach in, the bridge is extended by up to 20 m.
 
-- **Roads below the bridges** (`below_bridges`): at every node they continue in the straightest way of the same class and number.
-  Templates `ger1` (classified roads), `ger4` (narrow) and `blke27` (gravel). Turn lanes belong to the junctions. At a more
-  important road that is built they end in front of its edge, at its height.
+- **Other roads**: at every node they continue in the straightest way of the same class, number and type. Templates `ger1` (classified
+  roads), `ger2`/`ger2a` (ramps and one-way roads of these classes with one lane), `ger9` (with two), `ger4` (all smaller ones) and
+  `blke27` (gravel). Turn lanes belong to the junctions. Roundabouts are closed rings.
+- **Where roads meet**: they are built by rank. Where the surface of a road including its shoulder touches one already built, it ends
+  at the height of that road. Where two roads are closer together in OSM than the templates are wide, the less important one is left
+  out along that part. Close beside a more important road it follows its height.
 - **Heights where roads cross on two levels**: the less important road gives way, downwards or upwards, with ramps of about 8 %.
 
-`roads.classes` in the profile selects the `highway` values that are built everywhere.
+`roads.classes` in the profile selects the `highway` values that are built, `roads.skip` the exceptions: driveways, parking aisles and
+grass tracks (`tracktype=grade5`), except below motorway bridges (`below_bridges`).
 
 ## How the landscape is made
 
@@ -172,7 +177,7 @@ The same rules for all roads, without special cases:
 
 The look of materials, water colours and depths are assumptions and partly untested in the game.
 
-## Intermediate format (`osm2ets/intermediate`, version 5)
+## Intermediate format (`osm2ets/intermediate`, version 6)
 
 JSON with `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` row by row from the north), `roads` (`line` [x, y, z], `lanes`, `oneway`, `paved`,
 `bridges` in metres along the line, `crossings` = what passes below), `forests`, `tree_rows`,

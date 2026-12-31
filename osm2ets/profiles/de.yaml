@@ -29,10 +29,15 @@ elevation:
   dem_blend_m: 300.0
 
 # Straßen (roads.py): Die Fahrbahn folgt der OSM-Linie, noch ohne Kreuzungen. classes = gebaute highway-Werte;
-# below_bridges: dazu alle Straßen und Wege, die unter deren Brücken hindurchführen.
+# skip: davon ausgenommen je Klasse nach Merkmal (Grundstückszufahrten und Parkplätze kommen mit den Gebäuden, Graswege
+# sind im Gelände nicht als Straße zu sehen); below_bridges: trotzdem alles, was unter Autobahnbrücken hindurchführt.
 roads:
   enabled: true
-  classes: [motorway]
+  classes: [motorway, trunk, primary, secondary, tertiary, motorway_link, trunk_link, primary_link, secondary_link,
+            tertiary_link, unclassified, residential, living_street, service, track]
+  skip:
+    service: {service: [driveway, parking_aisle, drive-through]}
+    track: {tracktype: [grade5], surface: [grass]}
   below_bridges: true
 
 # Wälder (landuse=forest, natural=wood, landcover=trees), Baumreihen (natural=tree_row) und

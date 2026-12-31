@@ -7,7 +7,7 @@ namespace Osm2Ets.Writer;
 public sealed class IntermediateFile
 {
     public const string ExpectedFormat = "osm2ets/intermediate";
-    public const int ExpectedVersion = 5;
+    public const int ExpectedVersion = 6;
 
     public string Format { get; set; } = "";
     public int Version { get; set; }

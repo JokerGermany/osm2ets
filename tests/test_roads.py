@@ -13,6 +13,7 @@ BBOX = (*pt(-1000, -500), *pt(1000, 500))
 
 
 def _build(tmp_path, profile, nodes, ways, **kw):
+    profile.origin_lonlat = pt(0, 0)
     box(nodes, ways, 900, 0, 0, 100, 100, tags={"landuse": "meadow"})
     return build(str(write_osm(tmp_path / "r.osm", nodes, sorted(ways, key=lambda w: w[0]))), profile, bbox=BBOX, **kw)
 
@@ -88,3 +89,57 @@ def test_bridge_at_map_edge_keeps_its_slope():
     grid = {"origin": [-10, -10], "cell": 10.0, "nx": 110, "nz": 3, "heights": np.tile(np.where(np.arange(110) * 10 - 10 < 600, 0.02 * (np.arange(110) * 10 - 10), -30), 3).tolist()}
     y = road_heights(q, [[590.0, 995.0]], Dem(), grid, P())
     assert abs(y[-1] - 0.02 * q[-1, 0]) < 1.0
+
+
+def _by(m, i):
+    return [r for r in m["roads"] if i in r["osm"]]
+
+
+def test_minor_roads_end_beside_the_major_one(tmp_path, profile):
+    nodes = {1: pt(-300, 0), 2: pt(0, 0), 3: pt(300, 0), 4: pt(0, 200), 5: pt(0, -200), 6: pt(-300, 9), 7: pt(300, 9)}
+    ways = [(1, [1, 2, 3], {"highway": "secondary"}), (2, [4, 2, 5], {"highway": "residential"}),
+            (3, [6, 7], {"highway": "track"})]                              # 9 m daneben: Platz genug, 4 m: nicht
+    m = _build(tmp_path, profile, nodes, ways)
+    assert len(_by(m, 1)) == 1 and len(_by(m, 2)) == 2
+    for r in _by(m, 2):                                                     # Rand 6,25 m neben der Mitte
+        assert 6.25 <= min(abs(p[2]) for p in r["line"]) < 9
+    assert sum(len(r["line"]) for r in _by(m, 3)) > 100
+    nodes.update({6: pt(-300, 4), 7: pt(300, 4)})
+    assert not _by(_build(tmp_path, profile, nodes, ways), 3)
+
+
+def test_ramp_ends_where_it_meets_the_motorway(tmp_path, profile):
+    nodes = {1: pt(-600, 0), 2: pt(-200, 0), 3: pt(600, 0), 4: pt(100, -30), 5: pt(300, -150)}
+    m = _build(tmp_path, profile, nodes, [(1, [1, 2, 3], {"highway": "motorway", "oneway": "yes"}),
+                                          (2, [2, 4, 5], {"highway": "motorway_link", "oneway": "yes"})])
+    r, = _by(m, 2)
+    assert r["oneway"] and r["lanes"] == 1 and 9 + 5.5 < min(math.dist(p, r["line"][0]) for p in _by(m, 1)[0]["line"]) < 18
+    assert r["line"][0][0] < r["line"][-1][0]                                 # Fahrtrichtung bleibt
+
+
+def test_roundabout_is_built_round(tmp_path, profile):
+    ring = {k: pt(15 * math.cos(k * math.pi / 4), 15 * math.sin(k * math.pi / 4)) for k in range(1, 9)}
+    nodes = {**ring, 20: pt(300, 0), 21: pt(-300, 0)}
+    tags = {"highway": "secondary", "junction": "roundabout"}
+    m = _build(tmp_path, profile, nodes, [(1, [1, 2, 3, 4, 5], tags), (2, [5, 6, 7, 8, 1], tags),
+                                          (3, [8, 20], {"highway": "secondary"}), (4, [4, 21], {"highway": "secondary"})])
+    a, b = _by(m, 1)                                                          # zwei Hälften, die aneinander anschließen
+    assert np.allclose(a["line"][-1], b["line"][0]) and np.allclose(b["line"][-1], a["line"][0])
+    radius = [math.hypot(p[0], p[2]) for r in (a, b) for p in r["line"]]
+    assert 13.5 < min(radius) and max(radius) < 16.5
+    for i in (3, 4):
+        r, = _by(m, i)
+        assert 15 + 5.5 < min(math.hypot(p[0], p[2]) for p in r["line"]) < 24
+
+
+def test_line_does_not_swing_between_distant_points():
+    p = np.array([[0, 0], [100, 0], [100, 100], [0, 100], [0, 20.0]])
+    q, _ = smooth_line(p, 15.0)
+    assert q[:, 0].max() < 102.5 and q[:, 1].max() < 102.5 and q[:, 0].min() > -2.5
+
+
+def test_skipped_ways(tmp_path, profile):
+    nodes = {1: pt(-300, 0), 2: pt(300, 0), 3: pt(-300, 100), 4: pt(300, 100), 5: pt(-300, 200), 6: pt(300, 200)}
+    m = _build(tmp_path, profile, nodes, [(1, [1, 2], {"highway": "service", "service": "driveway"}),
+                                          (2, [3, 4], {"highway": "track", "tracktype": "grade5"}), (3, [5, 6], {"highway": "track", "tracktype": "grade2"})])
+    assert [r["osm"] for r in m["roads"]] == [[3]]

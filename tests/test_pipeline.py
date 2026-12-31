@@ -19,7 +19,7 @@ def _land(tmp_path):
     box(nodes, ways, 202, 300, 100, 200, 100, tags={"natural": "water", "water": "pond"})
     box(nodes, ways, 203, -400, 100, 300, 200, tags={"landuse": "forest", "leaf_type": "needleleaved"})
     nodes[1] = (*pt(10, 20), {"natural": "tree", "height": "12"})
-    # andere Straßen, Gleise und Gebäude in der Datei stören nicht und kommen nicht vor
+    # Gleise und Gebäude in der Datei stören nicht und kommen nicht vor
     nodes.update({2: pt(-900, 0), 3: pt(900, 0)})
     ways += [(1, [2, 3], {"highway": "primary"}), (2, [2, 3], {"railway": "rail"})]
     box(nodes, ways, 204, 0, 300, 20, 10, tags={"building": "house"})
@@ -34,8 +34,9 @@ def test_projector_roundtrip():
 
 
 def test_landscape_only(tmp_path, profile):
+    profile.roads["enabled"] = False
     m = build(str(_land(tmp_path)), profile)
-    assert m["version"] == 5 and m["roads"] == []
+    assert m["version"] == 6 and m["roads"] == []
     assert not {"junctions", "buildings", "companies", "lod"} & set(m)
     assert [e["osm"] for e in m["landcover"]] == ["w201"] and [e["osm"] for e in m["water"]] == ["w202"]
     assert m["forests"][0]["leaf"] == "needleleaved" and m["trees"][0]["height"] == 12
@@ -106,7 +107,7 @@ def test_command_line_writes_all_files(tmp_path, capsys):
     m = json.loads((tmp_path / "out/map.ets.json").read_text(encoding="utf-8"))
     assert m["format"] == "osm2ets/intermediate" and not any(k.startswith("_") for k in m)
     gj = json.loads((tmp_path / "out/map.geojson").read_text(encoding="utf-8"))
-    assert {f["properties"]["layer"] for f in gj["features"]} == {"forests", "landcover", "water", "trees"}
+    assert {f["properties"]["layer"] for f in gj["features"]} == {"forests", "landcover", "water", "trees", "roads"}
     ring = next(f for f in gj["features"] if f["properties"]["layer"] == "water")["geometry"]["coordinates"][0]
     assert ring[0] == ring[-1] and any(np.allclose(p, pt(200, 50), atol=2e-7) for p in ring)
     assert main(["build", "-i", str(tmp_path / "fehlt.osm"), "-o", str(tmp_path)]) == 2

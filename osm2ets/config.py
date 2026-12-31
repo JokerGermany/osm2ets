@@ -91,7 +91,8 @@ def parse_profile(data: dict, source: str = "<profil>") -> Profile:
     if not isinstance(classes, list) or not all(isinstance(k, str) for k in classes):
         raise ConfigError("roads.classes: Liste von highway-Werten erwartet")
     roads = {"enabled": bool(ro.get("enabled", True)), "classes": list(classes),
-             "below_bridges": bool(ro.get("below_bridges", True))}
+             "below_bridges": bool(ro.get("below_bridges", True)),
+             "skip": {hw: {k: [str(x) for x in v] for k, v in tags.items()} for hw, tags in (ro.get("skip") or {}).items()}}
 
     fo = data.get("forests") or {}
     if not isinstance(fo, dict):

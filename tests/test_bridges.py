@@ -54,6 +54,7 @@ def test_ways_above_do_not_count(tmp_path, profile):
 
 
 def test_roads_below_are_built(tmp_path, profile):
+    profile.roads["classes"] = ["motorway"]
     ways = [(10, [10, 11], {"highway": "secondary", "ref": "St 1"}), (11, [11, 12], {"highway": "secondary", "ref": "St 1", "lanes": "3"}),
             (12, [11, 13], {"highway": "secondary", "ref": "St 2"}), (13, [14, 15, 16], {"highway": "track"}),
             (14, [17, 18], {"highway": "tertiary"})]

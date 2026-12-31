@@ -126,7 +126,10 @@ def add_crossings(input_path: str, roads: list, profile, projector, ground) -> i
         ends.setdefault(w["refs"][0], []).append((w, w["p"], w["refs"][-1]))
         ends.setdefault(w["refs"][-1], []).append((w, w["p"][::-1], w["refs"][0]))
     count = 0
-    built = {i: b for b in roads for i in b["osm"]}
+    built: dict = {}
+    for b in roads:
+        for i in b["osm"]:
+            built.setdefault(i, []).append(b)
     lines = {id(b): np.array(b["line"]) for b in roads}
     for r in roads:
         own = set(r["osm"])
@@ -134,6 +137,8 @@ def add_crossings(input_path: str, roads: list, profile, projector, ground) -> i
         line = np.array(r["line"])
         q, y = line[:, [0, 2]], line[:, 1]
         at = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(q, axis=0).T))])
+        if not r["bridges"]:
+            continue
         near = [w for w in rd.ways if not w["over"] and w["id"] not in own]
 
         def below(a, b):
@@ -146,7 +151,7 @@ def add_crossings(input_path: str, roads: list, profile, projector, ground) -> i
                 for hit in hits(deck, w["p"]):
                     res.append(_crossing(w, hit, ends, deck, dy, q, half_deck, ground, s, profile.scale_v))
                     if w["id"] in built:           # gebaute Straße: ihre Fahrbahn bestimmt die Höhe
-                        _follow(res[-1], [(b, lines[id(b)]) for b in roads if w["id"] in b["osm"]])
+                        _follow(res[-1], [(b, lines[id(b)]) for b in built[w["id"]]])
             return res
 
         r["bridges"] = _joined([_longer(a, b, below(a, b), q, y, at, half_deck, s, profile.scale_v) for a, b in r["bridges"]])

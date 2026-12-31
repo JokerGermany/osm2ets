@@ -15,30 +15,37 @@ public static class Roads
 {
     /// <summary>Straßenvorlage: Fahrspurmitte (m rechts der Vorlagenlinie), linker und rechter Modellrand ab der Vorlagenlinie.</summary>
     /// <remarks>Gemessen an den Vorlagenmodellen (ETS2 1.61): Spuren ger13 −4,45…4,65, ger16 −8,94…4,66 m, ger1 Rand ±5,25 m (aus
-    /// dem Geländerabstand der SCS-Karte). Breite von ger4 und blke27 geschätzt. <paramref name="Surface"/>, <paramref name="Variant"/>
+    /// dem Geländerabstand der SCS-Karte); an den Knoten der Kreuzungsmodelle ger4 und blke27 ±2,4, ger9 ±4,75, ger2 −5,5…2,5 m mit
+    /// der Spur links der Vorlagenlinie. <paramref name="Surface"/>, <paramref name="Variant"/>
     /// (Markierung) und <paramref name="Shoulder"/> (Bankett, 1 m breit, eben) wie meist auf deutschen Straßen der SCS-Karte.</remarks>
     public sealed record Look(string Type, float Center, float Left, float Right, string Surface = "ger_1", string Variant = "", string Shoulder = "ger_sh_15");
 
     static readonly Look TwoLanes = new("ger13", 0.1f, 4.5f, 8f), ThreeLanes = new("ger16", -2.14f, 9f, 8f),
-        Country = new("ger1", 0, 5.25f, 5.25f, Variant: "broken_de"), Narrow = new("ger4", 0, 2.25f, 2.25f, Variant: "no_lanes"),
-        Gravel = new("blke27", 0, 2.25f, 2.25f, "1_blke", "no_lanes", "blke_sh_dirt");
+        Country = new("ger1", 0, 5.25f, 5.25f, Variant: "broken_de"), Narrow = new("ger4", 0, 2.4f, 2.4f, Variant: "no_lanes"),
+        Gravel = new("blke27", 0, 2.4f, 2.4f, "1_blke", "no_lanes", "blke_sh_dirt"),
+        Ramp = new("ger2", -2.25f, 5.5f, 2.5f, Variant: "it_lin"), OneLane = Ramp with { Type = "ger2a" },
+        TwoLanesNarrow = new("ger9", 0, 4.75f, 4.75f, Variant: "default");
 
     /// <summary>Vorlage: Autobahn nach der Zahl durchgehender Spuren (mehr als drei hat keine deutsche Vorlage ohne Ausfahrt),
-    /// Bundes-, Staats- und Kreisstraßen als Landstraße, alles darunter schmal.</summary>
+    /// Bundes-, Staats- und Kreisstraßen und Rampen als Landstraße, in einer Richtung mit einer oder zwei Spuren, alles darunter schmal.</summary>
     public static Look LookFor(RoadEntry e) =>
-        e.Oneway ? e.Lanes <= 2 ? TwoLanes : ThreeLanes :
-        e.Highway is "primary" or "secondary" or "tertiary" ? Country : e.Paved ? Narrow : Gravel;
+        e.Highway == "motorway" ? e.Lanes <= 2 ? TwoLanes : ThreeLanes :
+        e.Highway is "trunk" or "primary" or "secondary" or "tertiary" || e.Highway.EndsWith("_link")
+            ? !e.Oneway ? Country : e.Lanes >= 2 ? TwoLanesNarrow : e.Highway == "motorway_link" ? Ramp : OneLane
+            : e.Paved ? Narrow : Gravel;
     public const float ShoulderWidth = 1f;
 
     /// <summary>Größte Abweichung der Straßenstücke von der glatten Linie: seitlich, in der Höhe (m).</summary>
     public const float MaxAside = 0.05f, MaxHeight = 0.05f;
     /// <summary>Längstes und kürzestes Straßenstück (m).</summary>
     public const float MaxPiece = 100f, MinPiece = 10f;
-    /// <summary>In engen Kurven schmaler Wege.</summary>
+    /// <summary>In engen Kurven, außer auf Autobahnen.</summary>
     const float MinNarrow = 5f;
     /// <summary>Geländestreifen je Seite (m) und so weit neben dem Rand liegt das Gelände auf Fahrbahnhöhe bzw. endet der
     /// Einfluss der Fahrbahn.</summary>
     public const float Side = 10f, Flat = 1.5f, Reach = 16f;
+    /// <summary>So breit ist die Böschung zwischen Fahrbahnhöhe und einem Gewässer neben der Straße (m).</summary>
+    const float Bank = 4f;
     /// <summary>Das flächige Gelände liegt unter der Fahrbahn so viel tiefer (m) und steigt zwischen <see cref="DropFull"/> und
     /// <see cref="DropEnd"/> neben ihrem Rand, unter dem Geländestreifen der Straße, wieder auf die sichtbare Höhe.</summary>
     const float Drop = 1f, DropFull = 4f, DropEnd = 9f, EndDrop = 0.3f;
@@ -120,7 +127,7 @@ public static class Roads
     {
         var res = new List<float> { 0 };
         var breaks = line.Breaks();
-        float min = line.Look.Left < 3 ? MinNarrow : MinPiece;
+        float min = line.Entry.Highway == "motorway" ? MinPiece : MinNarrow;
         for (int k = 0; k + 1 < breaks.Count; k++)
         {
             float at = breaks[k], end = breaks[k + 1];
@@ -299,8 +306,8 @@ public static class Roads
             return d;
         }
 
-        /// <summary>Liegt ein Wasserlauf dieser halben Breite unter der Straße oder ihrem Geländestreifen? Dort läuft er im Durchlass.</summary>
-        public bool Covers(Vector2 p, float half) => Near(p, false).Any(n => n.Edge < Side + half);
+        /// <summary>Liegt ein Wasserlauf dieser halben Breite unter der Straße oder ihrer Böschung? Dort läuft er im Durchlass.</summary>
+        public bool Covers(Vector2 p, float half) => Near(p, false).Any(n => n.Edge < Flat + Bank + half);
 
         /// <summary>Sichtbare Geländehöhe: am Fahrbahnrand Fahrbahnhöhe, dann stetig in die Rasterhöhe h; zwischen zwei
         /// Fahrbahnen stetig von der einen zur anderen.</summary>
@@ -310,7 +317,7 @@ public static class Roads
         {
             if (near.Count == 0) return Below(x, z, near, Wet(x, z, h));
             // Gewässer schneiden in den Damm ein, aber nie bis an die Fahrbahn
-            float g = Blend(near, h), k = Math.Clamp((near.Min(n => n.Edge) - Flat) / (Side - Flat), 0, 1);
+            float g = Blend(near, h), k = Math.Clamp((near.Min(n => n.Edge) - Flat) / Bank, 0, 1);
             return Below(x, z, near, g + (Wet(x, z, g) - g) * k);
         }
 
@@ -521,7 +528,7 @@ public static class Roads
     static float Aside(Line line, List<(Vector3 P, Vector3 T)> at, double[] point)
     {
         var q = new Vector2((float)point[0], (float)point[1]);
-        float best = float.MaxValue, res = float.NaN;
+        float best = float.MaxValue, res = float.NaN, beyond = 0;
         for (int i = 0; i + 1 < at.Count; i++)
         {
             var mid = (at[i].P + at[i + 1].P) / 2;
@@ -529,10 +536,10 @@ public static class Roads
             for (int k = 0; k <= 50; k++)
             {
                 var (p, d) = Piece(at[i], at[i + 1], k / 50f); var t = Vector2.Normalize(new Vector2(d.X, d.Z));
-                var v = q - new Vector2(p.X, p.Z); float along = MathF.Abs(Vector2.Dot(v, t));
-                if (along < best) { best = along; res = MathF.Abs(-v.X * t.Y + v.Y * t.X - line.Look.Center); }
+                var v = q - new Vector2(p.X, p.Z); float far = v.LengthSquared();
+                if (far < best) { best = far; beyond = MathF.Abs(Vector2.Dot(v, t)); res = MathF.Abs(-v.X * t.Y + v.Y * t.X - line.Look.Center); }
             }
         }
-        return best < 2 ? res : float.NaN;
+        return beyond < 2 ? res : float.NaN;
     }
 }

@@ -16,15 +16,15 @@ flowchart LR
 
 ## Stand (Dezember 2026) – bitte zuerst lesen
 
-**Neuanfang: Dieser Stand erzeugt die Landschaft, die Autobahnen (`highway=motorway`) und die Straßen unter ihren
-Brücken.** Kreuzungen, Auf- und Abfahrten, alle anderen Straßen, Depots, Gebäude und Gleise fehlen noch und werden Schritt für Schritt neu aufgebaut. Der frühere Generator liegt
+**Neuanfang: Dieser Stand erzeugt die Landschaft und alle Straßen, noch ohne Kreuzungen.** Kreuzungsflächen,
+Abbiege-, Ein- und Ausfädelspuren, Fuß- und Radwege, Depots, Gebäude und Gleise fehlen noch und werden Schritt für Schritt neu aufgebaut. Der frühere Generator liegt
 im Branch `old`.
 
 | Teil | aus OSM bzw. Höhenmodell |
 |---|---|
 | Gelände | Höhenmodell (`--dem`, `--dtm`), Raster 10 m |
 | Autobahnen | Richtungsfahrbahnen genau auf der OSM-Linie, mit Dämmen, Einschnitten und Brücken |
-| Straßen unter den Autobahnbrücken | Bundes-, Staats- und Kreisstraßen, schmale Straßen, Feldwege in ganzer Länge |
+| Übrige Straßen | Bundes-, Staats- und Kreisstraßen, Rampen, Kreisverkehre, Gemeinde- und Wohnstraßen, Zufahrten, Feldwege |
 | Bodenmaterial | Äcker, Wiesen, Rasen, Höfe, Obst- und Rebanlagen, Heide, Gebüsch, offener Boden |
 | Wasserflächen | Teiche, Becken, Seen, Schwimmbecken, Flussflächen |
 | Wasserläufe | Flüsse, Kanäle, Bäche, Gräben |
@@ -133,7 +133,8 @@ Writer selbst. Startpunkt ist die erste Straße, ohne Straßen die Mitte der Kar
 Dieselben Regeln für alle Straßen, ohne Sonderfälle:
 
 - **Linie** (`roads.py`): Wege ohne Abzweig derselben Klasse sind eine Straße. Eine glatte Kurve folgt den OSM-Punkten auf wenige
-  Dezimeter (der Bericht nennt die größte Abweichung); ganz genau durch jeden Punkt würde sie schlingern.
+  Dezimeter (der Bericht nennt die größte Abweichung); ganz genau durch jeden Punkt würde sie schlingern. Auch
+  zwischen zwei Punkten bleibt sie nahe an deren Verbindung.
 - **Spuren**: Gebaut werden die durchgehenden Spuren. Ein- und Ausfädelspuren (`placement=*`) gehören zu den Kreuzungen.
 - **Höhe**: Längsprofil aus dem Geländemodell unter der Linie, geglättet; über Brücken führt es die Neigung beider Seiten weiter.
 - **Stücke** (`Roads.cs`): Straßenstücke des Spiels bis 100 m, höchstens 5 cm neben der Linie. Vorlagen `ger13` (2 Spuren) und
@@ -150,12 +151,16 @@ Dieselben Regeln für alle Straßen, ohne Sonderfälle:
   Die Höhe gilt über die ganze Breite des Wegs. Endet eine Brücke in OSM so knapp neben ihm, dass die Böschung des Widerlagers
   hineinragte, wird sie um bis zu 20 m verlängert.
 
-- **Straßen unter den Brücken** (`below_bridges`): Sie laufen an jedem Knoten im geradesten Weg gleicher Klasse und Nummer weiter.
-  Vorlagen `ger1` (Bundes-, Staats-, Kreisstraßen), `ger4` (schmal) und `blke27` (Schotter). Abbiegespuren gehören zu den
-  Kreuzungen. An einer wichtigeren gebauten Straße enden sie vor deren Rand, auf ihrer Höhe.
+- **Übrige Straßen**: Sie laufen an jedem Knoten im geradesten Weg gleicher Klasse, Nummer und Bauart weiter. Vorlagen `ger1`
+  (Bundes-, Staats-, Kreisstraßen), `ger2`/`ger2a` (Rampen und Einbahnstraßen dieser Klassen mit einer Spur), `ger9` (mit zwei),
+  `ger4` (alle kleineren) und `blke27` (Schotter). Abbiegespuren gehören zu den Kreuzungen. Kreisverkehre sind geschlossene Ringe.
+- **Einmündungen**: Gebaut wird nach Rang. Wo die Fläche einer Straße samt Bankett eine schon gebaute berührt, endet sie, auf deren
+  Höhe. Liegen zwei Straßen in OSM enger nebeneinander, als die Vorlagen breit sind, entfällt die unwichtigere auf diesem Stück.
+  Dicht neben einer wichtigeren richtet sie sich nach deren Höhe.
 - **Höhen an Kreuzungen in zwei Ebenen**: Die weniger wichtige Straße weicht aus, nach unten oder oben, mit Rampen von etwa 8 %.
 
-`roads.classes` im Profil bestimmt, welche `highway`-Werte überall gebaut werden.
+`roads.classes` im Profil bestimmt, welche `highway`-Werte gebaut werden, `roads.skip` die Ausnahmen: Grundstückszufahrten,
+Parkplatzgassen und Graswege (`tracktype=grade5`), außer unter Autobahnbrücken (`below_bridges`).
 
 ## Wie die Landschaft entsteht
 
@@ -173,7 +178,7 @@ Dieselben Regeln für alle Straßen, ohne Sonderfälle:
 
 Aussehen der Materialien, Wasserfarben und Tiefen sind Annahmen und teils nicht im Spiel geprüft.
 
-## Zwischenformat (`osm2ets/intermediate`, Version 5)
+## Zwischenformat (`osm2ets/intermediate`, Version 6)
 
 JSON mit `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` zeilenweise von Norden), `roads` (`line` [x, y, z], `lanes`, `oneway`, `paved`,
 `bridges` in Metern entlang der Linie, `crossings` = was darunter hindurchführt), `forests`, `tree_rows`,

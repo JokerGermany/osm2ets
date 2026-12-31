@@ -114,9 +114,9 @@ static void RejectsOtherFormats()
     {
         string? Error(string json) { File.WriteAllText(path, json); try { IntermediateFile.Load(path); return null; } catch (InvalidDataException ex) { return ex.Message; } }
         Check(Error("""{"format":"osm2ets/intermediate","version":1,"roads":[]}""")?.Contains("Formatversion 1") == true, "Fassung 1 angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":5}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
-        Check(Error("""{"format":"x","version":5}""")?.Contains("Format") == true, "fremdes Format angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":5,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
+        Check(Error("""{"format":"osm2ets/intermediate","version":6}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
+        Check(Error("""{"format":"x","version":6}""")?.Contains("Format") == true, "fremdes Format angenommen");
+        Check(Error("""{"format":"osm2ets/intermediate","version":6,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
     }
     finally { File.Delete(path); }
 }
@@ -410,7 +410,7 @@ static void RoadOnLine()
         var (map, _) = MapWriter.Build(input);
         var roads = map.MapItems.Values.OfType<Road>().ToList();
         Check(roads.Count >= 4 && roads.Count(r => r.ForwardNode.ForwardItem is null) == 1, $"{roads.Count} Stücke hängen nicht zusammen");
-        float centre = Roads.LookFor(new RoadEntry { Lanes = lanes }).Center, aside = 0;
+        float centre = Roads.LookFor(new RoadEntry { Highway = "motorway", Lanes = lanes }).Center, aside = 0;
         foreach (var r in roads)
             for (int k = 0; k <= 10; k++)
             {
@@ -469,7 +469,7 @@ static void BridgeBodies()
         var input = Land((x, z) => 0); input.Roads = [Straight(200, 230, lanes)];
         var decks = MapWriter.Build(input).Map.MapItems.Values.OfType<Road>().Where(r => r.Right.Terrain.Size == 0).ToList();
         Check(decks.Count == 1 && MathF.Abs(decks[0].Length - 30) < 0.1f, "kurze Brücke nicht in einem Stück");
-        var look = Roads.LookFor(new RoadEntry { Lanes = lanes }); var (l, r) = (decks[0].Left.Railings, decks[0].Right.Railings);
+        var look = Roads.LookFor(new RoadEntry { Highway = "motorway", Lanes = lanes }); var (l, r) = (decks[0].Left.Railings, decks[0].Right.Railings);
         Check(l.Models[1].Model.ToString() == (lanes == 2 ? "dlc_it_13" : "dlc_it_4") && l.Models[1].Offset == 0 && !l.CenterPartOnly, "Überbau");
         Check(MathF.Abs(l.Models[0].Offset - look.Left - 1) < 0.02f && MathF.Abs(r.Models[0].Offset - 9) < 0.02f, "Lage der Geländer");
     }
@@ -509,7 +509,7 @@ static void BridgePassage()
 
 static void RoadBelowBridge()
 {
-    foreach (var (highway, paved, type, edge) in new[] { ("secondary", true, "ger1", 5.25f), ("service", true, "ger4", 2.25f), ("track", false, "blke27", 2.25f) })
+    foreach (var (highway, paved, type, edge) in new[] { ("secondary", true, "ger1", 5.25f), ("service", true, "ger4", 2.4f), ("track", false, "blke27", 2.4f) })
     {
         // untere Straße nach Süden, 6,5 m unter der Brücke und schräg; das Raster liegt auf Höhe der oberen Fahrbahn
         var input = Land((x, z) => 9.9f); var upper = Straight(200, 240);

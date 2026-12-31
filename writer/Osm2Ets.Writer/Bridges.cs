@@ -19,7 +19,8 @@ public static class Bridges
 
     static readonly Body TwoLanes = new("dlc_it_13", "dlc_no_262", [1.8f]), ThreeLanes = new("dlc_it_4", "dlc_no_91", [-3.8f, 2.8f]);
     static readonly Body Country = new("dlc_it_10", "dlc_no_262", [0]), Narrow = new("dlc_balt_38", "dlc_no_262", [0], true);
-    static Body For(Roads.Look look) => look.Type switch { "ger13" => TwoLanes, "ger16" => ThreeLanes, "ger1" => Country, _ => Narrow };
+    static readonly Body Ramp = new("dlc_it_7", "dlc_no_262", [-1.5f]), TwoLanesNarrow = new("dlc_it_9", "dlc_no_262", [0]);
+    static Body For(Roads.Look look) => look.Type switch { "ger13" => TwoLanes, "ger16" => ThreeLanes, "ger1" => Country, "ger2" or "ger2a" => Ramp, "ger9" => TwoLanesNarrow, _ => Narrow };
 
     const string Railing = "mod_ger_3";
     /// <summary>Stütze für mehr als <see cref="TallFrom"/> m Höhe (reicht in der SCS-Karte bis 49 m hinab).</summary>
@@ -36,7 +37,7 @@ public static class Bridges
     /// <summary>Enden der Stücke einer Brücke (ohne ihren Anfang).</summary>
     public static List<float> Pieces(Roads.Line line, float from, float to)
     {
-        if (to - from <= Whole && Roads.Follows(line, from, to, WholeAside, WholeHeight)) return [to];
+        if (to - from <= Whole && Roads.Follows(line, from, to, WholeAside, WholeHeight) || to - from < 2 * EndPiece + Roads.MinPiece) return [to];
         var res = new List<float>();
         float a = from > 0 ? from + EndPiece : from, b = to < line.Length ? to - EndPiece : to;
         if (a > from) res.Add(a);
