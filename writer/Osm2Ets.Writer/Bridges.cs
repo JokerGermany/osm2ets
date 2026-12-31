@@ -49,7 +49,7 @@ public static class Bridges
     /// <summary>Überbau und Geländer an ein Straßenstück; <paramref name="room"/>: Platz bis zur Gegenfahrbahn, auf der ganzen Brücke gleich.</summary>
     internal static void Dress(Road r, Roads.Line line, float from, float to, float room)
     {
-        var (a, b) = Span(line, (from + to) / 2);
+        var (a, b) = Extent(line, (from + to) / 2);
         bool whole = from <= a + 0.01f && to >= b - 0.01f, end = from <= a + 0.01f && a > 1 || to >= b - 0.01f && b < line.Length - 1;     // am Kartenrand kein Widerlager
         // links 1 m neben der Fahrbahn, bei wenig Platz knapp vor der Mitte zur Gegenfahrbahn
         float left = Math.Clamp(room / 2 - 0.1f, 0.1f, Roads.ShoulderWidth);
@@ -60,7 +60,7 @@ public static class Bridges
     }
 
     /// <summary>Anfang und Ende der Brücke an einer Stelle der Linie.</summary>
-    static (float From, float To) Span(Roads.Line line, float at) =>
+    static (float From, float To) Extent(Roads.Line line, float at) =>
         line.Entry.Bridges.Where(b => at > b[0] && at < b[1]).Select(b => ((float)b[0], (float)b[1])).First();
 
     // ------------------------------------------------------------------ Stützen
@@ -69,42 +69,102 @@ public static class Bridges
     /// bis zur Sohle eines unteren Wegs; halbe Maße der Stützen quer und längs (m).</summary>
     const float PillarsFrom = 60f, Field = 45f, TallField = 60f, Clear = 1f, HalfWidth = 2.7f, HalfDepth = 0.7f;
 
-    /// <summary>Stützen unter allen Brücken einer Straße, in möglichst gleichen Feldern neben den unteren Wegen.</summary>
-    public static int Pillars(Map map, Roads.Line line, Func<float, float, float, float> ground, Func<float, float, float> raw)
+    /// <summary>Brücke mit Stützen: Lage je Meter (Vorlagenlinie, Richtung), freie Stellen, hoch oder niedrig.</summary>
+    sealed class Span
     {
-        int count = 0;
-        var body = For(line.Look);
-        var lower = line.Entry.Crossings.Select(c => (Half: (float)c.Half, P: c.Points.Select(p => new Vector2((float)p[0], (float)p[2])).ToArray())).ToList();
-        foreach (var bridge in line.Entry.Bridges)
+        public readonly Roads.Line Line; public readonly float From, Length; public readonly bool Tall;
+        readonly Body body; readonly Func<Vector3, float> height; readonly bool[] free;
+        public float Max => Tall ? TallField : Field;
+
+        public Span(Roads.Line line, float from, float length, Func<Vector3, float> height)
         {
-            float from = (float)bridge[0], length = (float)bridge[1] - from;
-            if (length < PillarsFrom) continue;
-            // Füße an einer Stelle: Lage, Richtung, Höhe über dem Gelände
-            IEnumerable<(Vector3 P, Vector2 T, float H)> Feet(float at)
+            (Line, From, Length, this.height, body) = (line, from, length, height, For(line.Look));
+            Tall = Enumerable.Range(0, (int)length / 5).Max(k => height(At(k * 5).P)) > TallFrom;
+            var lower = line.Entry.Crossings.Select(c => (Half: (float)c.Half, P: c.Points.Select(p => new Vector2((float)p[0], (float)p[2])).ToArray())).ToList();
+            free = [.. Enumerable.Range(0, (int)length + 1).Select(k => k > 5 && k < length - 5 &&
+                Feet(k).All(f => height(f.P) > 3 && lower.All(l => !Blocked(f.P, f.T, l.P, l.Half + Clear))))];
+        }
+
+        public (Vector3 P, Vector2 T) At(float at) { var (p, d) = Line.Node(From + at); return (p, Vector2.Normalize(new Vector2(d.X, d.Z))); }
+
+        /// <summary>Unter hohen Brücken steht eine Stütze mittig unter dem Überbau, sonst wie bei SCS.</summary>
+        public IEnumerable<(Vector3 P, Vector2 T)> Feet(float at)
+        {
+            var (p, t) = At(at);
+            foreach (float x in Tall ? [body.At.Average()] : body.At) yield return (new(p.X - t.Y * x, p.Y, p.Z + t.X * x), t);
+        }
+
+        public string Model => Tall ? TallPillar : body.Pillar;
+        public bool Free(float at) => at >= 0 && at < free.Length && free[(int)MathF.Round(at) < free.Length ? (int)MathF.Round(at) : (int)at];
+        public List<int> Alone() => Even(free, Length, Max);
+
+        /// <summary>Stelle dieser Brücke quer zu einem Punkt; NaN, wenn er nicht neben ihr liegt.</summary>
+        public float Beside(Vector3 p)
+        {
+            float best = float.MaxValue, res = float.NaN;
+            for (int k = 0; k <= Length; k++)
             {
-                var (p, d) = line.Node(from + at); var t = Vector2.Normalize(new Vector2(d.X, d.Z));
-                foreach (float x in body.At)
-                {
-                    var q = new Vector3(p.X - t.Y * x, p.Y, p.Z + t.X * x);
-                    float h = raw(q.X, q.Z);
-                    yield return (q, t, float.IsNaN(h) ? 0 : q.Y - ground(q.X, q.Z, h));
-                }
+                var (q, t) = At(k); var d = new Vector2(p.X - q.X, p.Z - q.Z);
+                if (d.LengthSquared() < best) { best = d.LengthSquared(); res = MathF.Abs(Vector2.Dot(d, t)) < 1.5f ? k : float.NaN; }
             }
-            bool Free(float at) => Feet(at).All(f => f.H > 3 && lower.All(l => !Blocked(f.P, f.T, l.P, l.Half + Clear)));
-            var free = Enumerable.Range(0, (int)length + 1).Select(k => k > 5 && k < length - 5 && Free(k)).ToArray();
-            bool tall = Enumerable.Range(0, (int)length / 5).SelectMany(k => Feet(k * 5)).Max(f => f.H) > TallFrom;
-            foreach (int at in Even(free, length, tall ? TallField : Field))
-                foreach (var (p, t, _) in Feet(at))
-                {
-                    var s = Sign.Add(map, p + new Vector3(0, PillarHeight, 0), tall ? TallPillar : body.Pillar);
-                    s.Node.Rotation = MathEx.GetNodeRotation(new Vector3(t.X, 0, t.Y));
-                    s.Collision = true;
-                    s.ViewDistance = 1400;
-                    map.AddSector(Map.GetSectorOfCoordinate(p));
-                    count++;
-                }
+            return best < 30 * 30 ? res : float.NaN;
+        }
+    }
+
+    /// <summary>Stützen unter allen Brücken in möglichst gleichen Feldern neben den unteren Wegen. Die Brücken beider
+    /// Richtungsfahrbahnen haben gemeinsame Achsen; gehen damit die Felder nicht auf (schräge Wege), jede ihre eigenen.</summary>
+    internal static int Pillars(Map map, IEnumerable<Roads.Line> lines, Func<float, float, float, float> ground, Func<float, float, float> raw)
+    {
+        float Height(Vector3 p) { float h = raw(p.X, p.Z); return float.IsNaN(h) ? 0 : p.Y - ground(p.X, p.Z, h); }
+        var spans = lines.SelectMany(l => l.Entry.Bridges.Where(b => b[1] - b[0] >= PillarsFrom)
+                         .Select(b => new Span(l, (float)b[0], (float)(b[1] - b[0]), Height))).ToList();
+        int count = 0;
+        void Set(Span s, float at)
+        {
+            foreach (var (p, t) in s.Feet(at))
+            {
+                var sign = Sign.Add(map, p + new Vector3(0, PillarHeight, 0), s.Model);
+                sign.Node.Rotation = MathEx.GetNodeRotation(new Vector3(t.X, 0, t.Y));
+                sign.Collision = true;
+                sign.ViewDistance = 1400;
+                map.AddSector(Map.GetSectorOfCoordinate(p));
+                count++;
+            }
+        }
+        var done = new HashSet<Span>();
+        foreach (var a in spans)
+        {
+            if (!done.Add(a)) continue;
+            var b = spans.FirstOrDefault(s => !done.Contains(s) && s.Line != a.Line && s.Tall == a.Tall && !float.IsNaN(s.Beside(a.At(a.Length / 2).P)));
+            if (b is not null && Common(a, b) is { } axes)
+            {
+                done.Add(b);
+                foreach (var (x, y) in axes) { if (!float.IsNaN(x)) Set(a, x); if (!float.IsNaN(y)) Set(b, y); }
+            }
+            else foreach (int at in a.Alone()) Set(a, at);
         }
         return count;
+    }
+
+    /// <summary>Gemeinsame Achsen zweier Brücken über ihre Gesamtlänge (NaN: Achse liegt außerhalb der einen); null, wenn ein
+    /// Feld zu lang würde.</summary>
+    static List<(float A, float B)>? Common(Span a, Span b)
+    {
+        const int Beyond = 60;
+        // Stellen entlang a, auch vor und hinter ihr, mit der Stelle quer dazu auf b
+        var at = Enumerable.Range(-Beyond, (int)a.Length + 1 + 2 * Beyond).Where(k => a.From + k >= 0 && a.From + k <= a.Line.Length)
+            .Select(k => (A: k >= 0 && k <= a.Length ? k : float.NaN, B: b.Beside(a.At(k).P))).ToList();
+        int first = at.FindIndex(k => !float.IsNaN(k.A) || !float.IsNaN(k.B)), last = at.FindLastIndex(k => !float.IsNaN(k.A) || !float.IsNaN(k.B));
+        at = at[first..(last + 1)];
+        // am Ende der einen Brücke braucht sie keine Stütze, auch wenn die andere noch weiterläuft
+        static float Inside(float k, Span s) => k > 10 && k < s.Length - 10 ? k : float.NaN;
+        at = [.. at.Select(k => (Inside(k.A, a), Inside(k.B, b)))];
+        bool Ok(float k, Span s) => float.IsNaN(k) || s.Free(k);
+        var free = at.Select(k => !(float.IsNaN(k.A) && float.IsNaN(k.B)) && Ok(k.A, a) && Ok(k.B, b)).ToArray();
+        var set = Even(free, at.Count - 1, a.Max);
+        float prev = 0;
+        foreach (int k in set.Append(at.Count - 1)) { if (k - prev > a.Max + 0.5f) return null; prev = k; }
+        return [.. set.Select(k => at[k])];
     }
 
     /// <summary>Steht der Fuß einer Stütze näher als <paramref name="room"/> an der Mitte eines unteren Wegs?</summary>

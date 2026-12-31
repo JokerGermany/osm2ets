@@ -140,7 +140,8 @@ One rule for all carriageways, without special cases:
   under the deck.
 - **Bridges** (`Bridges.cs`): superstructure, railings and pillars as on the German motorway bridges of the SCS map, all from the base
   game. Bridges up to 140 m are one road piece with abutments at both ends. Longer ones carry only the centre part of the model in
-  between, otherwise there would be an abutment at every joint. Pillars stand from 60 m of length on, beside the ways below.
+  between, otherwise there would be an abutment at every joint. Pillars stand from 60 m of length on, beside the ways below,
+  on common axes for both carriageways; tall bridges have one per carriageway and spans of up to 60 m.
 - **Underpasses** (`bridges.py`): elevation models fill short underpasses. Below every bridge 4.5 m of height therefore stay free above
   roads and tracks from OSM (`maxheight=*` takes precedence), 5.7 m above railways, 3 m above foot and cycle paths. To both sides the
   terrain rises again by at most 8 %.

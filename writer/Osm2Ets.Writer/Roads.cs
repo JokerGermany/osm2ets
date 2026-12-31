@@ -408,7 +408,7 @@ public static class Roads
     /// <summary>Straßen setzen; <paramref name="raw"/> liefert die Geländehöhe ohne Straßen und Gewässer.</summary>
     public static Result Emit(Map map, Index index, Func<float, float, float> raw)
     {
-        int items = 0, bridges = 0, pillars = 0; float aside = 0, radius = float.PositiveInfinity;
+        int items = 0, bridges = 0; float aside = 0, radius = float.PositiveInfinity;
         var km = new Dictionary<string, float>();
         for (int id = 0; id < index.Lines.Count; id++)
         {
@@ -454,8 +454,8 @@ public static class Roads
             foreach (var o in e.Points)
                 if (Aside(line, at, o) is var d && d > aside) aside = d;
             items += made.Count;
-            pillars += Bridges.Pillars(map, line, index.Ground, raw);
         }
+        int pillars = Bridges.Pillars(map, index.Lines.Select(l => l.Line), index.Ground, raw);
         return new(items, km, bridges, pillars, aside, radius);
     }
 

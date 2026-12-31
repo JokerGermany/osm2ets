@@ -141,7 +141,8 @@ Eine Regel für alle Richtungsfahrbahnen, ohne Sonderfälle:
   mindestens 1,9 m tiefer als die Fahrbahn.
 - **Brücken** (`Bridges.cs`): Überbau, Geländer und Stützen wie an den deutschen Autobahnbrücken der SCS-Karte, alles aus dem
   Grundspiel. Brücken bis 140 m sind ein Straßenstück mit Widerlagern an beiden Enden. Längere tragen dazwischen nur das
-  Mittelteil des Modells, sonst stünde an jedem Stoß ein Widerlager. Stützen gibt es ab 60 m Länge, neben den unteren Wegen.
+  Mittelteil des Modells, sonst stünde an jedem Stoß ein Widerlager. Stützen gibt es ab 60 m Länge, neben den
+  unteren Wegen, beide Fahrbahnen auf gemeinsamen Achsen; unter hohen Brücken eine je Fahrbahn und Felder bis 60 m.
 - **Durchfahrten** (`bridges.py`): Höhenmodelle schütten kurze Unterführungen zu. Unter jeder Brücke bleibt deshalb über Straßen
   und Wegen aus OSM 4,5 m Höhe frei (`maxheight=*` geht vor), über Gleisen 5,7 m, über Fuß- und Radwegen 3 m. Nach beiden Seiten
   steigt das Gelände mit höchstens 8 % wieder an.

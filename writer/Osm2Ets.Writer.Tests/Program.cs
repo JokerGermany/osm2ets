@@ -497,6 +497,13 @@ static void BridgePassage()
     Check(at.Count == 3 && at.All(p => MathF.Abs(p.X - 110) >= 6.7f && MathF.Abs(p.Z - 1.7f) < 0.05f), $"Stützen: {string.Join(" ", at)}");
     var ends = new List<float> { 40 }; ends.AddRange(at.Select(p => p.X)); ends.Add(180);
     Check(ends.Zip(ends.Skip(1)).All(p => p.Second - p.First <= 45.1f), "Feld zu lang");
+
+    // hohe Brücken beider Richtungen: gemeinsame Achsen, je Fahrbahn eine Stütze, auch wenn die Brücken versetzt enden
+    var tal = Land((x, z) => -20); var hin = Straight(80, 380, 3); var her = Straight(0, 1, 3);
+    her.Line = [.. Enumerable.Range(0, 105).Select(k => new double[] { 460 - k * 5, 10, -16 })]; her.Bridges = [[170, 410]]; her.Osm = [2];
+    tal.Roads = [hin, her];
+    var axes = MapWriter.Build(tal).Map.MapItems.Values.OfType<Sign>().GroupBy(s => MathF.Round(s.Node.Position.X)).OrderBy(a => a.Key).ToList();
+    Check(axes.Count is >= 4 and <= 5 && axes.All(a => a.Count() <= 2) && axes.Count(a => a.Count() == 2) >= axes.Count - 1, $"Achsen: {string.Join(" ", axes.Select(a => $"{a.Key}×{a.Count()}"))}");
 }
 
 static void ForestWalls()
