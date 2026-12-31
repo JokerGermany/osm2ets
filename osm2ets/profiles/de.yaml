@@ -28,11 +28,12 @@ elevation:
   # (Echtmeter), damit an Landesgrenzen oder Lücken keine Stufe entsteht.
   dem_blend_m: 300.0
 
-# Straßen (roads.py): Die Fahrbahn folgt der OSM-Linie. classes = gebaute highway-Werte, bisher nur
-# Richtungsfahrbahnen ohne Kreuzungen.
+# Straßen (roads.py): Die Fahrbahn folgt der OSM-Linie, noch ohne Kreuzungen. classes = gebaute highway-Werte;
+# below_bridges: dazu alle Straßen und Wege, die unter deren Brücken hindurchführen.
 roads:
   enabled: true
   classes: [motorway]
+  below_bridges: true
 
 # Wälder (landuse=forest, natural=wood, landcover=trees), Baumreihen (natural=tree_row) und
 # Einzelbäume (natural=tree). Der Writer setzt an Waldränder Waldwände (mehrere Reihen 3D-Bäume

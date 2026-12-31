@@ -16,14 +16,15 @@ flowchart LR
 
 ## Status (December 2026) – please read first
 
-**Fresh start: this version generates the landscape and the motorways (`highway=motorway`).** Junctions, slip roads, all other roads,
-depots, buildings and railway tracks are still missing and are being rebuilt step by step. The previous generator is in the branch
+**Fresh start: this version generates the landscape, the motorways (`highway=motorway`) and the roads below their bridges.**
+Junctions, slip roads, all other roads, depots, buildings and railway tracks are still missing and are being rebuilt step by step. The previous generator is in the branch
 `old`.
 
 | Part | from OSM or the elevation model |
 |---|---|
 | Terrain | elevation model (`--dem`, `--dtm`), 10 m grid |
 | Motorways | carriageways exactly on the OSM line, with embankments, cuttings and bridges |
+| Roads below the motorway bridges | classified roads, narrow roads and tracks over their whole length |
 | Ground material | fields, meadows, lawns, farmyards, orchards and vineyards, heath, scrub, bare ground |
 | Water areas | ponds, basins, lakes, swimming pools, river areas |
 | Watercourses | rivers, canals, streams, ditches |
@@ -128,7 +129,7 @@ volumes itself. The start point is the first road, or the middle of the map if t
 
 ## How the roads are made
 
-One rule for all carriageways, without special cases:
+The same rules for all roads, without special cases:
 
 - **Line** (`roads.py`): ways without a branch of the same class form one road. A smooth curve follows the OSM points to within a few
   decimetres (the report states the largest offset); passing exactly through every point would make it wobble.
@@ -146,7 +147,12 @@ One rule for all carriageways, without special cases:
   roads and tracks from OSM (`maxheight=*` takes precedence), 5.7 m above railways, 3 m above foot and cycle paths. To both sides the
   terrain rises again by at most 8 %.
 
-`roads.classes` in the profile selects the `highway` values that are built.
+- **Roads below the bridges** (`below_bridges`): at every node they continue in the straightest way of the same class and number.
+  Templates `ger1` (classified roads), `ger4` (narrow) and `blke27` (gravel). Turn lanes belong to the junctions. At a more
+  important road that is built they end in front of its edge, at its height.
+- **Heights where roads cross on two levels**: the less important road gives way, downwards or upwards, with ramps of about 8 %.
+
+`roads.classes` in the profile selects the `highway` values that are built everywhere.
 
 ## How the landscape is made
 
@@ -163,9 +169,9 @@ One rule for all carriageways, without special cases:
 
 The look of materials, water colours and depths are assumptions and partly untested in the game.
 
-## Intermediate format (`osm2ets/intermediate`, version 4)
+## Intermediate format (`osm2ets/intermediate`, version 5)
 
-JSON with `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` row by row from the north), `roads` (`line` [x, y, z], `lanes`,
+JSON with `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` row by row from the north), `roads` (`line` [x, y, z], `lanes`, `oneway`, `paved`,
 `bridges` in metres along the line, `crossings` = what passes below), `forests`, `tree_rows`,
 `trees`, `landcover`, `water` and `waterways`; coordinates [x, z] in game metres. The writer rejects files of older versions.
 

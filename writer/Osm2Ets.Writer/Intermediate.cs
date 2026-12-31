@@ -3,17 +3,17 @@ using System.Text.Json;
 
 namespace Osm2Ets.Writer;
 
-/// <summary>Zwischenformat von osm2ets (osm2ets/intermediate, Version 4: Landschaft und Straßen).</summary>
+/// <summary>Zwischenformat von osm2ets (osm2ets/intermediate, Version 5: Landschaft und Straßen).</summary>
 public sealed class IntermediateFile
 {
     public const string ExpectedFormat = "osm2ets/intermediate";
-    public const int ExpectedVersion = 4;
+    public const int ExpectedVersion = 5;
 
     public string Format { get; set; } = "";
     public int Version { get; set; }
     public ProjectionInfo Projection { get; set; } = new();
     public TerrainGridEntry? TerrainGrid { get; set; }
-    /// <summary>Straßen (bisher Richtungsfahrbahnen der Autobahn ohne Kreuzungen).</summary>
+    /// <summary>Straßen, noch ohne Kreuzungen.</summary>
     public List<RoadEntry> Roads { get; set; } = [];
     public List<ForestEntry> Forests { get; set; } = [];
     public List<TreeRowEntry> TreeRows { get; set; } = [];
@@ -91,6 +91,10 @@ public sealed class RoadEntry
     public string? Ref { get; set; }
     /// <summary>Durchgehende Spuren (ohne Ein- und Ausfädelspuren).</summary>
     public int Lanes { get; set; } = 2;
+    /// <summary>Richtungsfahrbahn (sonst eine Fahrbahn für beide Richtungen).</summary>
+    public bool Oneway { get; set; } = true;
+    /// <summary>Befestigt (Asphalt, Pflaster), sonst Schotter.</summary>
+    public bool Paved { get; set; } = true;
     /// <summary>OSM-Punkte [x, z], nur zur Kontrolle.</summary>
     public List<double[]> Points { get; set; } = [];
     /// <summary>Glatte Mitte der durchgehenden Spuren, gleichmäßig etwa alle 5 m [x, y, z].</summary>

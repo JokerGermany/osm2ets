@@ -14,22 +14,28 @@ namespace Osm2Ets.Writer;
 public static class Roads
 {
     /// <summary>Straßenvorlage: Fahrspurmitte (m rechts der Vorlagenlinie), linker und rechter Modellrand ab der Vorlagenlinie.</summary>
-    /// <remarks>Gemessen an den Vorlagenmodellen (ETS2 1.61): Spuren ger13 −4,45…4,65, ger16 −8,94…4,66 m.</remarks>
-    public sealed record Look(string Type, float Center, float Left, float Right);
+    /// <remarks>Gemessen an den Vorlagenmodellen (ETS2 1.61): Spuren ger13 −4,45…4,65, ger16 −8,94…4,66 m, ger1 Rand ±5,25 m (aus
+    /// dem Geländerabstand der SCS-Karte). Breite von ger4 und blke27 geschätzt. <paramref name="Surface"/>, <paramref name="Variant"/>
+    /// (Markierung) und <paramref name="Shoulder"/> (Bankett, 1 m breit, eben) wie meist auf deutschen Straßen der SCS-Karte.</remarks>
+    public sealed record Look(string Type, float Center, float Left, float Right, string Surface = "ger_1", string Variant = "", string Shoulder = "ger_sh_15");
 
-    static readonly Look TwoLanes = new("ger13", 0.1f, 4.5f, 8f), ThreeLanes = new("ger16", -2.14f, 9f, 8f);
+    static readonly Look TwoLanes = new("ger13", 0.1f, 4.5f, 8f), ThreeLanes = new("ger16", -2.14f, 9f, 8f),
+        Country = new("ger1", 0, 5.25f, 5.25f, Variant: "broken_de"), Narrow = new("ger4", 0, 2.25f, 2.25f, Variant: "no_lanes"),
+        Gravel = new("blke27", 0, 2.25f, 2.25f, "1_blke", "no_lanes", "blke_sh_dirt");
 
-    /// <summary>Vorlage nach der Zahl durchgehender Spuren; mehr als drei hat keine deutsche Vorlage ohne Ausfahrt.</summary>
-    public static Look LookFor(int lanes) => lanes <= 2 ? TwoLanes : ThreeLanes;
-
-    /// <summary>Straßenbild und Bankett (1 m breit, eben) wie auf den deutschen Autobahnen der SCS-Karte.</summary>
-    const string Surface = "ger_1", Shoulder = "ger_sh_15";
+    /// <summary>Vorlage: Autobahn nach der Zahl durchgehender Spuren (mehr als drei hat keine deutsche Vorlage ohne Ausfahrt),
+    /// Bundes-, Staats- und Kreisstraßen als Landstraße, alles darunter schmal.</summary>
+    public static Look LookFor(RoadEntry e) =>
+        e.Oneway ? e.Lanes <= 2 ? TwoLanes : ThreeLanes :
+        e.Highway is "primary" or "secondary" or "tertiary" ? Country : e.Paved ? Narrow : Gravel;
     public const float ShoulderWidth = 1f;
 
     /// <summary>Größte Abweichung der Straßenstücke von der glatten Linie: seitlich, in der Höhe (m).</summary>
     public const float MaxAside = 0.05f, MaxHeight = 0.05f;
     /// <summary>Längstes und kürzestes Straßenstück (m).</summary>
     public const float MaxPiece = 100f, MinPiece = 10f;
+    /// <summary>In engen Kurven schmaler Wege.</summary>
+    const float MinNarrow = 5f;
     /// <summary>Geländestreifen je Seite (m) und so weit neben dem Rand liegt das Gelände auf Fahrbahnhöhe bzw. endet der
     /// Einfluss der Fahrbahn.</summary>
     public const float Side = 10f, Flat = 1.5f, Reach = 16f;
@@ -51,7 +57,7 @@ public static class Roads
         public Line(RoadEntry e)
         {
             Entry = e;
-            Look = LookFor(e.Lanes);
+            Look = LookFor(e);
             p = [.. e.Line.Select(q => new Vector3((float)q[0], (float)q[1], (float)q[2]))];
             int n = p.Length;
             if (n < 2) throw new InvalidDataException($"Straße {string.Join(",", e.Osm)}: Linie fehlt");
@@ -114,6 +120,7 @@ public static class Roads
     {
         var res = new List<float> { 0 };
         var breaks = line.Breaks();
+        float min = line.Look.Left < 3 ? MinNarrow : MinPiece;
         for (int k = 0; k + 1 < breaks.Count; k++)
         {
             float at = breaks[k], end = breaks[k + 1];
@@ -121,9 +128,9 @@ public static class Roads
             while (end - at > 1e-3f)
             {
                 float len = MathF.Min(MaxPiece, end - at);
-                while (len > MinPiece && !Follows(line, at, at + len)) len = MathF.Max(MinPiece, len * 0.85f);
+                while (len > min && !Follows(line, at, at + len)) len = MathF.Max(min, len * 0.85f);
                 float rest = end - at - len;
-                if (rest > 0 && rest < MinPiece) len = rest + len < 1.5f * MinPiece ? end - at : (end - at) / 2;
+                if (rest > 0 && rest < min) len = rest + len < 1.5f * min ? end - at : (end - at) / 2;
                 at = end - at - len < 1e-3f ? end : at + len;
                 res.Add(at);
             }
@@ -163,6 +170,8 @@ public static class Roads
     public sealed class Index
     {
         const float Cell = 16f, Step = 2.5f;
+        /// <summary>Fahrbahnen mit weniger Höhenunterschied (m) liegen nebeneinander, sonst übereinander.</summary>
+        const float Level = 2f;
         /// <summary>Straßen mit den Wegen ihrer Knoten und je Stück, ob es links ein Bankett hat.</summary>
         internal readonly List<(Line Line, List<float> Nodes, bool[] Shoulder)> Lines = [];
         readonly List<Part> parts = [];
@@ -194,7 +203,7 @@ public static class Roads
                     {
                         var (p, d) = Piece(a, b, k / 20f); var t = Vector2.Normalize(new Vector2(d.X, d.Z));
                         var edge = new Vector2(p.X, p.Z) + new Vector2(t.Y, -t.X) * (line.Look.Left + ShoulderWidth);
-                        if (Near(edge, true).Any(n => n.Road != road && n.Edge < 0.3f)) { narrow.Add((shoulder, i)); break; }
+                        if (Near(edge, true).Any(n => n.Road != road && n.Edge < 0.3f && MathF.Abs(n.Y - p.Y) < Level)) { narrow.Add((shoulder, i)); break; }
                     }
                 }
             }
@@ -316,10 +325,17 @@ public static class Roads
                     aside = MathF.Min(aside, n.Edge);
                     y = MathF.Min(y, n.Y - Bridges.Under + MathF.Max(0, n.Edge - 1.5f));
                 }
-            if (low >= y) return y;
+            if (low >= y) return Beside(near, y);
             float steep = 3 - 2 * Math.Clamp(aside / 3, 0, 1);
             foreach (var n in near) low = MathF.Max(low, n.Y - steep * MathF.Max(0, n.Edge - 0.5f));
-            return MathF.Min(y, low);
+            return Beside(near, MathF.Min(y, low));
+        }
+
+        /// <summary>Von keinem Fahrbahnrand steigt das Gelände steiler als 3:1 an; so bleibt die tiefere von zwei Straßen frei.</summary>
+        static float Beside(List<Hit> near, float y)
+        {
+            foreach (var n in near) y = MathF.Min(y, n.Y + 3 * MathF.Max(0, n.Edge));
+            return y;
         }
 
         /// <summary>Platz links der Fahrbahn bis zur nächsten anderen Fahrbahn (m, höchstens <see cref="Reach"/>) über die Brücke, zu der ein Stück gehört.</summary>
@@ -332,7 +348,7 @@ public static class Roads
             {
                 var (p, d) = line.Node(s); var t = Vector2.Normalize(new Vector2(d.X, d.Z));
                 foreach (var n in Near(new Vector2(p.X, p.Z) + new Vector2(t.Y, -t.X) * line.Look.Left, true))
-                    if (n.Road != road) room = MathF.Min(room, n.Edge);
+                    if (n.Road != road && MathF.Abs(n.Y - p.Y) < Level) room = MathF.Min(room, n.Edge);
             }
             return room;
         }
@@ -364,18 +380,24 @@ public static class Roads
 
         /// <summary>Höhe eines Punkts im Geländestreifen der Straße <paramref name="own"/>, <paramref name="from"/> m neben ihrem Rand;
         /// die vorige Reihe liegt bei <paramref name="last"/> auf der Höhe <paramref name="y"/>. Erreicht der Streifen eine fremde Fahrbahn,
-        /// läuft er in gerader Linie auf deren Rand zu und darunter weiter. Wo zwei Streifen übereinander liegen, etwas unter dem der
+        /// läuft er in gerader Linie auf deren Rand zu und darunter weiter (<paramref name="top"/>: Höhe der eigenen Fahrbahn). Wo zwei Streifen übereinander liegen, etwas unter dem der
         /// vorher genannten Straße.</summary>
-        internal float SideHeight(int own, float x, float z, float h, float from, float last, float y)
+        internal float SideHeight(int own, float top, float x, float z, float h, float from, float last, float y)
         {
             var near = Near(new(x, z), false);
             float ground = Surface(near, x, z, h), drop = from >= Side - 0.01f ? 0.1f : 0;      // Außenrand unter das flächige Gelände
             foreach (var n in near)
             {
                 if (n.Road == own) continue;
+                if (top - n.Y > Level && n.Edge < 3)
+                {
+                    // tiefere Straße: schon neben ihr unter deren eigenen Geländestreifen
+                    ground = MathF.Min(ground, n.Y - 0.5f);
+                    continue;
+                }
                 if (n.Edge < 0.1f)
                 {
-                    float under = n.Y - 0.03f, gap = from + n.Edge - last;      // Rand der fremden Fahrbahn ab der vorigen Reihe
+                    float under = n.Y - 0.03f - 0.1f * MathF.Max(0, y - n.Y), gap = from + n.Edge - last;      // Rand der fremden Fahrbahn ab der vorigen Reihe
                     return gap <= 0 ? under - 0.3f : MathF.Min(under, y + (under - y) * (from - last) / MathF.Max(gap, 0.1f));
                 }
                 if (n.Road < own) drop = MathF.Max(drop, 0.05f * Math.Clamp(Side - n.Edge, 0, 1));
@@ -424,9 +446,10 @@ public static class Roads
                 bool bridge = line.Bridge((nodes[i] + nodes[i + 1]) / 2);
                 float size = bridge ? 0 : Side;
                 var r = made.Count == 0 ? Road.Add(map, at[0].P, at[1].P, look.Type, size, size) : made[^1].Append(at[i + 1].P, look.Type, size, size);
-                r.Right.Look = Surface;
-                r.Right.LeftEdge = shoulder[i] ? Shoulder : "";
-                r.Right.RightEdge = Shoulder;
+                r.Right.Look = look.Surface;
+                if (look.Variant != "") r.Right.Variant = look.Variant;
+                r.Right.LeftEdge = shoulder[i] ? look.Shoulder : "";
+                r.Right.RightEdge = look.Shoulder;
                 r.ViewDistance = 1400;
                 if (bridge) Bridges.Dress(r, line, nodes[i], nodes[i + 1], index.RoomLeft(id, i));
                 foreach (var side in new[] { r.Left.Terrain, r.Right.Terrain })
@@ -474,7 +497,7 @@ public static class Roads
             for (int j = 1; j < rows.Count; j++)
             {
                 float x = p.X - sign * t.Y * (edge + rows[j]), z = p.Z + sign * t.X * (edge + rows[j]), h = raw(x, z);
-                y = index.SideHeight(id, x, z, float.IsNaN(h) ? p.Y : h, rows[j], rows[j - 1], y);
+                y = index.SideHeight(id, p.Y, x, z, float.IsNaN(h) ? p.Y : h, rows[j], rows[j - 1], y);
                 q.Offsets.Add(new VertexData { X = (ushort)i, Y = (ushort)j, Data = new Vector3(x - a.P.X, y - a.P.Y, z - a.P.Z) });
             }
         }

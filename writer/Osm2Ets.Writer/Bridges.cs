@@ -14,11 +14,12 @@ namespace Osm2Ets.Writer;
 /// </summary>
 public static class Bridges
 {
-    /// <summary>Überbau und Lage der Stützen quer zur Vorlagenlinie (rechts positiv) mit ihrem Modell.</summary>
-    sealed record Body(string Railing, string Pillar, float[] At);
+    /// <summary>Überbau und Lage der Stützen quer zur Vorlagenlinie (rechts positiv) mit ihrem Modell; Parapet: hat schon eine Brüstung.</summary>
+    sealed record Body(string Railing, string Pillar, float[] At, bool Parapet = false);
 
     static readonly Body TwoLanes = new("dlc_it_13", "dlc_no_262", [1.8f]), ThreeLanes = new("dlc_it_4", "dlc_no_91", [-3.8f, 2.8f]);
-    static Body For(Roads.Look look) => look.Type == "ger13" ? TwoLanes : ThreeLanes;
+    static readonly Body Country = new("dlc_it_10", "dlc_no_262", [0]), Narrow = new("dlc_balt_38", "dlc_no_262", [0], true);
+    static Body For(Roads.Look look) => look.Type switch { "ger13" => TwoLanes, "ger16" => ThreeLanes, "ger1" => Country, _ => Narrow };
 
     const string Railing = "mod_ger_3";
     /// <summary>Stütze für mehr als <see cref="TallFrom"/> m Höhe (reicht in der SCS-Karte bis 49 m hinab).</summary>
@@ -56,7 +57,8 @@ public static class Bridges
         r.Left.Railings.Models[0] = new Railing { Model = new Token(Railing), Offset = line.Look.Left + left };
         r.Left.Railings.Models[1] = new Railing { Model = new Token(For(line.Look).Railing), Offset = 0 };
         r.Left.Railings.CenterPartOnly = !whole && !end;
-        r.Right.Railings.Models[0] = new Railing { Model = new Token(Railing), Offset = line.Look.Right + Roads.ShoulderWidth };
+        if (For(line.Look).Parapet) r.Left.Railings.Models[0] = default;
+        else r.Right.Railings.Models[0] = new Railing { Model = new Token(Railing), Offset = line.Look.Right + Roads.ShoulderWidth };
     }
 
     /// <summary>Anfang und Ende der Brücke an einer Stelle der Linie.</summary>

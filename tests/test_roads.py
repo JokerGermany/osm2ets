@@ -71,3 +71,20 @@ def test_road_ends_inside_map(tmp_path, profile):
 def test_roads_can_be_switched_off(tmp_path, profile):
     profile.roads["enabled"] = False
     assert _build(tmp_path, profile, {1: pt(0, 0), 2: pt(300, 0)}, [(1, [1, 2], {"highway": "motorway"})])["roads"] == []
+
+
+def test_bridge_at_map_edge_keeps_its_slope():
+    # Brücke bis zum Ende der Linie über einem Tal: Das Profil führt die Neigung davor weiter, statt ins Tal zu fallen
+    from osm2ets.roads import road_heights
+    q = np.column_stack([np.arange(0, 1000, 5.0), np.zeros(200)])
+
+    class Dem:
+        def sample(self, xy):
+            return np.where(xy[:, 0] < 600, 0.02 * xy[:, 0], -30.0)
+
+    class P:
+        scale_h = scale_v = 1.0
+
+    grid = {"origin": [-10, -10], "cell": 10.0, "nx": 110, "nz": 3, "heights": np.tile(np.where(np.arange(110) * 10 - 10 < 600, 0.02 * (np.arange(110) * 10 - 10), -30), 3).tolist()}
+    y = road_heights(q, [[590.0, 995.0]], Dem(), grid, P())
+    assert abs(y[-1] - 0.02 * q[-1, 0]) < 1.0
