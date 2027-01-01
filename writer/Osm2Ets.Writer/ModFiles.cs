@@ -39,7 +39,7 @@ public static class ModFiles
 
                 Als Mod: das ganze Paket in den Ordner "mod" legen (im Ordner "Euro Truck Simulator 2" mit den eigenen
                 Spieldaten, dort wo auch "profiles" liegt) und im Mod-Manager aktivieren. manifest.sii muss im Paket ganz
-                oben liegen, neben def, map und prefab2. Ältere Fassungen vorher entfernen.
+                oben liegen, neben def, map, model und prefab2. Ältere Fassungen vorher entfernen.
 
                 Karteneditor: in der Konsole
                     edit {mapName}

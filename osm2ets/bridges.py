@@ -131,6 +131,7 @@ def add_crossings(input_path: str, roads: list, profile, projector, ground) -> i
         for i in b["osm"]:
             built.setdefault(i, []).append(b)
     lines = {id(b): np.array(b["line"]) for b in roads}
+    tunnels = {t["osm"] for b in roads for t in b.get("tunnels", ())}          # sie brauchen keinen Platz im Gelände
     for r in roads:
         own = set(r["osm"])
         half_deck = max(r["half"], 3.4) + 1.5        # Fuß- und Radwege führen über schmale Straßenbrücken
@@ -139,7 +140,7 @@ def add_crossings(input_path: str, roads: list, profile, projector, ground) -> i
         at = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(q, axis=0).T))])
         if not r["bridges"]:
             continue
-        near = [w for w in rd.ways if not w["over"] and w["id"] not in own]
+        near = [w for w in rd.ways if not w["over"] and w["id"] not in own | tunnels]
 
         def below(a, b):
             t = np.linspace(a, b, max(2, int((b - a) / STEP) + 1))

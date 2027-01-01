@@ -65,6 +65,9 @@ public static class TerrainSkirts
             for (int n = 0; n < tris.Count; n++) { var (a, b, c, d) = Cells(tris[n]); for (int j = c; j <= d; j++) for (int i = a; i <= b; i++) index[next[j * nx + i]++] = n; }
         }
 
+        /// <summary>Hier sind Stufen gewollt (Stirnwände der Tunnel).</summary>
+        public Func<float, float, bool> Step = (_, _) => false;
+
         /// <summary>Liegt mehr als 1 cm unter y noch eine Fläche (höchstens <paramref name="deep"/> tiefer)?</summary>
         public bool Below(float x, float z, float y, float deep)
         {
@@ -107,9 +110,11 @@ public static class TerrainSkirts
     /// <summary>Freie Kante eines Geländestreifens: Punkte und die Seite, auf der der Streifen liegt.</summary>
     sealed record Edge(List<Vector3> P, List<Vector3> Inner);
 
-    public static Result Apply(Map map, Token material)
+    /// <param name="step">Stellen, an denen Stufen gewollt sind und offen bleiben.</param>
+    public static Result Apply(Map map, Token material, Func<float, float, bool>? step = null)
     {
         var s = new Surfaces(); var edges = new List<Edge>();
+        if (step is not null) s.Step = step;
         foreach (var t in map.MapItems.Values.OfType<Terrain>())
         {
             Grid(s, edges, t.Left?.Terrain, t.Node.Position, t.Right?.Terrain.Size > 0);
@@ -177,6 +182,7 @@ public static class TerrainSkirts
         for (int i = 0; i < p.Count; i++)
         {
             low[i] = float.NaN;
+            if (s.Step(p[i].X, p[i].Z)) continue;
             if (s.Top(p[i].X - o[i].X * 0.04f, p[i].Z - o[i].Y * 0.04f, p[i].Y) > p[i].Y + 0.06f) continue;   // unter einer anderen Fläche
             float y = s.Top(p[i].X + o[i].X * 0.08f, p[i].Z + o[i].Y * 0.08f, p[i].Y);
             if (float.IsNaN(y)) continue;
@@ -242,6 +248,7 @@ public static class TerrainSkirts
         var gap = new float[p.Count]; var slit = new float[p.Count]; bool any = false;
         for (int i = 0; i < p.Count; i++)
         {
+            if (s.Step(p[i].X, p[i].Z)) continue;
             if (s.Top(p[i].X - o[i].X * 0.04f, p[i].Z - o[i].Y * 0.04f, p[i].Y) > p[i].Y + 0.06f) continue;   // unter einer anderen Fläche
             float Y(float d) => s.Top(p[i].X + o[i].X * d, p[i].Z + o[i].Y * d, p[i].Y);
             float y = Y(0.08f);

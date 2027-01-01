@@ -246,6 +246,14 @@ public static class Landcover
         float x0 = at.Values.Min(p => p.X), x1 = at.Values.Max(p => p.X), z0 = at.Values.Min(p => p.Z), z1 = at.Values.Max(p => p.Z);
         if (!ix.EdgeIn(x0, x1, z0, z1)) return;
         var old = new Dictionary<(int, int), Vector3>(at);
+        // gelöschte Felder (Stirnwände der Tunnel) behalten ihre Ecken
+        int hole = q.BrushMaterials.FindIndex(m => m.Name == TerrainQuadData.QuadErase);
+        bool Hole(int i, int j)
+        {
+            for (int a = Math.Max(0, i - 1); a <= Math.Min(q.Cols - 1, i); a++)
+                for (int b = Math.Max(0, j - 1); b <= Math.Min(q.Rows - 1, j); b++) if ((int)q.Quads[a * q.Rows + b].MainMaterial == hole) return true;
+            return false;
+        }
         // Umlaufsinn und Form der vier Vierecke um einen Punkt: keins darf umklappen
         bool Sound(int i, int j)
         {
@@ -266,7 +274,7 @@ public static class Landcover
         for (int j = strip ? 1 : 0; j <= (strip ? q.Rows - 1 : q.Rows); j++)
             for (int i = 1; i < q.Cols; i++)
             {
-                if (!old.TryGetValue((i, j), out var p)) continue;
+                if (!old.TryGetValue((i, j), out var p) || hole > 0 && Hole(i, j)) continue;
                 float best = 0.5f; Vector3 to = p;
                 foreach (var (di, dj) in new[] { (-1, 0), (1, 0), (0, -1), (0, 1) })
                 {
@@ -313,7 +321,7 @@ public static class Landcover
                 if ((ix.MaterialAt(new Vector2(c.X, c.Z)) ?? (j < rows ? first : null)) is not { } m) continue;
                 int k = i * q.Rows + j;
                 var quad = q.Quads[k];
-                if (quad.MainMaterial != 0) continue;       // schon bemalt (Grund im Wasser)
+                if (quad.MainMaterial != 0) continue;       // schon bemalt (Grund im Wasser) oder gelöscht
                 float rot = float.IsNaN(m.Angle) || float.IsNaN(dir) ? 0 : Rotation(m.Angle, dir);
                 int idx = q.BrushMaterials.FindIndex(x => x.Name == m.Mat && MathF.Abs(x.Rotation - rot) < 0.05f);
                 if (idx < 0)
@@ -340,7 +348,9 @@ public static class Landcover
     /// (in der Originalkarte ist der Boden am Rand zu 93 % das erste Material).</summary>
     static void Base(TerrainQuadData q)
     {
-        int b = Enumerable.Range(0, q.Cols).GroupBy(i => (int)q.Quads[i * q.Rows].MainMaterial).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).First().Key;
+        var near = Enumerable.Range(0, q.Cols).Where(i => q.BrushMaterials[(int)q.Quads[i * q.Rows].MainMaterial].Name != TerrainQuadData.QuadErase).ToList();
+        if (near.Count == 0) return;
+        int b = near.GroupBy(i => (int)q.Quads[i * q.Rows].MainMaterial).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).First().Key;
         if (b == 0) return;
         (q.BrushMaterials[0], q.BrushMaterials[b]) = (q.BrushMaterials[b], q.BrushMaterials[0]);
         Nibble Swap(Nibble m) => (int)m == 0 ? (Nibble)b : (int)m == b ? (Nibble)0 : m;

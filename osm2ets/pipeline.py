@@ -28,7 +28,7 @@ from .waterways import waterway_entries
 log = logging.getLogger(__name__)
 
 FORMAT_NAME = "osm2ets/intermediate"
-FORMAT_VERSION = 9
+FORMAT_VERSION = 10
 GRID_CELL_M = 10.0
 MAX_GRID_POINTS = 20_000_000     # etwa 45 × 45 km; darüber fehlt fast immer --bbox
 

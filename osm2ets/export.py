@@ -67,7 +67,7 @@ def report_text(model: dict) -> str:
     ]
     ro = s["roads"]
     if ro["roads"]:
-        lines.append(f"Straßen:       Stufe {model['level']}, {ro['roads']} aus {ro['ways']} Wegen, {ro['bridges']} Brücken über {ro['crossings']} Wege, Gleise und Gewässer: "
+        lines.append(f"Straßen:       Stufe {model['level']}, {ro['roads']} aus {ro['ways']} Wegen, {ro['bridges']} Brücken über {ro['crossings']} Wege, Gleise und Gewässer, {ro['tunnels']} Tunnel: "
                      + ", ".join(f"{k} {v} km" for k, v in ro["km"].items())
                      + "; Linie neben den OSM-Punkten höchstens: " + ", ".join(f"{k} {v} m" for k, v in ro["max_offset_m"].items()))
         lines.append(f"Kreuzungen:    {sum(ro['junctions'].values())} eigene Prefabs: " + ", ".join(f"{v} mit {k} Armen" for k, v in sorted(ro["junctions"].items())))

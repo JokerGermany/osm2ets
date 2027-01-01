@@ -9,7 +9,7 @@ namespace Osm2Ets.Writer;
 /// Straßen genau auf der OSM-Linie: Die Mitte der Fahrspuren liegt auf der glatten Linie des Zwischenformats
 /// (<see cref="Line"/>), Straßenstücke des Spiels bilden sie nach (<see cref="Fit"/>). Das Gelände richtet sich nach der
 /// Fahrbahn, nie umgekehrt (<see cref="Index"/>): neben ihr auf Fahrbahnhöhe, dann stetig in das Geländeraster.
-/// Brücken siehe <see cref="Bridges"/>.
+/// Brücken siehe <see cref="Bridges"/>, Tunnel <see cref="Tunnels"/>.
 /// </summary>
 public static class Roads
 {
@@ -95,12 +95,13 @@ public static class Roads
         public bool Joined(bool end) => (end ? Entry.End : Entry.Start) is not null;
 
         public bool Bridge(float at) => Entry.Bridges.Any(b => at > b[0] && at < b[1]);
+        public TunnelEntry? Tunnel(float at) => Entry.Tunnels.Find(t => at > t.From && at < t.To);
 
-        /// <summary>Stellen, an denen ein Stück enden muss: Anfang, Brückenenden, Ende.</summary>
+        /// <summary>Stellen, an denen ein Stück enden muss: Anfang, Enden von Brücken und Tunneln, Ende.</summary>
         public List<float> Breaks()
         {
             var r = new List<float> { 0 };
-            foreach (float b in Entry.Bridges.SelectMany(b => b).Select(b => (float)b).Order())
+            foreach (float b in Entry.Bridges.SelectMany(b => b).Concat(Entry.Tunnels.SelectMany(t => new[] { t.From, t.To })).Select(b => (float)b).Order())
                 if (b > r[^1] + 1 && b < Length - 1) r.Add(b);
             r.Add(Length);
             return r;
@@ -177,7 +178,7 @@ public static class Roads
             foreach (var (cut, _) in runs.Skip(1))
             {
                 int i = nodes.FindIndex(x => x > cut);
-                if (i < 1 || line.Bridge(cut)) continue;
+                if (i < 1 || line.Bridge(cut) || line.Tunnel(cut) is not null) continue;
                 float before = cut - nodes[i - 1], after = nodes[i] - cut;
                 if (before >= MinNarrow && after >= MinNarrow) { nodes.Insert(i, cut); continue; }
                 int near = before < after ? i - 1 : i;
@@ -214,9 +215,9 @@ public static class Roads
     sealed record Part(int Road, Section[] Q, float Right, bool Bridge);
 
     /// <summary>Abstand eines Punkts zum Fahrbahnrand samt Bankett (negativ: auf der Fahrbahn), Höhe der Fahrbahn dort und
-    /// Überstand über das Ende des Abschnitts (m, 0 = daneben), <paramref name="End"/>: Abstand zum nächsten freien Ende der Straße. Kreuzungen haben
-    /// negative Nummern (<see cref="Index.Number"/>).</summary>
-    readonly record struct Hit(int Road, float Edge, float Y, float Beyond, bool Bridge, float End = float.PositiveInfinity);
+    /// Überstand über das Ende des Abschnitts (m, 0 = daneben), <paramref name="Q"/>: diese Stelle auf der Vorlagenlinie bzw. am Rand der Kreuzung,
+    /// <paramref name="End"/>: Abstand zum nächsten freien Ende der Straße. Kreuzungen haben negative Nummern (<see cref="Index.Number"/>).</summary>
+    internal readonly record struct Hit(int Road, float Edge, float Y, float Beyond, bool Bridge, Vector2 Q, float End = float.PositiveInfinity);
 
     /// <summary>Fahrbahnen und Knoten aller Straßen und die Kreuzungen mit den Regeln fürs Gelände.</summary>
     public sealed class Index
@@ -230,6 +231,7 @@ public static class Roads
         internal readonly List<Vector3> Fans = [];
         readonly List<Part> parts = [];
         readonly Dictionary<(int, int), List<(int Part, int Seg)>> cells = [];
+        static readonly List<(int Part, int Seg)> None = [];
         internal readonly List<JunctionArea> Junctions = [];
         readonly Dictionary<(int, int), List<int>> around = [];
 
@@ -240,6 +242,7 @@ public static class Roads
         public Func<float, float, float, float> Wet = (_, _, h) => h;
         /// <summary>Durchfahrten unter den Brücken.</summary>
         readonly Bridges.Passages passages;
+        internal readonly Tunnels.Field Tunnels = new();
 
         public Index(IReadOnlyList<RoadEntry> roads, IReadOnlyDictionary<string, RoadTypeEntry> types, IEnumerable<JunctionEntry>? junctions = null, Landcover.Index? ground = null)
         {
@@ -259,6 +262,11 @@ public static class Roads
                 var nodes = Fit(line);
                 if (ground is not null) Divide(line, nodes, ground);
                 Lines.Add((line, nodes, Enumerable.Repeat(true, nodes.Count - 1).ToArray()));
+                foreach (var t in line.Entry.Tunnels)
+                {
+                    var inside = Enumerable.Range(0, nodes.Count - 1).Where(i => line.Tunnel((nodes[i] + nodes[i + 1]) / 2) == t).ToList();
+                    if (inside.Count > 0) Tunnels.Add(new(t, !IsFoot(line.Entry), line.Look, [.. Enumerable.Range(inside[0], inside.Count + 1).Select(i => line.Node(nodes[i]))]));
+                }
             }
             Rebuild();
             // Linkes Bankett nur, wo es nicht bis an die Gegenfahrbahn (samt deren Bankett) reicht
@@ -279,6 +287,7 @@ public static class Roads
             }
             foreach (var (shoulder, i) in narrow) shoulder[i] = false;
             if (narrow.Count > 0) Rebuild();
+            Tunnels.Settle(p => Near(p, false));
         }
 
         void Rebuild()
@@ -287,13 +296,13 @@ public static class Roads
             for (int road = 0; road < Lines.Count; road++)
             {
                 var (line, nodes, _) = Lines[road];
-                bool Bridge(int piece) => line.Bridge((nodes[piece] + nodes[piece + 1]) / 2);
-                // zusammenhängende Stücke mit bzw. ohne Brücke
+                int Kind(int piece) { float at = (nodes[piece] + nodes[piece + 1]) / 2; return line.Bridge(at) ? 1 : line.Tunnel(at) is null ? 0 : -1; }
+                // zusammenhängende Stücke mit bzw. ohne Brücke; was im Tunnel liegt, formt kein Gelände
                 for (int first = 0, i = 1; i < nodes.Count; i++)
-                    if (i == nodes.Count - 1 || Bridge(i) != Bridge(first))
+                    if (i == nodes.Count - 1 || Kind(i) != Kind(first))
                     {
-                        var look = Bridge(first) ? line.Deck : line.Look;
-                        Add(new(road, Sections(road, first, i, look), look.Right + look.Rim, Bridge(first)));
+                        bool bridge = Kind(first) > 0; var look = bridge ? line.Deck : line.Look;
+                        if (Kind(first) >= 0) Add(new(road, Sections(road, first, i, look), look.Right + look.Rim, bridge));
                         first = i;
                     }
             }
@@ -337,14 +346,14 @@ public static class Roads
                 for (int j = (int)MathF.Floor(a.Y / Cell); j <= (int)MathF.Floor(b.Y / Cell); j++) yield return (i, j);
         }
 
-        /// <summary>Nächste Stelle jeder Fahrbahn und Kreuzung in Reichweite.</summary>
-        List<Hit> Near(Vector2 p, bool bridges)
+        /// <summary>Nächste Stelle jeder Fahrbahn und Kreuzung in Reichweite; ohne <paramref name="all"/> nur, was keine Stirnwand eines Tunnels abtrennt.</summary>
+        List<Hit> Near(Vector2 p, bool bridges, bool all = false)
         {
             var res = new List<Hit>(); var cell = ((int)MathF.Floor(p.X / Cell), (int)MathF.Floor(p.Y / Cell));
             if (around.TryGetValue(cell, out var js))
                 foreach (int j in js)
-                    if (Junctions[j].At(p, Reach) is { } a) res.Add(new(Number(j), a.Edge, a.Y, 0, false));
-            if (!cells.TryGetValue(cell, out var l)) return res;
+                    if (Junctions[j].At(p, Reach) is { } a) res.Add(new(Number(j), a.Edge, a.Y, 0, false, a.Q));
+            var l = cells.GetValueOrDefault(cell) ?? None;
             for (int x = 0; x < l.Count;)
             {
                 int id = l[x].Part; var part = parts[id];
@@ -357,14 +366,15 @@ public static class Roads
                 }
                 if (part.Bridge && !bridges) continue;
                 var (qa, qb) = (part.Q[best], part.Q[best + 1]);
-                var t = Vector2.Normalize(qa.T + (qb.T - qa.T) * bestU); var v = p - (qa.P + (qb.P - qa.P) * bestU);
+                Vector2 t = Vector2.Normalize(qa.T + (qb.T - qa.T) * bestU), foot = qa.P + (qb.P - qa.P) * bestU, v = p - foot;
                 float side = -v.X * t.Y + v.Y * t.X, along = Vector2.Dot(v, t);
                 float edge = MathF.Max(side - part.Right, -side - qb.Left);
                 bool start = best == 0 && bestU <= 0 && along < 0, end = best == part.Q.Length - 2 && bestU >= 1 && along > 0;
                 float beyond = start || end ? MathF.Abs(along) : 0;
                 if (beyond > 0) edge = edge > 0 ? MathF.Sqrt(edge * edge + beyond * beyond) : beyond;
-                if (edge < Reach) res.Add(new(part.Road, edge, qa.Y + (qb.Y - qa.Y) * bestU, beyond, part.Bridge, float.IsInfinity(qa.End) ? qa.End : qa.End + (qb.End - qa.End) * bestU));
+                if (edge < Reach) res.Add(new(part.Road, edge, qa.Y + (qb.Y - qa.Y) * bestU, beyond, part.Bridge, foot, float.IsInfinity(qa.End) ? qa.End : qa.End + (qb.End - qa.End) * bestU));
             }
+            if (!all && res.Count > 0) Tunnels.Part(p, res);
             return res;
         }
 
@@ -378,9 +388,11 @@ public static class Roads
 
         /// <summary>So breit (m, höchstens <see cref="Side"/>) ist der Geländestreifen an der Stelle <paramref name="p"/> eines Fahrbahnrands in Richtung
         /// <paramref name="n"/>: bis ein anderer Rand näher liegt. Dort treffen sich die Streifen beider Seiten; liefen sie weiter, durchdrängen sie sich.
-        /// Auch in engen Kurven und Ecken überschlägt er sich so nicht. Vor den Enden einer Straße liegt kein Streifen, dort läuft er durch.</summary>
+        /// Auch in engen Kurven und Ecken überschlägt er sich so nicht. Vor den Enden einer Straße liegt kein Streifen, dort läuft er durch. An der
+        /// Stirnwand eines Tunnels endet er.</summary>
         internal float Room(Vector2 p, Vector2 n)
         {
+            float side = Math.Clamp(Tunnels.Wall(p, n) - 0.08f, 0.1f, Side);
             // liegt die Stelle selbst schon auf einer Fläche (Bankett des nächsten Stücks), zählt deren Rand erst von dort an
             var start = Near(p, false).GroupBy(h => h.Road).ToDictionary(g => g.Key, g => MathF.Min(0, g.Min(h => h.Edge)));
             // und läuft der Streifen erst an der Stirnseite einer Kreuzung entlang, die hier breiter ist als die Straße, von deren Ecke an
@@ -389,10 +401,10 @@ public static class Roads
                     if (h.Road < 0 && h.Edge < 0.05f && start.TryGetValue(h.Road, out float s) && s > -t - 0.05f) start[h.Road] = -t;
             bool Free(float t) => Near(p + n * t, false).All(h => h.Beyond > 0 || h.Edge > 0.98f * t - 0.02f + start.GetValueOrDefault(h.Road));
             float a = 0, b = 0;
-            while (b < Side) { b = MathF.Min(b + 0.5f, Side); if (!Free(b)) break; a = b; }
-            if (a >= Side) return Side;
+            while (b < side) { b = MathF.Min(b + 0.5f, side); if (!Free(b)) break; a = b; }
+            if (a >= side) return side;
             while (b - a > 0.02f) { float c = (a + b) / 2; if (Free(c)) a = c; else b = c; }
-            return MathF.Min(Side, a + 0.05f);
+            return MathF.Min(side, a + 0.05f);
         }
 
         /// <summary>Liegt ein Wasserlauf dieser halben Breite unter der Straße oder ihrer Böschung? Dort läuft er im Durchlass.</summary>
@@ -402,12 +414,20 @@ public static class Roads
         /// Fahrbahnen stetig von der einen zur anderen.</summary>
         public float Ground(float x, float z, float h) => Surface(Near(new(x, z), false), x, z, h);
 
+        /// <summary>Neben den Stirnwänden der Tunnel gehen beide Seiten ineinander über, hinter ihren Enden gilt nur noch das übrige Gelände.</summary>
         float Surface(List<Hit> near, float x, float z, float h)
         {
-            if (near.Count == 0) return Below(x, z, near, Wet(x, z, h));
+            float open = Tunnels.Join(new(x, z)), y = Surface(near, x, z, h, false);
+            return open > 0 ? y + (Surface(Near(new(x, z), false, true), x, z, h, true) - y) * open : y;
+        }
+
+        float Surface(List<Hit> near, float x, float z, float h, bool open)
+        {
+            float g = near.Count == 0 ? h : Blend(near, h);
+            if (!open) g = Tunnels.Shape(new(x, z), near, g, h);
+            if (near.Count == 0) return Below(x, z, near, Wet(x, z, g));
             // Gewässer schneiden in den Damm ein, aber nie bis an die Fahrbahn
-            float g = Blend(near, h), k = Math.Clamp((near.Min(n => n.Edge) - Flat) / Bank, 0, 1);
-            return Below(x, z, near, g + (Wet(x, z, g) - g) * k);
+            return Below(x, z, near, g + (Wet(x, z, g) - g) * Math.Clamp((near.Min(n => n.Edge) - Flat) / Bank, 0, 1));
         }
 
         /// <summary>Grenzen unter den Brücken: Das Gelände liegt unter dem Überbau und lässt die Durchfahrten frei. Neben der Straße
@@ -449,7 +469,7 @@ public static class Roads
             return room;
         }
 
-        static float Blend(List<Hit> near, float h)
+        internal static float Blend(IEnumerable<Hit> near, float h)
         {
             float sum = 1, y = h;
             foreach (var n in near)
@@ -464,15 +484,16 @@ public static class Roads
         }
 
         /// <summary>Höhe des flächigen Geländes: unter der Fahrbahn und neben ihr tiefer als die sichtbare Höhe (<see cref="Drop"/>), damit es
-        /// nirgends über sie ragt; am freien Ende einer Straße fast auf ihrer Höhe, dort liegt kein Geländestreifen davor.</summary>
+        /// nirgends über sie ragt; am freien Ende einer Straße fast auf ihrer Höhe, dort liegt kein Geländestreifen davor. In einen Tunnel hängt es nicht.</summary>
         public float Fill(float x, float z, float h)
         {
             var near = Near(new(x, z), false);
-            float y = Surface(near, x, z, h), drop = 0;
+            float y = Surface(near, x, z, h), drop = 0, fine = Tunnels.AtWall(x, z) ? 3 : 1;        // dort sind die Felder kleiner
+            static float Fade(float edge) => Math.Clamp((DropEnd - edge) / (DropEnd - DropFull), 0, 1);
             foreach (var n in near)
                 drop = MathF.Max(drop, n.Edge <= 0 ? Drop * Math.Clamp(n.End / DropFull, 0.05f, 1)
-                    : MathF.Max(Skin, y - n.Y - Rise * n.Edge) * Math.Clamp((DropEnd - n.Edge) / (DropEnd - DropFull), 0, 1));
-            return y - drop;
+                    : MathF.Max(Skin * Fade(n.Edge), (y - n.Y - Rise * n.Edge) * Fade(n.Edge * fine)));
+            return MathF.Max(y - drop, MathF.Min(Tunnels.Roof(new(x, z)), y - 0.03f));
         }
 
         /// <summary>Höhe eines Punkts im Geländestreifen der Straße <paramref name="own"/>, <paramref name="from"/> m neben ihrem Rand;
@@ -508,6 +529,7 @@ public static class Roads
         public List<(Vector2 Min, Vector2 Max, bool Fine)> ZoneRects()
         {
             var res = passages.ZoneRects();
+            res.AddRange(Tunnels.ZoneRects());
             foreach (var j in Junctions)
                 for (float x = j.Min.X - Reach; x < j.Max.X + Reach; x += Tile)
                     for (float z = j.Min.Y - Reach; z < j.Max.Y + Reach; z += Tile)
@@ -582,8 +604,8 @@ public static class Roads
         var made = new List<Road>();
         for (int i = 0; i + 1 < at.Count; i++)
         {
-            bool bridge = line.Bridge((nodes[i] + nodes[i + 1]) / 2);
-            float size = bridge ? 0 : Side; var look = bridge ? line.Deck : line.Look;
+            float mid = (nodes[i] + nodes[i + 1]) / 2; bool bridge = line.Bridge(mid);
+            float size = bridge || line.Tunnel(mid) is not null ? 0 : Side; var look = bridge ? line.Deck : line.Look;
             var r = made.Count == 0 ? Road.Add(map, at[0].P, at[1].P, look.Type, size, size) : made[^1].Append(at[i + 1].P, look.Type, size, size);
             r.Right.Look = look.Surface;
             if (look.Variant != "") r.Right.Variant = look.Variant;
@@ -616,6 +638,7 @@ public static class Roads
         for (int i = 0; i <= q.Cols; i++)
         {
             var (p, d) = Piece(a, b, i / (float)q.Cols); var n = Vector2.Normalize(new Vector2(-d.Z, d.X)) * sign;
+            if (i == 0 || i == q.Cols) n = index.Tunnels.Against(new(p.X, p.Z), n);
             at[i] = (p + new Vector3(n.X, 0, n.Y) * edge, n);
         }
         var share = Shares(index, at, rows);

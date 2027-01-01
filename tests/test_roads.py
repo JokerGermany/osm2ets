@@ -134,18 +134,36 @@ def test_ramp_leaves_the_motorway_in_a_junction(tmp_path, profile):
     assert r["line"][0][0] < r["line"][-1][0]                                 # Fahrtrichtung bleibt
 
 
-def test_underpass_gets_a_bridge_above(tmp_path, profile):
+def test_underpass_is_a_tunnel(tmp_path, profile):
     nodes = {1: pt(-600, 0), 2: pt(600, 0), 3: pt(20, -300), 4: pt(0, -30), 5: pt(0, 30), 6: pt(20, 300), 7: pt(200, -60), 8: pt(200, -40)}
     low = {"highway": "unclassified"}
     m = _build(tmp_path, profile, nodes, [(1, [1, 2], {"highway": "motorway", "oneway": "yes"}), (2, [3, 4], low),
                                           (3, [4, 5], {**low, "tunnel": "yes", "layer": "-1"}), (4, [5, 6], low),
                                           (5, [7, 8], {"highway": "service", "tunnel": "yes"})])
     (top,), (r,) = _by(m, 1), _by(m, 3)
-    (a, b), = top["bridges"]
-    assert top["osm"] == [1] and abs(top["line"][0][0] + (a + b) / 2) < 3 and 8 < b - a < 50
-    assert r["osm"] == [2, 3, 4] and not r["bridges"] and not m["junctions"] and not _by(m, 5)     # durchgehend; Tunnel ohne Straße darüber entfällt
-    y = [p[1] for p in r["line"] if abs(p[2]) < 9]
-    assert max(y) < top["line"][0][1] - 6.3 and [c["osm"] for c in top["crossings"]] == ["w3"]
+    assert not top["bridges"] and not top["tunnels"] and top["crossings"] == []      # oben ändert sich nichts
+    assert r["osm"] == [2, 3, 4] and not m["junctions"] and not _by(m, 5)            # durchgehend; ohne etwas darüber entfällt ein Tunnel
+    (t,) = r["tunnels"]
+    assert t["osm"] == 3 and (t["clear"], t["cover"]) == (4.7, 0.8) and abs(t["to"] - t["from"] - 60) < 1
+    p = np.array(r["line"])
+    s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(p[:, [0, 2]], axis=0).T))])
+    assert sorted(round(abs(float(np.interp(t[k], s, p[:, 2])))) for k in ("from", "to")) == [30, 30]
+    assert max(q[1] for q in r["line"] if abs(q[2]) < 9) < top["line"][0][1] - 5.4
+
+
+def test_portals_make_room_for_the_road_above(tmp_path, profile):
+    # in OSM endet der Tunnel schon unter dem Bankett; quer und schräg (60°)
+    for dx in (0, 11.5):
+        nodes = {1: pt(-600, 0), 2: pt(600, 0), 3: pt(-dx * 10, -200), 4: pt(-dx * 0.25, -5), 5: pt(dx * 0.25, 5), 6: pt(dx * 10, 200)}
+        m = _build(tmp_path, profile, nodes, [(1, [1, 2], {"highway": "secondary"}), (2, [3, 4], {"highway": "track", "tracktype": "grade1"}),
+                                              (3, [4, 5], {"highway": "track", "tracktype": "grade1", "tunnel": "yes"}), (4, [5, 6], {"highway": "track", "tracktype": "grade1"})])
+        (r,) = _by(m, 3)
+        (t,) = r["tunnels"]
+        p = np.array(r["line"])
+        s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(p[:, [0, 2]], axis=0).T))])
+        z = [abs(float(np.interp(t[k], s, p[:, 2]))) for k in ("from", "to")]
+        # 5,25 m Fahrbahn, 1 m Bankett und Platz für die Stirnwand, deren Flügel bei schräger Kreuzung weiter hinausreichen
+        assert all(6.9 < v < 8 if dx == 0 else 11 < v < 17 for v in z), z
 
 
 def test_service_road_touches_the_motorway_without_traffic(tmp_path, profile):

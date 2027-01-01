@@ -109,8 +109,8 @@ osm2ets-writer write --input build/test/map.ets.json \
     --out "<ETS2-Benutzerordner>/mod/user_map/map" --name osm_test --verify [--game "<ETS2-Ordner>"]
 ```
 
-Neben den Ordner `map` legt der Writer die Kreuzungen in den Mod (`prefab2/osm2ets`, `def/world/prefab.osm2ets.sii`). Karte und Kreuzungen gehören zusammen:
-immer beides kopieren. Mit `--game` liest er die Pfade der Straßenmaterialien aus dem installierten Spiel, sonst gelten die der Fassung 1.61.
+Neben den Ordner `map` legt der Writer die Kreuzungen in den Mod (`prefab2/osm2ets`, `def/world/prefab.osm2ets.sii`) und die Tunnel
+(`model/osm2ets`, `def/world/model.osm2ets.sii`). Sie gehören zur Karte: immer alles kopieren. Mit `--game` liest er die Pfade der Straßenmaterialien aus dem installierten Spiel, sonst gelten die der Fassung 1.61.
 
 Benutzerordner unter Windows `Dokumente\Euro Truck Simulator 2`; unter Proton (Linux) im Wine-Präfix:
 `steamapps/compatdata/227300/pfx/drive_c/users/steamuser/Documents/Euro Truck Simulator 2`. Mit `--force` wird eine
@@ -197,17 +197,19 @@ geht es höchstens 100 m weiter, Stücke unter 50 m entfallen.
   nicht. Wo er mehr als 2,5 m (Flüsse und Kanäle 4 m) unter dem Gelände läge, entfällt das Stück.
 - **Wald** (`Forests.cs`): fünf Reihen am Waldrand – vorn Unterholz, dahinter Bäume nach `leaf_type`; das Innere bleibt leer.
   Einzelbäume nach `genus`, `leaf_type` und `height`.
-- **Unterführungen** (`roads.py`): Ein kurzer Weg mit `tunnel=yes` unter einer Straße wird ein gewöhnlicher Weg, die Straße darüber bekommt dort eine Brücke.
+- **Tunnel** (`tunnels.py`, `Tunnels.cs`): Ein Weg mit `tunnel=yes` bis 150 m Länge führt in einer Betonröhre unter der Straße hindurch; die Straße
+  darüber und ihr Damm bleiben unverändert. Die Portale stehen an den Enden des OSM-Wegs und rücken nur nach außen, wo die obere Straße keinen Platz
+  lässt. Röhre, Stirnwände und Textur sind gerechnet, ein Modell je Tunnel.
 - **Bodenmaterial** (`Landcover.cs`): überall Gras, in OSM-Flächen das passende Material; Äcker nach `crop`, sonst fest nach der
   OSM-Kennung gestreut, Furchen entlang der Längsseite.
   Eckpunkte des Geländes rücken auf den Umriss der Flächen; Grasstreifen unter 3 m neben Straßen werden geschlossen.
 
 Aussehen der Materialien, Wasserfarben und Tiefen sind Annahmen und teils nicht im Spiel geprüft.
 
-## Zwischenformat (`osm2ets/intermediate`, Version 9)
+## Zwischenformat (`osm2ets/intermediate`, Version 10)
 
 JSON mit `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` zeilenweise von Norden), `road_types` (Vorlage und Querschnitt), `roads`
-(`type`, `line` [x, y, z], `lanes`, `oneway`, `start` und `end` = Kreuzung und Knoten dort, `bridges` in Metern entlang der Linie, `crossings` = was darunter hindurchführt),
+(`type`, `line` [x, y, z], `lanes`, `oneway`, `start` und `end` = Kreuzung und Knoten dort, `bridges` in Metern entlang der Linie, `crossings` = was darunter hindurchführt, `tunnels`),
 `junctions` (siehe [docs/junctions.md](docs/junctions.md)), `forests`, `tree_rows`,
 `trees`, `landcover`, `water` und `waterways`; Koordinaten [x, z] in Spielmetern. Dateien älterer Versionen nimmt der Writer nicht an.
 

@@ -34,11 +34,11 @@ internal sealed class JunctionArea
         }
     }
 
-    /// <summary>Abstand zum Rand (innen negativ) mit der Höhe der nächsten Stelle bzw. der Oberfläche; null: weiter als <paramref name="reach"/>.</summary>
-    public (float Edge, float Y)? At(Vector2 p, float reach)
+    /// <summary>Abstand zum Rand (innen negativ) mit der Höhe der nächsten Stelle bzw. der Oberfläche und dieser Stelle; null: weiter als <paramref name="reach"/>.</summary>
+    public (float Edge, float Y, Vector2 Q)? At(Vector2 p, float reach)
     {
         if (p.X < Min.X - reach || p.Y < Min.Y - reach || p.X > Max.X + reach || p.Y > Max.Y + reach) return null;
-        float best = float.MaxValue, y = 0; bool inside = false;
+        float best = float.MaxValue, y = 0; bool inside = false; var q = p;
         for (int i = 0, j = rim.Length - 1; i < rim.Length; j = i++)
         {
             Vector3 a = rim[j], b = rim[i];
@@ -46,11 +46,11 @@ internal sealed class JunctionArea
             float dx = b.X - a.X, dz = b.Z - a.Z, l = dx * dx + dz * dz;
             float u = l < 1e-9f ? 0 : Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Z) * dz) / l, 0, 1);
             float ex = a.X + dx * u - p.X, ez = a.Z + dz * u - p.Y, d = ex * ex + ez * ez;
-            if (d < best) { best = d; y = a.Y + (b.Y - a.Y) * u; }
+            if (d < best) { best = d; y = a.Y + (b.Y - a.Y) * u; q = new(p.X + ex, p.Y + ez); }
         }
         float edge = MathF.Sqrt(best);
-        if (inside) return (-edge, Surface(p) ?? y);
-        return edge < reach ? (edge, y) : null;
+        if (inside) return (-edge, Surface(p) ?? y, p);
+        return edge < reach ? (edge, y, q) : null;
     }
 
     /// <summary>Höhe der Fahrbahn, des Banketts oder der Insel an einem Punkt.</summary>

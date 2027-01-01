@@ -7,7 +7,7 @@ namespace Osm2Ets.Writer;
 public sealed class IntermediateFile
 {
     public const string ExpectedFormat = "osm2ets/intermediate";
-    public const int ExpectedVersion = 9;
+    public const int ExpectedVersion = 10;
 
     public string Format { get; set; } = "";
     public int Version { get; set; }
@@ -72,8 +72,15 @@ public sealed class TerrainGridEntry
     [System.Text.Json.Serialization.JsonIgnore]
     public Func<float, float, float, float>? Post { get; set; }
 
-    /// <summary>Bilineare Höhe; außerhalb des Rasters NaN.</summary>
+    /// <summary>Höhe samt <see cref="Post"/>; außerhalb des Rasters NaN.</summary>
     public float HeightAt(float x, float z)
+    {
+        float h = RawAt(x, z);
+        return Post is null || float.IsNaN(h) ? h : Post(x, z, h);
+    }
+
+    /// <summary>Bilineare Höhe des unberührten Geländes; außerhalb des Rasters NaN.</summary>
+    public float RawAt(float x, float z)
     {
         double fx = (x - Origin[0]) / Cell, fz = (z - Origin[1]) / Cell;
         int i = (int)Math.Floor(fx), j = (int)Math.Floor(fz);
@@ -81,8 +88,7 @@ public sealed class TerrainGridEntry
         float tx = (float)(fx - i), tz = (float)(fz - j);
         float h00 = Heights[j * Nx + i], h10 = Heights[j * Nx + i + 1];
         float h01 = Heights[(j + 1) * Nx + i], h11 = Heights[(j + 1) * Nx + i + 1];
-        float h = (h00 * (1 - tx) + h10 * tx) * (1 - tz) + (h01 * (1 - tx) + h11 * tx) * tz;
-        return Post is null || float.IsNaN(h) ? h : Post(x, z, h);
+        return (h00 * (1 - tx) + h10 * tx) * (1 - tz) + (h01 * (1 - tx) + h11 * tx) * tz;
     }
 }
 
@@ -140,6 +146,19 @@ public sealed class RoadEntry
     public List<double[]> Bridges { get; set; } = [];
     /// <summary>Wege, Gleise und Gewässer unter den Brücken.</summary>
     public List<CrossingEntry> Crossings { get; set; } = [];
+    /// <summary>Unterführungen dieser Straße unter einer anderen.</summary>
+    public List<TunnelEntry> Tunnels { get; set; } = [];
+}
+
+/// <summary>Tunnel von <see cref="From"/> bis <see cref="To"/> (Meter entlang <see cref="RoadEntry.Line"/>, dort stehen die Portale).</summary>
+public sealed class TunnelEntry
+{
+    public long Osm { get; set; }
+    public double From { get; set; }
+    public double To { get; set; }
+    /// <summary>Lichte Höhe und mindestens vorhandene Überdeckung samt Decke (m).</summary>
+    public double Clear { get; set; }
+    public double Cover { get; set; }
 }
 
 /// <summary>Kreuzung als eigenes Prefab. Alle Punkte außer <see cref="Rim"/> gelten ab <see cref="Centre"/>, die Achsen sind die der Karte.</summary>

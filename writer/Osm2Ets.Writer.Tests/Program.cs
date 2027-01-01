@@ -23,6 +23,8 @@ var tests = new List<(string Name, Action Body)>
     ("Brücken: Überbau und Geländer, kurze in einem Stück, lange nur an den Enden mit Widerlager", BridgeBodies),
     ("Brücken: Durchfahrt frei, Stützen in gleichen Feldern neben den unteren Wegen", BridgePassage),
     ("Straßen: Landstraße, schmale Straße und Feldweg; unter einer Brücke frei und mit beiden Banketten", RoadBelowBridge),
+    ("Tunnel: obere Straße unverändert, Röhre frei und bedeckt, Gelände beiderseits der Stirnwände geschlossen", TunnelTerrain),
+    ("Tunnel: Röhre und Stirnwände lückenlos, Dateien im Mod", TunnelModel),
     ("Geländematerial: Eckpunkte auf dem Umriss, kein Grasstreifen neben der Straße", LandcoverEdges),
     ("Straßen: geteilt, wo der Boden daneben wechselt", DivideAtGround),
     ("Straßen: Knoten bleiben nach vielen Durchläufen auf der Linie (TieredPGO muss aus sein)", NodesStayOnLine),
@@ -122,10 +124,10 @@ static void RejectsOtherFormats()
     try
     {
         string? Error(string json) { File.WriteAllText(path, json); try { IntermediateFile.Load(path); return null; } catch (InvalidDataException ex) { return ex.Message; } }
-        Check(Error("""{"format":"osm2ets/intermediate","version":8,"roads":[]}""")?.Contains("Formatversion 8") == true, "Fassung 8 angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":9}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
-        Check(Error("""{"format":"x","version":9}""")?.Contains("Format") == true, "fremdes Format angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":9,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
+        Check(Error("""{"format":"osm2ets/intermediate","version":9,"roads":[]}""")?.Contains("Formatversion 9") == true, "Fassung 9 angenommen");
+        Check(Error("""{"format":"osm2ets/intermediate","version":10}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
+        Check(Error("""{"format":"x","version":10}""")?.Contains("Format") == true, "fremdes Format angenommen");
+        Check(Error("""{"format":"osm2ets/intermediate","version":10,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
     }
     finally { File.Delete(path); }
 }
@@ -542,6 +544,117 @@ static void RoadBelowBridge()
     }
 }
 
+/// <summary>Autobahn auf einem Damm (Höhe 10) über einem Weg nach Süden (um 3,5) mit Tunnel; <paramref name="skew"/>: Meter nach Osten je Meter.</summary>
+static IntermediateFile Underpass(string kind, double clear, double cover, double skew)
+{
+    var input = Land((x, z) => MathF.Abs(z) < 15 ? 10 : 3.5f); var upper = Straight(0, 1); upper.Bridges = [];
+    double along = Math.Sqrt(1 + skew * skew); double At(double z) => (z + 150) * along;
+    var lower = new RoadEntry
+    {
+        Osm = [8080030], Highway = kind == "path" ? "path" : "unclassified", Oneway = false, Type = kind, Tunnels = [new() { Osm = 8080030, From = At(-16), To = At(18), Clear = clear, Cover = cover }],
+        Line = [.. Enumerable.Range(0, 61).Select(k => { double z = -150 + 5 * k; return new double[] { 180 + z * skew, 3.5 - 0.01 * z, z }; })],
+    };
+    input.Roads = [upper, lower];
+    return input;
+}
+
+static IEnumerable<(IntermediateFile Input, string What)> Underpasses() => new[] { ("narrow", 4.7, 0.8, 0.0), ("narrow", 4.7, 0.8, 0.5), ("path", 2.5, 0.5, 0.2) }
+    .Select(c => (Underpass(c.Item1, c.Item2, c.Item3, c.Item4), $"{c.Item1} {c.Item4}"));
+
+static void TunnelTerrain()
+{
+    foreach (var (input, what) in Underpasses())
+    {
+        var index = new Roads.Index(input.Roads, input.RoadTypes); var tube = index.Tunnels.Tubes.Single();
+        index.Tunnels.Measure((x, z) => index.Ground(x, z, input.TerrainGrid!.RawAt(x, z)));
+        var map = MapWriter.Build(input).Map; var g = new Ground(map);
+        var roads = map.MapItems.Values.OfType<Road>().ToLookup(r => r.RoadType.ToString() == "ger13");
+        Check(roads[true].All(r => r.Right.Terrain.Size > 0 && r.Left.Railings.Models.All(m => m.Model.ToString() == "")), $"{what}: obere Straße verändert");
+        Check(MathF.Abs(roads[false].Where(r => r.Right.Terrain.Size == 0).Sum(r => r.Length) - (float)(input.Roads[1].Tunnels[0].To - input.Roads[1].Tunnels[0].From)) < 0.1f, $"{what}: Straße in der Röhre");
+        foreach (var (p, t) in tube.Axis[1..^1])
+            for (float s = -tube.WallLeft; s <= tube.WallRight; s += 0.25f)
+            {
+                var at = new Vector2(p.X - t.Y * s, p.Z + t.X * s);
+                if (tube.Portals.Any(q => q.U(at) < 0.1f)) continue;
+                Check(g.All(at).All(y => y < p.Y + 0.02f || y > p.Y + tube.Clear), $"{what}: Gelände in der Röhre bei {at}");
+                Check(g.At(at) > p.Y + tube.Cover - 0.2f, $"{what}: Röhre nicht bedeckt bei {at}: {g.At(at) - p.Y}");
+            }
+        foreach (var q in tube.Portals)
+        {
+            Check(q.WallLeft > q.Left + 3 && q.WallRight > q.Right + 3 && q.WallLeft <= q.Last(-1) && q.WallRight <= q.Last(1), $"{what}: Wand {q.WallLeft}, {q.WallRight}");
+            for (float v = -q.WallLeft - 3; v <= q.WallRight + 3; v += 0.5f)
+                foreach (float u in new[] { -5, -3, -1, -0.3f, 0.3f, 1, 3, 5 })
+                {
+                    float y = g.At(q.At(u, v)) ?? throw new Exception($"{what}: Loch im Gelände {u} m hinter der Wand, {v} m seitlich");
+                    if (u < 0 && v > -q.Left && v < q.Right) Check(y < q.Y + 0.15f, $"{what}: Gelände vor der Öffnung {y - q.Y:0.00} m hoch");
+                    if (u > 0 && v > -q.Left && v < q.Right) Check(y > q.Y + tube.Cover - 0.15f, $"{what}: Böschung hinter der Öffnung {y - q.Y:0.00} m hoch");
+                }
+            foreach (var c in g.Triangles)
+            {
+                var flat = new[] { c.A, c.B, c.C }.Select(p => new Vector2(p.X, p.Z)).ToList();
+                if (flat.Min(q.U) < -0.1f && flat.Max(q.U) > 0.1f) Check(flat.Max(q.V) < -q.WallLeft || flat.Min(q.V) > q.WallRight, $"{what}: Gelände läuft durch die Stirnwand bei {c.A}");
+            }
+        }
+    }
+}
+
+static void TunnelModel()
+{
+    // nächste Fläche, die man von p in Richtung d sieht (die Vorderseite liegt im Uhrzeigersinn)
+    static float? Hit(ModelFile.Piece m, Vector3 p, Vector3 d)
+    {
+        float? best = null;
+        for (int i = 0; i < m.Triangles.Count; i += 3)
+        {
+            Vector3 a = m.Vertices[m.Triangles[i]].Position, b = m.Vertices[m.Triangles[i + 1]].Position - a, c = m.Vertices[m.Triangles[i + 2]].Position - a, n = Vector3.Cross(d, c);
+            float det = Vector3.Dot(b, n); if (MathF.Abs(det) < 1e-9f) continue;
+            var r = p - a; var w = Vector3.Cross(r, b); float u = Vector3.Dot(r, n) / det, v = Vector3.Dot(d, w) / det, s = Vector3.Dot(c, w) / det;
+            if (u > -1e-4f && v > -1e-4f && u + v < 1.0001f && s > 0 && !(s > best) && Vector3.Dot(Vector3.Cross(b, c), d) > 0) best = s;
+        }
+        return best;
+    }
+    var root = Directory.CreateTempSubdirectory("osm2ets-tunnel").FullName;
+    try
+    {
+        foreach (var (input, what) in Underpasses())
+        {
+            var (map, result) = MapWriter.Build(input); var g = new Ground(map); var s = result.Tunnels.Single(); var tube = s.Tube;
+            var item = map.MapItems.Values.OfType<Model>().Single();
+            Check(item.Name == s.Unit && item.Node.Position == s.At && item.Collision && Kdop.ModelBoxes.ContainsKey(item), $"{what}: Modell in der Karte");
+            foreach (var m in s.Pieces)
+            {
+                foreach (var (p, t) in tube.Axis)
+                {
+                    var eye = p + new Vector3(0, 1.5f, 0) - s.At; var right = new Vector3(-t.Y, 0, t.X);
+                    foreach (var (d, far) in new[] { (right, tube.WallRight), (-right, tube.WallLeft), (Vector3.UnitY, tube.Clear - 1.5f) })
+                        Check(Hit(m, eye, d) is { } hit && MathF.Abs(hit - far) < 0.05f, $"{what}: {m.Part} nach {d} bei {p}: {Hit(m, eye, d)} statt {far}");
+                }
+                foreach (var q in tube.Portals)
+                {
+                    float right = q == tube.Portals[0] ? tube.WallRight : tube.WallLeft, left = q == tube.Portals[0] ? tube.WallLeft : tube.WallRight;
+                    for (float v = -q.WallLeft + 0.1f; v < q.WallRight; v += 0.35f)
+                        for (float y = MathF.Max(q.Y, g.At(q.At(-0.3f, v))!.Value) + 0.1f; y < g.At(q.At(0.02f, v))!.Value; y += 0.3f)
+                        {
+                            if (v > -left - 0.1f && v < right + 0.1f && y < q.Y + tube.Clear) continue;       // Öffnung und Gehstreifen
+                            var p = q.At(-3, v); var hit = Hit(m, new Vector3(p.X, y, p.Y) - s.At, new(q.In.X, 0, q.In.Y));
+                            Check(hit is > 2.5f and < 2.8f, $"{what}: {m.Part}: Lücke in der Stirnwand {v:0.0} m seitlich, {y - q.Y:0.0} m hoch: {hit}");
+                        }
+                }
+            }
+            Tunnels.Write(root, result.Tunnels);
+            var dir = Path.Combine(root, "model", "osm2ets"); var path = Path.Combine(dir, s.Name);
+            Check(Directory.GetFiles(dir).Length == 5 && new FileInfo(Path.Combine(dir, "concrete.dds")).Length == 128 + 4 * (4 * 512 * 512 - 1) / 3, "Dateien");
+            var model = TruckLib.Models.Model.Open(path + ".pmd");
+            Check(model.Parts.Select(p => p.Name.ToString()).SequenceEqual([ModelFile.Solid, ModelFile.Visible]) && ModelFile.MaterialsOf(File.ReadAllBytes(path + ".pmd"), "default")![1] == "/model/osm2ets/concrete.mat", "Modell");
+            Check(File.ReadAllText(Path.Combine(dir, "concrete.mat")).Contains("\"/model/osm2ets/concrete.tobj\"") && Encoding.ASCII.GetString(File.ReadAllBytes(Path.Combine(dir, "concrete.tobj"))).EndsWith("/model/osm2ets/concrete.dds"), "Material");
+            Check(File.ReadAllText(Path.Combine(root, "def", "world", "model.osm2ets.sii")).Contains($"model_def : model.{s.Unit}\n{{\n\tmodel_desc: \"/model/osm2ets/{s.Name}.pmd\""), "Definition");
+        }
+        Tunnels.Write(root, []);
+        Check(!Directory.Exists(Path.Combine(root, "model", "osm2ets")) && !File.Exists(Path.Combine(root, "def", "world", "model.osm2ets.sii")), "Dateien eines früheren Laufs");
+    }
+    finally { Directory.Delete(root, true); Kdop.Reset(); }
+}
+
 static void LandcoverEdges()
 {
     // Gelände: Quads 10 × 10 m, der Acker endet bei x = 33 → Spalte 3 rückt von 30 auf 33, die Enden des Stücks bleiben.
@@ -915,11 +1028,12 @@ static void LookListerReadsArchive()
     }
 }
 
-/// <summary>Oberste Geländefläche an einem Punkt (ohne Wasser).</summary>
+/// <summary>Geländeflächen an einem Punkt (ohne Wasser und gelöschte Felder).</summary>
 sealed class Ground
 {
     const float Cell = 20f;
     readonly Dictionary<(int, int), List<(Vector3 A, Vector3 B, Vector3 C)>> cells = [];
+    public readonly List<(Vector3 A, Vector3 B, Vector3 C)> Triangles = [];
 
     public Ground(Map map, IEnumerable<Junctions.Site>? sites = null)
     {
@@ -938,13 +1052,15 @@ sealed class Ground
                 for (int i = 0; i < edge.Length; i++) at[(i, 0)] = edge[i];
                 for (int i = 0; i < q.Cols; i++)
                     for (int j = 0; j < q.Rows; j++)
-                        if (at.TryGetValue((i, j), out var a) && at.TryGetValue((i + 1, j), out var b) && at.TryGetValue((i + 1, j + 1), out var c) && at.TryGetValue((i, j + 1), out var d))
+                        if (q.BrushMaterials[(int)q.Quads[i * q.Rows + j].MainMaterial].Name != TerrainQuadData.QuadErase &&
+                            at.TryGetValue((i, j), out var a) && at.TryGetValue((i + 1, j), out var b) && at.TryGetValue((i + 1, j + 1), out var c) && at.TryGetValue((i, j + 1), out var d))
                         { Add(a, b, c); Add(a, c, d); }
             }
     }
 
     void Add(Vector3 a, Vector3 b, Vector3 c)
     {
+        Triangles.Add((a, b, c));
         var lo = Vector3.Min(a, Vector3.Min(b, c)); var hi = Vector3.Max(a, Vector3.Max(b, c));
         for (int i = (int)MathF.Floor(lo.X / Cell); i <= (int)MathF.Floor(hi.X / Cell); i++)
             for (int j = (int)MathF.Floor(lo.Z / Cell); j <= (int)MathF.Floor(hi.Z / Cell); j++)
@@ -954,18 +1070,18 @@ sealed class Ground
             }
     }
 
-    public float? At(Vector2 p)
+    /// <summary>Höhe der obersten Fläche.</summary>
+    public float? At(Vector2 p) => All(p).Select(y => (float?)y).Max();
+
+    public IEnumerable<float> All(Vector2 p)
     {
-        float? best = null;
         foreach (var (a, b, c) in cells.GetValueOrDefault(((int)MathF.Floor(p.X / Cell), (int)MathF.Floor(p.Y / Cell))) ?? [])
         {
             float det = (b.Z - c.Z) * (a.X - c.X) + (c.X - b.X) * (a.Z - c.Z);
             if (MathF.Abs(det) < 1e-7f) continue;
             float u = ((b.Z - c.Z) * (p.X - c.X) + (c.X - b.X) * (p.Y - c.Z)) / det, v = ((c.Z - a.Z) * (p.X - c.X) + (a.X - c.X) * (p.Y - c.Z)) / det;
             if (u < -1e-4f || v < -1e-4f || u + v > 1.0001f) continue;
-            float y = u * a.Y + v * b.Y + (1 - u - v) * c.Y;
-            if (best is null || y > best) best = y;
+            yield return u * a.Y + v * b.Y + (1 - u - v) * c.Y;
         }
-        return best;
     }
 }

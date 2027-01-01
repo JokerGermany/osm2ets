@@ -36,6 +36,7 @@ from .network import connect_streets
 from .road_types import FOOTWAYS, TYPES, type_of
 from .sight import Sight, eyes_on
 from .street import SAMPLE, Area, Street, length as _length, right_of
+from .tunnels import EARTH, LONGEST, REACH as TUNNEL_REACH, cover, place_portals, way_at
 
 log = logging.getLogger(__name__)
 
@@ -54,7 +55,6 @@ LEVELS["L5"] = (*DIVIDED, *ORDER)
 # kürzere entfallen, hinter einer Brücke
 LOOK, GAP, ROUND, SHORTEST, BEHIND = 10.0, 150.0, 100.0, 50.0, 20.0
 # Glättung von Lage und Höhe: Wellen, die kürzer sind, werden mindestens halbiert (Echtmeter)
-UNDERPASS = 150.0       # längste Unterführung, die unter einer Brücke hindurchführt statt zu entfallen (m)
 WAVES = {"motorway": (100.0, 150.0), "trunk": (60.0, 120.0), "primary": (40.0, 100.0), "secondary": (40.0, 100.0), "tertiary": (40.0, 80.0), **{k: (30.0, 80.0) for k in LINKS}, "else": (15.0, 50.0)}
 UNPAVED = ("track", "path", "bridleway")   # ohne Angabe unbefestigt
 GROUND = ("grass", "ground", "dirt", "earth", "mud", "sand", "woodchips")
@@ -70,10 +70,12 @@ LANE_FADE = 40.0         # auf so vielen Metern wechselt eine Straße seitlich a
 BULGE, ARC, MAX_ARC = 1 / 30, 0.045, 2.0
 NARROW, STEP_BESIDE = 5.0, 0.3   # so nah neben einer anderen Straße (Spielmeter) richtet sich die Höhe nach ihr, mit so viel Spiel (Echtmeter)
 TURN = 100.0             # schärfer knickt keine Straße ab (Grad)
+STUB = 2.0               # kürzere Wegenden, die zwei Wege sich teilen, entfallen (Spielmeter)
 JOIN = 4.0               # so nah liegen die Enden zweier Straßen, die ineinander übergehen (Spielmeter)
 SHOULDER = 1.0           # Bankett (Spielmeter)
 ZONE = 3.0               # so weit neben der anderen Fahrbahn gilt die volle lichte Höhe (Spielmeter)
 EMBANKMENT_SIDE = 12.0   # so weit neben ihr zeigt das Geländemodell ihren Damm (Echtmeter)
+OUTSIDE = 5.0            # so weit vor einem Portal hat das Geländemodell die Höhe des Wegs (Echtmeter)
 BRIDGE_REACH = 10.0      # so weit neben einer Brücke zählt das Gelände nicht als Fahrbahnhöhe (Widerlager; Echtmeter)
 MAP_EDGE = 40.0          # am Kartenrand endet das Gelände vorher (Spielmeter)
 _PLACEMENT = re.compile(r"^(right_of|left_of|middle_of):(\d+)$")
@@ -138,6 +140,23 @@ class _Reader(osmium.SimpleHandler):
                           "tunnel": hw not in DIVIDED and t.get("tunnel") == "yes"})
 
 
+def _unstubbed(ways: list) -> list:
+    """Doppelt gezeichnete Wegenden: Haben zwei Wege dasselbe kurze letzte Stück zu einem Knoten, an dem sonst nichts liegt, gehört es zu keinem
+    von beiden; sie gehen schon am Knoten davor ineinander über."""
+    used, ends = {}, {}
+    for w in ways:
+        for ref in set(w["refs"]):
+            used[ref] = used.get(ref, 0) + 1
+        for end, inner in ((0, 1), (-1, -2)) if len(w["refs"]) > 2 else ():
+            ends.setdefault((w["refs"][end], w["refs"][inner]), []).append((w, end))
+    for (ref, _), pair in ends.items():
+        if len(pair) == 2 and used[ref] == 2 and np.hypot(*(pair[0][0]["p"][pair[0][1]] - pair[0][0]["p"][1 if pair[0][1] == 0 else -2])) < STUB:
+            for w, end in pair:
+                keep = slice(1, None) if end == 0 else slice(None, -1)
+                w["refs"], w["p"], w["ll"] = w["refs"][keep], w["p"][keep], w["ll"][keep]
+    return ways
+
+
 def _chains(ways: list) -> list:
     """Wege zu durchgehenden Straßen verbinden: Ende = Anfang, dort kein anderer Weg, gleiche Klasse, Nummer und Spurzahl."""
     first, last = {}, {}
@@ -151,16 +170,16 @@ def _chains(ways: list) -> list:
             all(out[0][k] == w[k] for k in ("highway", "ref", "lanes"))
         return out[0] if same else None
 
-    after = {id(w): follower(w) for w in ways}
-    led = {id(f) for f in after.values() if f}
+    after = {w["id"]: follower(w) for w in ways}
+    led = {f["id"] for f in after.values() if f}
     done, res = set(), []
     # erst die Anfänge, dann Ringe
-    for w in sorted(ways, key=lambda w: (id(w) in led, w["id"])):
+    for w in sorted(ways, key=lambda w: (w["id"] in led, w["id"])):
         chain = []
-        while w and id(w) not in done:
-            done.add(id(w))
+        while w and w["id"] not in done:
+            done.add(w["id"])
             chain.append(w)
-            w = after[id(w)]
+            w = after[w["id"]]
         if chain:
             res.append(chain)
     return res
@@ -274,7 +293,7 @@ def _grid_heights(grid: dict, p: np.ndarray) -> np.ndarray:
 
 
 def road_heights(q: np.ndarray, bridges: list, dem, grid: dict, profile, wave: float = 150.0, others: list = (),
-                 pins: np.ndarray | None = None) -> np.ndarray:
+                 pins: np.ndarray | None = None, tunnels: list = ()) -> np.ndarray:
     """Fahrbahnhöhen an den Punkten der Linie. Geländemodelle direkt unter ihr (das Raster der Karte verwischt Dämme und
     Einschnitte), Oberflächenmodelle über das gefilterte Raster. ``wave``: Glättung (Echtmeter).
 
@@ -282,23 +301,34 @@ def road_heights(q: np.ndarray, bridges: list, dem, grid: dict, profile, wave: f
     Grenze, ob darunter). In der Zone gilt die Grenze, davor und dahinter eine Rampe mit ``GRADE``. Unter der anderen
     Straße zeigt das Geländemodell deren Damm, die Höhe dort folgt deshalb aus beiden Seiten.
 
+    ``tunnels``: dort zeigt das Geländemodell den Berg darüber, die Höhe folgt aus beiden Enden; beginnt die Straße mit dem Tunnel, aus dem
+    Gelände vor dem Portal.
+
     ``pins``: vorgegebene Höhen (sonst NaN), wo die Straße an eine gebaute stößt oder sie auf gleicher Höhe kreuzt."""
-    h = np.zeros(len(q)) if dem is None else _grid_heights(grid, q)
-    if hasattr(dem, "sample_with_kind"):
-        fine, dtm = dem.sample_with_kind(np.column_stack([q[:, 0], -q[:, 1]]) * profile.scale_h)
-        h = np.where(dtm > 0, dtm * fine / profile.scale_v + (1 - dtm) * h, h)
+    def ground(x):
+        y = np.zeros(len(x)) if dem is None else _grid_heights(grid, x)
+        if hasattr(dem, "sample_with_kind"):
+            fine, dtm = dem.sample_with_kind(np.column_stack([x[:, 0], -x[:, 1]]) * profile.scale_h)
+            y = np.where(dtm > 0, dtm * fine / profile.scale_v + (1 - dtm) * y, y)
+        return y
+    h = ground(q)
     known = np.isfinite(h)
     s = _length(q)
-    reach = BRIDGE_REACH / profile.scale_h
-    for a, b in bridges:
-        known &= (s < a - reach) | (s > b + reach)
+    pins = np.full(len(q), np.nan) if pins is None else pins.copy()
+    for k, inner in ((0, 1), (-1, -2)):
+        if _in([[a - 0.1, b + 0.1] for a, b in tunnels], s[k]) and np.isnan(pins[k]):
+            out = q[k] - q[inner]
+            pins[k] = ground(q[[k]] + out / np.hypot(*out) * OUTSIDE / profile.scale_h)[0]
+    for spans, reach in ((bridges, BRIDGE_REACH / profile.scale_h), (tunnels, TUNNEL_REACH / profile.scale_h)):
+        for a, b in spans:
+            known &= (s < a - reach) | (s > b + reach)
     spanned = known.copy()
     for far, half, _, under in others:
-        if under:
+        if under and not _in(tunnels, s[int(np.argmin(far))]):       # vor einem Tunnelportal stimmt das Gelände
             known &= far > half + EMBANKMENT_SIDE / profile.scale_h
     weight = np.ones(len(q))
-    pinned = np.zeros(len(q), bool) if pins is None else np.isfinite(pins)
-    if dem is None and not others and not (pinned.any() and np.abs(h[pinned] - pins[pinned]).max() > 1e-6):
+    pinned = np.isfinite(pins)
+    if dem is None and not others and not len(tunnels) and not (pinned.any() and np.abs(h[pinned] - pins[pinned]).max() > 1e-6):
         return h
     h[pinned], weight[pinned] = pins[pinned] if pinned.any() else 0.0, 100.0
     known |= pinned
@@ -339,11 +369,26 @@ def _runs(mask: np.ndarray) -> list:
     return [[int(a), int(b)] for a, b in zip(e[::2], e[1::2])]
 
 
+def _around(mask: np.ndarray, k: int) -> np.ndarray:
+    """Zusammenhängende wahre Werte um die Stelle k (die selbst immer dazugehört)."""
+    res = np.zeros(len(mask), bool)
+    res[k] = True
+    for a, b in _runs(mask):
+        if a <= k + 1 and b >= k:
+            res[a:b] = True
+    return res
+
+
+def _level(seg: np.ndarray) -> np.ndarray:
+    """Ebene je Abschnitt: 1 auf einer Brücke, −1 im Tunnel, sonst 0."""
+    return seg[..., 0] - seg[..., 2]
+
+
 def _joined(chain: list) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Punkte, Abschnitte (Brücke, Zusatzspuren) und OSM-Knoten einer Kette von Wegen."""
     p = np.vstack([w["p"] if k == 0 else w["p"][1:] for k, w in enumerate(chain)])
     refs = np.concatenate([w["refs"] if k == 0 else w["refs"][1:] for k, w in enumerate(chain)])
-    seg = np.vstack([np.tile([int(w["bridge"]), w["extra"]], (len(w["p"]) - 1, 1)) for w in chain])
+    seg = np.vstack([np.tile([int(w["bridge"]), w["extra"], int(w["tunnel"])], (len(w["p"]) - 1, 1)) for w in chain])
     keep = np.append(True, np.hypot(*np.diff(p, axis=0).T) > 0.05)     # doppelte Punkte
     return p[keep], seg[keep[1:]], refs[keep]
 
@@ -385,20 +430,20 @@ def _straight_chains(ways: list) -> list:
             if c < (0.3 if alone else -0.7) and not used & {i, j}:
                 used |= {i, j}
                 (a, ea), (b, eb) = ends[i], ends[j]
-                joint[id(a), ea] = (b, eb)
-                joint[id(b), eb] = (a, ea)
+                joint[a["id"], ea] = (b, eb)
+                joint[b["id"], eb] = (a, ea)
     done, res = set(), []
     # erst Wege mit freiem Ende, dann Ringe
-    for w in sorted(ways, key=lambda w: ((id(w), 0) in joint and (id(w), 1) in joint, w["id"])):
-        if id(w) in done:
+    for w in sorted(ways, key=lambda w: ((w["id"], 0) in joint and (w["id"], 1) in joint, w["id"])):
+        if w["id"] in done:
             continue
-        end, chain = 0 if (id(w), 0) not in joint else 1, []
-        while id(w) not in done:
-            done.add(id(w))
+        end, chain = 0 if (w["id"], 0) not in joint else 1, []
+        while w["id"] not in done:
+            done.add(w["id"])
             chain.append(w if end == 0 else {**w, "refs": w["refs"][::-1], "p": w["p"][::-1]})
-            if (id(w), 1 - end) not in joint:
+            if (w["id"], 1 - end) not in joint:
                 break
-            w, end = joint[id(w), 1 - end]
+            w, end = joint[w["id"], 1 - end]
         if chain[0]["oneway"] and end == 1:
             chain = [{**w, "refs": w["refs"][::-1], "p": w["p"][::-1]} for w in reversed(chain)]
         res.append(chain)
@@ -449,14 +494,14 @@ def _pieces(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
 
     Wo sie sich in einer Kreuzung treffen (:func:`_meets`), läuft sie durch; nur wo sie dahinter lange dicht neben der anderen bleibt, entfällt sie.
     Sonst endet sie an einem gemeinsamen OSM-Knoten dort, wo ihre Fläche die andere samt Bankett berührt. Ohne gemeinsamen
-    Knoten liegt eine von beiden auf einer Brücke, oder sie sind sich in OSM näher als ihre Vorlagen breit sind: Dann
+    Knoten liegt eine von beiden auf einer Brücke oder im Tunnel, oder sie sind sich in OSM näher als ihre Vorlagen breit sind: Dann
     entfällt sie, wo sich die Fahrbahnen außerhalb einer Kreuzung überdecken."""
     s = _length(p)
     at = np.linspace(0, s[-1], max(2, int(s[-1] / SAMPLE) + 1))
     x = np.column_stack([np.interp(at, s, p[:, k]) for k in (0, 1)])
     d = np.gradient(x, axis=0)
     n = right_of(d)
-    up = seg[np.clip(np.searchsorted(s, at, side="right") - 1, 0, len(seg) - 1), 0].astype(bool)
+    off = _level(seg[np.clip(np.searchsorted(s, at, side="right") - 1, 0, len(seg) - 1)]) != 0       # auf einer Brücke oder im Tunnel
     step = s[-1] / (len(at) - 1)
     cut = np.full(len(at), -1)
     t = TYPES[way["type"]]
@@ -468,14 +513,14 @@ def _pieces(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
         return np.any([o[0] for o in on], axis=0), on
 
     def joined(i, by):
-        """Ende einer anderen Straße, das diese hier geradeaus fortsetzt: Beide schließen lückenlos aneinander an."""
+        """Ende einer anderen Straße (Ort, Höhe), das diese hier geradeaus fortsetzt: Beide schließen lückenlos aneinander an."""
         out = d[i] / max(np.hypot(*d[i]), 1e-9) * (1 if i > len(x) / 2 else -1)
         for r in ([built[by]] if by is not None else [built[k] for k in near]):
             for k, sign in ((0, 1), (-1, -1)) if isinstance(r, Street) else ():
                 v = r.x[k] - x[i]
                 if np.hypot(*v) < JOIN and out @ r.dir[k] * sign > 0.8 and abs(v[0] * out[1] - v[1] * out[0]) < 1.0:
-                    return r.x[k]
-        return None
+                    return r.x[k], float(r.y[k])
+        return None, None
     for k in near:
         r = built[k]
         wide, on = cover(r, t.rim, 0.3)
@@ -497,10 +542,10 @@ def _pieces(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
             if len(here):
                 cut[a:b] = k
                 continue
-            deck = np.concatenate([r.bridge[i[a:b][o[a:b]]] for o, i in on])
-            if deck.all() != up[a:b].all():
+            other = np.concatenate([r.level[i[a:b][o[a:b]]] for o, i in on]) != 0
+            if other.all() != off[a:b].all():
                 continue
-            if deck.any() or up[a:b].any():
+            if other.any() or off[a:b].any():
                 j = np.concatenate([i[a:b][o[a:b]] for o, i in on])
                 if hits(r.x[max(0, j.min() - 1):j.max() + 2], x[max(0, a - 1):b + 1]):
                     continue
@@ -527,8 +572,9 @@ def _pieces(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
                 if far and min(far)[0] < 2:
                     _, j, k = min(far)
                     y = float(built[k].y[j])
-            ends.append(y)
-            meet.append(None if crossing else joined(i, by if by >= 0 else None))
+            to, level = (None, None) if crossing else joined(i, by if by >= 0 else None)
+            ends.append(y if level is None else level)
+            meet.append(to)
         u, v = at[a], at[b - 1]
         inner = np.flatnonzero((s > u + 0.05) & (s < v - 0.05))
         q = np.concatenate([[u], s[inner], [v]])
@@ -660,7 +706,7 @@ def _spread(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
     x = np.column_stack([np.interp(at, s, p[:, k]) for k in (0, 1)])
     d = np.gradient(x, axis=0)
     d /= np.maximum(np.hypot(*d.T), 1e-9)[:, None]
-    up = seg[np.clip(np.searchsorted(s, at, side="right") - 1, 0, len(seg) - 1), 0].astype(bool)
+    level = _level(seg[np.clip(np.searchsorted(s, at, side="right") - 1, 0, len(seg) - 1)])
     push, fixed = np.zeros((2, len(at))), []                       # nach rechts, nach links
     for r in built:
         if isinstance(r, Area) or not TYPES[r.road["type"]].drive or not r.touches(p, t.half + 1):
@@ -673,7 +719,7 @@ def _spread(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
         right = (side > 0) == (same < 0)                           # die andere liegt rechts
         need = np.where(right, t.right + t.rim, t.left) + np.where(side > 0, r.right[k], r.left[k] - r.road["rim"]) + 0.3
         lack = need - np.abs(side)
-        for a, b in _runs(close & (np.abs(same) > 0.94) & (np.abs(side) > 1.5) & (r.bridge[k] == up) & (lack > 0)):
+        for a, b in _runs(close & (np.abs(same) > 0.94) & (np.abs(side) > 1.5) & (r.level[k] == level) & (lack > 0)):
             reach = r.half + t.half + 5
             here = joints[(joints > at[a] - reach) & (joints < at[b - 1] + reach)]
             # hinter einer Gabelung liegen sie in deren Fläche nebeneinander
@@ -716,7 +762,7 @@ def _shown(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, sight: Sight, joint
     for a, b in spans:
         before, after = stops[stops <= a + 0.1].max(), stops[stops >= b - 0.1].min()
         a, b = before if a - before <= ROUND else a, after if after - b <= ROUND else b
-        for i, j in _runs(seg[:, 0]):                  # kein Ende auf oder dicht vor einer Brücke
+        for i, j in _runs(_level(seg) != 0):           # kein Ende auf oder dicht vor einer Brücke oder einem Tunnel
             if s[i] < b + BEHIND and s[j] > a - BEHIND:
                 a, b = min(a, max(0.0, s[i] - BEHIND)), max(b, min(s[-1], s[j] + BEHIND))
         if b - a < min(SHORTEST, s[-1] - 0.1):
@@ -735,57 +781,22 @@ def _shown(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, sight: Sight, joint
     return out
 
 
-def _underpasses(ways: list) -> list:
-    """Kurze Unterführungen (in OSM ``tunnel=yes``) werden gewöhnliche Wege, dafür bekommt die Straße darüber dort eine Brücke; ihre Länge passt
-    bridges.py an die Böschungen an. Tunnel, über denen keine Straße liegt, und lange entfallen."""
-    low = [w for w in ways if w["tunnel"] and _length(w["p"])[-1] < UNDERPASS]
-    decks: dict = {}                                   # Weg darüber -> Abschnitte der Brücke
-    found = set()
-    for t in low:
-        for k, w in enumerate(ways):
-            if w["tunnel"] or w["ring"] or set(w["refs"]) & set(t["refs"]) or (w["p"].max(axis=0) < t["p"].min(axis=0)).any() or (w["p"].min(axis=0) > t["p"].max(axis=0)).any():
-                continue
-            for at in hits(t["p"], w["p"]):
-                found.add(t["id"])
-                if w["bridge"]:
-                    continue
-                i = int(at)
-                d = w["p"][i + 1] - w["p"][i]
-                x = w["p"][i] + (at - i) * d
-                e = t["p"][min(int(hits(w["p"], t["p"])[0]), len(t["p"]) - 2):][:2]
-                e = (e[1] - e[0]) / max(np.hypot(*(e[1] - e[0])), 1e-9)
-                d = d / max(np.hypot(*d), 1e-9)
-                sine, cosine = max(abs(d[0] * e[1] - d[1] * e[0]), 0.3), abs(float(d @ e))
-                half = (TYPES[t["type"]].half + 1.0 + cosine * TYPES[w["type"]].half) / sine
-                s = _length(w["p"])[i] + np.hypot(*(x - w["p"][i]))
-                decks.setdefault(k, []).append((s - half, s + half))
-    res, fresh = [], iter(range(-2, -10 ** 9, -1))     # Nummern für die neuen Punkte, kein OSM-Knoten
-    for k, w in enumerate(ways):
-        if w["tunnel"]:
-            if w["id"] in found:
-                res.append(w)
-            continue
-        s = _length(w["p"])
-        stops = [0.0]
-        for a, b in sorted(decks.get(k, [])):
-            a, b = max(a, stops[-1]), min(b, s[-1])
-            if b - a > 0.5:
-                stops += [a, b]
-        if len(stops) == 1:
-            res.append(w)
-            continue
-        first = w["refs"][0]
-        stops.append(float(s[-1]))
-        for n, (a, b) in enumerate(zip(stops, stops[1:])):
-            if b - a < 0.05:
-                continue
-            inner = np.flatnonzero((s > a + 0.05) & (s < b - 0.05))
-            q = np.concatenate([[a], s[inner], [b]])
-            last = w["refs"][-1] if b > s[-1] - 0.05 else next(fresh)
-            res.append({**w, "p": np.column_stack([np.interp(q, s, w["p"][:, c]) for c in (0, 1)]),
-                        "refs": [first, *(w["refs"][i] for i in inner), last], "bridge": n % 2 == 1})
-            first = last
-    return res
+def _passable(ways: list, dem, grid: dict, profile) -> list:
+    """Alle Wege ohne die Tunnel, über denen weder eine Straße noch ein Damm liegt (Durchfahrten unter Häusern), und ohne lange Tunnel."""
+    def buried(t) -> bool:
+        if _length(t["p"])[-1] * profile.scale_h > LONGEST:
+            return False
+        lo, hi = t["p"].min(axis=0), t["p"].max(axis=0)
+        for w in ways:
+            if not w["tunnel"] and not set(w["refs"]) & set(t["refs"]) and (w["p"].max(axis=0) >= lo).all() and (w["p"].min(axis=0) <= hi).all() and hits(t["p"], w["p"]):
+                return True
+        if grid is None:
+            return False
+        s = _length(t["p"])
+        q = np.column_stack([np.interp(np.linspace(0, s[-1], 9), s, t["p"][:, k]) for k in (0, 1)])
+        h = road_heights(q, [], dem, grid, profile, wave=0.01)
+        return bool(h[3:6].min() > max(h[0], h[-1]) + EARTH / profile.scale_v)
+    return [w for w in ways if not w["tunnel"] or buried(w)]
 
 
 def _below(ways: list, chains: list) -> list:
@@ -801,13 +812,19 @@ def _apart(q: np.ndarray, line: np.ndarray) -> np.ndarray:
     return cKDTree(line).query(q)[0]
 
 
-def _beside(line: np.ndarray, h: np.ndarray, bridges: list, half: float, others: list, built: list, profile) -> np.ndarray:
+def _beside(line: np.ndarray, h: np.ndarray, bridges: list, tunnels: list, half: float, others: list, built: list, profile) -> np.ndarray:
     """Dicht neben einer wichtigeren Straße ist kein Platz für eine Böschung: Der Höhenunterschied ist dort höchstens so groß
-    wie der Abstand der Ränder (und ``STEP_BESIDE``), die Änderung läuft davor und dahinter mit ``GRADE`` aus."""
+    wie der Abstand der Ränder (und ``STEP_BESIDE``), die Änderung läuft davor und dahinter mit ``GRADE`` aus. Vor einem Tunnel nicht:
+    Dort steht eine Stirnwand."""
     s, sh, sv = _length(line), profile.scale_h, profile.scale_v
     apart = np.zeros(len(line), bool)                  # in zwei Ebenen
     for a, b in bridges:
         apart |= (s >= a) & (s <= b)
+    for a, b in tunnels:
+        apart |= (s >= a - EMBANKMENT_SIDE / sh) & (s <= b + EMBANKMENT_SIDE / sh)
+    for p in (r.at(u)[0][0, [0, 2]] for r in built for t in r.road["tunnels"] for u in t):        # schließt an den Tunnel einer anderen an
+        if min(np.hypot(*(line[0] - p)), np.hypot(*(line[-1] - p))) < JOIN:
+            apart |= np.hypot(*(line - p).T) < EMBANKMENT_SIDE / sh
     for far, zone, *_ in others:
         apart |= far <= zone + EMBANKMENT_SIDE / sh
     grade = GRADE * sh / sv
@@ -816,7 +833,7 @@ def _beside(line: np.ndarray, h: np.ndarray, bridges: list, half: float, others:
             continue
         d, k = r.tree.query(line)
         gap = np.maximum(d - r.half - half, 0.0)
-        on = np.flatnonzero((gap < NARROW) & ~apart & ~r.bridge[k])
+        on = np.flatnonzero((gap < NARROW) & ~apart & (r.level[k] == 0))
         if not len(on):
             continue
         room = (gap[on] * sh + STEP_BESIDE) / sv
@@ -827,13 +844,8 @@ def _beside(line: np.ndarray, h: np.ndarray, bridges: list, half: float, others:
     return h
 
 
-def _maxheight(ways: list, x: np.ndarray) -> str | None:
-    """``maxheight`` des OSM-Wegs, der an der Stelle x liegt."""
-    def far(p):
-        a, d = p[:-1], np.diff(p, axis=0)
-        t = np.clip(((x - a) * d).sum(axis=1) / np.maximum((d ** 2).sum(axis=1), 1e-9), 0, 1)
-        return float(np.hypot(*(a + t[:, None] * d - x).T).min())
-    return min(ways, key=lambda w: far(w["p"]))["maxheight"]
+def _in(spans: list, at: float) -> bool:
+    return any(a - 1 <= at <= b + 1 for a, b in spans)
 
 
 def _separated(line: np.ndarray, bridges: list, road: dict, half: float, built: list, sv: float) -> list:
@@ -851,21 +863,31 @@ def _separated(line: np.ndarray, bridges: list, road: dict, half: float, built: 
             far = _apart(line, q[near])
             v = float(s[np.argmin(np.hypot(*(line - x).T))])
             far = np.where(np.abs(s - v) < 200, far, np.inf)
-            if any(a - 1 <= u <= b + 1 for a, b in r["bridges"]):      # die andere ist oben
-                zone = r["half"] + max(half, ZONE) + 0.5
-                level = float(y[near][_apart(q[near], line) < zone].min()) - (BODY + clearance(road["highway"], _maxheight(road["ways"], x))) / sv
-                res.append((far, zone, level, True))
-            elif any(a - 1 <= v <= b + 1 for a, b in bridges):
-                zone = r["half"] + max(half, ZONE) + 0.5
-                level = float(y[near][_apart(q[near], line) < zone].max()) + (BODY + clearance(r["highway"], _maxheight(r["ways"], x))) / sv
-                res.append((far, zone, level, False))
+            # wer liegt oben, und wie viel Platz braucht der untere bis zur Fahrbahn des oberen?
+            own_tunnel, other_tunnel = _in(road["tunnels"], v), _in(r["tunnels"], u)
+            if own_tunnel or other_tunnel:
+                over, low = own_tunnel, way_at((road if own_tunnel else r)["ways"], x)
+                room = clearance(low["highway"], low["maxheight"]) + cover(low["highway"])
+            elif _in(r["bridges"], u) or _in(bridges, v):
+                over = _in(r["bridges"], u)
+                low = road if over else r
+                room = BODY + clearance(low["highway"], way_at(low["ways"], x)["maxheight"])
+            else:
+                continue
+            zone = r["half"] + max(half, ZONE) + 0.5
+            # nur um diese Stelle: Anderswo können beide auf gleicher Höhe nebeneinander liegen oder sich treffen
+            k = int(np.argmin(np.hypot(*(line - x).T)))
+            far = np.where(_around(far <= zone, k), far, np.maximum(far, zone + 0.01))
+            far = np.where(_around(far <= zone + EMBANKMENT_SIDE, k), far, np.inf)
+            high = y[near][_around(_apart(q[near], line) < zone, int(np.argmin(np.hypot(*(q[near] - x).T))))]
+            res.append((far, zone, float(high.min()) - room / sv if over else float(high.max()) + room / sv, over))
     return res
 
 
 def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=None, forests=()) -> tuple[list, list, dict]:
     """Straßen, Kreuzungen (``roads[]``, ``junctions[]``) und Zahlen für den Bericht."""
     cfg = getattr(profile, "roads", None) or {}
-    stats = {"ways": 0, "roads": 0, "km": {}, "bridges": 0, "crossings": 0, "max_offset_m": {}, "junctions": {}}
+    stats = {"ways": 0, "roads": 0, "km": {}, "bridges": 0, "tunnels": 0, "crossings": 0, "max_offset_m": {}, "junctions": {}}
     if not cfg.get("enabled"):
         return [], [], stats
     sh = profile.scale_h
@@ -880,7 +902,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         w["p"] = np.column_stack([xy[:, 0], -xy[:, 1]])
         if (w["p"].max(axis=0) >= (x0, z0)).all() and (w["p"].min(axis=0) <= (x1, z1)).all():
             ways.append(w)
-    original, ways = ways, _underpasses(ways)
+    ways = _passable(_unstubbed(ways), dem, grid, profile)
     chains = _chains([w for w in ways if w["highway"] in DIVIDED])
     below = {w["id"] for w in _below([w for w in ways if w["skip"]], chains)}
     ways = [w for w in ways if not w["skip"] or w["id"] in below]
@@ -902,8 +924,9 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         s = _length(line)
         on = np.interp(at, np.arange(len(line)), s)
         bridges = [[float(on[a]), float(on[b])] for a, b in _runs(seg[:, 0])]
-        road = {"chain": number, "osm": list(dict.fromkeys(c["id"] for c in chain)), "highway": w["highway"], "ref": w["ref"], "type": w["type"], "lanes": w["lanes"],
-                "oneway": w["oneway"], "half": TYPES[w["type"]].half, "rim": TYPES[w["type"]].rim, "ways": chain, "bridges": bridges}
+        road = {"chain": number, "osm": [c["id"] for c in chain], "highway": w["highway"], "ref": w["ref"], "type": w["type"], "lanes": w["lanes"],
+                "oneway": w["oneway"], "half": TYPES[w["type"]].half, "rim": TYPES[w["type"]].rim, "ways": chain, "bridges": bridges,
+                "tunnels": [[float(on[a]), float(on[b])] for a, b in _runs(seg[:, 2])]}
         h = height(line, bridges, road, refs, on)
         near = np.column_stack([np.interp(at, np.arange(len(line)), line[:, k]) for k in (0, 1)])
         line, i, j = np.column_stack([line[:, 0], h, line[:, 1]]), 0, len(q)
@@ -955,7 +978,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         w = chain[0]
         if streets is None and not TYPES[w["type"]].drive:
             streets = list(built)
-            out, junctions = connect_streets(streets, turn_rules(original, rd.restrictions))
+            out, junctions = connect_streets(streets, turn_rules(ways, rd.restrictions))
             built += [Area(j.pop("area"), np.array(j["rim"]), j["osm"]) for j in junctions]
         wave, wave_h = WAVES.get(w["highway"], WAVES["else"])
         p, seg, refs = _joined(chain)
@@ -979,12 +1002,12 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
                     def height(line, bridges, road, refs, on):
                         known = [r for r in built[:done] if isinstance(r, Street)]
                         levels = _separated(line, bridges, road, half, known, profile.scale_v)
-                        h = road_heights(line, bridges, dem, grid, profile, wave_h, levels, _pins(line, refs, on, w, built[:done], ends))
-                        return _beside(line, h, bridges, half, levels, known, profile)
+                        h = road_heights(line, bridges, dem, grid, profile, wave_h, levels, _pins(line, refs, on, w, built[:done], ends), road["tunnels"])
+                        return _beside(line, h, bridges, road["tunnels"], half, levels, known, profile)
                     add(number, q, part, ids, wave, height)
     if streets is None:
         streets = list(built)
-        out, junctions = connect_streets(streets, turn_rules(original, rd.restrictions))
+        out, junctions = connect_streets(streets, turn_rules(ways, rd.restrictions))
         for j in junctions:
             del j["area"]
     out += [r.entry(0.0, r.total) for r in built[len(streets) + len(junctions):]]
@@ -998,6 +1021,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
     for j in junctions:
         stats["junctions"][len(j["nodes"])] = stats["junctions"].get(len(j["nodes"]), 0) + 1
     stats["crossings"] = add_crossings(input_path, out, profile, projector, (lambda p: _grid_heights(grid, p)) if grid else (lambda p: np.zeros(len(p))))
+    stats["tunnels"] = place_portals(out, junctions)
     for r in out:
         del r["half"], r["ways"]
     log.info("Straßen: %d (%s), %d Kreuzungen", len(out), ", ".join(f"{k} {v} km" for k, v in stats["km"].items()), len(junctions))

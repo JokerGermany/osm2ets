@@ -4,12 +4,13 @@ using TruckLib.ScsMap;
 
 namespace Osm2Ets.Writer;
 
-/// <summary>Baut die Karte aus dem Zwischenformat: Straßen und Kreuzungen, Gelände, Gewässer, Wald und Bäume, Bodenmaterial.</summary>
+/// <summary>Baut die Karte aus dem Zwischenformat: Straßen, Kreuzungen und Tunnel, Gelände, Gewässer, Wald und Bäume, Bodenmaterial.</summary>
 public static class MapWriter
 {
     /// <param name="Infos">Zusammenfassungen für die Ausgabe.</param>
     /// <param name="Junctions">Kreuzungen, deren Dateien in den Mod gehören.</param>
-    public sealed record WriteResult(Vector3 StartPosition, List<string> Infos, IReadOnlyList<Junctions.Site> Junctions);
+    /// <param name="Tunnels">Tunnel, ebenso.</param>
+    public sealed record WriteResult(Vector3 StartPosition, List<string> Infos, IReadOnlyList<Junctions.Site> Junctions, IReadOnlyList<Tunnels.Site> Tunnels);
 
     public static (Map Map, WriteResult Result) Build(IntermediateFile input)
     {
@@ -29,15 +30,17 @@ public static class MapWriter
         var sites = input.Junctions.Select(j => new Junctions.Site(j)).ToList();
         waterways.ComputeLevels(grid.HeightAt, roads.Covers);
         roads.Wet = (x, z, h) => water.Post(x, z, waterways.Post(x, z, h));
-        // Bäume: 3 m Abstand zum Fahrbahnrand, 2 m zum Ufer
-        float Closed(Vector2 p) => MathF.Max(MathF.Max(water.Distance(p), waterways.Distance(p)), 1 - roads.Distance(p));
+        // Bäume: 3 m Abstand zum Fahrbahnrand, 2 m zum Ufer und zu den Stirnwänden der Tunnel
+        float Closed(Vector2 p) => MathF.Max(MathF.Max(water.Distance(p), waterways.Distance(p)), MathF.Max(1 - roads.Distance(p), -roads.Tunnels.Distance(p)));
 
         var ro = Roads.Emit(map, roads, grid.HeightAt, sites);
         infos.Add($"Straßen: {input.Roads.Count} in {ro.Items} Stücken, {ro.Bridges} Brücken mit {ro.Pillars} Stützen{Kinds(ro.Km, "0.0", " km")}" +
                   (ro.Items > 0 ? $"; höchstens {ro.Aside:0.00} m neben den OSM-Punkten, engster Radius {ro.Radius:0} m" : ""));
         infos.Add($"Kreuzungen: {sites.Count} eigene Prefabs mit {sites.Sum(s => s.Entry.Nodes.Count)} Mündungen und {sites.Sum(s => s.Entry.Curves.Count)} Fahrlinien" +
                   Kinds(sites.GroupBy(s => s.Entry.Nodes.Count).ToDictionary(g => $"{g.Key} Arme", g => (float)g.Count())));
-        grid.Post = roads.Fill;
+        float Visible(float x, float z) => roads.Ground(x, z, grid.RawAt(x, z));
+        roads.Tunnels.Measure(Visible);
+        grid.Post = (x, z, h) => roads.Fill(x, z, h) - roads.Tunnels.Under(new(x, z));
         var tf = TerrainFill.Build(map, grid, [.. water.ZoneRects(), .. waterways.ZoneRects(), .. roads.ZoneRects()], ground.EdgeIn);
         grid.Post = roads.Ground;
         infos.Add($"Gelände: {tf.Items} Stücke in {tf.Rows} Reihen, {tf.AreaKm2:0.0} km², offen {tf.Uncovered:P2}" +
@@ -50,8 +53,11 @@ public static class MapWriter
         water.PaintBeds(map);
         infos.Add($"Wasserflächen: {wr.Bodies} von {input.Water.Count} gesetzt ({wr.Strips} Streifen, {wr.AreaM2 / 1e4:0.0} ha)" +
                   Kinds(wr.ByKind.ToDictionary(kv => kv.Key, kv => (float)kv.Value)));
-        var sk = TerrainSkirts.Apply(map, TerrainFill.Material());
+        var sk = TerrainSkirts.Apply(map, TerrainFill.Material(), roads.Tunnels.AtWall);
         infos.Add($"Geländestufen: {sk.Items} Böschungen auf {sk.Metres:0} m, höchste Stufe {sk.Highest:0.0} m; {TerrainSkirts.Linings.Items} Unterlagen");
+        var tu = Tunnels.Emit(map, roads, (x, z) => roads.Fill(x, z, grid.RawAt(x, z)), Visible);
+        if (tu.Sites.Count > 0)
+            infos.Add($"Tunnel: {tu.Sites.Count} auf {tu.Metres:0} m, Stirnwände bis {tu.Highest:0.0} m hoch; {tu.Erased} Geländefelder an ihnen gelöscht");
         var lc = Landcover.Apply(map, ground);
         infos.Add($"Bodenmaterial: {lc.Quads} Vierecke in {input.Landcover.Count} Flächen{Kinds(lc.ByKind.ToDictionary(kv => kv.Key, kv => (float)kv.Value))}");
         var fr = Forests.Apply(map, input, grid.HeightAt, Closed);
@@ -65,12 +71,12 @@ public static class MapWriter
         {
             map.StartPosition = first.ForwardNode.Position;
             map.StartRotation = first.ForwardNode.Rotation;
-            return (map, new WriteResult(map.StartPosition, infos, sites));
+            return (map, new WriteResult(map.StartPosition, infos, sites, tu.Sites));
         }
         float cx = (float)(grid.Origin[0] + grid.Cell * (grid.Nx - 1) / 2), cz = (float)(grid.Origin[1] + grid.Cell * (grid.Nz - 1) / 2);
         var start = new Vector3(cx, grid.HeightAt(cx, cz) + 1, cz);
         map.StartPosition = start;
-        return (map, new WriteResult(start, infos, sites));
+        return (map, new WriteResult(start, infos, sites, tu.Sites));
     }
 
     static string Kinds(Dictionary<string, float> by, string format = "0", string unit = "") => by.Count == 0 ? "" :

@@ -76,9 +76,10 @@ class Street(Curve):
         wide = [self.type_at(s) for s in at]
         self.left, self.right = np.array([t.left + t.rim for t in wide]), np.array([t.right + t.rim for t in wide])
         self.half = float(max(self.left.max(), self.right.max()))
-        self.bridge = np.zeros(len(at), bool)
-        for a, b in road["bridges"]:
-            self.bridge |= (at >= a) & (at <= b)
+        self.level = np.zeros(len(at), int)          # 1 auf einer Brücke, −1 im Tunnel
+        for spans, level in ((road["bridges"], 1), (road.get("tunnels", ()), -1)):
+            for a, b in spans:
+                self.level[(at >= a) & (at <= b)] = level
         self.tree = cKDTree(self.x)
         self.lo, self.hi = self.x.min(axis=0) - self.half - 0.5, self.x.max(axis=0) + self.half + 0.5
 
@@ -94,11 +95,19 @@ class Street(Curve):
         whole = a <= 0 and b >= self.total and not self.closed
         p = self.p if whole else self.at(np.linspace(a, b, max(2, int(round((b - a) / STEP)) + 1)))[0]
         laps = (0.0, self.total) if self.closed else (0.0,)
-        bridges = [[max(u + lap, a) - a, min(v + lap, b) - a] for lap in laps for u, v in self.road["bridges"]]
+        bridges, tunnels = ([[max(u + lap, a) - a, min(v + lap, b) - a] for lap in laps for u, v in self.road.get(k, ())] for k in ("bridges", "tunnels"))
         points = [q for lap in laps for q, s in zip(self.road["points"], self.road["on"]) if a - 0.01 <= s + lap <= b + 0.01]
         return {**{k: self.road[k] for k in ("osm", "highway", "ref", "lanes", "oneway", "half", "ways")}, "type": self.name_at(((a + b) / 2) % (self.total + 1e-9)),
                 "line": [[round(float(v), 3) for v in q] for q in p], "bridges": [[round(float(u), 2), round(float(v), 2)] for u, v in bridges if v - u > 0.05],
+                "tunnels": [self._tunnel(a, round(float(u), 2), round(float(v), 2)) for u, v in tunnels if v - u > 0.05],
                 "points": [[round(float(v), 2) for v in q] for q in points], "start": start, "end": end}
+
+    def _tunnel(self, a: float, u: float, v: float) -> dict:
+        """Tunnel von u bis v auf dem Abschnitt ab a: Weg, lichte Höhe und Überdeckung (tunnels.py)."""
+        from .bridges import clearance
+        from .tunnels import cover, way_at
+        w = way_at(self.road["ways"], self.at((a + (u + v) / 2) % (self.total + 1e-9))[0][0, [0, 2]])
+        return {"osm": w["id"], "from": u, "to": v, "clear": clearance(w["highway"], w["maxheight"]), "cover": cover(w["highway"])}
 
     def touches(self, p: np.ndarray, margin: float) -> bool:
         return bool((p.max(axis=0) + margin >= self.lo).all() and (p.min(axis=0) - margin <= self.hi).all())
@@ -127,7 +136,7 @@ class Area:
         shapely.prepare(polygon)
         self.x, self.y = rim[:, [0, 2]], rim[:, 1]
         self.tree = cKDTree(self.x)
-        self.bridge = np.zeros(len(rim), bool)
+        self.level = np.zeros(len(rim), int)
         self.lo, self.hi = self.x.min(axis=0) - 0.5, self.x.max(axis=0) + 0.5
 
     touches = Street.touches

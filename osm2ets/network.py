@@ -92,6 +92,7 @@ class Piece:
             length = self.s1 - self.s0
             r["line"], r["points"] = r["line"][::-1], r["points"][::-1]
             r["bridges"] = [[round(length - b, 2), round(length - a, 2)] for a, b in reversed(r["bridges"])]
+            r["tunnels"] = [{**t, "from": round(length - t["to"], 2), "to": round(length - t["from"], 2)} for t in reversed(r["tunnels"])]
         for k, p in self.fix.items():
             r["line"][k] = p
         for key, node, other, end in (("start", self.start, self.before, False), ("end", self.end, self.after, True)):

@@ -110,8 +110,8 @@ osm2ets-writer write --input build/test/map.ets.json \
     --out "<ETS2 user folder>/mod/user_map/map" --name osm_test --verify [--game "<ETS2 folder>"]
 ```
 
-Beside the folder `map`, the writer puts the junctions into the mod (`prefab2/osm2ets`, `def/world/prefab.osm2ets.sii`). Map and junctions belong together: always
-copy both. `--game` reads the paths of the road materials from the installed game; without it those of version 1.61 are used.
+Beside the folder `map`, the writer puts the junctions into the mod (`prefab2/osm2ets`, `def/world/prefab.osm2ets.sii`) and the tunnels
+(`model/osm2ets`, `def/world/model.osm2ets.sii`). They belong to the map: always copy everything. `--game` reads the paths of the road materials from the installed game; without it those of version 1.61 are used.
 
 User folder on Windows: `Documents\Euro Truck Simulator 2`; under Proton (Linux) inside the Wine prefix:
 `steamapps/compatdata/227300/pfx/drive_c/users/steamuser/Documents/Euro Truck Simulator 2`. `--force` overwrites an existing
@@ -149,7 +149,7 @@ The same rules for all roads, without special cases:
   game. Bridges up to 140 m are one road piece with abutments at both ends. Longer ones carry only the centre part of the model in
   between, otherwise there would be an abutment at every joint. Pillars stand from 60 m of length on, beside the ways below,
   on common axes for both carriageways; tall bridges have one per carriageway and spans of up to 60 m.
-- **Underpasses** (`bridges.py`): elevation models fill short underpasses. Below every bridge the height from `maxheight=*` therefore stays
+- **Clearance below bridges** (`bridges.py`): elevation models fill short underpasses. Below every bridge the height from `maxheight=*` therefore stays
   free above roads and paths from OSM, without a value 4.7 m as for new bridges (the required minimum is 4.5 m), 5.7 m above railways,
   2.5 m above foot and cycle paths.
   The superstructure is assumed to be 1.7 m deep. To both sides the terrain rises again by at most 8 %.
@@ -197,17 +197,19 @@ most 100 m away, parts below 50 m are left out.
   matter. Where it would lie more than 2.5 m (rivers and canals 4 m) below the terrain, that part is left out.
 - **Forest** (`Forests.cs`): five rows along the forest edge – undergrowth in front, trees by `leaf_type` behind; the inside stays
   empty. Single trees by `genus`, `leaf_type` and `height`.
-- **Underpasses** (`roads.py`): a short way with `tunnel=yes` below a road is built as an ordinary way, the road above gets a bridge there.
+- **Tunnels** (`tunnels.py`, `Tunnels.cs`): a way with `tunnel=yes` of up to 150 m runs below the road in a concrete tube; the road above and its
+  embankment stay as they are. The portals stand at the ends of the way in OSM and move outwards only where the road above leaves no room. Tube,
+  front walls and texture are computed, one model per tunnel.
 - **Ground material** (`Landcover.cs`): grass everywhere, the matching material inside OSM areas; fields by `crop`, otherwise fixed
   by OSM id, furrows along the long side.
   Terrain vertices are moved onto the outline of each area, and grass strips narrower than 3 m beside a road are closed.
 
 The look of materials, water colours and depths are assumptions and partly untested in the game.
 
-## Intermediate format (`osm2ets/intermediate`, version 9)
+## Intermediate format (`osm2ets/intermediate`, version 10)
 
 JSON with `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` row by row from the north), `road_types` (template and cross section), `roads`
-(`type`, `line` [x, y, z], `lanes`, `oneway`, `start` and `end` = junction and node there, `bridges` in metres along the line, `crossings` = what passes below), `junctions`
+(`type`, `line` [x, y, z], `lanes`, `oneway`, `start` and `end` = junction and node there, `bridges` in metres along the line, `crossings` = what passes below, `tunnels`), `junctions`
 (see [docs/junctions.md](docs/junctions.md)), `forests`, `tree_rows`,
 `trees`, `landcover`, `water` and `waterways`; coordinates [x, z] in game metres. The writer rejects files of older versions.
 

@@ -17,8 +17,9 @@ public static class Program
                  Standardmäßig wird je Sektor eine leere .layer-Datei angelegt (--no-layer-files: nicht).
                  Heißt <ordner> „map", legt der Writer daneben manifest.sii, mod_description.txt und LIESMICH.txt an,
                  falls sie fehlen (--mod-version <text>: Version im Mod-Manager, Vorgabe 1.0).
-                 Die Kreuzungen kommen als eigene Prefabs nach prefab2/osm2ets und def/world neben „map“, die eines früheren Laufs
-                 verschwinden. Ihre Materialien sind die des Grundspiels 1.61; --game liest sie aus dem installierten Spiel.
+                 Die Kreuzungen kommen als eigene Prefabs nach prefab2/osm2ets und def/world neben „map“, die Tunnel als Modelle
+                 nach model/osm2ets; die eines früheren Laufs verschwinden. Die Materialien der Kreuzungen sind die des
+                 Grundspiels 1.61; --game liest sie aus dem installierten Spiel.
           looks  --game <ETS2-Spielordner> [--filter <text>] [--all]
                  Listet die Straßentypen (road_look) aus den .scs-Archiven.
           prefabs --game <ETS2-Spielordner> [--filter <text>] [--all]
@@ -142,6 +143,9 @@ public static class Program
         Junctions.Write(modRoot, result.Junctions, materials);
         if (result.Junctions.Count > 0)
             Console.WriteLine($"Prefabs:   {result.Junctions.Count} Kreuzungen in {Path.Combine(modRoot, Junctions.Folder)}" + (isMod ? "" : " – im Mod gehören prefab2 und def neben den Ordner map"));
+        Tunnels.Write(modRoot, result.Tunnels);
+        if (result.Tunnels.Count > 0)
+            Console.WriteLine($"Modelle:   {result.Tunnels.Count} Tunnel in {Path.Combine(modRoot, Tunnels.Folder)}" + (isMod ? "" : " – im Mod gehören model und def neben den Ordner map"));
         Console.WriteLine($"Geschrieben: {mbd}");
         Console.WriteLine($"  Sektoren {Directory.EnumerateFiles(sectorDir, "*.base").Count()}, " +
                           $"leere .layer-Dateien angelegt: {layerFiles}");
