@@ -8,6 +8,7 @@ from osm2ets import roads
 from osm2ets.pipeline import build
 from osm2ets.road_types import BOTH, TYPES
 from osm2ets.roads import _beside, closed, smooth_heights, smooth_line, through_lanes
+from osm2ets.street import Curve
 
 from .conftest import box, pt, write_osm
 
@@ -253,16 +254,43 @@ def test_path_bridge_goes_on_from_the_road(tmp_path, profile):
         assert math.dist(p[::2], q[::2]) < 0.05 and abs(p[1] - q[1]) < 0.3          # auf ebenem Gelände steigt er steil zur Brücke, die Glättung gibt etwas nach
 
 
-def test_path_reaches_the_asphalt(tmp_path, profile):
-    """Ein Weg endet an der Fahrbahn, nicht schon am Bankett, auch schräg und an der Ecke einer Kreuzung."""
-    nodes = {1: pt(-200, 0), 2: pt(0, 0), 3: pt(200, 0), 4: pt(0, -200), 5: pt(-100, 0), 6: pt(-40, 90), 7: pt(60, 90), 8: pt(100, 0), 9: pt(100, 90)}
-    road, path = {"highway": "residential"}, {"highway": "path"}
-    m = _build(tmp_path, profile, nodes, [(1, [1, 5, 2, 8, 3], road), (2, [2, 4], road), (3, [5, 6], path), (4, [2, 7], path), (5, [8, 9], path)])
-    (x0, _, z0), (x1, _, z1) = (f([p for r in _by(m, 1) for p in r["line"]]) for f in (min, max))
+def _sides(m, i, others, rim=True):
+    """Ecken und Ränder eines Wegs: kleinster Abstand zur Mitte der Straßen ``others``, und der Abstand der Ecken an dem Ende, das näher an ihnen liegt."""
+    from shapely import LineString, Point, distance, points
+    (r,) = _by(m, i)
+    t = TYPES[r["type"]]
+    line = Curve(np.array(r["line"]))
+    p, d = (q[:, [0, 2]] for q in line.at(np.linspace(0, line.total, 200)))
+    n = np.stack([-d[:, 1], d[:, 0]], 1) / np.hypot(*d.T)[:, None]
+    half = t.left + (t.rim if rim else 0)
+    road = LineString([(q[0], q[2]) for o in others for q in sorted((q for r in _by(m, o) for q in r["line"]), key=lambda q: q[0])])
+    both = np.stack([distance(road, points(p + n * k * half)) for k in (-1, 1)], 1)
+    return both, both[0 if road.distance(Point(p[0])) < road.distance(Point(p[-1])) else -1]
+
+
+def test_path_ends_flush_with_the_asphalt(tmp_path, profile):
+    """Ein Weg schwenkt vor der Fahrbahn ein und endet auch bei schrägem Verlauf rechtwinklig an ihrer Kante, ohne Lücke und ohne auf ihr zu liegen."""
+    nodes = {1: pt(-200, 0), 2: pt(0, 0), 3: pt(200, 0), 5: pt(-100, 0), 6: pt(-30, 90), 7: pt(70, 90), 8: pt(100, 0), 9: pt(100, 90)}
+    road, path = {"highway": "residential"}, {"highway": "path", "surface": "asphalt"}
+    m = _build(tmp_path, profile, nodes, [(1, [1, 5, 2, 8, 3], road), (3, [5, 6], path), (4, [2, 7], {"highway": "path"}), (5, [8, 9], path)])
     for i in (3, 4, 5):
-        (r,) = _by(m, i)
-        gap, y = min((abs((x1 - x0) * (z - z0) - (z1 - z0) * (x - x0)) / math.hypot(x1 - x0, z1 - z0), y) for x, y, z in (r["line"][0], r["line"][-1]))
-        assert 1.1 < gap < 2.45 and y > 0                                      # Fahrbahn 2,4 m breit je Seite, höchstens gut 1 m darauf; knapp über dem Bankett
+        every, end = _sides(m, i, [1])
+        assert every.min() > 2.35 and end.max() < 2.6                          # Fahrbahn 2,4 m breit je Seite
+
+
+def test_path_beside_a_road_keeps_its_verge_off_the_asphalt(tmp_path, profile):
+    """Ein Gehweg dicht neben der Straße rückt ab, damit sein Bankett nicht auf ihr liegt."""
+    nodes = {1: pt(-200, 0), 2: pt(200, 0), 3: pt(-150, 4.3), 4: pt(150, 4.3)}
+    m = _build(tmp_path, profile, nodes, [(1, [1, 2], {"highway": "residential"}), (2, [3, 4], {"highway": "footway", "surface": "asphalt"})])
+    every, _ = _sides(m, 2, [1])
+    assert 2.3 < every.min() < 2.8
+
+
+def test_path_never_lies_on_a_wide_road(tmp_path, profile):
+    """Ein Gehweg, der in OSM näher an der Straße liegt, als sie breit ist, liegt auch dann nicht auf ihr, wenn er in sie mündet."""
+    nodes = {1: pt(-200, 0), 2: pt(0, 0), 3: pt(200, 0), 4: pt(-150, 7), 5: pt(-12, 7)}
+    m = _build(tmp_path, profile, nodes, [(1, [1, 2, 3], {"highway": "secondary", "lanes": "4"}), (2, [4, 5, 2], {"highway": "footway", "surface": "asphalt"})])
+    assert not _by(m, 2)
 
 
 def test_what_counts_as_closed():
