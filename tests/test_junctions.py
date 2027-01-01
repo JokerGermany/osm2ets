@@ -318,6 +318,28 @@ def test_one_lane_becomes_two():
         assert max(left, right) < 0.02
 
 
+def test_middle_lane_leads_to_both_ramps():
+    """Drei Spuren der Autobahn teilen sich auf zweimal zwei auf: In der gemeinsamen Spur liegt erst eine Linie, wenn sie sich teilt, und das Bild des Belags läuft durch."""
+    trunk = street(1, [(-200, 0), (0, 0)], [1, 0], "motorway2x", True)
+    left = street(2, [(0, 0), (260, 0)], [0, 2], "two_lanes", True)
+    right = street(3, [(0, 4.5), (60, 7), (260, 40)], [0, 4, 3], "two_lanes", True)
+    trunk.road["highway"], left.road["highway"], right.road["highway"] = "motorway", "motorway_link", "motorway_link"
+    _, (j,) = connect_streets([trunk, left, right], {})
+    c = np.array(j["centre"])[[0, 2]]
+    v, _ = mesh(j, "line")
+    x = v[:, [0, 2]] + c
+    assert not ((x[:, 0] > -20) & (x[:, 0] < 40) & (x[:, 1] > 0.3) & (x[:, 1] < 4.2)).any()
+    split = (x[:, 0] > 0) & (np.abs(x[:, 1] - 4.55) < 0.2)                     # rechter Rand des linken Asts
+    assert x[split & (x[:, 0] > 60)][:, 0].min() < 110
+    q = j["meshes"]["asphalt"]
+    v = np.array(q["vertices"]).reshape(-1, q["stride"])
+    x = v[:, [0, 2]] + c
+    at = np.abs(x[:, 0]) < 0.01
+    for z in (-4.5, 0.0, 4.5, 9.0):
+        near = at & (np.abs(x[:, 1] - z) < 0.01)
+        assert near.any() and np.ptp(v[near][:, 3:5] % 1, axis=0).max() < 0.02
+
+
 def _hatched(j):
     """Flächen der Pfeile und Sperrstreifen [(Mitte x, z)] und ihre Größe (m²)."""
     v, t = mesh(j, "arrow")

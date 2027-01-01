@@ -336,6 +336,8 @@ class Taper(NamedTuple):
     hold: float              # Weg davor; negativ: hat schon auf dem Stück davor begonnen
     drift: float = 0.0       # so weit rechts ihrer Lage beginnen die Spuren geradeaus (_straight_on)
     other: str = ""          # Typ derselben Straße vor dem Wechsel: Linien und Belag gehen aus seinen über
+    fork: tuple | None = None                  # an Gabelungen (:func:`_fork`): (Seite des äußeren Rands, −1 links, 1 rechts; so weit rechts des Stamms
+    #                                            liegt der Ast; so viel weiter zählt der Stamm längs; Kante des anderen Asts, wenn sich beide eine Spur teilen), in Richtung der Straße
 
     def left(self, t):
         """Wie viel vom Querschnitt davor t Meter vom Knoten noch da ist (1 … 0)."""
@@ -504,6 +506,7 @@ def _fork(j: Junction, edges: list) -> dict:
         if any(f.out(r, 2.0)[1][0, [0, 2]] @ d < math.cos(math.radians(BEND)) * np.hypot(*d) for _, f, r in branches):
             continue
         outer = np.argsort([x for _, x in at])
+        both = sum(len(f.type.lanes) for _, f, _ in branches) > len(e.type.lanes)               # die mittlere Spur führt auf beide Äste
         for side, q in ((0, outer[0]), (1, outer[-1])):
             i, f, r = branches[q]
             own = list(f.sides(r))
@@ -512,8 +515,9 @@ def _fork(j: Junction, edges: list) -> dict:
             # auch wenn nur die Randlinie anders liegt (an Rampen neben einem breiten Seitenstreifen)
             lines = [line_margin(t, (side == 1) == (w > 0)) for t, w in ((e.type, -s), (f.type, r))]
             gap = max(abs(start[side] - own[side]), abs(lines[0] - lines[1]) if None not in lines else 0.0)
-            if gap > 0.05:
-                res[i] = tuple(start), min(40.0, max(15.0, 2 * TAPER * gap), f.length), 0.0, 0.0, e.name
+            if gap > 0.05 or (e.street.road["highway"] == "motorway") != (f.street.road["highway"] == "motorway"):
+                fork = (1 if side else -1) * r, at[q][0] * r, (e.s0 if s > 0 else e.s1) - (f.s0 if r > 0 else f.s1), branches[1 - q][0][0] if both else None
+                res[i] = tuple(start), min(40.0, max(15.0, 2 * TAPER * gap), f.length), 0.0, 0.0, e.name, fork
     return res
 
 

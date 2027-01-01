@@ -31,6 +31,8 @@ The method and the first code for it (grouping, cutting, permitted movements, co
 7. **Traffic.** One driving line per lane and permitted movement, in the middle of the lane and on the surface. One-way roads and
    `type=restriction` relations (`no_*`, `only_*`, via node or via ways) are followed along the inner roads. No lane is left without a connection,
    since a dead lane stops the traffic behind it.
+   Where a middle lane leads to both branches of a fork, no line lies in it until it has split, and the asphalt keeps the picture of the motorway up to the
+   ends of the prefab.
    Service roads that meet a motorway (emergency and maintenance access) join its surface, but without driving lines: only slip roads carry
    traffic onto a motorway. Its edge line runs on past them.
    Roads closed to motor vehicles join the surface in the same way, without driving lines.
