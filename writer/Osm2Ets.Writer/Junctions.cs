@@ -257,13 +257,13 @@ public static class Junctions
                 q.BrushMaterials = [new Material(TerrainFill.Material())];
                 q.Offsets.Clear();
                 var next = e.Nodes[(i - 1 + count) % count];
+                // rechts neben dem, der hier hineinfährt, links neben dem am nächsten Knoten, sonst quer zum Rand
+                var at = rim.Select((p, x) => (p, x == 0 ? Right(V(e.Nodes[i].Direction)) : x == rim.Length - 1 ? -Right(V(next.Direction)) : Outward(rim, x))).ToArray();
+                var share = Roads.Shares(index, at, rows);
                 for (int x = 0; x < rim.Length; x++)
                 {
-                    bool first = x == 0, last = x == rim.Length - 1;
-                    // rechts neben dem, der hier hineinfährt, links neben dem am nächsten Knoten, sonst quer zum Rand
-                    var n = first ? Right(V(e.Nodes[i].Direction)) : last ? -Right(V(next.Direction)) : Outward(rim, x);
-                    int own = first ? Beside(j, e.Nodes[i]) : last ? Beside(j, next) : Roads.Index.Number(j);
-                    Roads.Column(q, index, own, x, rim[x], n, rows, s.At, raw);
+                    int own = x == 0 ? Beside(j, e.Nodes[i]) : x == rim.Length - 1 ? Beside(j, next) : Roads.Index.Number(j);
+                    Roads.Column(q, index, own, x, at[x].p, at[x].Item2, share[x], rows, s.At, raw);
                 }
             }
         }

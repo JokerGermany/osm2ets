@@ -24,6 +24,7 @@ from .street import right_of
 CELL = 1.5               # Maschenweite der Höhenfläche
 SECTION = 4.0            # Abstand der Querschnitte im Netz
 EDGE = 3.0               # längstes Stück des Rands
+BLEND = 0.0735           # zweite Bildlage des Banketts: ein Streifen längs der Straße, außen bei 1, so viel je Meter (gemessen an SCS-Kreuzungen)
 SLIT = 0.8               # schmalere Schlitze zwischen zwei Banketten schließen sie selbst, dort passt kein Gelände hinein
 DECAL, LIFT = 0.16, 0.01           # halbe Breite des ausgefransten Rands, so viel liegen er und die Linien über der Fahrbahn
 # Lage des Belags im Bild: (Abstand von der Mitte, u), dazwischen linear; längs Kacheln je Meter. Gemessen an den deutschen Modellen
@@ -355,8 +356,11 @@ class Shape:
             s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(rim, axis=0).T))])
             y, asphalt = self.y(rim), self.kind_at(rim)
             n = (out - rim) / np.maximum(wide, 1e-6)[:, None]
-            inner = np.column_stack([rim[:, 0], y, rim[:, 1], np.full(len(s), 0.27), 0.8 * s, rim / 14.3, np.where(asphalt, 255, 0)])
-            outer = np.column_stack([out[:, 0], y, out[:, 1], 0.27 + 0.73 * np.minimum(wide, 1), 0.8 * s, out / 14.3, np.where(asphalt, 255 * np.clip(1 - wide, 0, 1), 0)])
+            inner = np.column_stack([rim[:, 0], y, rim[:, 1], np.full(len(s), 0.27), 0.8 * s, np.full(len(s), 1 - BLEND), BLEND * s,
+                                     np.where(asphalt, 255, 0)])
+            across = np.minimum(wide, 1)
+            outer = np.column_stack([out[:, 0], y, out[:, 1], 0.27 + 0.73 * across, 0.8 * s, 1 - BLEND + BLEND * across, BLEND * s,
+                                     np.where(asphalt, 255 * np.clip(1 - wide, 0, 1), 0)])
             strip("verge", (inner, outer))
             for name, mine, reach, (u0, u1), scale in (("edge", asphalt, DECAL, (0.642, 0.996), 0.133), ("gravel_edge", ~asphalt, 0.25, (0.933, 0.999), 0.09)):
                 flags = mine[:-1] & mine[1:]
@@ -369,7 +373,9 @@ class Shape:
                     tri = shapely.get_coordinates(shapely.get_parts(shapely.constrained_delaunay_triangles(_gridded(h)))).reshape(-1, 4, 2)[:, :3].reshape(-1, 2)
                     verts, tris = res["verge"]
                     o = len(verts)
-                    verts += np.column_stack([tri[:, 0], self.y(tri), tri[:, 1], np.full((len(tri), 2), 0.5), tri / 14.3, np.zeros(len(tri))]).tolist()
+                    # überall der grasige äußerste Rand des Streifens
+                    verts += np.column_stack([tri[:, 0], self.y(tri), tri[:, 1], np.full((len(tri), 2), 0.5), np.full(len(tri), 0.995), BLEND * tri[:, 1],
+                                              np.zeros(len(tri))]).tolist()
                     tris += [[i, i + 1, i + 2] for i in range(o, o + len(tri), 3)]
         return {k: (np.array(v), np.array(f, int)) for k, (v, f) in res.items() if f}
 

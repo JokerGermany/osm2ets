@@ -566,18 +566,50 @@ public static class Roads
         if (side.Size <= 0) return;
         var rows = TerrainFill.RowDistances(side.Size);
         if (rows.Count != q.Rows + 1) throw new InvalidOperationException($"Geländestreifen: {q.Rows} Reihen, erwartet {rows.Count - 1}");
+        var at = new (Vector3 P, Vector2 N)[q.Cols + 1];
         for (int i = 0; i <= q.Cols; i++)
         {
             var (p, d) = Piece(a, b, i / (float)q.Cols); var n = Vector2.Normalize(new Vector2(-d.Z, d.X)) * sign;
-            Column(q, index, id, i, p + new Vector3(n.X, 0, n.Y) * edge, n, rows, a.P, raw);
+            at[i] = (p + new Vector3(n.X, 0, n.Y) * edge, n);
         }
+        var share = Shares(index, at, rows);
+        for (int i = 0; i < at.Length; i++) Column(q, index, id, i, at[i].P, at[i].N, share[i], rows, a.P, raw);
+    }
+
+    /// <summary>Anteil der vollen Breite, den jede Spalte eines Streifens bekommt: so viel Platz ist (<see cref="Index.Room"/>), aber nie über die Stelle
+    /// hinaus, an der sich benachbarte Spalten kreuzen. Dahinter wären die Dreiecke umgeklappt, und das Spiel zeichnet sie schwarz.</summary>
+    internal static float[] Shares(Index index, (Vector3 P, Vector2 N)[] at, List<float> rows)
+    {
+        var res = at.Select(a => index.Room(new(a.P.X, a.P.Z), a.N) / Side).ToArray();
+        static float Cross(Vector2 a, Vector2 b) => a.X * b.Y - a.Y * b.X;
+        bool Folded(int i)
+        {
+            Vector2 a = new(at[i].P.X, at[i].P.Z), b = new(at[i + 1].P.X, at[i + 1].P.Z), along = b - a, n = at[i].N + at[i + 1].N;
+            float turn = MathF.Sign(Cross(along, n));
+            for (int j = 1; j < rows.Count; j++)
+            {
+                Vector2 a0 = a + at[i].N * rows[j - 1] * res[i], a1 = a + at[i].N * rows[j] * res[i], b0 = b + at[i + 1].N * rows[j - 1] * res[i + 1], b1 = b + at[i + 1].N * rows[j] * res[i + 1];
+                if (MathF.Min(MathF.Min(Cross(b0 - a0, a1 - a0), Cross(b0 - a0, b1 - a0)), MathF.Min(Cross(b1 - a1, a1 - a0), Cross(b1 - a1, b1 - b0))) is var low
+                    && MathF.Max(MathF.Max(Cross(b0 - a0, a1 - a0), Cross(b0 - a0, b1 - a0)), MathF.Max(Cross(b1 - a1, a1 - a0), Cross(b1 - a1, b1 - b0))) is var high
+                    && (turn > 0 ? low < -1e-4f : high > 1e-4f)) return true;
+            }
+            return false;
+        }
+        // abwechselnd beide Nachbarn kürzen; was danach noch fehlt, füllt das Raster darunter
+        for (int round = 0, folded = 1; round < 80 && folded > 0; round++)
+        {
+            folded = 0;
+            for (int i = 0; i + 1 < at.Length; i++)
+                if (Folded(i)) { folded++; if (res[i] >= res[i + 1]) res[i] *= 0.96f; else res[i + 1] *= 0.96f; }
+        }
+        return res;
     }
 
     /// <summary>Eine Spalte von Eckpunkten: von der Stelle <paramref name="p"/> am Rand in Richtung <paramref name="n"/>, die Reihen auf den freien
-    /// Platz gestaucht (<see cref="Index.Room"/>), abgelegt ab <paramref name="origin"/>.</summary>
-    internal static void Column(TerrainQuadData q, Index index, int own, int i, Vector3 p, Vector2 n, List<float> rows, Vector3 origin, Func<float, float, float> raw)
+    /// Platz gestaucht (<see cref="Shares"/>), abgelegt ab <paramref name="origin"/>.</summary>
+    internal static void Column(TerrainQuadData q, Index index, int own, int i, Vector3 p, Vector2 n, float share, List<float> rows, Vector3 origin, Func<float, float, float> raw)
     {
-        float y = p.Y, share = index.Room(new(p.X, p.Z), n) / Side; bool under = false;
+        float y = p.Y; bool under = false;
         for (int j = 1; j < rows.Count; j++)
         {
             float d = rows[j] * share, x = p.X + n.X * d, z = p.Z + n.Y * d, h = raw(x, z);

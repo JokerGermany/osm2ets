@@ -581,6 +581,17 @@ static void JunctionTerrain()
 {
     var input = Example(); var (map, result) = MapWriter.Build(input); var g = new Ground(map, result.Junctions);
     var index = new Roads.Index(input.Roads, input.RoadTypes, input.Junctions);
+    int folded = 0;
+    foreach (var s in result.Junctions)
+        for (int i = 0; i < s.Entry.Nodes.Count; i++)
+        {
+            var q = s.Placed!.PrefabNodes[i].Terrain.QuadData; var at = q.Offsets.ToDictionary(o => ((int)o.X, (int)o.Y), o => o.Data);
+            for (int x = 0; x < q.Cols; x++)
+                for (int y = 1; y < q.Rows; y++)
+                    foreach (var (a, b, c) in new[] { (at[(x, y)], at[(x + 1, y)], at[(x + 1, y + 1)]), (at[(x, y)], at[(x + 1, y + 1)], at[(x, y + 1)]) })
+                        if ((b.X - a.X) * (c.Z - a.Z) - (b.Z - a.Z) * (c.X - a.X) < -2e-3f) folded++;
+        }
+    Check(folded == 0, $"{folded} umgeklappte Dreiecke in den Geländestreifen");
     foreach (var s in result.Junctions)
     {
         foreach (string name in Junctions.Surfaces)
