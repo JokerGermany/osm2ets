@@ -54,6 +54,7 @@ LEVELS["L5"] = (*DIVIDED, *ORDER)
 # kürzere entfallen, hinter einer Brücke
 LOOK, GAP, ROUND, SHORTEST, BEHIND = 10.0, 150.0, 100.0, 50.0, 20.0
 # Glättung von Lage und Höhe: Wellen, die kürzer sind, werden mindestens halbiert (Echtmeter)
+UNDERPASS = 150.0       # längste Unterführung, die unter einer Brücke hindurchführt statt zu entfallen (m)
 WAVES = {"motorway": (100.0, 150.0), "trunk": (60.0, 120.0), "primary": (40.0, 100.0), "secondary": (40.0, 100.0), "tertiary": (40.0, 80.0), **{k: (30.0, 80.0) for k in LINKS}, "else": (15.0, 50.0)}
 UNPAVED = ("track", "path", "bridleway")   # ohne Angabe unbefestigt
 GROUND = ("grass", "ground", "dirt", "earth", "mud", "sand", "woodchips")
@@ -109,7 +110,7 @@ class _Reader(osmium.SimpleHandler):
         t = w.tags
         hw = t.get("highway")
         if hw not in self.classes or len(w.nodes) < 2 or t.get("area") == "yes" \
-                or (hw not in DIVIDED and t.get("tunnel") not in (None, "no")):
+                or (hw not in DIVIDED and t.get("tunnel") not in (None, "no", "yes")):
             return
         surface = t.get("surface")
         paved = surface.split(":")[0] in ("asphalt", "paved", "concrete", "sett", "paving_stones", "cobblestone", "chipseal") if surface \
@@ -133,7 +134,8 @@ class _Reader(osmium.SimpleHandler):
                           "lanes": lanes, "extra": extra, "oneway": oneway, "ring": ring,
                           "type": type_of(hw, lanes, oneway, paved, ground), "wide": type_of(hw, lanes, oneway, paved, ground, extra),
                           "skip": any(t.get(k) in v for k, v in self.skip.get(hw, {}).items()),
-                          "bridge": t.get("bridge") not in (None, "no"), "paved": paved, "ground": ground, "maxheight": t.get("maxheight")})
+                          "bridge": t.get("bridge") not in (None, "no"), "paved": paved, "ground": ground, "maxheight": t.get("maxheight"),
+                          "tunnel": hw not in DIVIDED and t.get("tunnel") == "yes"})
 
 
 def _chains(ways: list) -> list:
@@ -149,16 +151,16 @@ def _chains(ways: list) -> list:
             all(out[0][k] == w[k] for k in ("highway", "ref", "lanes"))
         return out[0] if same else None
 
-    after = {w["id"]: follower(w) for w in ways}
-    led = {f["id"] for f in after.values() if f}
+    after = {id(w): follower(w) for w in ways}
+    led = {id(f) for f in after.values() if f}
     done, res = set(), []
     # erst die Anfänge, dann Ringe
-    for w in sorted(ways, key=lambda w: (w["id"] in led, w["id"])):
+    for w in sorted(ways, key=lambda w: (id(w) in led, w["id"])):
         chain = []
-        while w and w["id"] not in done:
-            done.add(w["id"])
+        while w and id(w) not in done:
+            done.add(id(w))
             chain.append(w)
-            w = after[w["id"]]
+            w = after[id(w)]
         if chain:
             res.append(chain)
     return res
@@ -383,20 +385,20 @@ def _straight_chains(ways: list) -> list:
             if c < (0.3 if alone else -0.7) and not used & {i, j}:
                 used |= {i, j}
                 (a, ea), (b, eb) = ends[i], ends[j]
-                joint[a["id"], ea] = (b, eb)
-                joint[b["id"], eb] = (a, ea)
+                joint[id(a), ea] = (b, eb)
+                joint[id(b), eb] = (a, ea)
     done, res = set(), []
     # erst Wege mit freiem Ende, dann Ringe
-    for w in sorted(ways, key=lambda w: ((w["id"], 0) in joint and (w["id"], 1) in joint, w["id"])):
-        if w["id"] in done:
+    for w in sorted(ways, key=lambda w: ((id(w), 0) in joint and (id(w), 1) in joint, w["id"])):
+        if id(w) in done:
             continue
-        end, chain = 0 if (w["id"], 0) not in joint else 1, []
-        while w["id"] not in done:
-            done.add(w["id"])
+        end, chain = 0 if (id(w), 0) not in joint else 1, []
+        while id(w) not in done:
+            done.add(id(w))
             chain.append(w if end == 0 else {**w, "refs": w["refs"][::-1], "p": w["p"][::-1]})
-            if (w["id"], 1 - end) not in joint:
+            if (id(w), 1 - end) not in joint:
                 break
-            w, end = joint[w["id"], 1 - end]
+            w, end = joint[id(w), 1 - end]
         if chain[0]["oneway"] and end == 1:
             chain = [{**w, "refs": w["refs"][::-1], "p": w["p"][::-1]} for w in reversed(chain)]
         res.append(chain)
@@ -733,6 +735,59 @@ def _shown(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, sight: Sight, joint
     return out
 
 
+def _underpasses(ways: list) -> list:
+    """Kurze Unterführungen (in OSM ``tunnel=yes``) werden gewöhnliche Wege, dafür bekommt die Straße darüber dort eine Brücke; ihre Länge passt
+    bridges.py an die Böschungen an. Tunnel, über denen keine Straße liegt, und lange entfallen."""
+    low = [w for w in ways if w["tunnel"] and _length(w["p"])[-1] < UNDERPASS]
+    decks: dict = {}                                   # Weg darüber -> Abschnitte der Brücke
+    found = set()
+    for t in low:
+        for k, w in enumerate(ways):
+            if w["tunnel"] or w["ring"] or set(w["refs"]) & set(t["refs"]) or (w["p"].max(axis=0) < t["p"].min(axis=0)).any() or (w["p"].min(axis=0) > t["p"].max(axis=0)).any():
+                continue
+            for at in hits(t["p"], w["p"]):
+                found.add(t["id"])
+                if w["bridge"]:
+                    continue
+                i = int(at)
+                d = w["p"][i + 1] - w["p"][i]
+                x = w["p"][i] + (at - i) * d
+                e = t["p"][min(int(hits(w["p"], t["p"])[0]), len(t["p"]) - 2):][:2]
+                e = (e[1] - e[0]) / max(np.hypot(*(e[1] - e[0])), 1e-9)
+                d = d / max(np.hypot(*d), 1e-9)
+                sine, cosine = max(abs(d[0] * e[1] - d[1] * e[0]), 0.3), abs(float(d @ e))
+                half = (TYPES[t["type"]].half + 1.0 + cosine * TYPES[w["type"]].half) / sine
+                s = _length(w["p"])[i] + np.hypot(*(x - w["p"][i]))
+                decks.setdefault(k, []).append((s - half, s + half))
+    res, fresh = [], iter(range(-2, -10 ** 9, -1))     # Nummern für die neuen Punkte, kein OSM-Knoten
+    for k, w in enumerate(ways):
+        if w["tunnel"]:
+            if w["id"] in found:
+                res.append(w)
+            continue
+        s = _length(w["p"])
+        stops = [0.0]
+        for a, b in sorted(decks.get(k, [])):
+            a, b = max(a, stops[-1]), min(b, s[-1])
+            if b - a > 0.5:
+                stops += [a, b]
+        if len(stops) == 1:
+            res.append(w)
+            continue
+        first = w["refs"][0]
+        stops.append(float(s[-1]))
+        for n, (a, b) in enumerate(zip(stops, stops[1:])):
+            if b - a < 0.05:
+                continue
+            inner = np.flatnonzero((s > a + 0.05) & (s < b - 0.05))
+            q = np.concatenate([[a], s[inner], [b]])
+            last = w["refs"][-1] if b > s[-1] - 0.05 else next(fresh)
+            res.append({**w, "p": np.column_stack([np.interp(q, s, w["p"][:, c]) for c in (0, 1)]),
+                        "refs": [first, *(w["refs"][i] for i in inner), last], "bridge": n % 2 == 1})
+            first = last
+    return res
+
+
 def _below(ways: list, chains: list) -> list:
     """Wege, die unter einer Brücke der ``chains`` hindurchführen."""
     decks = [w["p"] for c in chains for w in c if w["bridge"]]
@@ -825,6 +880,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         w["p"] = np.column_stack([xy[:, 0], -xy[:, 1]])
         if (w["p"].max(axis=0) >= (x0, z0)).all() and (w["p"].min(axis=0) <= (x1, z1)).all():
             ways.append(w)
+    original, ways = ways, _underpasses(ways)
     chains = _chains([w for w in ways if w["highway"] in DIVIDED])
     below = {w["id"] for w in _below([w for w in ways if w["skip"]], chains)}
     ways = [w for w in ways if not w["skip"] or w["id"] in below]
@@ -846,7 +902,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         s = _length(line)
         on = np.interp(at, np.arange(len(line)), s)
         bridges = [[float(on[a]), float(on[b])] for a, b in _runs(seg[:, 0])]
-        road = {"chain": number, "osm": [c["id"] for c in chain], "highway": w["highway"], "ref": w["ref"], "type": w["type"], "lanes": w["lanes"],
+        road = {"chain": number, "osm": list(dict.fromkeys(c["id"] for c in chain)), "highway": w["highway"], "ref": w["ref"], "type": w["type"], "lanes": w["lanes"],
                 "oneway": w["oneway"], "half": TYPES[w["type"]].half, "rim": TYPES[w["type"]].rim, "ways": chain, "bridges": bridges}
         h = height(line, bridges, road, refs, on)
         near = np.column_stack([np.interp(at, np.arange(len(line)), line[:, k]) for k in (0, 1)])
@@ -899,7 +955,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         w = chain[0]
         if streets is None and not TYPES[w["type"]].drive:
             streets = list(built)
-            out, junctions = connect_streets(streets, turn_rules(ways, rd.restrictions))
+            out, junctions = connect_streets(streets, turn_rules(original, rd.restrictions))
             built += [Area(j.pop("area"), np.array(j["rim"]), j["osm"]) for j in junctions]
         wave, wave_h = WAVES.get(w["highway"], WAVES["else"])
         p, seg, refs = _joined(chain)
@@ -928,7 +984,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
                     add(number, q, part, ids, wave, height)
     if streets is None:
         streets = list(built)
-        out, junctions = connect_streets(streets, turn_rules(ways, rd.restrictions))
+        out, junctions = connect_streets(streets, turn_rules(original, rd.restrictions))
         for j in junctions:
             del j["area"]
     out += [r.entry(0.0, r.total) for r in built[len(streets) + len(junctions):]]

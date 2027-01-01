@@ -134,6 +134,20 @@ def test_ramp_leaves_the_motorway_in_a_junction(tmp_path, profile):
     assert r["line"][0][0] < r["line"][-1][0]                                 # Fahrtrichtung bleibt
 
 
+def test_underpass_gets_a_bridge_above(tmp_path, profile):
+    nodes = {1: pt(-600, 0), 2: pt(600, 0), 3: pt(20, -300), 4: pt(0, -30), 5: pt(0, 30), 6: pt(20, 300), 7: pt(200, -60), 8: pt(200, -40)}
+    low = {"highway": "unclassified"}
+    m = _build(tmp_path, profile, nodes, [(1, [1, 2], {"highway": "motorway", "oneway": "yes"}), (2, [3, 4], low),
+                                          (3, [4, 5], {**low, "tunnel": "yes", "layer": "-1"}), (4, [5, 6], low),
+                                          (5, [7, 8], {"highway": "service", "tunnel": "yes"})])
+    (top,), (r,) = _by(m, 1), _by(m, 3)
+    (a, b), = top["bridges"]
+    assert top["osm"] == [1] and abs(top["line"][0][0] + (a + b) / 2) < 3 and 8 < b - a < 50
+    assert r["osm"] == [2, 3, 4] and not r["bridges"] and not m["junctions"] and not _by(m, 5)     # durchgehend; Tunnel ohne Straße darüber entfällt
+    y = [p[1] for p in r["line"] if abs(p[2]) < 9]
+    assert max(y) < top["line"][0][1] - 6.3 and [c["osm"] for c in top["crossings"]] == ["w3"]
+
+
 def test_service_road_touches_the_motorway_without_traffic(tmp_path, profile):
     nodes = {1: pt(-600, 0), 2: pt(0, 0), 3: pt(600, 0), 4: pt(10, -30), 5: pt(10, -200), 6: pt(-200, -33), 7: pt(200, -33)}
     for cross in ([], [(3, [6, 4, 7], {"highway": "unclassified"})]):       # mit Querstraße dicht daneben: alles ein Prefab

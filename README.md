@@ -197,6 +197,7 @@ most 100 m away, parts below 50 m are left out.
   matter. Where it would lie more than 2.5 m (rivers and canals 4 m) below the terrain, that part is left out.
 - **Forest** (`Forests.cs`): five rows along the forest edge – undergrowth in front, trees by `leaf_type` behind; the inside stays
   empty. Single trees by `genus`, `leaf_type` and `height`.
+- **Underpasses** (`roads.py`): a short way with `tunnel=yes` below a road is built as an ordinary way, the road above gets a bridge there.
 - **Ground material** (`Landcover.cs`): grass everywhere, the matching material inside OSM areas; fields by `crop`, otherwise fixed
   by OSM id, furrows along the long side.
   Terrain vertices are moved onto the outline of each area, and grass strips narrower than 3 m beside a road are closed.

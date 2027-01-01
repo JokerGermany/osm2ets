@@ -197,6 +197,7 @@ geht es höchstens 100 m weiter, Stücke unter 50 m entfallen.
   nicht. Wo er mehr als 2,5 m (Flüsse und Kanäle 4 m) unter dem Gelände läge, entfällt das Stück.
 - **Wald** (`Forests.cs`): fünf Reihen am Waldrand – vorn Unterholz, dahinter Bäume nach `leaf_type`; das Innere bleibt leer.
   Einzelbäume nach `genus`, `leaf_type` und `height`.
+- **Unterführungen** (`roads.py`): Ein kurzer Weg mit `tunnel=yes` unter einer Straße wird ein gewöhnlicher Weg, die Straße darüber bekommt dort eine Brücke.
 - **Bodenmaterial** (`Landcover.cs`): überall Gras, in OSM-Flächen das passende Material; Äcker nach `crop`, sonst fest nach der
   OSM-Kennung gestreut, Furchen entlang der Längsseite.
   Eckpunkte des Geländes rücken auf den Umriss der Flächen; Grasstreifen unter 3 m neben Straßen werden geschlossen.
