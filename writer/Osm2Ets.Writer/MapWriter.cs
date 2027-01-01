@@ -4,11 +4,12 @@ using TruckLib.ScsMap;
 
 namespace Osm2Ets.Writer;
 
-/// <summary>Baut die Karte aus dem Zwischenformat: Straßen, Gelände, Gewässer, Wald und Bäume, Bodenmaterial.</summary>
+/// <summary>Baut die Karte aus dem Zwischenformat: Straßen und Kreuzungen, Gelände, Gewässer, Wald und Bäume, Bodenmaterial.</summary>
 public static class MapWriter
 {
     /// <param name="Infos">Zusammenfassungen für die Ausgabe.</param>
-    public sealed record WriteResult(Vector3 StartPosition, List<string> Infos);
+    /// <param name="Junctions">Kreuzungen, deren Dateien in den Mod gehören.</param>
+    public sealed record WriteResult(Vector3 StartPosition, List<string> Infos, IReadOnlyList<Junctions.Site> Junctions);
 
     public static (Map Map, WriteResult Result) Build(IntermediateFile input)
     {
@@ -23,15 +24,18 @@ public static class MapWriter
         var waterways = new Waterways.Index(input.Waterways);
         water.ComputeLevels(grid.HeightAt);
         // Die Fahrbahnen geben das Gelände neben sich vor; Wasserläufe unterqueren sie im Durchlass
-        var roads = new Roads.Index(input.Roads);
+        var roads = new Roads.Index(input.Roads, input.RoadTypes, input.Junctions);
+        var sites = input.Junctions.Select(j => new Junctions.Site(j)).ToList();
         waterways.ComputeLevels(grid.HeightAt, roads.Covers);
         roads.Wet = (x, z, h) => water.Post(x, z, waterways.Post(x, z, h));
         // Bäume: 3 m Abstand zum Fahrbahnrand, 2 m zum Ufer
         float Closed(Vector2 p) => MathF.Max(MathF.Max(water.Distance(p), waterways.Distance(p)), 1 - roads.Distance(p));
 
-        var ro = Roads.Emit(map, roads, grid.HeightAt);
+        var ro = Roads.Emit(map, roads, grid.HeightAt, sites);
         infos.Add($"Straßen: {input.Roads.Count} in {ro.Items} Stücken, {ro.Bridges} Brücken mit {ro.Pillars} Stützen{Kinds(ro.Km, "0.0", " km")}" +
                   (ro.Items > 0 ? $"; höchstens {ro.Aside:0.00} m neben den OSM-Punkten, engster Radius {ro.Radius:0} m" : ""));
+        infos.Add($"Kreuzungen: {sites.Count} eigene Prefabs mit {sites.Sum(s => s.Entry.Nodes.Count)} Mündungen und {sites.Sum(s => s.Entry.Curves.Count)} Fahrlinien" +
+                  Kinds(sites.GroupBy(s => s.Entry.Nodes.Count).ToDictionary(g => $"{g.Key} Arme", g => (float)g.Count())));
         grid.Post = roads.Fill;
         var tf = TerrainFill.Build(map, grid, [.. water.ZoneRects(), .. waterways.ZoneRects(), .. roads.ZoneRects()]);
         grid.Post = roads.Ground;
@@ -60,12 +64,12 @@ public static class MapWriter
         {
             map.StartPosition = first.ForwardNode.Position;
             map.StartRotation = first.ForwardNode.Rotation;
-            return (map, new WriteResult(map.StartPosition, infos));
+            return (map, new WriteResult(map.StartPosition, infos, sites));
         }
         float cx = (float)(grid.Origin[0] + grid.Cell * (grid.Nx - 1) / 2), cz = (float)(grid.Origin[1] + grid.Cell * (grid.Nz - 1) / 2);
         var start = new Vector3(cx, grid.HeightAt(cx, cz) + 1, cz);
         map.StartPosition = start;
-        return (map, new WriteResult(start, infos));
+        return (map, new WriteResult(start, infos, sites));
     }
 
     static string Kinds(Dictionary<string, float> by, string format = "0", string unit = "") => by.Count == 0 ? "" :

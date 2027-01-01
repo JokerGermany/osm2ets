@@ -30,7 +30,10 @@ public static class Kdop
     /// (Bäume).</summary>
     public static readonly Dictionary<Model, (Vector3 Min, Vector3 Max)> ModelBoxes = [];
 
-    public static void Reset() => ModelBoxes.Clear();
+    /// <summary>Hülle je Prefab in Spielkoordinaten (Kreuzungen).</summary>
+    public static readonly Dictionary<Prefab, (Vector3 Min, Vector3 Max)> PrefabBoxes = [];
+
+    public static void Reset() { ModelBoxes.Clear(); PrefabBoxes.Clear(); }
 
     /// <summary>Kann TruckLib-intern auf die Begrenzungskörper zugegriffen werden (Reflection)?</summary>
     public static bool Available => KdopProp is not null && NodesMethod is not null;
@@ -161,6 +164,12 @@ public static class Kdop
                 a.Pad(0f, 30f + bulge, 40f + bulge);
                 break;
             }
+            case Prefab p when PrefabBoxes.TryGetValue(p, out var pb):
+                a.Add(pb.Min); a.Add(pb.Max);
+                foreach (var side in p.PrefabNodes)
+                    foreach (var o in side.Terrain?.QuadData?.Offsets ?? []) a.Add(p.Nodes[0].Position + o.Data);
+                a.Pad(3f, 30f, 40f);
+                break;
             case Model m:
                 if (ModelBoxes.TryGetValue(m, out var mb))
                 {

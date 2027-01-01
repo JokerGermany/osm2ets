@@ -1,0 +1,503 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Form einer Kreuzung: Fläche, Höhen, Netz mit Bildlage, Linien, Bankett und Geländekante. Alle Maße in Spielmetern.
+
+Jede Straße behält in der Kreuzung ihren Querschnitt, ihr Bild und ihre Linien (``Band``), die wichtigere liegt oben; die
+ausgerundeten Ecken gehören zur unwichtigeren. Die Höhen sind die glatteste Fläche durch die Längsprofile aller Straßen: genau auf der
+wichtigsten, an den Mündungen genau auf der Straße dahinter, dazwischen stetig.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import shapely
+from scipy import sparse
+from scipy.sparse.linalg import spsolve
+from scipy.spatial import cKDTree
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import unary_union
+
+from .junctions import ISLAND, Edge, Junction, _taper, band, caps, parts, widths
+from .road_types import SOLID
+from .street import right_of
+
+CELL = 1.5               # Maschenweite der Höhenfläche
+SECTION = 4.0            # Abstand der Querschnitte im Netz
+EDGE = 3.0               # längstes Stück des Rands
+SLIT = 0.8               # schmalere Schlitze zwischen zwei Banketten schließen sie selbst, dort passt kein Gelände hinein
+DECAL, LIFT = 0.16, 0.01           # halbe Breite des ausgefransten Rands, so viel liegen er und die Linien über der Fahrbahn
+# Lage des Belags im Bild: (Abstand von der Mitte, u), dazwischen linear; längs Kacheln je Meter. Gemessen an den deutschen Modellen
+TILES = {
+    "motorway2": (((-4.5, 1.007), (0.0, 1.334), (4.5, 1.667), (8.0, 1.927)), 1 / 15),
+    "motorway3": (((-6.75, 1.334), (-2.25, 1.007), (2.25, 1.334), (6.75, 1.667), (10.25, 1.927)), 1 / 15),
+    "motorway2x": (((-4.5, 1.334), (0.0, 1.007), (4.5, 1.334), (9.0, 1.667), (12.5, 1.927)), 1 / 15),
+    "motorway3x": (((-6.75, 1.007), (-2.25, 1.334), (2.25, 1.007), (6.75, 1.334), (11.25, 1.667), (14.75, 1.927)), 1 / 15),
+    "ramp": (((-3.25, 1.26), (-2.25, 1.334), (2.25, 1.667), (4.75, 1.927)), 1 / 15),
+    "country": (((-5.25, 0.678), (0.0, 0.32), (5.25, 0.678)), 1 / 18),
+    "two_lanes": (((-4.75, 0.644), (0.0, 0.32), (4.75, 0.644)), 1 / 18),
+    "narrow": (((-2.4, 0.646), (0.0, 0.482), (2.4, 0.646)), 1 / 18),
+    "gravel": (((-2.4, 0.944), (0.0, 0.625), (2.4, 0.944)), 0.09),
+}
+TILES["one_lane"] = TILES["ramp"]
+# Querschnitt der Schotterstraße mit Fahrspuren (Abstand von der Mitte, Höhe); in der Kreuzung läuft er auf RUTS Metern eben aus
+GRAVEL, RUTS = ((-2.4, 0.0), (-2.08, -0.1), (-0.6, -0.1), (0.0, -0.05), (0.6, -0.1), (2.08, -0.1), (2.4, 0.0)), 1.3
+
+
+@dataclass(eq=False)
+class Band:
+    """Stück einer Straße in der Kreuzung: von s0 bis s1 auf ihrer Linie."""
+    edge: Edge
+    number: int                          # Kante
+    s0: float
+    s1: float
+    taper: dict                          # Verziehungen der Kreuzung (junctions._taper)
+    arm: int | None = None               # Nummer des Arms, sonst innere Straße
+    sign: int = 1
+
+    def __post_init__(self):
+        n = max(2, int(np.ceil(self.s1 - self.s0)) + 1)
+        self.s = np.linspace(self.s0, self.s1, n)
+        p, d = self.edge.street.at(self.s)
+        self.p, self.d = p, d
+        self.axis, self.n = p[:, [0, 2]], right_of(d[:, [0, 2]])
+        self.left, self.right = widths(self.edge, self.number, 1, self.s - self.edge.s0, self.taper)
+        self.polygon = band(p, d, self.left, self.right)
+        self.rank = (self.edge.type.kind != "asphalt", self.edge.number)
+        self.tree = cKDTree(self.axis)
+
+    def local(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Stelle auf der Linie der Straße und Abstand nach rechts."""
+        k = self.tree.query(x)[1]
+        t = self.d[k][:, [0, 2]]
+        t = t / np.maximum(np.hypot(*t.T), 1e-9)[:, None]
+        v = x - self.axis[k]
+        return self.s[k] + (v * t).sum(axis=1), (v * self.n[k]).sum(axis=1)
+
+    def at(self, s, side) -> np.ndarray:
+        """Punkt [x, z] an der Stelle s, ``side`` m rechts der Mitte."""
+        p, d = self.edge.street.at(s)
+        return p[:, [0, 2]] + right_of(d[:, [0, 2]]) * np.broadcast_to(side, len(p))[:, None]
+
+
+class Heights:
+    """Glatteste Fläche durch die Längsprofile der Bänder (kleinste Quadrate auf einem Gitter)."""
+
+    def __init__(self, bands: list, mouths: list, box):
+        self.x0, self.z0 = box[0] - 4, box[1] - 4
+        nx, nz = int((box[2] + 4 - self.x0) / CELL) + 2, int((box[3] + 4 - self.z0) / CELL) + 2
+        self.nx, self.nz = nx, nz
+        at, y, w = [], [], []
+        above = None                         # Flächen der wichtigeren Straßen
+        for rank, b in enumerate(bands):
+            for share in (-1.0, -0.5, 0.0, 0.5, 1.0):
+                side = np.where(share < 0, b.left, b.right) * share
+                q = b.axis + b.n * side[:, None]
+                weight = np.full(len(q), 30.0 if b.edge.number == bands[0].edge.number else 3.0)
+                if above is not None and b.edge.number != bands[0].edge.number:
+                    far = shapely.distance(above, shapely.points(q))
+                    weight *= np.where(far <= 0, 0.0, np.clip(far / (2.0 if share == 0 else 8.0), 0.02, 1.0))
+                if b.arm is not None:        # an der Mündung genau auf der Straße
+                    weight[(b.s1 - b.s if b.sign > 0 else b.s - b.s0) < 2.0] = 200.0
+                at.append(q)
+                y.append(b.p[:, 1])
+                w.append(weight)
+            above = b.polygon if above is None else above.union(b.polygon)
+        q, y, w = np.vstack(at), np.concatenate(y), np.concatenate(w)
+        self.base = float(y.mean())
+        a = self._weights(q)
+        rows = []
+        n = nx * nz
+        k = np.arange(n).reshape(nz, nx)
+
+        def differences(*terms):
+            m = terms[0][0].size
+            return sparse.csr_matrix((np.concatenate([np.full(m, f) for _, f in terms]), (np.tile(np.arange(m), len(terms)), np.concatenate([i.ravel() for i, _ in terms]))), shape=(m, n))
+        rows.append(differences((k[:, :-2], 1.0), (k[:, 1:-1], -2.0), (k[:, 2:], 1.0)))
+        rows.append(differences((k[:-2], 1.0), (k[1:-1], -2.0), (k[2:], 1.0)))
+        rows.append(differences((k[:-1, :-1], 1.414), (k[:-1, 1:], -1.414), (k[1:, :-1], -1.414), (k[1:, 1:], 1.414)))
+        d = sparse.vstack(rows)
+        m = (a.T @ sparse.diags(w) @ a + d.T @ d + sparse.identity(n) * 1e-7).tocsc()
+        self.h = spsolve(m, a.T @ (w * (y - self.base)))
+        self.mouths = mouths
+
+    def _weights(self, q: np.ndarray):
+        fx = np.clip((q[:, 0] - self.x0) / CELL, 0, self.nx - 1.001)
+        fz = np.clip((q[:, 1] - self.z0) / CELL, 0, self.nz - 1.001)
+        i, j = fx.astype(int), fz.astype(int)
+        u, v, r = fx - i, fz - j, np.arange(len(q))
+        k = j * self.nx + i
+        return sparse.csr_matrix((np.concatenate([(1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v]),
+                                  (np.tile(r, 4), np.concatenate([k, k + 1, k + self.nx, k + self.nx + 1]))), shape=(len(q), self.nx * self.nz))
+
+    def __call__(self, q: np.ndarray) -> np.ndarray:
+        q = np.atleast_2d(q)
+        y = self._weights(q) @ self.h + self.base
+        for m in self.mouths:                # auf der Linie der Mündung genau die Höhe der Straße
+            v = q - m.p[[0, 2]]
+            near = (np.abs(v @ m.out) < 0.02) & (np.abs(v @ m.across) < m.wide + 1.2)
+            y[near] = m.p[1]
+        return y
+
+
+@dataclass(eq=False)
+class Mouth:
+    """Ende eines Arms: Punkt auf der Straßenlinie und Richtung nach außen."""
+    arm: int
+    edge: Edge
+    sign: int
+    p: np.ndarray                        # [x, y, z]
+    slope: np.ndarray                    # Richtung nach außen [x, y, z], Länge 1
+    left: float                          # Ränder, nach außen gesehen
+    right: float
+
+    @property
+    def out(self) -> np.ndarray:
+        return self.slope[[0, 2]] / np.hypot(*self.slope[[0, 2]])
+
+    @property
+    def across(self) -> np.ndarray:
+        """Nach rechts, nach außen gesehen."""
+        return right_of(self.out)
+
+    @property
+    def wide(self) -> float:
+        return max(self.left, self.right)
+
+    def corner(self, side: int) -> np.ndarray:
+        """Ecke der Fahrbahn: ``side`` 1 rechts, −1 links (nach außen gesehen)."""
+        return self.p[[0, 2]] + self.across * (self.right if side > 0 else -self.left)
+
+
+class Shape:
+    """Fertige Form einer Kreuzung."""
+
+    def __init__(self, j: Junction, edges: list):
+        taper = _taper(j, edges)
+        self.junction = j
+        self.bands, self.mouths = [], []
+        for i, ((k, s), cut) in enumerate(zip(j.arms, j.cuts)):
+            e = edges[k]
+            cut = min(cut, e.length)
+            self.bands.append(Band(e, k, *((e.s0, e.s0 + cut) if s > 0 else (e.s1 - cut, e.s1)), taper, i, s))
+            p, d = e.out(s, cut)
+            self.mouths.append(Mouth(i, e, s, p[0], d[0] / np.linalg.norm(d[0]), *e.sides(s)))
+        self.bands += [Band(edges[k], k, edges[k].s0, edges[k].s1, taper) for k in j.inner]
+        self.bands.sort(key=lambda b: b.rank)
+        self._outline(j)
+        self.y = Heights(sorted(self.bands, key=lambda b: b.edge.number), self.mouths, self.polygon.bounds)
+
+    # ---- Fläche ----------------------------------------------------------------------------------------------------------
+
+    def _outline(self, j: Junction) -> None:
+        """Fläche bis genau an die Mündungen; ihr Rand in Stücken von Mündung zu Mündung (im Uhrzeigersinn, von oben gesehen)."""
+        beyond = []
+        for m in self.mouths:
+            q = m.p[[0, 2]]
+            a, b = q - m.across * (m.left + 0.5), q + m.across * (m.right + 0.5)
+            beyond.append(Polygon([a, b, b + m.out * 5, a + m.out * 5]))
+        outside = unary_union(beyond)
+        ends = [((b.edge.a, b.edge.b)[k], b.axis[k], min(b.left[k], b.right[k])) for b in self.bands for k in ((0, -1) if b.arm is None else (0,) if b.sign > 0 else (-1,))]
+        soft = caps(ends) + [g.buffer(0.006, quad_segs=1) for g in j.corners]
+        u = unary_union([b.polygon for b in self.bands] + [g.difference(outside) for g in soft])
+        for grow in (0.02, -0.04, 0.02):                     # haarfeine Schlitze und Spitzen entfernen
+            u = u.buffer(grow, join_style="mitre")
+        u = max(parts(u), key=lambda g: (sum(g.distance(Point(m.p[[0, 2]])) < 0.05 for m in self.mouths), g.area))
+        ring = np.array(u.exterior.coords)[:-1]
+        if not u.exterior.is_ccw:
+            ring = ring[::-1]
+        corner = {}
+        for i, m in enumerate(self.mouths):
+            for side in (1, -1):
+                q = m.corner(side)
+                k = int(np.hypot(*(ring - q).T).argmin())
+                if np.hypot(*(ring[k] - q)) > 0.05:          # liegt auf einer Kante: dort einfügen
+                    line = LineString(np.vstack([ring, ring[:1]]))
+                    if line.distance(Point(q)) > 0.05:
+                        raise ValueError("Mündung liegt nicht am Rand")
+                    at = line.project(Point(q))
+                    along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(np.vstack([ring, ring[:1]]), axis=0).T))])
+                    k = int(np.searchsorted(along, at))
+                    ring = np.insert(ring, k, q, axis=0)
+                    corner = {key: v + (v >= k) for key, v in corner.items()}
+                ring[k] = q
+                corner[i, side] = k
+        # im Uhrzeigersinn kommt an jeder Mündung zuerst die Ecke, die nach außen gesehen links liegt
+        order = sorted(range(len(self.mouths)), key=lambda i: corner[i, -1])
+        self.order = order
+        self.rims = []                                       # Rand von der vorigen Mündung bis zu dieser
+        n = len(ring)
+        for at, i in enumerate(order):
+            a, b = corner[order[at - 1], 1], corner[i, -1]
+            chain = ring[[(a + k) % n for k in range((b - a) % n + 1)]] if a != b else ring[[a]]
+            self.rims.append(_thin(chain))
+        outline = np.vstack(self.rims)
+        holes = [np.array(h.coords) for h in u.interiors if Polygon(h).buffer(-1.0).area >= ISLAND]
+        self.holes = [_thin(h if h_is_cw(h) else h[::-1]) for h in holes]
+        self.polygon = Polygon(outline, self.holes)
+        if not self.polygon.is_valid:
+            self.polygon = max(parts(self.polygon.buffer(0)), key=lambda g: g.area)
+
+    # ---- Netz ------------------------------------------------------------------------------------------------------------
+
+    def faces(self) -> list:
+        """Zerlegung der Fläche in Stücke, die je zu einem Band gehören und deren Ecken überall zusammenpassen: [(Polygon, Band)]."""
+        lines = [shapely.boundary(self.polygon)]
+        inner = self.polygon.buffer(-0.05, join_style="mitre")
+        ring = lines[0]
+        for b in self.bands:
+            cuts = []
+            tiles = TILES[b.edge.name][0]
+            sides = [-b.left, b.right] + [np.full(len(b.s), x) for x, _ in tiles[1:-1]]
+            for side in sides:
+                cuts.append(LineString(b.axis + b.n * side[:, None]).simplify(0.01))
+            n = max(1, int(np.ceil((b.s1 - b.s0) / SECTION)))
+            for i in np.unique(np.linspace(0, len(b.s) - 1, n + 1).round().astype(int)):
+                cuts.append(LineString([b.axis[i] - b.n[i] * (b.left[i] + 0.3), b.axis[i] + b.n[i] * (b.right[i] + 0.3)]))
+            if b.edge.type.kind == "gravel" and b.arm is not None:          # Fahrspuren laufen in der Kreuzung aus
+                end = b.s1 - RUTS if b.sign > 0 else b.s0 + RUTS
+                cuts.append(LineString(b.at([end, end], np.array([-b.left[0], b.right[0]]))))
+                a, c = sorted((end, b.s1 if b.sign > 0 else b.s0))
+                cuts += [LineString(b.at([a, c], x)) for x, _ in GRAVEL[1:-1]]
+            for g in shapely.get_parts(shapely.intersection(np.array(cuts), inner)):
+                if g.geom_type != "LineString" or g.length < 0.01:
+                    continue
+                q = np.array(g.coords)
+                for k in (0, -1):                                          # bis an den Rand
+                    x = ring.interpolate(ring.project(Point(q[k])))
+                    if x.distance(Point(q[k])) < 0.4:
+                        q = np.vstack([[x.coords[0]], q]) if k == 0 else np.vstack([q, [x.coords[0]]])
+                lines.append(LineString(q))
+        net = shapely.union_all(np.array(lines), grid_size=0.001)
+        res = []
+        ground = self.polygon.buffer(0.01)
+        for f in shapely.get_parts(shapely.polygonize(shapely.get_parts(net))):
+            p = f.representative_point()
+            if f.area < 1e-5 or not ground.contains(p):
+                continue
+            own = next((b for b in self.bands if b.polygon.contains(p)), None)
+            if own is None:
+                far = np.array([b.polygon.distance(f) for b in self.bands])
+                own = self.bands[int(np.flatnonzero(far <= far.min() + 0.5).max())]
+            res.append((f, own))
+        return res
+
+    def ruts(self, b: Band, s: np.ndarray, side: np.ndarray) -> np.ndarray:
+        """Vertiefung der Fahrspuren einer Schotterstraße nahe ihrer Mündung."""
+        if b.edge.type.kind != "gravel" or b.arm is None:
+            return np.zeros(len(s))
+        deep = np.interp(side, [x for x, _ in GRAVEL], [y for _, y in GRAVEL])
+        return deep * np.clip(1 - np.abs(s - (b.s1 if b.sign > 0 else b.s0)) / RUTS, 0, 1)
+
+    def pavement(self) -> dict:
+        """Netze je Belag: {asphalt | gravel: (Punkte [x, y, z, u, v], Dreiecke)}."""
+        mesh: dict = {}
+        for f, b in self.faces():
+            kind = b.edge.type.kind
+            tri = shapely.get_parts(shapely.constrained_delaunay_triangles(f))
+            q = shapely.get_coordinates(tri).reshape(-1, 4, 2)[:, :3].reshape(-1, 2)
+            mesh.setdefault(kind, []).append((q, b))
+        res = {}
+        for kind, items in mesh.items():
+            index: dict = {}
+            verts, tris = [], []
+            for q, b in items:
+                s, side = b.local(q)
+                tiles, scale = TILES[b.edge.name]
+                u = np.interp(side, [x for x, _ in tiles], [v for _, v in tiles])
+                y = self.y(q) + self.ruts(b, s, side)
+                ids = []
+                for x, h, a, v in zip(q, y, u, s * scale):
+                    key = (round(x[0], 3), round(x[1], 3), id(b))
+                    if key not in index:
+                        index[key] = len(verts)
+                        verts.append([x[0], h, x[1], a, v])
+                    ids.append(index[key])
+                tris += [ids[i:i + 3] for i in range(0, len(ids), 3) if len(set(ids[i:i + 3])) == 3]
+            res[kind] = (np.array(verts), np.array(tris, int))
+        return res
+
+    # ---- Rand ------------------------------------------------------------------------------------------------------------
+
+    def verge(self, around: list) -> None:
+        """Bankett an allen Rändern, in den Inseln Gras: ``self.verges`` je Rand (Punkte innen, außen, Breite). ``around``: Flächen anderer
+        Straßen auf gleicher Höhe, an denen es schmaler wird."""
+        edge = shapely.boundary(self.polygon)
+        others = unary_union(around) if around else None
+        self.verges = []
+        for k, rim in enumerate(self.rims):
+            ends = (self.mouths[self.order[k - 1]].across, -self.mouths[self.order[k]].across)
+            self.verges.append((rim, *_outward(rim, ends, edge, others)))
+        for hole in self.holes:
+            self.verges.append((hole, *_outward(hole, None, edge, others)))
+
+    def kind_at(self, q: np.ndarray) -> np.ndarray:
+        """Grenzt dort Asphalt an den Rand (sonst Schotter)?"""
+        far = np.array([shapely.distance(b.polygon, shapely.points(q)) for b in self.bands])
+        kinds = np.array([b.edge.type.kind == "asphalt" for b in self.bands])
+        near = far <= far.min(axis=0) + 0.3
+        # Ecken gehören zur unwichtigeren Straße
+        return kinds[len(self.bands) - 1 - np.argmax(near[::-1], axis=0)]
+
+    def edges(self) -> dict:
+        """Netze am Rand: verge (Punkte [x, y, z, u, v, u2, v2, Deckung], Dreiecke), edge und gravel_edge (Punkte [x, y, z, u, v], Dreiecke)."""
+        res = {"verge": ([], []), "edge": ([], []), "gravel_edge": ([], [])}
+
+        def strip(name, rows, flags=None):
+            """Band aus zwei Punktreihen."""
+            verts, tris = res[name]
+            o, n = len(verts), len(rows[0])
+            verts += [list(v) for pair in zip(*rows) for v in pair]
+            for i in range(n - 1):
+                if flags is None or flags[i]:
+                    k = o + 2 * i
+                    tris += [[k, k + 1, k + 3], [k, k + 3, k + 2]]
+        for k, (rim, out, wide) in enumerate(self.verges):
+            s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(rim, axis=0).T))])
+            y, asphalt = self.y(rim), self.kind_at(rim)
+            n = (out - rim) / np.maximum(wide, 1e-6)[:, None]
+            inner = np.column_stack([rim[:, 0], y, rim[:, 1], np.full(len(s), 0.27), 0.8 * s, rim / 14.3, np.where(asphalt, 255, 0)])
+            outer = np.column_stack([out[:, 0], y, out[:, 1], 0.27 + 0.73 * np.minimum(wide, 1), 0.8 * s, out / 14.3, np.where(asphalt, 255 * np.clip(1 - wide, 0, 1), 0)])
+            strip("verge", (inner, outer))
+            for name, mine, reach, (u0, u1), scale in (("edge", asphalt, DECAL, (0.642, 0.996), 0.133), ("gravel_edge", ~asphalt, 0.25, (0.933, 0.999), 0.09)):
+                flags = mine[:-1] & mine[1:]
+                if flags.any():
+                    a, b = rim - n * reach, rim + n * np.minimum(reach, wide)[:, None]
+                    strip(name, [np.column_stack([q[:, 0], y + LIFT, q[:, 1], np.full(len(s), u), scale * s]) for q, u in ((a, u0), (b, u1))], flags)
+            if k >= len(self.rims):                                        # Insel: Gras auf der ganzen Fläche innerhalb des Banketts
+                g = Polygon(out).buffer(0)
+                for h in parts(g):
+                    tri = shapely.get_coordinates(shapely.get_parts(shapely.constrained_delaunay_triangles(_gridded(h)))).reshape(-1, 4, 2)[:, :3].reshape(-1, 2)
+                    verts, tris = res["verge"]
+                    o = len(verts)
+                    verts += np.column_stack([tri[:, 0], self.y(tri), tri[:, 1], np.full((len(tri), 2), 0.5), tri / 14.3, np.zeros(len(tri))]).tolist()
+                    tris += [[i, i + 1, i + 2] for i in range(o, o + len(tri), 3)]
+        return {k: (np.array(v), np.array(f, int)) for k, (v, f) in res.items() if f}
+
+    # ---- Linien ----------------------------------------------------------------------------------------------------------
+
+    def lines(self) -> tuple | None:
+        """Linien der Straßen in der Kreuzung (Punkte [x, y, z, u, v], Dreiecke). Die wichtigere Straße behält ihre: vor einer Mündung ist die
+        Randlinie unterbrochen, neben einer Spur, die abzweigt oder dazukommt, breit gestrichelt. Die der anderen enden an ihr."""
+        verts, tris = [], []
+        order = sorted((b for b in self.bands if b.edge.type.kind == "asphalt"), key=lambda b: b.edge.number)
+        for b in order:
+            n = max(2, int((b.s1 - b.s0) / 0.5) + 1)
+            s = np.linspace(b.s0, b.s1, n)
+            left, right = np.interp(s, b.s, b.left), np.interp(s, b.s, b.right)
+            for x0, width, dash in b.edge.type.lines:
+                solid = dash == SOLID
+                # verzieht sich die Breite, wandern die Randlinien mit
+                x = np.full(n, x0) if not solid else right - (b.edge.type.right - x0) if x0 > 0 else -left + (b.edge.type.left + x0)
+                q = b.at(s, x)
+                show = shapely.contains_xy(self.polygon.buffer(-0.05), q[:, 0], q[:, 1]) | (s == b.s0) | (s == b.s1)
+                if not solid:
+                    show &= right - (b.edge.type.right - max(l[0] for l in b.edge.type.lines)) - x0 > 2.0
+                broken, wide, beneath = np.zeros(n, bool), np.zeros(n, bool), np.zeros(n, bool)
+                for o in order:
+                    if o is b or o.edge.number == b.edge.number:
+                        continue
+                    t, side = o.local(q)
+                    d = o.d[o.tree.query(q)[1]][:, [0, 2]]
+                    e = b.edge.street.at(s)[1][:, [0, 2]]
+                    along = np.abs((d * e).sum(axis=1)) > 0.94 * np.hypot(*d.T) * np.hypot(*e.T)          # etwa in gleicher Richtung
+                    on = shapely.contains_xy(o.polygon, q[:, 0], q[:, 1])
+                    lo, hi = (min(l[0] for l in o.edge.type.lines), max(l[0] for l in o.edge.type.lines)) if o.edge.type.lines else (-o.edge.type.left, o.edge.type.right)
+                    lanes = on & (side > lo - 0.35) & (side < hi + 0.35)
+                    if o.edge.number < b.edge.number:
+                        show &= ~np.where(along, lanes, on)
+                    elif solid:              # neben dieser Randlinie liegt eine Fahrspur der anderen Straße
+                        beside = b.at(s, x + np.sign(x0) * 1.5)
+                        _, side = o.local(beside)
+                        at_side = shapely.contains_xy(o.polygon, beside[:, 0], beside[:, 1])
+                        wide |= along & at_side & (side > lo) & (side < hi)
+                        beneath |= along & at_side
+                if solid:                    # hinter dem Rand geht die Fläche weiter: Mündung
+                    edge = np.where(x0 > 0, right, -left)
+                    out = b.at(s, edge + np.sign(x0) * 0.5)
+                    broken = shapely.contains_xy(self.polygon, out[:, 0], out[:, 1]) & ~wide & ~beneath
+                    if b.edge.number != order[0].edge.number:
+                        show &= ~broken
+                        broken[:] = False
+                for mask, pattern in ((show & ~broken & ~wide, dash), (show & broken, (1.0, 0.5)), (show & wide, (4.0, 3.5))):
+                    for i, k in _spans(mask):
+                        a, c = s[i], s[k]
+                        if c - a < 0.3:
+                            continue
+                        on, off = pattern
+                        marks = [(a, c)] if not on else [(max(a, m), min(c, m + on)) for m in np.arange(np.floor(a / (on + off)) * (on + off), c, on + off)]
+                        for u, v in marks:
+                            if v - u < 0.3:
+                                continue
+                            at = np.linspace(u, v, max(2, int(np.ceil((v - u) / 1.5)) + 1))
+                            mid = np.interp(at, s, x)
+                            rows = [b.at(at, mid + w * width / 2) for w in (-1, 1)]
+                            o = len(verts)
+                            ys = [self.y(r) + LIFT for r in rows]
+                            for m in range(len(at)):
+                                for r, yy, tex in zip(rows, ys, (0.0, 0.0625)):
+                                    verts.append([r[m, 0], yy[m], r[m, 1], tex, (at[m] - u) * 0.2125])
+                            for m in range(len(at) - 1):
+                                j = o + 2 * m
+                                tris += [[j, j + 1, j + 3], [j, j + 3, j + 2]]
+        return (np.array(verts), np.array(tris, int)) if tris else None
+
+
+def _spans(mask: np.ndarray) -> list:
+    """Zusammenhängende Abschnitte [erster, letzter] der wahren Werte."""
+    e = np.flatnonzero(np.diff(np.concatenate([[0], mask.astype(int), [0]])))
+    return [(int(a), int(b) - 1) for a, b in zip(e[::2], e[1::2])]
+
+
+def _gridded(g, cell: float = 6.0):
+    """Fläche mit Randpunkten alle paar Meter, damit ihre Dreiecke der Höhe folgen."""
+    return shapely.segmentize(g, cell)
+
+
+def _outward(rim: np.ndarray, ends, edge, others) -> tuple[np.ndarray, np.ndarray]:
+    """Außenkante des Banketts: Punkte und Breite. ``ends``: Richtungen an den beiden Mündungen (None: geschlossener Rand). Gegenüberliegende
+    Ränder teilen sich den Platz; bliebe zwischen ihnen nur ein Schlitz, werden beide Bankette so breit, dass sie sich treffen."""
+    d = np.diff(rim, axis=0)
+    d /= np.maximum(np.hypot(*d.T), 1e-9)[:, None]
+    if ends is None:
+        m = np.vstack([d[-1] + d[0], d[1:] + d[:-1], d[-1] + d[0]])
+    else:
+        m = np.vstack([d[:1], d[1:] + d[:-1], d[-1:]])
+    m /= np.maximum(np.hypot(*m.T), 1e-9)[:, None]
+    n = np.column_stack([m[:, 1], -m[:, 0]])                # Ränder laufen so, dass die Fahrbahn rechts liegt
+    if ends is not None:
+        n[0], n[-1] = ends
+    rays = shapely.linestrings(np.stack([rim + n * 0.03, rim + n * (2 + SLIT)], 1))
+    wide = np.ones(len(rim))
+    for obstacle, most in ((edge, 1 + SLIT / 2), (others, 1.0)):
+        if obstacle is None:
+            continue
+        hit = shapely.intersection(obstacle, rays)
+        ok = ~shapely.is_empty(hit)
+        half = np.minimum(shapely.distance(hit[ok], shapely.points(rim[ok])) / 2, most)
+        wide[ok] = np.where(wide[ok] < 1, np.minimum(wide[ok], half), half)
+    wide = np.maximum(wide, 0.02)
+    step = np.hypot(*np.diff(rim, axis=0).T)
+    for i in range(1, len(rim)):                            # Breite ändert sich nicht schneller als der Weg
+        wide[i] = min(wide[i], wide[i - 1] + step[i - 1])
+    for i in range(len(rim) - 2, -1, -1):
+        wide[i] = min(wide[i], wide[i + 1] + step[i])
+    return rim + n * wide[:, None], wide
+
+
+def h_is_cw(h: np.ndarray) -> bool:
+    """Liegt das Innere eines Lochs links (also die Fahrbahn rechts) der Umlaufrichtung?"""
+    x, z = h[:-1, 0], h[:-1, 1]
+    return float((x * np.roll(z, -1) - np.roll(x, -1) * z).sum()) < 0
+
+
+def _thin(p: np.ndarray) -> np.ndarray:
+    """Rand ohne überflüssige Punkte, kein Stück länger als ``EDGE``."""
+    if len(p) < 2:
+        return p
+    p = p[np.append(True, np.hypot(*np.diff(p, axis=0).T) > 0.02)] if len(p) > 2 else p
+    q = np.array(LineString(p).simplify(0.01).coords) if len(p) > 2 else p
+    out = []
+    for a, b in zip(q, q[1:]):
+        n = max(1, int(np.ceil(np.hypot(*(b - a)) / EDGE - 1e-6)))
+        out += [a + (b - a) * k / n for k in range(n)]
+    return np.array(out + [q[-1]])

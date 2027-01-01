@@ -1,109 +1,297 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Own junctions: arms on their roads, closed outline, kerb never on asphalt, legal movements only, no dead lane."""
+"""Kreuzungen: Arme auf ihren Straßen, geschlossene Fläche, stetige Höhen, nur erlaubte Wege, keine Spur ohne Anschluss.
+
+Nach den Tests von mattpadge (https://github.com/ffcro3),
+https://github.com/ffcro3/osm2ets/commit/e9a317a1abc7784142e494ff4cfb94a76f43b07a
+"""
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
 import shapely
 
-from osm2ets.junctions import KERB, Neighbours, build, find_junctions, length, read_roads
+from osm2ets.junction_lanes import curve
+from osm2ets.junctions import turn_rules
+from osm2ets.network import connect_streets
+from osm2ets.pipeline import FORMAT_NAME, FORMAT_VERSION
+from osm2ets.road_types import TYPES, table
+from osm2ets.street import Street
+
+EXAMPLE = Path(__file__).parents[1] / "writer/Osm2Ets.Writer.Tests/kreuzungen.json"
 
 
-def star(angles, tags=None, size=150.0):
-    """Roads from node 0 outwards at these angles (degrees, clockwise from north)."""
-    xy = {0: (0.0, 0.0)}
-    ways = []
-    for i, a in enumerate(angles, 1):
-        xy[i] = (size * math.sin(math.radians(a)), -size * math.cos(math.radians(a)))
-        t = {"highway": "residential", **((tags or {}).get(i, {}))}
-        ways.append((i, [i, 0] if t.pop("arrive", None) else [0, i], t))
-    return ways, xy
+def street(way, points, refs, kind="narrow", oneway=False, height=lambda p: 0.0 * p[:, 0]):
+    """Gebaute Straße entlang gerader Strecken zwischen den Punkten (OSM-Knoten ``refs``), alle 5 m ein Punkt."""
+    p = np.array(points, float)
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(p, axis=0).T))])
+    at = np.unique(np.concatenate([s, np.arange(0, s[-1], 5.0)]))
+    at = at[np.append(True, np.diff(at) > 0.5)]
+    q = np.column_stack([np.interp(at, s, p[:, k]) for k in (0, 1)])
+    t = TYPES[kind]
+    road = {"chain": way, "osm": [way], "highway": "service", "ref": None, "type": kind, "lanes": max(1, len(t.lanes)), "oneway": oneway,
+            "half": t.half, "rim": t.rim, "ways": [], "bridges": [], "points": p, "on": s}
+    return Street(road, np.column_stack([q[:, 0], height(q), q[:, 1]]), list(zip(refs, s)), [[0.0, float(s[-1]), kind]])
 
 
-def prefabs(ways, xy, relations=()):
-    roads = read_roads(ways, xy, relations)
-    js = find_junctions(roads)
-    near = Neighbours(roads)
-    return roads, js, [build(j, roads, near.of(j)) for j in js]
+def ahead(angle, size=150.0):
+    return size * math.sin(math.radians(angle)), -size * math.cos(math.radians(angle))
 
 
-def check(roads, j, p):
-    assert p is not None
-    u, o = p["asphalt"], np.array(p["origin"])
-    for n in p["nodes"]:                    # nodes on the axis of their road, looking along it
-        e = roads[n["road"]]
-        q = np.array(n["position"]) + o
-        assert shapely.LineString(e.line).distance(shapely.Point(q)) < 0.01
-        assert u.boundary.distance(shapely.Point(q)) < 0.05
-    area = sum(shapely.Polygon(np.array(p["meshes"]["asphalt"]["vertices"])[t][:, [0, 2]]).area for t in p["meshes"]["asphalt"]["triangles"])
-    assert abs(area - u.area) < 0.01 * u.area
-    ground = u.buffer(-0.05)
-    for name in ("kerb", "sidewalk"):       # nothing raised on the asphalt
-        m = p["meshes"].get(name)
-        if m:
-            v = np.array(m["vertices"])
-            for t in m["triangles"]:
-                if v[t][:, 1].max() >= KERB / 2:
-                    assert shapely.Polygon(v[t][:, [0, 2]] + o).intersection(ground).area < 0.01
-    for lanes in p["lanes"]:
-        assert all(p["curves"][c]["next"] for c in lanes["in"]) and all(p["curves"][c]["previous"] for c in lanes["out"])
-    for i, c in enumerate(p["curves"]):
-        assert len(c["next"]) <= 4 and len(c["previous"]) <= 4
-        for k in c["next"]:                 # curves meet end to start in the same direction
-            q = p["curves"][k]
-            assert i in q["previous"] and math.dist(c["p1"], q["p0"]) < 0.01 and np.dot(c["d1"], q["d0"]) > 0.999
+def star(angles, kinds=None, size=150.0, **kw):
+    """Straßen von Knoten 0 aus in diese Richtungen (Grad im Uhrzeigersinn von Norden), Nummern ab 1."""
+    return [street(i, [(0, 0), ahead(a, size)], [0, i], (kinds or {}).get(i, "narrow"), **kw) for i, a in enumerate(angles, 1)]
+
+
+def mesh(j, name):
+    m = j["meshes"][name]
+    return np.array(m["vertices"]).reshape(-1, m["stride"]), np.array(m["triangles"]).reshape(-1, 3)
+
+
+def surface(j):
+    """Fahrbahn einer Kreuzung (Lage ab ihrer Mitte)."""
+    tris = [v[t][:, :, [0, 2]] for v, t in (mesh(j, n) for n in ("asphalt", "gravel") if n in j["meshes"])]
+    return shapely.union_all([shapely.Polygon(q).buffer(1e-4) for t in tris for q in t])
+
+
+def paths(j):
+    """Je Weg: (Knoten hinein, Knoten hinaus, Punkte)."""
+    c = j["curves"]
+    res = []
+    for i, lanes in enumerate(j["lanes"]):
+        for first in lanes["in"]:
+            stack = [[first]]
+            while stack:
+                way = stack.pop()
+                if not c[way[-1]]["next"]:
+                    o = next(k for k, l in enumerate(j["lanes"]) if way[-1] in l["out"])
+                    res.append((i, o, np.vstack([curve(*(np.array(c[k][q]) for q in ("p0", "d0", "p1", "d1")))[0] for k in way])))
+                stack += [way + [n] for n in c[way[-1]]["next"]]
+    return res
+
+
+def check(roads, junctions):
+    """Was für jede Kreuzung gilt."""
+    for number, j in enumerate(junctions):
+        u, centre = surface(j), np.array(j["centre"])
+        assert u.geom_type == "Polygon" and u.is_valid
+        v, t = mesh(j, "verge")
+        for name in j["meshes"]:                                        # jedes Dreieck hat eine Fläche und liegt etwa waagrecht
+            q, k = mesh(j, name)
+            n = np.cross(q[k[:, 1], :3] - q[k[:, 0], :3], q[k[:, 2], :3] - q[k[:, 0], :3])
+            assert k.max() < len(q) and np.isfinite(q).all() and (np.abs(n[:, 1]) >= 0.5 * np.linalg.norm(n, axis=1) - 1e-3).all()
+        origin = j["nodes"][j["origin"]]
+        assert origin["direct"] or roads[origin["road"]]["end"] and roads[origin["road"]]["end"].get("junction") == number
+        for k, n in enumerate(j["nodes"]):
+            p = np.array(n["position"])
+            assert u.boundary.distance(shapely.Point(p[[0, 2]])) < 0.03 and math.isclose(np.linalg.norm(n["direction"]), 1, abs_tol=1e-4)
+            if n["road"] is not None:                                   # die Straße beginnt oder endet genau dort, in derselben Richtung
+                r = roads[n["road"]]
+                end = "start" if (r["start"] or {}).get("junction") == number and r["start"]["node"] == k else "end"
+                assert (r[end]["junction"], r[end]["node"]) == (number, k)
+                x, d = np.array(r["line"][0 if end == "start" else -1]) - centre, np.array(r[end]["direction"]) * (-1 if end == "start" else 1)
+                right = np.array([-d[2], d[0]]) / math.hypot(d[0], d[2])
+                side = (x - p)[[0, 2]] @ right
+                assert np.hypot(*((x - p)[[0, 2]] - right * side)) < 0.01 and abs(abs(side) - abs(TYPES[r["type"]].centre)) < 0.01
+                assert abs(x[1] - p[1]) < 0.01 and np.dot(d, n["direction"]) > 0.9999
+            assert len(n["terrain"]) != 1                               # Geländekante: außen neben der Fahrbahn, bis zum nächsten Knoten
+            edge = shapely.points(np.array(n["terrain"]).reshape(-1, 3)[:, [0, 2]])
+            assert (shapely.distance(u, edge) < 1.45).all() and not shapely.contains(u.buffer(-0.05), edge).any()
+        c = j["curves"]
+        for lanes in j["lanes"]:
+            assert all(c[k]["next"] for k in lanes["in"]) and all(c[k]["previous"] for k in lanes["out"])
+        for i, q in enumerate(c):
+            assert len(q["next"]) <= 4 and len(q["previous"]) <= 4
+            for k in q["next"]:                                         # Kurven gehen ohne Knick ineinander über
+                assert i in c[k]["previous"] and math.dist(q["p1"], c[k]["p0"]) < 0.01 and np.dot(q["d1"], c[k]["d0"]) > 0.999
+        for _, _, way in paths(j):
+            assert shapely.distance(u, shapely.points(way[:, [0, 2]])).max() < 0.1
+
+
+def links(j):
+    return {(a, b) for a, b, _ in paths(j)}
 
 
 @pytest.mark.parametrize("angles", [(0, 90, 180, 270), (0, 100, 180), (10, 60, 200), (0, 25, 180), (0, 72, 144, 216, 288),
                                     (0, 50, 110, 180, 230, 300), (30, 150, 270)])
 def test_any_angle(angles):
-    roads, js, ps = prefabs(*star(angles))
-    assert len(js) == 1 and len(ps[0]["nodes"]) == len(angles)
-    check(roads, js[0], ps[0])
-    links, n = {tuple(q) for q in ps[0]["links"]}, len(angles)
+    roads, (j,) = connect_streets(star(angles), {})
+    check(roads, [j])
+    n = len(angles)
+    assert len(j["nodes"]) == n and len(roads) == n
     if n < 6:
-        assert links == {(i, o) for i in range(n) for o in range(n) if i != o}
-    else:                                   # the game allows four curves after and before each one: some movements are missing
-        assert all(2 <= sum(i == k for i, _ in links) <= 4 for k in range(n)) and {o for _, o in links} == set(range(n))
+        assert links(j) == {(i, o) for i in range(n) for o in range(n) if i != o}
+    else:                                                               # mehr als vier Nachfolger hat keine Kurve
+        assert all(2 <= sum(i == k for i, _ in links(j)) <= 4 for k in range(n)) and {o for _, o in links(j)} == set(range(n))
 
 
 def test_more_than_six_arms():
-    roads, js, ps = prefabs(*star(range(0, 360, 45), {1: {"highway": "primary"}, 5: {"highway": "primary"}}))
-    check(roads, js[0], ps[0])
-    assert len(js[0].arms) == 8 and len(ps[0]["nodes"]) == 6
-    assert sum(roads[n["road"]].highway == "primary" for n in ps[0]["nodes"]) == 2      # the main road keeps its traffic
+    roads, (j,) = connect_streets(star(range(0, 360, 45), {1: "country", 5: "country"}), {})
+    check(roads, [j])
+    assert len(j["nodes"]) == 6 and len(roads) == 8
+    assert sum(roads[n["road"]]["type"] == "country" for n in j["nodes"]) == 2          # die wichtige Straße behält ihren Verkehr
+    assert sum(r["start"] is None and r["end"] is None for r in roads) == 2
 
 
 def test_one_way_and_restriction():
-    one = {"oneway": "yes", "lanes": "1"}
-    ways, xy = star((0, 90, 180, 270), {2: one, 4: {**one, "arrive": True}})
-    no_left = {"tags": {"type": "restriction", "restriction": "no_right_turn"},
-               "members": [{"type": "way", "ref": 3, "role": "from"}, {"type": "node", "ref": 0, "role": "via"}, {"type": "way", "ref": 2, "role": "to"}]}
-    roads, js, (p,) = prefabs(ways, xy, [no_left])
-    check(roads, js[0], p)
-    way = {}
-    for i, n in enumerate(p["nodes"]):
-        way[i] = 1 + int(np.argmin([math.dist(roads[n["road"]].line[-1 if n["at_start"] else 0], xy[k]) for k in (1, 2, 3, 4)]))
-    links = {(way[i], way[o]) for i, o in p["links"]}
-    assert links == {(1, 2), (1, 3), (3, 1), (4, 1), (4, 2), (4, 3)}        # nothing into 4, nothing out of 2, 3 -> 2 banned
+    roads = star((0, 90, 180, 270))
+    roads[1] = street(2, [(0, 0), ahead(90)], [0, 2], "one_lane", True)
+    roads[3] = street(4, [ahead(270), (0, 0)], [4, 0], "one_lane", True)
+    ways = [{"id": k, "refs": refs, "oneway": one} for k, refs, one in ((1, [0, 1], False), (2, [0, 2], True), (3, [0, 3], False), (4, [4, 0], True))]
+    banned = {"tags": {"type": "restriction", "restriction": "no_right_turn"},
+              "members": [{"type": "way", "ref": 3, "role": "from"}, {"type": "node", "ref": 0, "role": "via"}, {"type": "way", "ref": 2, "role": "to"}]}
+    roads, (j,) = connect_streets(roads, turn_rules(ways, [banned]))
+    check(roads, [j])
+    way = [roads[n["road"]]["osm"][0] for n in j["nodes"]]
+    # nichts in 4 hinein, nichts aus 2 heraus, 3 → 2 verboten
+    assert {(way[a], way[b]) for a, b in links(j)} == {(1, 2), (1, 3), (3, 1), (4, 1), (4, 2), (4, 3)}
+
+
+def test_one_ways_that_meet_head_on():
+    """Lücke in OSM: Aus 3 darf niemand heraus. Statt stehen zu bleiben, fährt der Verkehr auf die Hauptstraße, über die Fahrbahn."""
+    roads, (j,) = connect_streets([street(1, [(0, -100), (0, 0), (0, 100)], [1, 0, 2], "country"), street(2, [(-80, 0), (0, 0), (9, 0)], [5, 0, 3], oneway=True),
+                                   street(3, [(90, 10), (9, 0)], [4, 3], oneway=True)], {})
+    check(roads, [j])
+    way = [roads[n["road"]]["osm"][0] for n in j["nodes"]]
+    assert sorted(way) == [1, 1, 2, 3] and {way[b] for a, b in links(j) if way[a] == 3} == {1}
 
 
 def test_dual_carriageway_becomes_one_junction():
-    one = {"highway": "primary", "oneway": "yes", "lanes": "2"}
-    xy = {0: (-200, 6), 1: (0, 6), 2: (200, 6), 3: (200, -6), 4: (0, -6), 5: (-200, -6), 6: (0, 150), 7: (0, -150)}
-    ways = [(1, [0, 1, 2], one), (2, [3, 4, 5], one), (3, [6, 1, 4, 7], {"highway": "residential"})]
-    roads, js, ps = prefabs(ways, {k: tuple(map(float, v)) for k, v in xy.items()})
-    assert len(js) == 1 and js[0].nodes == {1, 4} and len(js[0].arms) == 6
-    check(roads, js[0], ps[0])
+    roads = [street(1, [(-200, 6), (0, 6), (200, 6)], [10, 1, 12], "two_lanes", True), street(2, [(200, -6), (0, -6), (-200, -6)], [13, 4, 15], "two_lanes", True),
+             street(3, [(0, 150), (0, 6), (0, -6), (0, -150)], [16, 1, 4, 17])]
+    roads, (j,) = connect_streets(roads, {})
+    check(roads, [j])
+    assert j["osm"] == [1, 4] and len(j["nodes"]) == 6
+    # 2,5 m zwischen den Fahrbahnen: Die Bankette treffen sich, für Gelände bleibt nichts
+    assert sorted(len(n["terrain"]) > 0 for n in j["nodes"]) == [False, False, True, True, True, True]
 
 
 def test_road_left_between_junctions():
-    ways, xy = star((0, 90, 180))
-    xy.update({10: (150.0, -120.0), 11: (150.0, 120.0)})
-    ways += [(10, [10, 2, 11], {"highway": "residential"})]
-    roads, js, ps = prefabs(ways, xy)
-    assert len(js) == 2
-    k = next(k for k, _ in js[0].arms if any(k == q for q, _ in js[1].arms))
-    assert length(roads[k].line) - sum(t for j in js for t, (q, _) in zip(j.cuts, j.arms) if q == k) >= 5
-    for j, p in zip(js, ps):
-        check(roads, j, p)
+    def side(gap):
+        x = 150 + gap
+        return connect_streets(star((0, 180), {1: "country", 2: "country"}) + [street(3, [(0, 0), (x, 0)], [0, 3]), street(4, [(x, -120), (x, 0), (x, 120)], [5, 3, 6])], {})
+    roads, js = side(0)
+    check(roads, js)
+    between, = [r for r in roads if r["osm"] == [3]]
+    assert len(js) == 2 and math.dist(between["line"][0], between["line"][-1]) >= 5 and between["start"] and between["end"]
+    roads, js = side(-131)                                              # zu nah für eine Straße: Die Prefabs grenzen aneinander
+    check(roads, js)
+    assert len(js) == 2 and not [r for r in roads if r["osm"] == [3]]
+    a, b = ([(k, n["direct"]) for k, n in enumerate(j["nodes"]) if n["direct"]] for j in js)
+    assert a == [(b[0][1][1], [1, b[0][0]])] and b == [(a[0][1][1], [0, a[0][0]])]
+    assert not (js[0]["origin"] == a[0][0] and js[1]["origin"] == b[0][0])              # zwei Ursprünge dürfen sich nicht treffen
+
+
+def test_roundabout_keeps_its_island():
+    ring = [(9 * math.sin(k * math.pi / 8), -9 * math.cos(k * math.pi / 8)) for k in range(17)][::-1]
+    s = street(1, ring, [1, *range(100, 115), 1], "one_lane", True)
+    ring = Street(s.road, np.vstack([s.p[:-1], s.p[:1]]), [(1, 0.0), (2, s.total / 2)], s.types, closed=True)
+    at = {n: ring.at(ring.refs[n][0])[0][0, [0, 2]] for n in (1, 2)}
+    roads, (j,) = connect_streets([ring, *(street(k + 1, [at[k], at[k] * 15], [k, k + 2], "country") for k in (1, 2))], {})
+    check(roads, [j])
+    island, = surface(j).interiors
+    assert 60 < shapely.Polygon(island).area < 150
+    v, t = mesh(j, "verge")                                             # mit Gras gefüllt
+    assert shapely.union_all([shapely.Polygon(q) for q in v[t][:, :, [0, 2]]]).contains(shapely.Point(-np.array(j["centre"])[[0, 2]]))
+    way = [roads[n["road"]]["osm"][0] for n in j["nodes"]]
+    assert {(way[a], way[b]) for a, b in links(j)} == {(2, 3), (3, 2)}
+
+
+def test_heights_follow_the_roads():
+    slope = {"height": lambda p: 100 + 0.06 * p[:, 0] - 0.03 * p[:, 1]}
+    roads, (j,) = connect_streets(star((0, 80, 180, 260), {1: "country", 3: "country"}, **slope), {})
+    check(roads, [j])
+    for name in ("asphalt", "verge"):
+        v, _ = mesh(j, name)
+        want = 100 + 0.06 * (v[:, 0] + j["centre"][0]) - 0.03 * (v[:, 2] + j["centre"][2]) - j["centre"][1]
+        assert np.abs(v[:, 1] - want).max() < 0.45                      # quer liegen die Straßen waagrecht, dazwischen gleicht die Fläche aus
+    main = [n for n in j["nodes"] if roads[n["road"]]["type"] == "country"]
+    assert all(abs(abs(n["direction"][1]) - 0.03) < 0.002 for n in main)
+
+
+def test_change_of_surface_and_width():
+    roads, (j,) = connect_streets([street(1, [(-100, 0), (0, 0)], [1, 0], "country"), street(2, [(0, 0), (100, 0)], [0, 2], "gravel")], {})
+    check(roads, [j])
+    assert {"asphalt", "gravel", "verge", "gravel_edge", "line"} <= set(j["meshes"]) and len(j["nodes"]) == 2
+
+
+def test_exit_leaves_the_right_lane():
+    out = [(0, 2.25), (60, 4), (120, 12), (180, 30), (240, 60)]         # beginnt auf der rechten Spur
+    roads = [street(1, [(-300, 0), (0, 0), (400, 0)], [1, 0, 2], "motorway2", True), street(2, out, [0, 3], "ramp", True)]
+    roads, (j,) = connect_streets(roads, {})
+    check(roads, [j])
+    assert len(j["nodes"]) == 3 and links(j) == {(a, b) for a, b, _ in paths(j)} and len(paths(j)) == 3      # zwei Spuren geradeaus, eine hinaus
+    lanes = {i: l for i, l in enumerate(j["lanes"]) if l["in"]}
+    (k, into), = lanes.items()
+    off = next(i for i, n in enumerate(j["nodes"]) if roads[n["road"]]["osm"] == [2])
+    assert len(into["in"]) == 2 and {a[1] for a in _ends(j, into["in"][0])} == {o for o in range(3) if o not in (k, off)}
+    assert off in {a[1] for a in _ends(j, into["in"][1])}
+
+
+def _ends(j, first):
+    """Spuren hinaus, zu denen eine Spur hinein führt: (Kurve, Knoten)."""
+    res, stack = set(), [first]
+    while stack:
+        k = stack.pop()
+        stack += j["curves"][k]["next"]
+        res |= {(k, o) for o, l in enumerate(j["lanes"]) if k in l["out"]}
+    return res
+
+
+def test_tight_bend_becomes_a_corner():
+    roads, (j,) = connect_streets([street(1, [(0, -60), (0, 0), (60, 0)], [1, 2, 3])], {})
+    check(roads, [j])
+    assert j["osm"] == [] and len(j["nodes"]) == 2 and len(roads) == 2
+    roads, js = connect_streets([street(1, [(0, -60), (0, 0), (20, 60)], [1, 2, 3], "trail")], {})      # Pfade knicken, ohne sich zu überschlagen
+    assert len(js) <= 1
+
+
+def test_map_points_reach_every_arm():
+    for streets in (star((0, 90, 200)), star((0, 45, 90, 135, 180, 270))):
+        _, (j,) = connect_streets(streets, {})
+        p = j["map_points"]
+        for route in (True, False):
+            seen, stack = set(), [next(k for k, q in enumerate(p) if q["node"] == 0 and (q["route"] or not route))]
+            while stack:
+                k = stack.pop()
+                if k not in seen:
+                    seen.add(k)
+                    stack += p[k]["next"]
+            assert {p[k]["node"] for k in seen} >= set(range(len(j["nodes"])))
+        assert all(len(q["next"]) <= 6 and all(k in p[n]["next"] for n in q["next"]) for k, q in enumerate(p))
+
+
+def example():
+    """Kleine Karte für die Tests des Writers: drei Kreuzungen am Hang, zwei davon ohne Straße dazwischen, mit Schotter und Einbahnstraße."""
+    def ground(x, z):
+        return 10 + 0.04 * x - 0.02 * z
+    slope = {"height": lambda p: ground(p[:, 0], p[:, 1])}
+    roads, junctions = connect_streets([
+        street(1, [(-95, 0), (0, 0), (110, 0), (195, 0)], [10, 1, 2, 11], "country", **slope),
+        street(2, [(0, 0), (0, 24), (0, 90)], [1, 3, 12], **slope), street(3, [(0, 24), (60, 50)], [3, 13], **slope),
+        street(4, [(110, 0), (130, -85)], [2, 14], "gravel", **slope), street(5, [(95, 85), (110, 0)], [15, 2], "one_lane", True, **slope)], {})
+    for j in junctions:
+        del j["area"]
+    x, z = np.meshgrid(np.arange(-160, 270, 10.0), np.arange(-160, 170, 10.0))
+    heights = ground(x, z) + 1.5 * np.sin(x / 25) * np.cos(z / 30)
+    return {"format": FORMAT_NAME, "version": FORMAT_VERSION, "road_types": table(), "roads": roads, "junctions": junctions,
+            "terrain_grid": {"origin": [-160.0, -160.0], "cell": 10.0, "nx": x.shape[1], "nz": x.shape[0], "heights": np.round(heights, 2).ravel().tolist()}}
+
+
+def test_example_for_the_writer():
+    """Passt die Datei nicht mehr zum Generator, schreibt ``python -m tests.test_junctions`` sie neu."""
+    new, old = example(), json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    check(new["roads"], new["junctions"])
+    assert sum(n["direct"] is not None for j in new["junctions"] for n in j["nodes"]) == 2
+
+    def keys(v):
+        return {k: keys(w) for k, w in v.items()} if isinstance(v, dict) else keys(v[0]) if isinstance(v, list) and v else type(v).__name__
+    assert keys(old) == keys(new) and old["version"] == new["version"] and old["road_types"] == new["road_types"]
+    for a, b in zip(old["junctions"], new["junctions"], strict=True):
+        assert (a["name"], a["origin"], [(n["road"], n["direct"]) for n in a["nodes"]]) == (b["name"], b["origin"], [(n["road"], n["direct"]) for n in b["nodes"]])
+        assert np.allclose([n["position"] for n in a["nodes"]], [n["position"] for n in b["nodes"]], atol=0.02) and len(a["curves"]) == len(b["curves"])
+
+
+if __name__ == "__main__":
+    EXAMPLE.write_text(json.dumps(example(), separators=(",", ":")) + "\n", encoding="utf-8")

@@ -154,7 +154,10 @@ def add_crossings(input_path: str, roads: list, profile, projector, ground) -> i
                         _follow(res[-1], [(b, lines[id(b)]) for b in built[w["id"]]])
             return res
 
-        r["bridges"] = _joined([_longer(a, b, below(a, b), q, y, at, half_deck, s, profile.scale_v) for a, b in r["bridges"]])
+        # Am Ende einer Straße, an einer Kreuzung, bleibt nur die Brücke über einen Weg; Gewässer führen dort in einen Durchlass
+        spans = [(a, b, below(a, b)) for a, b in r["bridges"]]
+        r["bridges"] = _joined([_longer(a, b, lower, q, y, at, half_deck, s, profile.scale_v) for a, b, lower in spans
+                                if a > 1 and b < at[-1] - 1 or any(c["lowers"] for c in lower)])
         for a, b in r["bridges"]:
             r["crossings"] += below(a, b)
         count += len(r["crossings"])

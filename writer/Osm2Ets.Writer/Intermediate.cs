@@ -3,18 +3,21 @@ using System.Text.Json;
 
 namespace Osm2Ets.Writer;
 
-/// <summary>Zwischenformat von osm2ets (osm2ets/intermediate, Version 5: Landschaft und Straßen).</summary>
+/// <summary>Zwischenformat von osm2ets (osm2ets/intermediate): Landschaft, Straßen und Kreuzungen.</summary>
 public sealed class IntermediateFile
 {
     public const string ExpectedFormat = "osm2ets/intermediate";
-    public const int ExpectedVersion = 7;
+    public const int ExpectedVersion = 8;
 
     public string Format { get; set; } = "";
     public int Version { get; set; }
     public ProjectionInfo Projection { get; set; } = new();
     public TerrainGridEntry? TerrainGrid { get; set; }
-    /// <summary>Straßen, noch ohne Kreuzungen.</summary>
+    /// <summary>Straßentypen nach ihrem Namen (<see cref="RoadEntry.Type"/>).</summary>
+    public Dictionary<string, RoadTypeEntry> RoadTypes { get; set; } = [];
     public List<RoadEntry> Roads { get; set; } = [];
+    /// <summary>Kreuzungen als eigene Prefabs.</summary>
+    public List<JunctionEntry> Junctions { get; set; } = [];
     public List<ForestEntry> Forests { get; set; } = [];
     public List<TreeRowEntry> TreeRows { get; set; } = [];
     public List<TreeEntry> Trees { get; set; } = [];
@@ -83,6 +86,37 @@ public sealed class TerrainGridEntry
     }
 }
 
+/// <summary>Straßentyp: Vorlage des Spiels (road_look) mit ihrem Querschnitt, gemessen ab der Vorlagenlinie (m).</summary>
+public sealed class RoadTypeEntry
+{
+    public string Template { get; set; } = "";
+    /// <summary>Lage der Mitte der durchgehenden Spuren, nach rechts positiv.</summary>
+    public double Centre { get; set; }
+    /// <summary>Ränder der Fahrbahn links und rechts (beide positiv).</summary>
+    public double Left { get; set; }
+    public double Right { get; set; }
+    /// <summary>Aussehen, Variante (Markierung) und Bankett der Vorlage.</summary>
+    public string Surface { get; set; } = "";
+    public string Variant { get; set; } = "";
+    public string Shoulder { get; set; } = "";
+    /// <summary>Breite des Banketts (m).</summary>
+    public double Rim { get; set; } = 1;
+    /// <summary>Belag einer Vorlage alter Bauart (road_material.sii).</summary>
+    public string Material { get; set; } = "";
+    /// <summary>Straßentyp auf Brücken, wenn die Vorlage keinen Überbau hat.</summary>
+    public string Deck { get; set; } = "";
+}
+
+/// <summary>Woran eine Straße anschließt: Knoten einer Kreuzung oder eine Straße, in die sie ohne Kreuzung übergeht.</summary>
+public sealed class RoadEndEntry
+{
+    public int? Junction { get; set; }
+    public int Node { get; set; }
+    public int? Road { get; set; }
+    /// <summary>Fahrtrichtung dort [x, y, z].</summary>
+    public double[]? Direction { get; set; }
+}
+
 /// <summary>Straße: Mitte der durchgehenden Spuren in Fahrtrichtung.</summary>
 public sealed class RoadEntry
 {
@@ -93,10 +127,11 @@ public sealed class RoadEntry
     public int Lanes { get; set; } = 2;
     /// <summary>Richtungsfahrbahn (sonst eine Fahrbahn für beide Richtungen).</summary>
     public bool Oneway { get; set; } = true;
-    /// <summary>Befestigt (Asphalt, Pflaster), sonst Schotter.</summary>
-    public bool Paved { get; set; } = true;
-    /// <summary>Unbefestigt auf Erde oder Gras statt Schotter.</summary>
-    public bool Ground { get; set; }
+    /// <summary>Straßentyp, Name in <see cref="IntermediateFile.RoadTypes"/>.</summary>
+    public string Type { get; set; } = "";
+    /// <summary>Anschlüsse am Anfang und am Ende (null: freies Ende).</summary>
+    public RoadEndEntry? Start { get; set; }
+    public RoadEndEntry? End { get; set; }
     /// <summary>OSM-Punkte [x, z], nur zur Kontrolle.</summary>
     public List<double[]> Points { get; set; } = [];
     /// <summary>Glatte Mitte der durchgehenden Spuren, gleichmäßig etwa alle 5 m [x, y, z].</summary>
@@ -105,6 +140,103 @@ public sealed class RoadEntry
     public List<double[]> Bridges { get; set; } = [];
     /// <summary>Wege, Gleise und Gewässer unter den Brücken.</summary>
     public List<CrossingEntry> Crossings { get; set; } = [];
+}
+
+/// <summary>Kreuzung als eigenes Prefab. Alle Punkte außer <see cref="Rim"/> gelten ab <see cref="Centre"/>, die Achsen sind die der Karte.</summary>
+public sealed class JunctionEntry
+{
+    /// <summary>Kennung, auch der Name der Dateien.</summary>
+    public string Name { get; set; } = "";
+    public long[] Osm { get; set; } = [];
+    public double[] Centre { get; set; } = [0, 0, 0];
+    /// <summary>Knoten, nach dem das Spiel das Prefab ausrichtet; dort endet eine Straße oder schließt eine andere Kreuzung an.</summary>
+    public int Origin { get; set; }
+    /// <summary>Knoten an den Mündungen, im Uhrzeigersinn.</summary>
+    public List<JunctionNodeEntry> Nodes { get; set; } = [];
+    /// <summary>Außenkante des Banketts um die ganze Kreuzung [x, y, z] in Spielkoordinaten, im Uhrzeigersinn.</summary>
+    public List<double[]> Rim { get; set; } = [];
+    /// <summary>Netze: asphalt, gravel, verge (Bankett), edge und gravel_edge (ausgefranster Rand), line (Linien).</summary>
+    public Dictionary<string, MeshEntry> Meshes { get; set; } = [];
+    public List<JunctionCurveEntry> Curves { get; set; } = [];
+    /// <summary>Je Knoten die Kurven der Spuren hinein und hinaus, von links nach rechts.</summary>
+    public List<JunctionLanesEntry> Lanes { get; set; } = [];
+    public List<NavNodeEntry> NavNodes { get; set; } = [];
+    /// <summary>Stellen, an denen sich Wege teilen, vereinen oder kreuzen: Kurve, Weg darauf, Radius, Merkmale.</summary>
+    public List<double[]> Conflicts { get; set; } = [];
+    public List<MapPointEntry> MapPoints { get; set; } = [];
+}
+
+/// <summary>Mündung: Knoten auf der Vorlagenlinie der Straße dahinter.</summary>
+public sealed class JunctionNodeEntry
+{
+    public double[] Position { get; set; } = [0, 0, 0];
+    /// <summary>Richtung in die Kreuzung hinein, Länge 1.</summary>
+    public double[] Direction { get; set; } = [0, 0, 1];
+    /// <summary>Straße, die hier beginnt oder endet.</summary>
+    public int? Road { get; set; }
+    /// <summary>Kreuzung und Knoten, die hier direkt anschließen.</summary>
+    public int[]? Direct { get; set; }
+    /// <summary>Außenkante des Banketts von der rechten Seite dieses Knotens (hineinwärts gesehen) bis zum nächsten.</summary>
+    public List<double[]> Terrain { get; set; } = [];
+}
+
+/// <summary>Netz: je Punkt <see cref="Stride"/> Zahlen – x, y, z, u, v, beim Bankett dazu u und v des Grases und die Deckung (0…255).</summary>
+public sealed class MeshEntry
+{
+    public float[] Vertices { get; set; } = [];
+    public int Stride { get; set; } = 5;
+    public int[] Triangles { get; set; } = [];
+}
+
+/// <summary>Fahrlinie: Hermite-Kurve mit Tangenten von der Länge der Kurve.</summary>
+public sealed class JunctionCurveEntry
+{
+    public double[] P0 { get; set; } = [0, 0, 0];
+    public double[] D0 { get; set; } = [0, 0, 1];
+    public double[] P1 { get; set; } = [0, 0, 0];
+    public double[] D1 { get; set; } = [0, 0, 1];
+    public double Length { get; set; }
+    public int[] Next { get; set; } = [];
+    public int[] Previous { get; set; } = [];
+    /// <summary>Bitfelder: Knoten und Spuren am Ziel, Knoten und Spuren am Anfang.</summary>
+    public int[] Leads { get; set; } = [0, 0, 0, 0];
+    public int NavNode { get; set; }
+    public int Blinker { get; set; }
+    public int Priority { get; set; }
+}
+
+public sealed class JunctionLanesEntry
+{
+    public int[] In { get; set; } = [];
+    public int[] Out { get; set; } = [];
+}
+
+/// <summary>Knoten im Netz fürs Navi: physical (Knoten des Prefabs) oder lane (Spur hinein, Nummer der Kurve).</summary>
+public sealed class NavNodeEntry
+{
+    public string Type { get; set; } = "physical";
+    public int Index { get; set; }
+    public List<NavConnectionEntry> Connections { get; set; } = [];
+}
+
+public sealed class NavConnectionEntry
+{
+    public int To { get; set; }
+    public double Length { get; set; }
+    public int[] Curves { get; set; } = [];
+}
+
+/// <summary>Punkt der Übersichtskarte.</summary>
+public sealed class MapPointEntry
+{
+    public double[] Position { get; set; } = [0, 0, 0];
+    /// <summary>Knoten, an dem der Punkt liegt.</summary>
+    public int? Node { get; set; }
+    /// <summary>Gehört zur Linie der Route.</summary>
+    public bool Route { get; set; }
+    public bool Oneway { get; set; }
+    public int Bend { get; set; }
+    public int[] Next { get; set; } = [];
 }
 
 /// <summary>Was unter einer Brücke hindurchführt.</summary>

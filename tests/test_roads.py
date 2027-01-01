@@ -26,20 +26,23 @@ def test_through_lanes():
 
 
 def test_ways_join_to_one_road(tmp_path, profile):
-    nodes = {k: pt(-600 + 300 * k, 0) for k in range(5)}
-    mw = {"highway": "motorway", "ref": "A 1", "oneway": "yes"}
-    ways = [(1, [0, 1], {**mw, "lanes": "2"}),
-            (2, [1, 2], {**mw, "lanes": "3", "placement": "right_of:1"}),     # Ausfädelspur teilt die Straße nicht
-            (3, [2, 3], {**mw, "lanes": "2", "bridge": "yes"}),
-            (4, [3, 4], {**mw, "lanes": "3"}),                                 # andere Spurzahl: neue Straße
-            (5, [1, 0], {"highway": "primary"})]
+    nodes = {k: pt(x, 0) for k, x in enumerate((-600, -300, 0, 100, 160, 300, 600))}
+    nodes.update({20: pt(130, -200), 21: pt(130, 200)})
+    mw = {"highway": "motorway", "ref": "A 1", "oneway": "yes", "lanes": "2"}
+    ways = [(1, [0, 1], mw), (2, [1, 2], {**mw, "lanes": "3", "placement": "right_of:1"}),      # Ausfädelspur teilt die Straße nicht
+            (3, [2, 3], mw), (4, [3, 4], {**mw, "bridge": "yes"}), (5, [4, 5], mw),
+            (6, [5, 6], {**mw, "lanes": "3"}),                                                  # andere Spurzahl: neue Straße
+            (7, [20, 21], {"highway": "secondary"})]
     m = _build(tmp_path, profile, nodes, ways)
-    a, b = sorted(m["roads"], key=lambda r: r["osm"])
-    assert a["osm"] == [1, 2, 3] and a["lanes"] == 2 and b["osm"] == [4] and b["lanes"] == 3
-    (von, bis), = a["bridges"]
-    assert abs(von - 600) < 2 and abs(bis - 900) < 2 and not b["bridges"]
-    # die zweite Straße beginnt genau am Ende der ersten
-    assert np.allclose(a["line"][-1], b["line"][0], atol=0.02)
+    roads = [r for r in m["roads"] if r["ref"] == "A 1"]
+    assert [(r["type"], r["lanes"]) for r in roads] == [("motorway2", 2), ("motorway2x", 2), ("motorway2", 2), ("motorway3", 3)]
+    assert all(r["osm"] == [1, 2, 3, 4, 5] for r in roads[:3]) and roads[3]["osm"] == [6]
+    # wo sich der Querschnitt ändert, liegt ein Prefab mit zwei Armen; die Straßen dazwischen hängen daran
+    assert [len(j["nodes"]) for j in m["junctions"]] == [2, 2, 2]
+    assert [(r["start"] and r["start"]["junction"], r["end"] and r["end"]["junction"]) for r in roads] == [(None, 0), (0, 1), (1, 2), (2, None)]
+    (a, b), = roads[2]["bridges"]
+    x0 = roads[2]["line"][0][0]
+    assert abs(x0 + a - 100) < 2 and abs(x0 + b - 160) < 2 and not any(r["bridges"] for r in roads if r is not roads[2])
 
 
 def test_line_is_smooth_and_close():
@@ -97,41 +100,53 @@ def _by(m, i):
     return [r for r in m["roads"] if i in r["osm"]]
 
 
-def test_minor_roads_end_beside_the_major_one(tmp_path, profile):
-    nodes = {1: pt(-300, 0), 2: pt(0, 0), 3: pt(300, 0), 4: pt(0, 200), 5: pt(0, -200), 6: pt(-300, 9), 7: pt(300, 9)}
-    ways = [(1, [1, 2, 3], {"highway": "secondary"}), (2, [4, 2, 5], {"highway": "residential"}),
-            (3, [6, 7], {"highway": "track"})]                              # 9 m daneben: Platz genug, 4 m: nicht
-    m = _build(tmp_path, profile, nodes, ways)
-    assert len(_by(m, 1)) == 1 and len(_by(m, 2)) == 2
-    for r in _by(m, 2):                                                     # Rand 6,25 m neben der Mitte
-        assert 6.25 <= min(abs(p[2]) for p in r["line"]) < 9
-    assert sum(len(r["line"]) for r in _by(m, 3)) > 100
-    nodes.update({6: pt(-300, 4), 7: pt(300, 4)})
-    assert not _by(_build(tmp_path, profile, nodes, ways), 3)
+def test_roads_meet_in_a_junction(tmp_path, profile):
+    nodes = {1: pt(-300, 0), 2: pt(0, 0), 3: pt(300, 0), 4: pt(0, 200), 5: pt(0, -200)}
+    ways = [(1, [1, 2, 3], {"highway": "secondary"}), (2, [4, 2, 5], {"highway": "residential"}), (3, [6, 7], {"highway": "track"})]
+    for gap in (9, 5, 2):                       # Feldweg daneben: Platz genug; rückt ab, bis beide passen; viel zu nah
+        nodes.update({6: pt(-300, gap), 7: pt(300, gap)})
+        m = _build(tmp_path, profile, nodes, ways)
+        j, = [j for j in m["junctions"] if 2 in j["osm"]]
+        assert len(j["nodes"]) == 4 and len(_by(m, 1)) == 2 and len(_by(m, 2)) == 2
+        for r in _by(m, 2):                     # Rand 6,25 m neben der Mitte, dazu die Ecke
+            assert 6.25 <= min(abs(p[2]) for p in r["line"]) < 20
+        beside = np.vstack([r["line"] for r in _by(m, 3)]) if gap > 2 else []
+        assert bool(_by(m, 3)) == (gap > 2) and (gap == 2 or len(beside) > 80 and np.abs(beside[:, 2] + beside[:, 0] / 30).min() > 8.9)
 
 
-def test_ramp_ends_where_it_meets_the_motorway(tmp_path, profile):
+def test_close_carriageways_move_apart(tmp_path, profile):
+    nodes = {1: pt(-400, 0), 2: pt(400, 0), 3: pt(-400, 7.5), 4: pt(400, 7.5)}
+    road = {"highway": "secondary", "oneway": "yes", "lanes": "2"}
+    m = _build(tmp_path, profile, nodes, [(1, [1, 2], road), (2, [4, 3], road)])
+    (a,), (b,) = _by(m, 1), _by(m, 2)
+    gap = [min(math.dist(p, q) for q in a["line"]) for p in b["line"][20:-20]]
+    assert 9.5 < min(gap) and max(gap) < 10.5                                 # zwei Fahrbahnen von 9,5 m, in OSM 7,5 m auseinander
+
+
+def test_ramp_leaves_the_motorway_in_a_junction(tmp_path, profile):
     nodes = {1: pt(-600, 0), 2: pt(-200, 0), 3: pt(600, 0), 4: pt(100, -30), 5: pt(300, -150)}
     m = _build(tmp_path, profile, nodes, [(1, [1, 2, 3], {"highway": "motorway", "oneway": "yes"}),
                                           (2, [2, 4, 5], {"highway": "motorway_link", "oneway": "yes"})])
-    r, = _by(m, 2)
-    assert r["oneway"] and r["lanes"] == 1 and 9 + 5.5 < min(math.dist(p, r["line"][0]) for p in _by(m, 1)[0]["line"]) < 18
+    (r,), (j,) = _by(m, 2), m["junctions"]
+    assert r["type"] == "ramp" and r["start"]["junction"] == 0 and len(_by(m, 1)) == 2 and j["osm"] == [2]
+    # erst wo Fahrbahnen und Bankette nebeneinander passen, beginnt die Rampe als eigene Straße
+    assert 8 + 1 + 3.25 + 1 < min(math.dist(p, r["line"][0]) for p in _by(m, 1)[1]["line"]) < 18
     assert r["line"][0][0] < r["line"][-1][0]                                 # Fahrtrichtung bleibt
 
 
 def test_roundabout_is_built_round(tmp_path, profile):
-    ring = {k: pt(15 * math.cos(k * math.pi / 4), 15 * math.sin(k * math.pi / 4)) for k in range(1, 9)}
+    ring = {k: pt(25 * math.cos(k * math.pi / 4), 25 * math.sin(k * math.pi / 4)) for k in range(1, 9)}
     nodes = {**ring, 20: pt(300, 0), 21: pt(-300, 0)}
     tags = {"highway": "secondary", "junction": "roundabout"}
     m = _build(tmp_path, profile, nodes, [(1, [1, 2, 3, 4, 5], tags), (2, [5, 6, 7, 8, 1], tags),
                                           (3, [8, 20], {"highway": "secondary"}), (4, [4, 21], {"highway": "secondary"})])
-    a, b = _by(m, 1)                                                          # zwei Hälften, die aneinander anschließen
-    assert np.allclose(a["line"][-1], b["line"][0]) and np.allclose(b["line"][-1], a["line"][0])
+    a, b = _by(m, 1)                                                          # zwei Hälften zwischen den beiden Einmündungen
+    assert {(r["start"]["junction"], r["end"]["junction"]) for r in (a, b)} == {(0, 1), (1, 0)} and len(m["junctions"]) == 2
     radius = [math.hypot(p[0], p[2]) for r in (a, b) for p in r["line"]]
-    assert 13.5 < min(radius) and max(radius) < 16.5
+    assert 23.4 < min(radius) and max(radius) < 26.5
     for i in (3, 4):
         r, = _by(m, i)
-        assert 15 + 5.5 < min(math.hypot(p[0], p[2]) for p in r["line"]) < 24
+        assert 25 + 5.5 < min(math.hypot(p[0], p[2]) for p in r["line"]) < 45
 
 
 def test_line_does_not_swing_between_distant_points():
@@ -145,7 +160,7 @@ def test_paths_and_change_of_surface(tmp_path, profile):
     m = _build(tmp_path, profile, nodes, [(1, [1, 2], {"highway": "track", "tracktype": "grade5"}), (2, [2, 3], {"highway": "service", "service": "driveway"}),
                                           (3, [4, 5], {"highway": "path"}), (4, [6, 7], {"highway": "footway"})])
     (a,), (b,), (c,), (d,) = (_by(m, i) for i in (1, 2, 3, 4))
-    assert a["ground"] and not a["paved"] and b["paved"] and not c["paved"] and d["paved"]
+    assert [r["type"] for r in (a, b, c, d)] == ["earth", "narrow", "trail", "path"]
     ends = [(p, q) for p in (a["line"][0], a["line"][-1]) for q in (b["line"][0], b["line"][-1])]
     assert min(math.dist(p, q) for p, q in ends) < 0.05                       # der Belag wechselt ohne Lücke
 

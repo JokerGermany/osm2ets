@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Traffic inside a junction prefab: navigation curves, their connections, navigation nodes and conflicts (.ppd).
+"""Verkehr in einer Kreuzung: Fahrlinien, ihre Verbindungen, das Netz fürs Navi und die Stellen, an denen sie sich treffen (.ppd).
 
-Every lane that arrives gets a short entry curve, every lane that leaves an exit curve. Entry and exit are joined wherever a
-legal way through the junction exists: one-way roads and OSM turn restrictions are followed road by road along the inner roads.
-Limits of the game: at most 4 curves after and before each curve.
+Erlaubte Wege (Einbahnstraßen, Abbiegeverbote, Straße für Straße durch die inneren Straßen gesucht), die Spurwahl beim Abbiegen und die
+Regel, dass keine Spur ohne Anschluss bleibt, stammen von mattpadge (https://github.com/ffcro3),
+https://github.com/ffcro3/osm2ets/commit/e9a317a1abc7784142e494ff4cfb94a76f43b07a
+
+Jede Fahrlinie folgt der Mitte ihrer Spur auf der Straße, aus der sie kommt, und geht in einem Bogen auf die nächste über. Geradeaus
+führt jede Spur auf die, die neben oder vor ihr liegt; so verteilen sich auch an Anschlussstellen die Spuren von selbst. Alle Kurven liegen
+auf der Fläche der Kreuzung (Hermite wie im Spiel: Tangenten so lang wie die Kurve).
 """
 from __future__ import annotations
 
@@ -12,59 +16,70 @@ import heapq
 import math
 
 import numpy as np
+import shapely
+from scipy.spatial import cKDTree
 from shapely.geometry import LineString
 
-STRAIGHT = 35.0                     # up to this angle (degrees) a movement counts as straight on
-FOLLOW_INNER = 22.0                 # inner roads longer than this (roundabout, large junction) are followed along their axis
-MAX_LINKS, MAX_CURVES = 4, 240
-NO_BLINKER, RIGHT, LEFT = 0, 2, 3
-PRIORITY = {"straight": 12, "right": 10, "left": 4}
+from .junction_shape import Mouth, Shape
+from .junctions import MAX_NODES
+from .street import right_of
+
+STRAIGHT = 35.0                     # bis zu diesem Winkel (Grad) geht es geradeaus
+STUB = 1.0                          # gemeinsames Stück aller Wege an einem Knoten (m)
+NEXT_LANE = 3.4                     # so weit seitlich (m) darf die Spur liegen, auf der es geradeaus weitergeht
+MAX_LINKS, MAX_PARTS = 4, 7         # Nachfolger je Kurve; Kurven je Weg (eine Verbindung im Navi-Netz fasst acht, die letzte ist das Stück am Knoten)
+OFF, STEEP = 0.05, 0.04             # größte Abweichung einer Kurve von der Spurmitte und von der Fahrbahn (m)
+ASIDE = 0.3                         # so weit neben der Fahrbahn (m) lässt eine Verbindung sich verschmerzen
+MAX_CONFLICTS = 176                 # mehr Kreuzungspunkte hat kein Prefab des Spiels
+NO_BLINKER, RIGHT, LEFT = 0, 2, 4   # Werte wie in der .ppd
 
 
-def _hermite(p0, d0, p1, d1):
-    size, t = math.dist(p0, p1), np.linspace(0, 1, 25)[:, None]
-    for _ in range(4):
-        c = (2 * t**3 - 3 * t**2 + 1) * p0 + (t**3 - 2 * t**2 + t) * d0 * size + (-2 * t**3 + 3 * t**2) * p1 + (t**3 - t**2) * d1 * size
-        size = float(np.hypot(*np.diff(c, axis=0).T).sum())
-    return c, size
-
-
-def _angle(a, b):
-    """Turn from direction a to b in degrees, right positive."""
+def angle(a, b) -> float:
+    """Drehung von Richtung a nach b in Grad, rechts positiv."""
     return math.degrees(math.atan2(a[0] * b[1] - a[1] * b[0], a @ b))
 
 
-def _turn(g):
-    return "straight" if abs(g) < STRAIGHT else "right" if g > 0 else "left"
+def hermite(p0, d0, p1, d1, size: float, t: np.ndarray) -> np.ndarray:
+    t = t[:, None]
+    return (2 * t**3 - 3 * t**2 + 1) * p0 + (t**3 - 2 * t**2 + t) * d0 * size + (3 * t**2 - 2 * t**3) * p1 + (t**3 - t**2) * d1 * size
 
 
-BLINKER = {"straight": NO_BLINKER, "right": RIGHT, "left": LEFT}
+def curve(p0, d0, p1, d1) -> tuple[np.ndarray, float]:
+    """Kurve des Spiels zwischen zwei Punkten: Punkte darauf und ihre Länge."""
+    size, t = float(np.linalg.norm(p1 - p0)), np.linspace(0, 1, 17)
+    for _ in range(5):
+        c = hermite(p0, d0, p1, d1, size, t)
+        size = float(np.linalg.norm(np.diff(c, axis=0), axis=1).sum())
+    return c, size
 
 
-class _Ways:
-    """Legal ways through the inner roads of a junction."""
+# ---- erlaubte Wege (mattpadge) -------------------------------------------------------------------------------------------
 
-    def __init__(self, j, roads, mouths):
-        self.roads = roads
-        self.next = collections.defaultdict(list)
-        for k in j.inner:
-            e = roads[k]
-            self.next[e.a].append((e.b, e.length, k, 1))
-            if e.two_way:
-                self.next[e.b].append((e.a, e.length, k, -1))
-        self.ruled = any(roads[k].rules for k in (*j.inner, *(m[3] for m in mouths)))
+class Ways:
+    """Wege durch die inneren Straßen einer Kreuzung."""
 
-    def first(self, k, s):              # (node, next node) when a road is entered
-        e = self.roads[k]
+    def __init__(self, shape: Shape):
+        self.edges = {id(b.edge): b.edge for b in shape.bands}
+        self.next, self.every = collections.defaultdict(list), collections.defaultdict(list)         # erlaubte Richtungen, alle
+        for e in (b.edge for b in shape.bands if b.arm is None):
+            for a, to, s in ((e.a, e.b, 1), (e.b, e.a, -1)):
+                self.every[a].append((to, e.length, e, s))
+                if s > 0 or not e.oneway:
+                    self.next[a].append((to, e.length, e, s))
+        self.ruled = any(e.rules for e in self.edges.values())
+
+    @staticmethod
+    def first(e, s):                    # (Knoten, nächster Knoten) am Anfang der Straße
         return (e.a, e.after_a) if s > 0 else (e.b, e.before_b)
 
-    def last(self, k, s):               # (node before, node) when it is left
-        return self.first(k, -s)[::-1]
+    @classmethod
+    def last(cls, e, s):                # (Knoten davor, Knoten) an ihrem Ende
+        return cls.first(e, -s)[::-1]
 
-    def allowed(self, way, new):
-        for i, (k, s) in enumerate(way):
-            for arrival, only, inner, to in self.roads[k].rules:
-                if arrival != self.last(k, s):
+    def allowed(self, way, new) -> bool:
+        for i, (e, s) in enumerate(way):
+            for arrival, only, inner, to in e.rules:
+                if arrival != self.last(e, s):
                     continue
                 hit = self.first(*new) in to
                 if inner is None:
@@ -75,152 +90,429 @@ class _Ways:
                     return False
         return True
 
-    def find(self, mi, mo, rules=True):
-        """Inner roads between the arms mi and mo [(road, direction)], None if there is no (legal) way."""
-        goal, heap, seen, n = (mo[3], mo[4]), [(0.0, 0, ((mi[3], -mi[4]),))], set(), 0
+    def find(self, mi: Mouth, mo: Mouth, rules: bool = True, oneway: bool = True):
+        """Innere Straßen zwischen zwei Armen [(Straße, Richtung)]; None: kein (erlaubter) Weg. Auch gegen Verbote und Einbahnstraßen: ``rules``,
+        ``oneway`` falsch."""
+        goal, heap, seen, n = (mo.edge, mo.sign), [(0.0, 0, ((mi.edge, -mi.sign),))], set(), 0
         rules = rules and self.ruled
         while heap:
             size, _, way = heapq.heappop(heap)
             here = self.last(*way[-1])[1]
             if here == self.first(*goal)[0] and (not rules or self.allowed(way, goal)):
-                return way[1:]
-            if way[-1] in seen and len(way) > 1:
+                return list(way[1:])
+            key = (id(way[-1][0]), way[-1][1])
+            if key in seen and len(way) > 1:
                 continue
-            seen.add(way[-1])
-            for _, w, k, s in self.next[here]:
-                if (k, -s) != way[-1] and (k, s) not in seen and (not rules or self.allowed(way, (k, s))):
+            seen.add(key)
+            for _, w, e, s in (self.next if oneway else self.every)[here]:
+                if (e is not way[-1][0] or s != -way[-1][1]) and (id(e), s) not in seen and (not rules or self.allowed(way, (e, s))):
                     n += 1
-                    heapq.heappush(heap, (size + w, n, way + ((k, s),)))
+                    heapq.heappush(heap, (size + w, n, way + ((e, s),)))
         return None
 
 
-def connect(j, roads, mouths, origin) -> dict:
-    """mouths: [(point, direction away from the junction, half width, road, +1 = the road starts here / -1 = it ends here)]"""
-    from .junctions import at, right_of
-    curves, lanes, links = [], [{"in": [], "out": []} for _ in mouths], []
+# ---- Spuren --------------------------------------------------------------------------------------------------------------
 
-    def new(p0, d0, p1, d1, kind, node):
-        p0, d0, p1, d1 = (np.asarray(q, float) for q in (p0, d0, p1, d1))
-        c, size = _hermite(p0, d0, p1, d1)
-        curves.append({"p0": p0, "d0": d0, "p1": p1, "d1": d1, "length": size, "next": [], "previous": [], "leads": [0, 0, 0, 0],
-                       "nav_node": 0, "blinker": NO_BLINKER, "priority": 0, "kind": kind, "node": node, "path": c})
-        return len(curves) - 1
+def lanes_of(mouth: Mouth) -> tuple[list, list]:
+    """Spuren in die Kreuzung hinein und hinaus: Abstand nach rechts in Fahrtrichtung, von links nach rechts."""
+    e = mouth.edge
+    along, against = list(e.type.lanes), [] if e.oneway else [-x for x in e.type.back]
+    return (against, along) if mouth.sign > 0 else (along, against)
 
-    def chain(*ids):
+
+class Rail:
+    """Mitte einer Spur auf einer Straße, alle 0,5 m; davor und dahinter gerade verlängert."""
+    BEYOND = 14.0
+
+    def __init__(self, edge, s0: float, s1: float, side):
+        """Von s0 bis s1 auf der Linie der Straße (auch rückwärts), ``side`` m (oder je Stelle) rechts in Fahrtrichtung."""
+        n = max(2, int(abs(s1 - s0) / 0.5) + 1)
+        s = np.linspace(s0, s1, n)
+        p, d = edge.street.at(s)
+        d = d[:, [0, 2]] * (1 if s1 >= s0 else -1)
+        q = p[:, [0, 2]] + right_of(d) * np.broadcast_to(side(s) if callable(side) else side, n)[:, None]
+        t = d / np.maximum(np.hypot(*d.T), 1e-9)[:, None]
+        k = np.arange(0.5, self.BEYOND, 0.5)[:, None]
+        self.p = np.vstack([q[0] - k[::-1] * t[0], q, q[-1] + k * t[-1]])
+        step = np.hypot(*np.diff(self.p, axis=0).T)
+        self.s = np.concatenate([[0.0], np.cumsum(step)])
+        self.s -= self.s[len(k)]
+        self.length = float(self.s[len(k) + n - 1])
+
+    def at(self, s: float) -> tuple[np.ndarray, np.ndarray]:
+        def f(v):
+            return np.array([np.interp(v, self.s, self.p[:, 0]), np.interp(v, self.s, self.p[:, 1])])
+        d = f(s + 0.4) - f(s - 0.4)
+        return f(s), d / max(np.hypot(*d), 1e-9)
+
+
+def _meet(a: Rail, b: Rail) -> tuple[float, float] | None:
+    """Schnitt zweier Spuren (Wege auf beiden), dem Übergang am nächsten."""
+    p, q = a.p[:-1, None], b.p[None, :-1]
+    r, s = np.diff(a.p, axis=0)[:, None], np.diff(b.p, axis=0)[None]
+    den = r[..., 0] * s[..., 1] - r[..., 1] * s[..., 0]
+    w = q - p
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = (w[..., 0] * s[..., 1] - w[..., 1] * s[..., 0]) / den
+        u = (w[..., 0] * r[..., 1] - w[..., 1] * r[..., 0]) / den
+    i, j = np.nonzero((t >= 0) & (t <= 1) & (u >= 0) & (u <= 1))
+    if not len(i):
+        return None
+    sa = a.s[i] + t[i, j] * np.diff(a.s)[i]
+    sb = b.s[j] + u[i, j] * np.diff(b.s)[j]
+    k = int((np.abs(a.length - sa) + np.abs(sb)).argmin())
+    return float(sa[k]), float(sb[k])
+
+
+def _path(rails: list, radius: float) -> list:
+    """Weg über mehrere Spuren: Liste von Punktfolgen; wo zwei sich schneiden, ein Bogen, sonst ein sanfter Spurwechsel.
+    Rückgabe: [(Punkt, Richtung)] an den Stützstellen und dazwischen je die Punkte der Spur oder None für einen Bogen."""
+    cuts = []                                # je Übergang: bis wohin die eine, ab wo die andere Spur gilt
+    for k, (a, b) in enumerate(zip(rails, rails[1:])):
+        # innere Straßen teilen sich die Übergänge an beiden Enden
+        room_a = a.length - STUB if k == 0 else a.length / 2
+        room_b = b.length - STUB if k == len(rails) - 2 else b.length / 2
+        hit = _meet(a, b)
+        bend = 0.0
+        if hit:
+            bend = abs(angle(a.at(hit[0])[1], b.at(hit[1])[1]))
+        if hit and 12 < bend < 170:
+            want = max(3.0, radius * math.tan(math.radians(min(bend, 150)) / 2))
+            x, y = hit
+            ta, tb = min(want, x - (a.length - room_a)), min(want, room_b - y)
+            ta, tb = min(ta, 2 * max(tb, 1.0)), min(tb, 2 * max(ta, 1.0))
+            if ta > 0.5 and tb > 0.5:
+                cuts.append((x - ta, y + tb))
+                continue
+        gap = float(np.hypot(*(a.at(a.length)[0] - b.at(0.0)[0])))
+        need = max(2.0, 5.0 * gap)
+        cuts.append((a.length - min(need / 2, room_a), min(need / 2, room_b)))
+    pieces = []
+    for k, r in enumerate(rails):
+        lo = STUB if k == 0 else cuts[k - 1][1]
+        hi = r.length - STUB if k == len(rails) - 1 else cuts[k][0]
+        pieces.append((r, lo, hi))
+    return pieces
+
+
+class Traffic:
+    """Alle Kurven einer Kreuzung."""
+
+    def __init__(self, shape: Shape):
+        self.shape = shape
+        self.curves: list = []
+        order = shape.order
+        if len(order) > MAX_NODES:           # die kleineren berühren nur die Fläche; eine Straße hinein und eine hinaus muss bleiben
+            rank = sorted(order, key=lambda i: (shape.mouths[i].edge.type.kind != "asphalt", shape.mouths[i].edge.number))
+            for hinein in (0, 1):
+                if not any(lanes_of(shape.mouths[i])[hinein] for i in rank[:MAX_NODES]):
+                    first = next((i for i in rank if lanes_of(shape.mouths[i])[hinein]), None)
+                    rank = rank if first is None else [first] + [i for i in rank if i != first]
+            order = [i for i in order if i in rank[:MAX_NODES]]
+        self.nodes = [shape.mouths[i] for i in order]
+        self.lanes = [{"in": [], "out": []} for _ in self.nodes]
+        self.links: list = []                # (Kurve hinein, Arm, Spur, Arm, Spur, [Kurven ... Kurve hinaus])
+        main = min(m.edge.number for m in self.nodes)
+        self.main = {i for i, m in enumerate(self.nodes) if m.edge.number == main}
+        if len(self.main) == 1:              # die wichtigste Straße endet hier: ihre beste Fortsetzung hat mit ihr Vorfahrt
+            i, = self.main
+            on = [(abs(angle(-m.out, self.nodes[i].out)), k) for k, m in enumerate(self.nodes) if k != i]
+            if on and min(on)[0] < STRAIGHT:
+                self.main.add(min(on)[1])
+        self._stubs()
+        self._connect()
+        self._navigation()
+        self._conflicts()
+
+    # ---- Kurven ----------------------------------------------------------------------------------------------------------
+
+    def _lift(self, p: np.ndarray, d: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Punkt und Richtung [x, z] auf die Fläche der Kreuzung legen."""
+        y = self.shape.y(np.vstack([p, p - d * 0.5, p + d * 0.5]))
+        v = np.array([d[0], y[2] - y[1], d[1]])
+        return np.array([p[0], y[0], p[1]]), v / np.linalg.norm(v)
+
+    def _add(self, p0, d0, p1, d1, **more) -> int:
+        c, size = curve(p0, d0, p1, d1)
+        self.curves.append({"p0": p0, "d0": d0, "p1": p1, "d1": d1, "length": size, "next": [], "previous": [], "leads": [0, 0, 0, 0],
+                            "nav_node": 0, "blinker": NO_BLINKER, "priority": 0, "path": c, **more})
+        return len(self.curves) - 1
+
+    def _chain(self, *ids) -> None:
         for a, b in zip(ids, ids[1:]):
-            curves[a]["next"].append(b)
-            curves[b]["previous"].append(a)
+            self.curves[a]["next"].append(b)
+            self.curves[b]["previous"].append(a)
 
-    for i, (p, d, _, k, sent) in enumerate(mouths):
-        e, p, d = roads[k], p - origin, np.asarray(d)
-        if e.two_way or sent < 0:
-            for x in e.lanes:
-                q = p + right_of(-d) * x
-                lanes[i]["in"].append(new(q, -d, q - d, -d, "in", i))
-        if e.two_way or sent > 0:
-            for x in e.lanes:
-                q = p + right_of(d) * x
-                lanes[i]["out"].append(new(q - d, d, q, d, "out", i))
+    def _stubs(self) -> None:
+        """Je Spur an jedem Knoten ein kurzes Stück, das alle ihre Wege teilen; es liegt genau auf der Straße dahinter."""
+        for i, m in enumerate(self.nodes):
+            into, out = lanes_of(m)
+            inward = -m.slope
+            for x in into:
+                q = np.array([m.p[0], m.p[1], m.p[2]]) + np.array([-m.across[0], 0, -m.across[1]]) * x
+                p1, d1 = self._lift((q + inward * STUB)[[0, 2]], -m.out)
+                self.lanes[i]["in"].append(self._add(q, inward, p1, d1))
+            for x in out:
+                q = np.array([m.p[0], m.p[1], m.p[2]]) + np.array([m.across[0], 0, m.across[1]]) * x
+                p0, d0 = self._lift((q + inward * STUB)[[0, 2]], m.out)
+                self.lanes[i]["out"].append(self._add(p0, d0, q, m.slope))
 
-    ways = _Ways(j, roads, mouths)
-    n = range(len(mouths))
-    ends = [(np.asarray(m[1]), m) for m in mouths]
-    path = {(i, o): ways.find(mouths[i], mouths[o]) for i in n for o in n if lanes[i]["in"] and lanes[o]["out"]}
-    banned = {io for io, q in path.items() if q is None and ways.ruled and ways.find(mouths[io[0]], mouths[io[1]], False) is not None}
-
-    def link(ce, cs, i, li, o, lo, g, way=()):
-        """Curves from entry ce to exit cs."""
-        turn, a, b = _turn(g), curves[ce], curves[cs]
-        stops = [(a["p1"], a["d1"])]
-        if way and sum(roads[k].length for k, _ in way) > FOLLOW_INNER:
-            axis = np.vstack([roads[k].line if s > 0 else roads[k].line[::-1] for k, s in way]) - origin
-            size = float(np.hypot(*np.diff(axis, axis=0).T).sum())
-            stops += [at(axis, t) for t in np.linspace(6, size - 6, min(5, max(1, int(size // 12))))]
-        stops.append((b["p0"], b["d0"]))
-        ids = []
-        for (p0, d0), (p1, d1) in zip(stops, stops[1:]):
-            c = new(p0, d0, p1, d1, "middle", o)
-            curves[c].update(leads=[1 << o, 1 << lo, 1 << i, 1 << li], nav_node=o, blinker=BLINKER[turn], priority=PRIORITY[turn])
-            ids.append(c)
-        chain(ce, *ids, cs)
-        links.append((ce, i, o, [*ids, cs]))
-
-    for i in n:
-        go = [(_angle(-ends[i][0], ends[o][0]), o, path[(i, o)]) for o in n if o != i and path.get((i, o)) is not None]
-        if not go:
-            continue
-        arrive = lanes[i]["in"]
-        for li, ce in enumerate(arrive):    # left lane: left and straight, right lane: right and straight
-            use = [v for v in go if abs(v[0]) < STRAIGHT or len(arrive) == 1 or (v[0] >= STRAIGHT and li == len(arrive) - 1)
-                   or (v[0] <= -STRAIGHT and li == 0)] or [min(go, key=lambda v: abs(v[0]))]
-            for g, o, way in sorted(use, key=lambda v: abs(v[0]))[:MAX_LINKS]:
-                leave = lanes[o]["out"]
-                lo = len(leave) - 1 if g >= STRAIGHT or (len(arrive) == 1 and g > -STRAIGHT) else 0 if g <= -STRAIGHT else \
-                    min(len(leave) - 1, round(li * (len(leave) - 1) / (len(arrive) - 1)))
-                cs = leave[lo]
-                if len(curves[ce]["next"]) < MAX_LINKS and len(curves[cs]["previous"]) < MAX_LINKS and len(curves) < MAX_CURVES:
-                    link(ce, cs, i, li, o, lo, g, way)
-
-    # an exit lane nobody reaches stops the traffic behind it: feed it from the entry that fits best
-    for o in n:
-        for lo, cs in enumerate(lanes[o]["out"]):
-            if curves[cs]["previous"]:
+    def _rails(self, i: int, li: int, way: list, o: int, lo: int, shortest: float) -> list:
+        """Spuren eines Wegs: auf dem ersten Arm, auf den inneren Straßen ab ``shortest`` Metern, auf dem letzten Arm."""
+        res = []
+        m, n = self.nodes[i], self.nodes[o]
+        x, y = lanes_of(m)[0][li], lanes_of(n)[1][lo]
+        cut = self._cut(m)
+        res.append(Rail(m.edge, *((m.edge.s0 + cut, m.edge.s0) if m.sign > 0 else (m.edge.s1 - cut, m.edge.s1)), self._lane(m, x, y)))
+        for e, s in way:
+            if e.length < shortest:          # kurze Verbindungen schneidet der Bogen
                 continue
-            go = []
-            for i in n:
-                if i == o and any(lanes[z]["in"] and (z, o) not in banned for z in n if z != o):
-                    continue                # turning back only where nothing else arrives
-                if (i, o) in banned and not all((y, o) in banned for y in n if lanes[y]["in"]):
+            side = (e.type.lanes if s > 0 else [-x for x in e.type.back]) or (0.0,)
+            res.append(Rail(e, *((e.s0, e.s1) if s > 0 else (e.s1, e.s0)), side[min(len(side) - 1, lo)]))
+        cut = self._cut(n)
+        res.append(Rail(n.edge, *((n.edge.s0, n.edge.s0 + cut) if n.sign > 0 else (n.edge.s1, n.edge.s1 - cut)), self._lane(n, y, x)))
+        return res
+
+    def _lane(self, m: Mouth, own: float, other: float):
+        """Seitliche Lage einer Spur auf einem Arm; verzieht sich dort die Breite, beginnt sie am Knoten auf der Spur davor."""
+        taper = next(b.taper.get((b.number, b.sign)) for b in self.shape.bands if b.arm == m.arm)
+        if taper is None:
+            return own
+
+        def side(s):
+            u = np.clip(np.abs(s - (m.edge.s0 if m.sign > 0 else m.edge.s1)) / taper[1], 0, 1)
+            return other + (own - other) * u * u * (3 - 2 * u)
+        return side
+
+    def _cut(self, m: Mouth) -> float:
+        return float(min(self.shape.junction.cuts[m.arm], m.edge.length))
+
+    def _fit(self, rail: Rail, lo: float, hi: float) -> list:
+        """Stützstellen auf einer Spur, zwischen denen die Kurven dicht genug an ihr und an der Fahrbahn bleiben."""
+        stops, at = [lo], lo
+        while at < hi - 0.05:
+            size = hi - at
+            while size > 2.5:
+                (p0, d0), (p1, d1) = self._lift(*rail.at(at)), self._lift(*rail.at(at + size))
+                c, _ = curve(p0, d0, p1, d1)
+                want = np.array([rail.at(at + size * u)[0] for u in np.linspace(0, 1, 9)])
+                off = float(shapely.distance(LineString(c[:, [0, 2]]), shapely.points(want)).max())
+                high = np.abs(self.shape.y(c[:, [0, 2]]) - c[:, 1]).max()
+                if off < OFF and high < STEEP:
+                    break
+                size *= 0.7
+            at = min(hi, at + size)
+            if hi - at < 1.0:
+                at = hi
+            stops.append(at)
+        return stops
+
+    def _stops(self, i: int, li: int, rails: list, o: int, lo: int, radius: float) -> list:
+        """Stützstellen eines Wegs von Stück zu Stück an beiden Knoten: [(Punkt, Richtung)]."""
+        entry, leave = self.curves[self.lanes[i]["in"][li]], self.curves[self.lanes[o]["out"][lo]]
+        stops = []
+        for rail, a, b in _path(rails, radius):
+            stops += [self._lift(*rail.at(s)) for s in (self._fit(rail, a, b) if b - a > 0.3 else [(a + b) / 2])]
+        last = leave["p0"], leave["d0"]
+        clean = [(entry["p1"], entry["d1"])]
+        for p, d in stops:                   # zu kurze Stücke zusammenfassen
+            if np.linalg.norm(p - clean[-1][0]) > 0.8 and np.linalg.norm(p - last[0]) > 0.8:
+                clean.append((p, d))
+        clean.append(last)
+        full = []
+        for a, b in zip(clean, clean[1:]):   # enge Bögen in zwei Kurven
+            full.append(a)
+            if abs(angle(a[1][[0, 2]], b[1][[0, 2]])) > 100:
+                full.append(self._halfway(a, b))
+        full.append(clean[-1])
+        while len(full) - 1 > MAX_PARTS:     # zu viele: Die entfällt, ohne die sich der Weg am wenigsten ändert
+            def change(k):
+                old = LineString(np.vstack([curve(*full[k - 1], *full[k])[0], curve(*full[k], *full[k + 1])[0]])[:, [0, 2]])
+                return shapely.distance(old, shapely.points(curve(*full[k - 1], *full[k + 1])[0][:, [0, 2]])).max()
+            del full[min(range(1, len(full) - 1), key=change)]
+        return full
+
+    def _link(self, i: int, li: int, way: list, o: int, lo: int, turn: float, needed: bool = False) -> bool:
+        """Kurven von einer Spur hinein zu einer hinaus. Führt kein Weg über die Fahrbahn, entfällt die Verbindung (falsch), wenn sie nicht nötig ist."""
+        m, n = self.nodes[i], self.nodes[o]
+        radius = min(m.edge.type.corner, n.edge.type.corner) + (2 if turn > 0 else 4)
+        best = None
+        for share, shortest in ((1.0, 8.0), (0.7, 8.0), (1.0, 3.0), (0.6, 3.0), (0.4, 8.0), (0.35, 1.0)) if way else ((1.0, 8.0), (0.7, 8.0), (0.5, 8.0), (0.35, 8.0)):
+            stops = self._stops(i, li, self._rails(i, li, way, o, lo, shortest), o, lo, radius * share)
+            path = np.vstack([curve(*a, *b)[0] for a, b in zip(stops, stops[1:])])
+            off = float(shapely.distance(self.shape.polygon, shapely.points(path[:, [0, 2]])).max())
+            if best is None or off < best[0] - 0.02:
+                best = off, stops
+            if off < 0.05:                   # der weiteste Bogen, der auf der Fahrbahn bleibt
+                break
+        off, full = best
+        if off > ASIDE and not needed:
+            return False
+        straight = abs(turn) < STRAIGHT
+        main = (i in self.main) + (o in self.main)
+        priority = 12 if main == 2 else (11 if turn > 0 else 10) if i in self.main else 6 if straight else 5 if turn > 0 else 4
+        ids = [self._add(*a, *b, leads=[1 << o, 1 << lo, 1 << i, 1 << li], nav_node=o, priority=priority,
+                         blinker=NO_BLINKER if straight and main != 1 else RIGHT if turn > 0 else LEFT) for a, b in zip(full, full[1:])]
+        ce, cs = self.lanes[i]["in"][li], self.lanes[o]["out"][lo]
+        self._chain(ce, *ids, cs)
+        self.links.append((ce, i, li, o, lo, [*ids, cs]))
+        return True
+
+    def _halfway(self, a, b):
+        """Mitte eines Bogens von mehr als 100°."""
+        (p, d), (q, e) = ((x[0][[0, 2]], x[1][[0, 2]] / np.hypot(*x[1][[0, 2]])) for x in (a, b))
+        turn = math.radians(abs(angle(d, e)))
+        h = np.hypot(*(q - p)) / (2 * max(0.15, math.sin(turn / 2))) * 4 / 3 * math.tan(turn / 4)
+        u, v = p + d * h, q - e * h
+        g = q + v - u - p
+        return self._lift((p + 3 * u + 3 * v + q) / 8, g / max(np.hypot(*g), 1e-9))
+
+    # ---- Verbindungen ----------------------------------------------------------------------------------------------------
+
+    def _aside(self, i: int, o: int) -> np.ndarray:
+        """Seitlicher Abstand jeder Spur hinaus (o) von jeder Spur hinein (i), am Knoten zwischen beiden Armen."""
+        a, b = self.nodes[i], self.nodes[o]
+        pa, da = a.edge.out(a.sign, 0.0)
+        pb, db = b.edge.out(b.sign, 0.0)
+        d = db[0, [0, 2]] / np.hypot(*db[0, [0, 2]]) - da[0, [0, 2]] / np.hypot(*da[0, [0, 2]])
+        n = right_of(d if np.hypot(*d) > 0.1 else db[0, [0, 2]])
+        return np.array([[float((pb[0, [0, 2]] - pa[0, [0, 2]]) @ n) + y - x for y in lanes_of(b)[1]] for x in lanes_of(a)[0]])
+
+    def _connect(self) -> None:
+        ways, n = Ways(self.shape), range(len(self.nodes))
+        path = {(i, o): ways.find(self.nodes[i], self.nodes[o]) for i in n for o in n if self.lanes[i]["in"] and self.lanes[o]["out"]}
+        banned = {io for io, q in path.items() if q is None and ways.ruled and ways.find(self.nodes[io[0]], self.nodes[io[1]], False) is not None}
+        turn = {(i, o): angle(-self.nodes[i].out, self.nodes[o].out) for i in n for o in n}
+        todo, done = [], set()
+        for i in n:
+            go = [(turn[i, o], o) for o in n if o != i and path.get((i, o)) is not None and abs(turn[i, o]) < 165]
+            into = range(len(self.lanes[i]["in"]))
+            for g, o in go:
+                out = range(len(self.lanes[o]["out"]))
+                if abs(g) < STRAIGHT:
+                    far = np.abs(self._aside(i, o)) if not path[i, o] else np.abs(np.subtract.outer(np.linspace(0, 1, len(into)), np.linspace(0, 1, len(out)))) * 4.5
+                    pairs = {(li, int(far[li].argmin())) for li in into} | {(int(far[:, lo].argmin()), lo) for lo in out}
+                    pairs = {(li, lo) for li, lo in pairs if far[li, lo] < NEXT_LANE} or {min(pairs, key=lambda q: far[q])}
+                else:                        # rechts ab von der rechten Spur auf die rechte, links von der linken auf die linke
+                    pairs = {(len(into) - 1, len(out) - 1) if g > 0 else (0, 0)}
+                todo += [(abs(g), i, li, o, lo) for li, lo in pairs]
+
+        def room(i, li, o, lo):
+            return len(self.curves[self.lanes[i]["in"][li]]["next"]) < MAX_LINKS and len(self.curves[self.lanes[o]["out"][lo]]["previous"]) < MAX_LINKS
+        def fill(spare: bool) -> None:
+            """Verbindungen nach der Größe der Abbiegung setzen, erst nur für Spuren, die noch keine haben, dann alle übrigen (``spare``)."""
+            for q in sorted(todo):
+                _, i, li, o, lo = q
+                served = self.curves[self.lanes[i]["in"][li]]["next"] and self.curves[self.lanes[o]["out"][lo]]["previous"]
+                if (spare or not served) and room(i, li, o, lo) and q not in done:
+                    done.add(q)
+                    self._link(i, li, path[i, o], o, lo, turn[i, o])
+
+        def way(i, o):                       # ohne erlaubten Weg (in OSM enden dort nur Einbahnstraßen): der kürzeste über die Straßen
+            return path[i, o] if path.get((i, o)) is not None else ways.find(self.nodes[i], self.nodes[o], False, False) or []
+
+        def fit(i, li, o, lo):
+            legal = path.get((i, o)) is not None
+            return not legal, i == o, 0 if legal else len(way(i, o)), abs(turn[i, o]) // STRAIGHT, abs(self._aside(i, o)[li, lo]), i, li, o, lo
+
+        def serve(go) -> None:
+            """Für eine Spur ohne Verbindung die beste nehmen, möglichst eine auf der Fahrbahn."""
+            any(self._link(i, li, way(i, o), o, lo, turn[i, o] if i != o else -180.0, needed) for needed in (False, True) for *_, i, li, o, lo in sorted(go))
+        fill(False)
+        # eine Spur, auf die keiner führt, hielte den Verkehr dahinter an, und eine, auf der es nicht weitergeht, ebenso
+        for o in n:
+            for lo, cs in enumerate(self.lanes[o]["out"]):
+                if not self.curves[cs]["previous"]:
+                    serve([fit(i, li, o, lo) for i in n for li in range(len(self.lanes[i]["in"]))
+                           if room(i, li, o, lo) and ((i, o) not in banned or all((y, o) in banned for y in n if self.lanes[y]["in"]))])
+        for i in n:
+            for li, ce in enumerate(self.lanes[i]["in"]):
+                if not self.curves[ce]["next"]:
+                    serve([fit(i, li, o, lo) for o in n for lo in range(len(self.lanes[o]["out"])) if room(i, li, o, lo)])
+        fill(True)
+
+    def _navigation(self) -> None:
+        """Navi-Netz: ein Knoten je Arm und einer je Spur hinein."""
+        nav = [{"type": "physical", "index": i, "connections": []} for i in range(len(self.nodes))]
+        for i, m in enumerate(self.lanes):
+            for li, ce in enumerate(m["in"]):
+                to, lanes = {}, 0
+                for e, _, _, o, lo, ids in self.links:
+                    if e == ce:
+                        to.setdefault(o, ids)
+                        lanes |= 1 << lo
+                self.curves[ce].update(nav_node=len(nav), leads=[sum(1 << o for o in to), lanes, 1 << i, 1 << li])
+                nav[i]["connections"].append({"to": len(nav), "length": self.curves[ce]["length"], "curves": [ce]})
+                nav.append({"type": "lane", "index": ce, "connections": [
+                    {"to": o, "length": sum(self.curves[x]["length"] for x in ids), "curves": ids} for o, ids in to.items()]})
+            for lo, cs in enumerate(m["out"]):
+                come = [(j, lj) for _, j, lj, _, _, ids in self.links if ids[-1] == cs]
+                self.curves[cs].update(nav_node=i, leads=[1 << i, 1 << lo, sum({1 << j for j, _ in come}), sum({1 << lj for _, lj in come})])
+        self.nav = nav
+
+    def _conflicts(self) -> None:
+        """Stellen, an denen sich Wege teilen (0x1…), vereinen (0x2…) oder kreuzen; die erste jeder Gruppe trägt deren Größe."""
+        self.conflicts: list = []
+        paths = []
+        for _, i, li, o, lo, ids in self.links:
+            pts = np.vstack([self.curves[c]["path"] for c in ids[:-1]])
+            at = np.concatenate([np.linspace(0, self.curves[c]["length"], len(self.curves[c]["path"])) for c in ids[:-1]])
+            own = np.concatenate([np.full(len(self.curves[c]["path"]), c) for c in ids[:-1]])
+            paths.append((pts[:, [0, 2]], at, own, np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])))
+
+        def reach(group, end):               # so weit vom gemeinsamen Punkt liegen die Wege noch dicht beieinander
+            far = 3.0
+            for a in range(len(group)):
+                for b in range(a):
+                    (p, *_, s), (q, *_) = paths[group[a]], paths[group[b]]
+                    near = cKDTree(q).query(p)[0] < 2.6
+                    run = near[::-1] if end else near
+                    k = int(np.argmin(run)) if not run.all() else len(run) - 1
+                    far = max(far, float(s[-1] - s[len(s) - 1 - k] if end else s[k]))
+            return min(far, 45.0)
+        for key, end, flag in (((1, 2), False, 0x10000), ((3, 4), True, 0x20000)):
+            groups = collections.defaultdict(list)
+            for k, x in enumerate(self.links):
+                groups[x[key[0]], x[key[1]]].append(k)
+            for g in groups.values():
+                if len(g) > 1:
+                    r = reach(g, end)
+                    for z, k in enumerate(g):
+                        c = self.links[k][5][-2 if end else 0]
+                        self.conflicts.append([c, self.curves[c]["length"] if end else 0.0, r, 0 if z else flag | len(g) << 4])
+        crossings = []
+        for a in range(len(self.links)):
+            for b in range(a):
+                if self.links[a][1:3] == self.links[b][1:3] or self.links[a][3:5] == self.links[b][3:5]:
                     continue
-                g = _angle(-ends[i][0], ends[o][0])
-                go += [(path.get((i, o)) is None, abs(g) // STRAIGHT,
-                        abs(li / max(1, len(lanes[i]["in"]) - 1) - lo / max(1, len(lanes[o]["out"]) - 1)), g, i, li, ce)
-                       for li, ce in enumerate(lanes[i]["in"]) if len(curves[ce]["next"]) < MAX_LINKS]
-            if go:
-                *_, g, i, li, ce = min(go)
-                link(ce, cs, i, li, o, lo, g)
+                (p, at, own, _), (q, bt, owq, _) = paths[a], paths[b]
+                if (p.max(axis=0) < q.min(axis=0)).any() or (q.max(axis=0) < p.min(axis=0)).any():
+                    continue
+                hit = _crossing(p, q)
+                if hit:
+                    i, j = hit
+                    rank = max(self.curves[own[i]]["priority"], self.curves[owq[j]]["priority"])
+                    crossings.append((-rank, [int(own[i]), float(at[i]), 5.0, 0x20], [int(owq[j]), float(bt[j]), 5.0, 0]))
+        # reicht der Platz nicht, zählen zuerst die Wege mit Vorfahrt
+        for _, a, b in sorted(crossings, key=lambda x: x[0])[:max(0, (MAX_CONFLICTS - len(self.conflicts)) // 2)]:
+            self.conflicts += [a, b]
 
-    # an entry lane without a way on (everything ahead is one-way against it, banned or full) would stop the traffic, too:
-    # another legal exit, otherwise it turns back
-    for i in n:
-        for li, ce in enumerate(lanes[i]["in"]):
-            if curves[ce]["next"]:
-                continue
-            go = [(o == i, abs(_angle(-ends[i][0], ends[o][0])), o, lo, cs) for o in n if o == i or path.get((i, o)) is not None
-                  for lo, cs in enumerate(lanes[o]["out"]) if len(curves[cs]["previous"]) < MAX_LINKS]
-            if go:
-                _, _, o, lo, cs = min(go)
-                link(ce, cs, i, li, o, lo, _angle(-ends[i][0], ends[o][0]) if o != i else -180.0)
+    def entry(self) -> dict:
+        """Fürs Zwischenformat, Punkte in Spielkoordinaten."""
+        def r(v):
+            return [round(float(x), 4) for x in v]
+        return {"curves": [{"p0": r(c["p0"]), "d0": r(c["d0"]), "p1": r(c["p1"]), "d1": r(c["d1"]), "length": round(c["length"], 4), "next": c["next"],
+                            "previous": c["previous"], "leads": c["leads"], "nav_node": c["nav_node"], "blinker": c["blinker"], "priority": c["priority"]} for c in self.curves],
+                "lanes": self.lanes, "nav_nodes": self.nav, "conflicts": [[int(c), round(float(s), 3), round(float(r_), 2), int(f)] for c, s, r_, f in self.conflicts]}
 
-    # navigation nodes: one per arm, one per entry lane
-    nav = [{"type": "physical", "index": i, "connections": []} for i in n]
-    for i, m in enumerate(lanes):
-        for li, ce in enumerate(m["in"]):
-            to = {o: s for e, _, o, s in links if e == ce}
-            curves[ce].update(nav_node=len(nav), leads=[sum(1 << o for o in to), 1, 1 << i, 1 << li])
-            nav[i]["connections"].append({"to": len(nav), "length": curves[ce]["length"], "curves": [ce]})
-            nav.append({"type": "lane", "index": ce, "connections": [
-                {"to": o, "length": sum(curves[x]["length"] for x in s), "curves": s} for o, s in list(to.items())[:MAX_LINKS]]})
-        for li, cs in enumerate(m["out"]):
-            curves[cs].update(nav_node=i, leads=[1 << i, 1 << li, sum({1 << a for _, a, _, s in links if s[-1] == cs}), 1])
 
-    # conflicts: curves that fork (0x1....), merge (0x2....) or cross; the first of each group carries the count
-    conflicts = []
-    for c in curves:
-        for ids, flag, merge in ((c["next"], 0x10000, False), (c["previous"], 0x20000, True)):
-            if len(ids) > 1:
-                conflicts += [[k, curves[k]["length"] if merge else 0.0, 6.0, 0 if z else flag | len(ids) << 4] for z, k in enumerate(ids)]
-    middle = [i for i, c in enumerate(curves) if c["kind"] == "middle"]
-    for x, a in enumerate(middle):
-        for b in middle[x + 1:]:
-            p, q = curves[a], curves[b]
-            if set(p["previous"]) & set(q["previous"]) or set(p["next"]) & set(q["next"]) or b in p["next"] or a in q["next"]:
-                continue
-            la, lb = LineString(p["path"]), LineString(q["path"])
-            g = la.intersection(lb)
-            if not g.is_empty:
-                conflicts += [[a, la.project(g.centroid), 5.0, 0x20], [b, lb.project(g.centroid), 5.0, 0]]
-    for k, *_ in conflicts:
-        curves[k]["priority"] = curves[k]["priority"] or PRIORITY["left"]       # a curve with a conflict needs a priority
-    out = [{k: v.tolist() if isinstance(v, np.ndarray) else v for k, v in c.items() if k not in ("kind", "node", "path")} for c in curves]
-    return {"curves": out, "lanes": lanes, "nav_nodes": nav, "conflicts": conflicts, "links": [[i, o] for _, i, o, _ in links]}
+def _crossing(p: np.ndarray, q: np.ndarray) -> tuple[int, int] | None:
+    """Schnitt zweier Punktfolgen (Nummern der Punkte davor)."""
+    a, r, b, s = p[:-1, None], np.diff(p, axis=0)[:, None], q[None, :-1], np.diff(q, axis=0)[None]
+    den = r[..., 0] * s[..., 1] - r[..., 1] * s[..., 0]
+    w = b - a
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = (w[..., 0] * s[..., 1] - w[..., 1] * s[..., 0]) / den
+        u = (w[..., 0] * r[..., 1] - w[..., 1] * r[..., 0]) / den
+    i, j = np.nonzero((t >= 0) & (t <= 1) & (u >= 0) & (u <= 1))
+    return (int(i[0]), int(j[0])) if len(i) else None

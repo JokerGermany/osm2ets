@@ -23,6 +23,9 @@ var tests = new List<(string Name, Action Body)>
     ("Brücken: Überbau und Geländer, kurze in einem Stück, lange nur an den Enden mit Widerlager", BridgeBodies),
     ("Brücken: Durchfahrt frei, Stützen in gleichen Feldern neben den unteren Wegen", BridgePassage),
     ("Straßen: Landstraße, schmale Straße und Feldweg; unter einer Brücke frei und mit beiden Banketten", RoadBelowBridge),
+    ("Kreuzungen: Lage nach der Formel des Spiels, Knoten wie in der SCS-Karte, jede Straße hängt an ihrer Mündung", JunctionsInMap),
+    ("Kreuzungen: Gelände am Rand auf Höhe der Fläche, nie darüber, ohne Lücke bis ins Raster", JunctionTerrain),
+    ("Kreuzungen: Modell, Beschreibung und Definition im Mod, Material aus Modellen des Spiels", JunctionFiles),
     ("Wald: Waldwände an Rändern und Lichtungen, innen leer", ForestWalls),
     ("Baumreihe: Bögen an der Reihe, am Wasser unterbrochen", TreeRowAsCurve),
     ("Einzelbaum: Modell nach Gattung/Blattwerk/Höhe, skaliert; aus dem Wasser geschoben", SingleTrees),
@@ -71,10 +74,13 @@ static IntermediateFile Land(Func<float, float, float>? height = null)
         for (int i = 0; i < nx; i++) h[j * nx + i] = (height ?? LandHeight)(-100 + i * 10, -200 + j * 10);
     return new IntermediateFile
     {
-        Format = IntermediateFile.ExpectedFormat, Version = IntermediateFile.ExpectedVersion,
+        Format = IntermediateFile.ExpectedFormat, Version = IntermediateFile.ExpectedVersion, RoadTypes = Example().RoadTypes,
         TerrainGrid = new TerrainGridEntry { Origin = [-100, -200], Cell = 10, Nx = nx, Nz = nz, Heights = h },
     };
 }
+
+/// <summary>Karte aus tests/test_junctions.py (example): Landstraße nach Osten, drei Kreuzungen am Hang, zwei davon ohne Straße dazwischen.</summary>
+static IntermediateFile Example() => IntermediateFile.Load(Path.Combine(AppContext.BaseDirectory, "kreuzungen.json"));
 
 static IEnumerable<(Vector3 C, string Mat, bool NoGrass)> TerrainQuads(Map map)
 {
@@ -113,10 +119,10 @@ static void RejectsOtherFormats()
     try
     {
         string? Error(string json) { File.WriteAllText(path, json); try { IntermediateFile.Load(path); return null; } catch (InvalidDataException ex) { return ex.Message; } }
-        Check(Error("""{"format":"osm2ets/intermediate","version":1,"roads":[]}""")?.Contains("Formatversion 1") == true, "Fassung 1 angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":7}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
-        Check(Error("""{"format":"x","version":7}""")?.Contains("Format") == true, "fremdes Format angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":7,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
+        Check(Error("""{"format":"osm2ets/intermediate","version":7,"roads":[]}""")?.Contains("Formatversion 7") == true, "Fassung 7 angenommen");
+        Check(Error("""{"format":"osm2ets/intermediate","version":8}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
+        Check(Error("""{"format":"x","version":8}""")?.Contains("Format") == true, "fremdes Format angenommen");
+        Check(Error("""{"format":"osm2ets/intermediate","version":8,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
     }
     finally { File.Delete(path); }
 }
@@ -392,7 +398,7 @@ static void WaterwayInMap()
 /// <summary>Straße nach Osten im Bogen (Radius 600 m) mit fester Höhe; Brücke bei 200…260 m.</summary>
 static RoadEntry Curve600(float y, int lanes = 2, float shift = 0)
 {
-    var e = new RoadEntry { Osm = [1], Highway = "motorway", Ref = "A 1", Lanes = lanes, Bridges = [[200, 260]] };
+    var e = new RoadEntry { Osm = [1], Highway = "motorway", Ref = "A 1", Type = $"motorway{lanes}", Lanes = lanes, Bridges = [[200, 260]] };
     for (int k = 0; k <= 80; k++)
     {
         float a = k * 5 / 600f;
@@ -410,7 +416,7 @@ static void RoadOnLine()
         var (map, _) = MapWriter.Build(input);
         var roads = map.MapItems.Values.OfType<Road>().ToList();
         Check(roads.Count >= 4 && roads.Count(r => r.ForwardNode.ForwardItem is null) == 1, $"{roads.Count} Stücke hängen nicht zusammen");
-        float centre = Roads.LookFor(new RoadEntry { Highway = "motorway", Lanes = lanes }).Center, aside = 0;
+        float centre = Roads.Look.Of(input.RoadTypes, $"motorway{lanes}").Center, aside = 0;
         foreach (var r in roads)
             for (int k = 0; k <= 10; k++)
             {
@@ -431,7 +437,7 @@ static void RoadTerrain()
     input.Roads = [Curve600(8), other];
     var (map, _) = MapWriter.Build(input);
     var g = new Ground(map);
-    var index = new Roads.Index(input.Roads);
+    var index = new Roads.Index(input.Roads, input.RoadTypes);
     foreach (var e in input.Roads)
         for (int k = 4; k + 5 < e.Line.Count; k++)
         {
@@ -458,7 +464,7 @@ static void RoadTerrain()
 /// <summary>Gerade Straße nach Osten, x −60…460, z 0, Höhe 10, eine Brücke.</summary>
 static RoadEntry Straight(double from, double to, int lanes = 2) => new()
 {
-    Osm = [1], Highway = "motorway", Lanes = lanes, Bridges = [[from, to]],
+    Osm = [1], Highway = "motorway", Type = $"motorway{lanes}", Lanes = lanes, Bridges = [[from, to]],
     Line = [.. Enumerable.Range(0, 105).Select(k => new double[] { -60 + k * 5, 10, 0 })],
 };
 
@@ -469,7 +475,7 @@ static void BridgeBodies()
         var input = Land((x, z) => 0); input.Roads = [Straight(200, 230, lanes)];
         var decks = MapWriter.Build(input).Map.MapItems.Values.OfType<Road>().Where(r => r.Right.Terrain.Size == 0).ToList();
         Check(decks.Count == 1 && MathF.Abs(decks[0].Length - 30) < 0.1f, "kurze Brücke nicht in einem Stück");
-        var look = Roads.LookFor(new RoadEntry { Highway = "motorway", Lanes = lanes }); var (l, r) = (decks[0].Left.Railings, decks[0].Right.Railings);
+        var look = Roads.Look.Of(input.RoadTypes, $"motorway{lanes}"); var (l, r) = (decks[0].Left.Railings, decks[0].Right.Railings);
         Check(l.Models[1].Model.ToString() == (lanes == 2 ? "dlc_it_13" : "dlc_it_4") && l.Models[1].Offset == 0 && !l.CenterPartOnly, "Überbau");
         Check(MathF.Abs(l.Models[0].Offset - look.Left - 1) < 0.02f && MathF.Abs(r.Models[0].Offset - 9) < 0.02f, "Lage der Geländer");
     }
@@ -495,7 +501,7 @@ static void BridgePassage()
     var hoch = Land((x, z) => 0); var b = Straight(100, 240); b.Crossings = [new() { Kind = "secondary", Half = 5, Points = [[110, 3.8, -50], [110, 3.8, 50]] }];
     hoch.Roads = [b];
     var at = MapWriter.Build(hoch).Map.MapItems.Values.OfType<Sign>().Select(s => s.Node.Position).OrderBy(p => p.X).ToList();
-    Check(at.Count == 3 && at.All(p => MathF.Abs(p.X - 110) >= 6.7f && MathF.Abs(p.Z - 1.7f) < 0.05f), $"Stützen: {string.Join(" ", at)}");
+    Check(at.Count == 3 && at.All(p => MathF.Abs(p.X - 110) >= 6.7f && MathF.Abs(p.Z - 1.75f) < 0.05f), $"Stützen: {string.Join(" ", at)}");
     var ends = new List<float> { 40 }; ends.AddRange(at.Select(p => p.X)); ends.Add(180);
     Check(ends.Zip(ends.Skip(1)).All(p => p.Second - p.First <= 45.1f), "Feld zu lang");
 
@@ -509,13 +515,13 @@ static void BridgePassage()
 
 static void RoadBelowBridge()
 {
-    foreach (var (highway, paved, type, edge) in new[] { ("secondary", true, "ger1", 5.25f), ("service", true, "ger4", 2.4f), ("track", false, "blke27", 2.4f), ("footway", true, "un11_sw", 1.5f) })
+    foreach (var (highway, kind, type, edge) in new[] { ("secondary", "country", "ger1", 5.25f), ("service", "narrow", "ger4", 2.4f), ("track", "gravel", "blke27", 2.4f), ("footway", "path", "un11_sw", 1.5f) })
     {
         // untere Straße nach Süden, 6,5 m unter der Brücke und schräg; das Raster liegt auf Höhe der oberen Fahrbahn
         var input = Land((x, z) => 9.9f); var upper = Straight(200, 240);
         var lower = new RoadEntry
         {
-            Osm = [7], Highway = highway, Oneway = false, Paved = paved,
+            Osm = [7], Highway = highway, Oneway = false, Type = kind,
             Line = [.. Enumerable.Range(0, 61).Select(k => { float z = -150 + 5 * k; return new double[] { 160 + z * 0.4f, 3.5 + 0.08 * Math.Max(0, Math.Abs(z) - 20), z }; })],
         };
         upper.Crossings = [new() { Osm = "w7", Kind = highway, Half = edge + 1.5, Points = lower.Line }];
@@ -531,6 +537,114 @@ static void RoadBelowBridge()
                 Check(g.At(p) is { } y && y < q[1] + 0.02, $"{type}: Gelände {g.At(p) - q[1]:0.00} m über der Fahrbahn bei {p}");
             }
     }
+}
+
+static void JunctionsInMap()
+{
+    var input = Example(); var (map, result) = MapWriter.Build(input); var sites = result.Junctions;
+    static bool Near(Vector3 a, Vector3 b, float tol = 0.012f) => Vector3.Distance(a, b) < tol;
+    void Nodes(Map m, string when)
+    {
+        foreach (var s in sites)
+        {
+            // so stellt das Spiel ein Prefab auf: Ursprung der Karte · Kehrwert der Richtung des Ursprungs in der Beschreibung
+            var pf = (Prefab)m.MapItems[s.Placed!.Uid]; var d = Junctions.Descriptor(s); var o = d.Nodes[s.Entry.Origin];
+            var turn = pf.Nodes[0].Rotation * Quaternion.Inverse(MathEx.GetNodeRotation(o.Direction));
+            for (int i = 0; i < d.Nodes.Count; i++)
+            {
+                var n = pf.Nodes[s.Index(i)]; var at = s.World(new((float)s.Entry.Nodes[i].Position[0], (float)s.Entry.Nodes[i].Position[1], (float)s.Entry.Nodes[i].Position[2]));
+                Check(Near(pf.Nodes[0].Position + Vector3.Transform(d.Nodes[i].Position - o.Position, turn), n.Position) && Near(at, n.Position), $"{when}: {s.Unit} Knoten {i} liegt falsch");
+                var into = new Vector3((float)s.Entry.Nodes[i].Direction[0], (float)s.Entry.Nodes[i].Direction[1], (float)s.Entry.Nodes[i].Direction[2]);
+                var ahead = Vector3.Transform(-Vector3.UnitZ, n.Rotation);
+                // Straßen, die hier beginnen, schauen hinaus, alle anderen Knoten in die Kreuzung
+                bool starts = n.ForwardItem is Road, origin = i == s.Entry.Origin;
+                Check(MathF.Abs(Vector3.Dot(ahead, starts ? -into : into) - 1) < 1e-3f || n.ForwardItem is Prefab other && other != pf, $"{when}: {s.Unit} Knoten {i} schaut falsch");
+                if (origin) Check(n.IsRed && n.ForwardItem == pf && n.BackwardItem is Road or Prefab, $"{when}: {s.Unit} hängt an keiner Straße");
+                else Check(starts ? n.IsRed && n.BackwardItem == pf : n.ForwardItem == pf ? n.BackwardItem is Road or Prefab : n.BackwardItem == pf, $"{when}: {s.Unit} Knoten {i}");
+                Check(n.Parent.Nodes.Values.Count(q => Near(q.Position, n.Position)) == 1, $"{when}: zweiter Knoten an der Mündung {i} von {s.Unit}");
+            }
+        }
+    }
+    Check(sites.Count == 3 && map.MapItems.Values.OfType<Prefab>().Count() == 3, $"{sites.Count} Kreuzungen");
+    Nodes(map, "gebaut");
+    Check(map.Nodes.Values.Count(n => n is { ForwardItem: Prefab, BackwardItem: Prefab }) == 1, "zwei Kreuzungen hängen nicht direkt aneinander");
+    Check(map.Nodes.Values.Count(n => n.ForwardItem is Prefab && n.BackwardItem is Road || n.ForwardItem is Road && n.BackwardItem is Prefab) == input.Roads.Sum(r => (r.Start is null ? 0 : 1) + (r.End is null ? 0 : 1)), "Straße ohne Anschluss");
+    Kdop.Apply(map);
+    foreach (var s in sites)
+        Check(Kdop.Get(s.Placed!) is { } k && s.Entry.Rim.All(p => p[0] > k.Minimums[0] && p[0] < k.Maximums[0] && p[2] > k.Minimums[2] && p[2] < k.Maximums[2]), $"{s.Unit}: Begrenzungskörper zu klein");
+    var dir = Directory.CreateTempSubdirectory("osm2ets-kreuzungen").FullName;
+    try { map.Save(dir, "test", true); Nodes(Map.Open(Path.Combine(dir, "test.mbd")), "geladen"); }
+    finally { Directory.Delete(dir, true); Kdop.Reset(); }
+}
+
+static void JunctionTerrain()
+{
+    var input = Example(); var (map, result) = MapWriter.Build(input); var g = new Ground(map, result.Junctions);
+    var index = new Roads.Index(input.Roads, input.RoadTypes, input.Junctions);
+    foreach (var s in result.Junctions)
+    {
+        foreach (string name in Junctions.Surfaces)
+            if (s.Entry.Meshes.TryGetValue(name, out var m))
+                for (int i = 0; i < m.Triangles.Length; i += 3)
+                {
+                    var c = m.Triangles.Skip(i).Take(3).Aggregate(Vector3.Zero, (a, k) => a + new Vector3(m.Vertices[k * m.Stride], m.Vertices[k * m.Stride + 1], m.Vertices[k * m.Stride + 2])) / 3;
+                    var p = s.World(c);
+                    Check(g.At(new(p.X, p.Z)) is not { } y || y < p.Y + 0.03f, $"{s.Unit}: Gelände {g.At(new(p.X, p.Z)) - p.Y:0.00} m über der Fläche bei {p}");
+                }
+        var rim = s.Entry.Rim.Select(p => new Vector3((float)p[0], (float)p[1], (float)p[2])).ToList();
+        for (int i = 0; i < rim.Count; i++)
+        {
+            Vector3 a = rim[i], b = rim[(i + 1) % rim.Count], mid = (a + b) / 2; var d = Vector2.Normalize(new(b.X - a.X, b.Z - a.Z)); var n = new Vector2(d.Y, -d.X);
+            foreach (float far in new[] { 0.1f, 1, 3, 6, 12 })
+            {
+                var p = new Vector2(mid.X, mid.Z) + n * far;
+                if (index.Distance(p) < 0.05f) continue;                                 // auf einer Straße oder einer anderen Kreuzung
+                Check(g.At(p) is { } y && (far > 0.1f || MathF.Abs(y - mid.Y) < 0.1f), $"{s.Unit}: Gelände {far} m neben dem Rand bei {p}: {g.At(p)} statt {mid.Y}");
+            }
+        }
+    }
+}
+
+static void JunctionFiles()
+{
+    var sites = Example().Junctions.Select(j => new Junctions.Site(j)).ToList(); var m = Materials.BuiltIn;
+    var root = Directory.CreateTempSubdirectory("osm2ets-modelle").FullName; var dir = Path.Combine(root, "prefab2", "osm2ets");
+    try
+    {
+        Directory.CreateDirectory(dir); File.WriteAllText(Path.Combine(dir, "alt.pmd"), "");
+        Junctions.Write(root, sites, m);
+        Check(Directory.GetFiles(dir).Length == 9 && !File.Exists(Path.Combine(dir, "alt.pmd")), "Dateien");
+        var def = File.ReadAllText(Path.Combine(root, "def", "world", "prefab.osm2ets.sii"));
+        foreach (var s in sites)
+        {
+            string path = Path.Combine(dir, s.Entry.Name);
+            Check(def.Contains($"prefab_model : prefab.o2_{s.Entry.Name}\n") && def.Contains($"\"/prefab2/osm2ets/{s.Entry.Name}.ppd\""), "Definition");
+            var pieces = Junctions.Model(s, m); var model = TruckLib.Models.Model.Open(path + ".pmd");
+            Check(model.Parts.Count == 2 && model.Parts[0].Name.ToString() == ModelFile.Solid && model.Parts.Sum(p => p.Pieces.Count) == pieces.Count, "Teile des Modells");
+            Check(ModelFile.MaterialsOf(File.ReadAllBytes(path + ".pmd"), "default")!.SequenceEqual(pieces.Select(p => p.Material)) && ModelFile.MaterialsOf(File.ReadAllBytes(path + ".pmd"), "ger_1") is null, "Materialien");
+            foreach (var (want, got) in pieces.Zip(model.Parts.SelectMany(p => p.Pieces)))
+                Check(got.Vertices.Count == want.Vertices.Count && got.Triangles.Count * 3 == want.Triangles.Count && got.Vertices.Zip(want.Vertices).All(v => v.First.Position == v.Second.Position && v.First.Normal == v.Second.Normal) &&
+                      want.Vertices.All(v => MathF.Abs(v.Normal.Length() - 1) < 1e-3f), $"Netz {want.Material}");
+            // gespeicherte Beschreibung: Ursprung in der Mitte mit Blick nach −z, Kurven in beiden Richtungen verkettet
+            var d = TruckLib.Models.Ppd.PrefabDescriptor.Open(path + ".ppd"); var e = s.Entry;
+            Check(d.Nodes.Count == e.Nodes.Count && d.Nodes[e.Origin].Position == Vector3.Zero && d.Nodes[e.Origin].Direction == -Vector3.UnitZ, "Ursprung");
+            Check(d.NavCurves.Count == e.Curves.Count && d.NavCurves.Select((c, i) => (c, i)).All(c => c.c.NextLines.All(k => d.NavCurves[k].PreviousLines.Contains(c.i) && Vector3.Distance(d.NavCurves[k].StartPosition, c.c.EndPosition) < 0.01f)), "Fahrlinien");
+            Check(d.NavNodes.Count == e.NavNodes.Count && d.Intersections.Count == e.Conflicts.Count && d.MapPoints.Count == e.MapPoints.Count, "Navigation");
+            Check(d.Nodes.Zip(e.Nodes).All(n => n.First.TerrainPoints[0].Count == n.Second.Terrain.Count), "Geländekante");
+        }
+        // Die Materialien des Spiels stehen in den Modellen der Straßenvorlagen; fehlt eins, gelten die eingebauten
+        byte[] Template(params string[] names)
+        {
+            var pmd = ModelFile.Pmd([.. names.Select(n => new ModelFile.Piece(ModelFile.Visible, n, 1))]);
+            BitConverter.TryWriteBytes(pmd.AsSpan(64), ((Token)"ger_1").Value); return pmd;
+        }
+        byte[] Game(string p) => p.Contains("shoulder") ? Template("net", "edge", "verge") : p.Contains("ger_road") ? Template("line", "asphalt") : Template("0", "1", "2", "3", "gravel", "fringe");
+        Check(Materials.Find(Game) == new Materials("asphalt", "line", "verge", "edge", "gravel", "fringe", "net"), "Materialien des Spiels");
+        Check(Materials.Find(p => p.Contains("shoulder") ? null : Game(p)) is null && Materials.Find(_ => Template("nur", "zwei")) is null, "fehlendes Modell nicht bemerkt");
+        Junctions.Write(root, [], m);
+        Check(!Directory.Exists(dir) && !File.Exists(Path.Combine(root, "def", "world", "prefab.osm2ets.sii")), "Dateien eines früheren Laufs");
+    }
+    finally { Directory.Delete(root, true); }
 }
 
 static void ForestWalls()
@@ -730,16 +844,21 @@ sealed class Ground
     const float Cell = 20f;
     readonly Dictionary<(int, int), List<(Vector3 A, Vector3 B, Vector3 C)>> cells = [];
 
-    public Ground(Map map)
+    public Ground(Map map, IEnumerable<Junctions.Site>? sites = null)
     {
         // Geländestücke und Geländestreifen der Straßen (deren Reihe 0 am Fahrbahnrand fehlt)
-        var sides = map.MapItems.Values.OfType<Terrain>().SelectMany(t => new[] { (t.Node, S: t.Left.Terrain), (t.Node, S: t.Right.Terrain) })
-            .Concat(map.MapItems.Values.OfType<Road>().SelectMany(r => new[] { (r.Node, S: r.Left.Terrain), (r.Node, S: r.Right.Terrain) }));
-        foreach (var (node, side) in sides)
+        var sides = map.MapItems.Values.OfType<Terrain>().SelectMany(t => new[] { (t.Node, S: (EdgeTerrain)t.Left.Terrain), (t.Node, S: t.Right.Terrain) })
+            .Concat(map.MapItems.Values.OfType<Road>().SelectMany(r => new[] { (r.Node, S: (EdgeTerrain)r.Left.Terrain), (r.Node, S: r.Right.Terrain) }))
+            .Select(s => (s.Node, s.S, Edge: (Vector3[])[]))
+            // Reihe 0 der Kreuzungen steht in ihrer Beschreibung
+            .Concat((sites ?? []).SelectMany(s => s.Entry.Nodes.Select((n, i) => (Node: s.Placed!.Nodes[0], S: (EdgeTerrain)s.Placed.PrefabNodes[i].Terrain,
+                Edge: n.Terrain.Select(p => s.World(new((float)p[0], (float)p[1], (float)p[2]))).ToArray()))));
+        foreach (var (node, side, edge) in sides)
             if (side.Size > 0 && side.QuadData is var q)
             {
                 if (q.BrushMaterials[0].Name.ToString().StartsWith("wtr")) continue;
                 var at = q.Offsets.ToDictionary(o => ((int)o.X, (int)o.Y), o => node.Position + o.Data);
+                for (int i = 0; i < edge.Length; i++) at[(i, 0)] = edge[i];
                 for (int i = 0; i < q.Cols; i++)
                     for (int j = 0; j < q.Rows; j++)
                         if (at.TryGetValue((i, j), out var a) && at.TryGetValue((i + 1, j), out var b) && at.TryGetValue((i + 1, j + 1), out var c) && at.TryGetValue((i, j + 1), out var d))

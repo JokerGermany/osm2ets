@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Gesamtablauf: OSM-Datei -> Zwischenmodell (Python-Dict, siehe export.py).
 
-Stand: Landschaft (Gelände, Bodenbedeckung, Wasser, Wasserläufe, Wald und Bäume) und Straßen ohne Kreuzungen."""
+Stand: Landschaft (Gelände, Bodenbedeckung, Wasser, Wasserläufe, Wald und Bäume), Straßen und Kreuzungen."""
 from __future__ import annotations
 
 import logging
@@ -19,6 +19,7 @@ from .elevation import dem_label, open_dem
 from .forests import forest_entries
 from .geometry import Projector
 from .landcover import landcover_entries
+from .road_types import table
 from .roads import road_entries
 from .terrain import build_grid
 from .water import water_entries
@@ -27,7 +28,7 @@ from .waterways import waterway_entries
 log = logging.getLogger(__name__)
 
 FORMAT_NAME = "osm2ets/intermediate"
-FORMAT_VERSION = 7
+FORMAT_VERSION = 8
 GRID_CELL_M = 10.0
 MAX_GRID_POINTS = 20_000_000     # etwa 45 × 45 km; darüber fehlt fast immer --bbox
 
@@ -78,7 +79,7 @@ def build(input_path: str, profile: Profile, bbox=None, dem_path=None) -> dict:
     dem = open_dem(dem_path, projector, (x0 * s, -z1 * s, x1 * s, -z0 * s), blend_m=profile.dem_blend_m)
     terrain_grid = build_grid(bounds, dem, profile, cell=GRID_CELL_M)
     greenery, forest_stats = forest_entries(input_path, profile, projector, bounds)
-    roads, road_stats = road_entries(input_path, profile, projector, bounds, dem, terrain_grid, greenery["forests"])
+    roads, junctions, road_stats = road_entries(input_path, profile, projector, bounds, dem, terrain_grid, greenery["forests"])
     landcover, landcover_stats = landcover_entries(input_path, profile, projector, bounds)
     water, water_stats = water_entries(input_path, profile, projector, bounds)
     waterways, waterway_stats = waterway_entries(input_path, profile, projector, water, bounds)
@@ -105,7 +106,9 @@ def build(input_path: str, profile: Profile, bbox=None, dem_path=None) -> dict:
         "elevation": {"source": dem_label(dem_path, dem)},
         "terrain_grid": terrain_grid,
         "level": profile.roads.get("level"),
+        "road_types": table(),
         "roads": roads,
+        "junctions": junctions,
         "forests": greenery["forests"],
         "trees": greenery["trees"],
         "tree_rows": greenery["tree_rows"],

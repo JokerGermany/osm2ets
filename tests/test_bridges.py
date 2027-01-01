@@ -63,9 +63,9 @@ def test_roads_below_are_built(tmp_path, profile):
     extra = {14: pt(-12, -200), 15: pt(-12, 100), 16: pt(60, 200), 17: pt(300, -200), 18: pt(300, -100), 12: pt(0, 300)}
     roads = _roads(tmp_path, profile, ways, extra)
     st = [r for r in roads if r["highway"] == "secondary"]
-    assert [sorted(r["osm"]) for r in st] == [[10, 11], [12]] and not st[0]["oneway"] and st[0]["lanes"] == 2
+    assert [sorted(r["osm"]) for r in st] == [[10, 11], [10, 11], [12]] and not st[0]["oneway"] and st[0]["lanes"] == 2
     track = [r for r in roads if r["highway"] == "track"]
-    assert track and not track[0]["paved"]
+    assert track and track[0]["type"] == "gravel"
 
 
 def test_maxheight_counts_only_for_its_way(tmp_path, profile):

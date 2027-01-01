@@ -14,17 +14,17 @@ flowchart LR
     F --> H[name.mbd + Sektoren<br>ETS2-Karte]
 ```
 
-## Stand (Dezember 2026) – bitte zuerst lesen
+## Stand (Januar 2027) – bitte zuerst lesen
 
-**Neuanfang: Dieser Stand erzeugt die Landschaft und die Straßen der Stufe L1 (Autobahnen), noch ohne Kreuzungen.** Kreuzungsflächen,
-Abbiege-, Ein- und Ausfädelspuren, Depots, Gebäude und Gleise fehlen noch und werden Schritt für Schritt neu aufgebaut. Der frühere Generator liegt
-im Branch `old`.
+**Neuanfang: Dieser Stand erzeugt die Landschaft und die Straßen der Stufe L1 (Autobahnen) mit ihren Kreuzungen.** Ampeln, Schilder, Depots,
+Gebäude und Gleise fehlen noch und werden Schritt für Schritt neu aufgebaut. Der frühere Generator liegt im Branch `old`.
 
 | Teil | aus OSM bzw. Höhenmodell |
 |---|---|
 | Gelände | Höhenmodell (`--dem`, `--dtm`), Raster 10 m |
 | Autobahnen | Richtungsfahrbahnen genau auf der OSM-Linie, mit Dämmen, Einschnitten und Brücken |
 | Übrige Straßen (in L1: was man von der Strecke aus sieht) | Bundes-, Staats- und Kreisstraßen, Rampen, Kreisverkehre, Gemeinde- und Wohnstraßen, Zufahrten, Parkplatzgassen, Feldwege, Fuß- und Radwege |
+| Kreuzungen | eigene Prefabs, geformt von den Straßen, die sich dort treffen, vom Feldweg bis zur Anschlussstelle, mit Linien, Verkehr, Karte und Navi |
 | Bodenmaterial | Äcker, Wiesen, Rasen, Höfe, Obst- und Rebanlagen, Heide, Gebüsch, offener Boden |
 | Wasserflächen | Teiche, Becken, Seen, Schwimmbecken, Flussflächen |
 | Wasserläufe | Flüsse, Kanäle, Bäche, Gräben |
@@ -69,7 +69,7 @@ osm2ets build -i test.osm.pbf -o build/test \
     [--bbox minLon,minLat,maxLon,maxLat] [--dem gelaende.tif …] [--dtm dgm.tif …] [--level L1] [--scale 1] [--origin lon,lat]
 ```
 
-Ergebnis: `map.ets.json`, `map.geojson` und `map.report.txt`. Die GeoJSON-Datei zeigt die Flächen, Linien und Bäume, die ins
+Ergebnis: `map.ets.json`, `map.geojson` und `map.report.txt`. Die GeoJSON-Datei zeigt die Flächen, Linien, Kreuzungen und Bäume, die ins
 Spiel gehen (in QGIS nach `layer` und `kind` einfärben). Kartengebiet ist `--bbox`, ohne Angabe der Ausschnitt aus dem Kopf der
 OSM-Datei. Ohne Höhenmodell ist das Gelände eben.
 
@@ -106,8 +106,11 @@ www.geodaten.bayern.de“, Lizenz CC BY 4.0, verändert (gemittelt, geglättet).
 
 ```sh
 osm2ets-writer write --input build/test/map.ets.json \
-    --out "<ETS2-Benutzerordner>/mod/user_map/map" --name osm_test --verify
+    --out "<ETS2-Benutzerordner>/mod/user_map/map" --name osm_test --verify [--game "<ETS2-Ordner>"]
 ```
+
+Neben den Ordner `map` legt der Writer die Kreuzungen in den Mod (`prefab2/osm2ets`, `def/world/prefab.osm2ets.sii`). Karte und Kreuzungen gehören zusammen:
+immer beides kopieren. Mit `--game` liest er die Pfade der Straßenmaterialien aus dem installierten Spiel, sonst gelten die der Fassung 1.61.
 
 Benutzerordner unter Windows `Dokumente\Euro Truck Simulator 2`; unter Proton (Linux) im Wine-Präfix:
 `steamapps/compatdata/227300/pfx/drive_c/users/steamuser/Documents/Euro Truck Simulator 2`. Mit `--force` wird eine
@@ -135,10 +138,11 @@ Dieselben Regeln für alle Straßen, ohne Sonderfälle:
 - **Linie** (`roads.py`): Wege ohne Abzweig derselben Klasse sind eine Straße. Eine glatte Kurve folgt den OSM-Punkten auf wenige
   Dezimeter (der Bericht nennt die größte Abweichung); ganz genau durch jeden Punkt würde sie schlingern. Auch
   zwischen zwei Punkten bleibt sie nahe an deren Verbindung.
-- **Spuren**: Gebaut werden die durchgehenden Spuren. Ein- und Ausfädelspuren (`placement=*`) gehören zu den Kreuzungen.
+- **Spuren**: Die OSM-Linie liegt auf der Mitte der durchgehenden Spuren. Neben Ein- und Ausfädelspuren (`placement=*`) bekommt die Straße rechts eine
+  Spur mehr.
 - **Höhe**: Längsprofil aus dem Geländemodell unter der Linie, geglättet; über Brücken führt es die Neigung beider Seiten weiter.
 - **Stücke** (`Roads.cs`): Straßenstücke des Spiels bis 100 m, höchstens 5 cm neben der Linie. Vorlagen `ger13` (2 Spuren) und
-  `ger16` (3 Spuren).
+  `ger16` (3 Spuren), mit einer Spur mehr rechts `ger17` und `ger18`.
 - **Gelände**: Es richtet sich nach der Fahrbahn: am Rand auf Fahrbahnhöhe, nach 16 m wieder auf dem Raster. Unter Brücken liegt es
   mindestens 1,9 m tiefer als die Fahrbahn.
 - **Brücken** (`Bridges.cs`): Überbau, Geländer und Stützen wie an den deutschen Autobahnbrücken der SCS-Karte, alles aus dem
@@ -153,12 +157,14 @@ Dieselben Regeln für alle Straßen, ohne Sonderfälle:
 
 - **Übrige Straßen**: Sie laufen an jedem Knoten im geradesten Weg gleicher Klasse, Nummer und Bauart weiter. Vorlagen `ger1`
   (Bundes-, Staats-, Kreisstraßen), `ger2`/`ger2a` (Rampen und Einbahnstraßen dieser Klassen mit einer Spur), `ger9` (mit zwei),
-  `ger4` (alle kleineren), `blke27` (Schotter) und `un11_min_d` (Erd- und Graswege, `grade5`). Wechselt nur der Belag, schließen sie lückenlos an. Abbiegespuren gehören zu den Kreuzungen. Kreisverkehre sind geschlossene Ringe.
+  `ger4` (alle kleineren), `blke27` (Schotter) und `un11_min_d` (Erd- und Graswege, `grade5`). Abbiegespuren gibt es noch nicht.
 - **Fuß- und Radwege**: befestigt 3 m breit (`un11_sw`), sonst als 1,2 m breiter Erdpfad (`look29`); nicht auf Karte und Navi. Über
   Brücken führt sie die schmale Straße `ger4`, für Wege gibt es keinen Überbau.
-- **Einmündungen**: Gebaut wird nach Rang. Wo die Fläche einer Straße samt Bankett eine schon gebaute berührt, endet sie, auf deren
-  Höhe. Liegen zwei Straßen in OSM enger nebeneinander, als die Vorlagen breit sind, entfällt die unwichtigere auf diesem Stück.
-  Dicht neben einer wichtigeren richtet sie sich nach deren Höhe.
+- **Kreuzungen**: eine Regel für alle, siehe [docs/junctions.md](docs/junctions.md) (englisch). Jede Kreuzung wird ein eigenes Prefab, geformt von den
+  Straßen, die sich dort treffen; alle gehen ohne Knick daraus hervor. Das Verfahren und der erste Code stammen von [mattpadge](https://github.com/ffcro3)
+  ([Commit](https://github.com/ffcro3/osm2ets/commit/e9a317a1abc7784142e494ff4cfb94a76f43b07a)). Fuß-, Rad- und Erdwege enden neben der Straße.
+- **Straßen nebeneinander**: Liegen zwei Straßen in OSM enger nebeneinander, als die Vorlagen breit sind, rückt die unwichtigere um bis zu 5 m ab; reicht das
+  nicht, entfällt sie auf diesem Stück. Dicht neben einer wichtigeren richtet sie sich nach deren Höhe.
 - **Höhen an Kreuzungen in zwei Ebenen**: Die weniger wichtige Straße weicht aus, nach unten oder oben, mit Rampen von etwa 8 %.
 
 ### Stufen
@@ -196,10 +202,11 @@ geht es höchstens 100 m weiter, Stücke unter 50 m entfallen.
 
 Aussehen der Materialien, Wasserfarben und Tiefen sind Annahmen und teils nicht im Spiel geprüft.
 
-## Zwischenformat (`osm2ets/intermediate`, Version 7)
+## Zwischenformat (`osm2ets/intermediate`, Version 8)
 
-JSON mit `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` zeilenweise von Norden), `roads` (`line` [x, y, z], `lanes`, `oneway`, `paved`,
-`bridges` in Metern entlang der Linie, `crossings` = was darunter hindurchführt), `forests`, `tree_rows`,
+JSON mit `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` zeilenweise von Norden), `road_types` (Vorlage und Querschnitt), `roads`
+(`type`, `line` [x, y, z], `lanes`, `oneway`, `start` und `end` = Kreuzung und Knoten dort, `bridges` in Metern entlang der Linie, `crossings` = was darunter hindurchführt),
+`junctions` (siehe [docs/junctions.md](docs/junctions.md)), `forests`, `tree_rows`,
 `trees`, `landcover`, `water` und `waterways`; Koordinaten [x, z] in Spielmetern. Dateien älterer Versionen nimmt der Writer nicht an.
 
 ## Tests

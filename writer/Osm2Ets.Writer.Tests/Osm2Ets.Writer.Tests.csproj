@@ -15,4 +15,9 @@
     <ProjectReference Include="..\Osm2Ets.Writer\Osm2Ets.Writer.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- kleine Karte mit Kreuzungen; neu schreiben: python -m tests.test_junctions -->
+    <None Include="kreuzungen.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

@@ -191,13 +191,17 @@ public static class Landcover
             foreach (var r in map.MapItems.Values.OfType<Road>())
                 foreach (var side in new[] { r.Left.Terrain, r.Right.Terrain })
                     Paint(side, r.Node.Position, Dir(r.Node.Position, r.ForwardNode.Position), ix, byKind, ref quads, ref rotated);
+        if (ix.Count > 0)
+            foreach (var p in map.MapItems.Values.OfType<Prefab>())
+                foreach (var side in p.PrefabNodes) Paint(side.Terrain, p.Nodes[0].Position, float.NaN, ix, byKind, ref quads, ref rotated);
         return new Result(quads, byKind, ix.Fields, rotated);
     }
 
     /// <summary>Richtung eines Elements (Anfangs- zum Endknoten) in Grad, x-z-Ebene.</summary>
     static float Dir(Vector3 a, Vector3 b) => MathF.Atan2(b.Z - a.Z, b.X - a.X) * 180f / MathF.PI;
 
-    static void Paint(RoadTerrain side, Vector3 origin, float dir, Index ix, Dictionary<string, int> byKind, ref int painted, ref int rotated)
+    /// <param name="dir">Richtung des Elements; NaN: ohne Drehung (Ränder der Kreuzungen laufen im Bogen).</param>
+    static void Paint(EdgeTerrain side, Vector3 origin, float dir, Index ix, Dictionary<string, int> byKind, ref int painted, ref int rotated)
     {
         var q = side.QuadData;
         // Wasser hat ein anderes Grundmaterial
@@ -214,7 +218,7 @@ public static class Landcover
                 int k = i * q.Rows + j;
                 var quad = q.Quads[k];
                 if (quad.MainMaterial != 0) continue;       // schon bemalt (Grund im Wasser)
-                float rot = float.IsNaN(m.Angle) ? 0 : Rotation(m.Angle, dir);
+                float rot = float.IsNaN(m.Angle) || float.IsNaN(dir) ? 0 : Rotation(m.Angle, dir);
                 int idx = q.BrushMaterials.FindIndex(x => x.Name == m.Mat && MathF.Abs(x.Rotation - rot) < 0.05f);
                 if (idx < 0)
                 {

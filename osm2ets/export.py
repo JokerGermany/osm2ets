@@ -38,6 +38,8 @@ def write_geojson(model: dict, path: Path) -> None:
             add(layer, e[key], e["osm"], "Polygon", [lonlat(r, close=True) for r in [e["outer"], *e["inner"]]])
     for e in model["roads"]:
         add("roads", e["ref"] or e["highway"], ",".join(f"w{i}" for i in e["osm"]), "LineString", lonlat([[x, z] for x, _, z in e["line"]]))
+    for j in model["junctions"]:
+        add("junctions", j["name"], ",".join(f"n{i}" for i in j["osm"]), "Polygon", [lonlat([[x, z] for x, _, z in j["rim"]], close=True)])
     for layer, key in (("waterways", "kind"), ("tree_rows", "leaf")):
         for e in model[layer]:
             add(layer, e[key], e["osm"], "LineString", lonlat(e["points"]))
@@ -67,7 +69,8 @@ def report_text(model: dict) -> str:
     if ro["roads"]:
         lines.append(f"Straßen:       Stufe {model['level']}, {ro['roads']} aus {ro['ways']} Wegen, {ro['bridges']} Brücken über {ro['crossings']} Wege, Gleise und Gewässer: "
                      + ", ".join(f"{k} {v} km" for k, v in ro["km"].items())
-                     + f"; Linie neben den OSM-Punkten höchstens: " + ", ".join(f"{k} {v} m" for k, v in ro["max_offset_m"].items()))
+                     + "; Linie neben den OSM-Punkten höchstens: " + ", ".join(f"{k} {v} m" for k, v in ro["max_offset_m"].items()))
+        lines.append(f"Kreuzungen:    {sum(ro['junctions'].values())} eigene Prefabs: " + ", ".join(f"{v} mit {k} Armen" for k, v in sorted(ro["junctions"].items())))
     fo = s["forests"]
     leaf = ", ".join(f"{k} {v}" for k, v in fo["by_leaf"].items())
     lines.append(f"Wälder:        {fo['kept']} Flächen, {fo['area_km2']} km² (von {fo['read']} gelesen): {leaf}; "

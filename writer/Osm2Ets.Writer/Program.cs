@@ -10,13 +10,15 @@ public static class Program
         osm2ets-writer – schreibt das osm2ets-Zwischenformat als ETS2-Karte (TruckLib, Kartenformat 907 = ETS2 1.59–1.61)
 
           write  --input <map.ets.json> --out <ordner> [--name <kartenname>] [--force] [--verify] [--no-layer-files]
-                 [--mod-version <text>]
+                 [--mod-version <text>] [--game <ETS2-Spielordner>]
                  Schreibt <ordner>/<kartenname>.mbd und den Sektorordner <ordner>/<kartenname>/.
                  Achtung: Mit --force werden vorhandene Sektordateien (.base, .aux, .data, .desc, .snd, .layer)
                  in diesem Sektorordner gelöscht.
                  Standardmäßig wird je Sektor eine leere .layer-Datei angelegt (--no-layer-files: nicht).
                  Heißt <ordner> „map", legt der Writer daneben manifest.sii, mod_description.txt und LIESMICH.txt an,
                  falls sie fehlen (--mod-version <text>: Version im Mod-Manager, Vorgabe 1.0).
+                 Die Kreuzungen kommen als eigene Prefabs nach prefab2/osm2ets und def/world neben „map“, die eines früheren Laufs
+                 verschwinden. Ihre Materialien sind die des Grundspiels 1.61; --game liest sie aus dem installierten Spiel.
           looks  --game <ETS2-Spielordner> [--filter <text>] [--all]
                  Listet die Straßentypen (road_look) aus den .scs-Archiven.
           prefabs --game <ETS2-Spielordner> [--filter <text>] [--all]
@@ -27,8 +29,6 @@ public static class Program
                  Listet Modelle (/def/world/model*.sii) – z. B. Brückenteile.
           extract --game <ETS2-Spielordner> --paths <datei mit Pfaden, Ordner mit / am Ende> --out <ordner>
                  Kopiert einzelne Dateien (z. B. /prefab2/…/x.ppd) aus den .scs-Archiven.
-          junctions --input <junctions.json> --game <ETS2-Spielordner> --out <ordner>
-                 Schreibt eigene Kreuzungs-Prefabs (.pmd, .pmg, .ppd) aus osm2ets/junctions.py, siehe docs/junctions.md.
           info   --map <karte.mbd>
                  Öffnet eine Karte und zeigt Kennzahlen.
           kdopcheck --map <karte.mbd>
@@ -57,7 +57,6 @@ public static class Program
                 "railings" => Looks(opts, "railing"),
                 "models" => Looks(opts, "model"),
                 "extract" => Extract(opts),
-                "junctions" => Junctions(opts),
                 "info" => Info(opts),
                 "kdopcheck" => KdopCheck(opts),
                 _ => throw new UsageException($"Unbekannter Befehl '{args[0]}'"),
@@ -103,7 +102,7 @@ public static class Program
     private static string Required(Dictionary<string, string?> o, string key) =>
         o.TryGetValue(key, out var v) && !string.IsNullOrEmpty(v) ? v : throw new UsageException($"{key} fehlt");
 
-    static readonly string[] WriteOptions = ["--input", "--out", "--name", "--force", "--verify", "--no-layer-files", "--mod-version"];
+    static readonly string[] WriteOptions = ["--input", "--out", "--name", "--force", "--verify", "--no-layer-files", "--mod-version", "--game"];
 
     private static int Write(Dictionary<string, string?> o)
     {
@@ -121,6 +120,7 @@ public static class Program
                                      "(vorhandene Sektordateien darin werden dabei gelöscht).");
 
         var input = IntermediateFile.Load(inputPath);
+        var materials = o.GetValueOrDefault("--game") is { } game ? GameMaterials(game) : Materials.BuiltIn;
         Console.WriteLine($"Eingabe:  {inputPath} (Maßstab 1:{input.Projection.Scale:0.###})");
         var (map, result) = MapWriter.Build(input);
         int kdop = Kdop.Apply(map);
@@ -131,13 +131,17 @@ public static class Program
         map.Save(outDir, name, true);
         int layerFiles = o.ContainsKey("--no-layer-files") ? 0 : MapWriter.EnsureLayerFiles(sectorDir);
 
-        // nur im Aufbau eines Mods (…/map/<karte>.mbd): Dateien für den Mod-Manager daneben
-        if (Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(outDir))) == "map")
+        // im Aufbau eines Mods (…/map/<karte>.mbd) liegen die übrigen Dateien daneben, sonst bei der Karte
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(outDir)); bool isMod = Path.GetFileName(full) == "map";
+        var modRoot = isMod ? Path.GetDirectoryName(full)! : full;
+        if (isMod)
         {
-            var modRoot = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(outDir)))!;
             var made = ModFiles.Write(modRoot, name, o.GetValueOrDefault("--mod-version") ?? "1.0");
             if (made.Count > 0) Console.WriteLine($"Mod:       {string.Join(", ", made)} in {modRoot}");
         }
+        Junctions.Write(modRoot, result.Junctions, materials);
+        if (result.Junctions.Count > 0)
+            Console.WriteLine($"Prefabs:   {result.Junctions.Count} Kreuzungen in {Path.Combine(modRoot, Junctions.Folder)}" + (isMod ? "" : " – im Mod gehören prefab2 und def neben den Ordner map"));
         Console.WriteLine($"Geschrieben: {mbd}");
         Console.WriteLine($"  Sektoren {Directory.EnumerateFiles(sectorDir, "*.base").Count()}, " +
                           $"leere .layer-Dateien angelegt: {layerFiles}");
@@ -176,22 +180,24 @@ public static class Program
         return 0;
     }
 
-    private static int Junctions(Dictionary<string, string?> o)
+    /// <summary>Materialien der Kreuzungen aus dem installierten Spiel.</summary>
+    private static Materials GameMaterials(string gameDir)
     {
-        var outDir = Required(o, "--out");
-        using var input = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Required(o, "--input")));
-        using var game = TruckLib.HashFs.HashFsReader.Open(Path.Combine(Required(o, "--game"), "base.scs"));
-        Directory.CreateDirectory(outDir);
-        int n = 0;
-        foreach (var j in input.RootElement.EnumerateArray())
+        if (!Directory.Exists(gameDir)) throw new UsageException($"Ordner nicht gefunden: {gameDir}");
+        byte[]? Read(string path)
         {
-            var (ppd, model) = JunctionPrefab.Create(j, game);
-            var name = $"junction_{n++:0000}";
-            model.Save(outDir, name);
-            ppd.Save(Path.Combine(outDir, name + ".ppd"));
+            foreach (var archive in Directory.EnumerateFiles(gameDir, "*.scs").OrderBy(p => p, StringComparer.Ordinal))
+            {
+                TruckLib.HashFs.IHashFsReader reader;
+                try { reader = TruckLib.HashFs.HashFsReader.Open(archive); } catch { continue; }
+                using (reader)
+                    if (reader.TryGetEntry(path, out var entry) == TruckLib.HashFs.EntryType.File) return reader.Extract(entry, path)[0];
+            }
+            return null;
         }
-        Console.WriteLine($"{n} Kreuzungen: {outDir}");
-        return 0;
+        if (Materials.Find(Read) is { } found) return found;
+        Console.WriteLine($"Warnung: Straßenvorlagen in {gameDir} nicht gefunden oder anders aufgebaut – Materialien der Fassung 1.61");
+        return Materials.BuiltIn;
     }
 
     private static int Extract(Dictionary<string, string?> o)

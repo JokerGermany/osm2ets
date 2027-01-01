@@ -1,66 +1,79 @@
 # Own junctions by one rule
 
 Every junction becomes its own prefab, computed from the roads that meet there. There is no catalogue of game prefabs, no choice between
-T, X and fork, and no arm is turned or moved to fit a template.
+T, X and fork, and no arm is turned or moved to fit a template. A farm track, a roundabout, a motorway exit and the corner of a car park
+come out of the same code.
 
-![Six junctions in Bayreuth](junctions.png)
+The method and the first code for it (grouping, cutting, permitted movements, conflicts, the prefab itself) are by **mattpadge**
+([ffcro3](https://github.com/ffcro3)), commit
+[e9a317a](https://github.com/ffcro3/osm2ets/commit/e9a317a1abc7784142e494ff4cfb94a76f43b07a).
 
-*Central Bayreuth, from OSM only: Luitpoldplatz/Hohenzollernring (7 arms, 8 OSM nodes), Casselmannstraße/Carl-Schüller-Straße, Am Mainflecklein,
-Wilhelmsplatz (a roundabout), Erlanger Straße, Friedrichstraße/Ludwigstraße. Dark = prefab, light = road, yellow = navigation curves, dots = nodes (red = origin).*
+![Junctions in the north of Bayreuth](junctions.png)
+
+*Drawn from `map.ets.json`. Dark = prefab, light = road, yellow = driving lines, dots = nodes (red = origin).*
 
 ## The rule
 
-1. **Group.** Every branching OSM node starts as its own junction. Where two of them leave less than 5 m of road between them they become one, and
-   the roads between them become inner roads. Repeated until nothing changes. Dual carriageways, staggered junctions and small squares come out of this step
-   without a rule of their own.
-2. **Cut.** Each arm ends at the first cross section, clear for 4 m, that touches no other arm and no rounded corner. The prefab node goes there, on the axis of
-   the road and in its direction, so the road continues without a kink.
-3. **Asphalt.** Union of the road surfaces, corners rounded with 6 m (4.5 or 3.3 m if the arms have no room). Real islands stay open.
-4. **Kerb and sidewalk.** They follow the outline and share its points, so there is no slit. Where another road runs close by they get narrower or end.
-5. **Traffic.** One curve per lane and permitted movement. One-way roads and `type=restriction` relations (`no_*`, `only_*`, via node or via ways) are followed
-   along the inner roads. No entry or exit lane is left without a connection, since a dead lane stops the traffic behind it.
+1. **Nodes.** A junction starts wherever built roads share an OSM node, where a road changes its cross section, and where it bends tighter than
+   the template of the game can (the inner edge would fold over).
+2. **Group.** If two junctions overlap they become one, and the roads between them become inner roads. Repeated until nothing changes. Dual
+   carriageways, staggered junctions, roundabouts and slip roads come out of this step without a rule of their own. If less than 5 m of road would be left between
+   two junctions, the prefabs join directly.
+3. **Cut.** Each arm ends at the first cross section that lies clear of all others, shoulder included, and stays clear for 4 m. The prefab node goes
+   there, on the line of the road and in its direction, slope included, so the road continues without a kink.
+4. **Surface.** Every road keeps its cross section, texture and markings inside the junction, the more important one on top. The corners between them
+   get the largest radius (12 m at most) that fits both roads. Widths change gradually, a lane that is added or ends tapers over 45 m.
+5. **Heights.** The smoothest surface through the profiles of all roads: exactly on the more important road, exactly at the height of every road at its mouth.
+6. **Edge.** A shoulder of 1 m like that of the roads, narrower where another road is close, wider where only a slit would be left between two of them. Islands are
+   grass. The outer edge is where the terrain starts.
+7. **Traffic.** One driving line per lane and permitted movement, in the middle of the lane and on the surface. One-way roads and
+   `type=restriction` relations (`no_*`, `only_*`, via node or via ways) are followed along the inner roads. No lane is left without a connection,
+   since a dead lane stops the traffic behind it.
+8. **Map and GPS.** Each arm is drawn to its OSM node, inner roads between the nodes, so a roundabout is a ring on the map too.
 
-## Try it
+## In the map
+
+The game puts a prefab at its origin node and turns it with that node, slope included: `position = origin + rotation · point of the model`.
+The model is therefore written in the axes of the origin node (origin at 0, looking into the junction along −z), and every other node ends up within
+6 mm of the end of its road.
+
+A road has to *end* at the origin node. Two-way roads are turned round where necessary, so that every junction gets one (`network.py`).
+
+The materials are those of the German road templates, so prefab and road look alike. The writer knows their paths in game version 1.61;
+`write --game "<ETS2 folder>"` reads them from the installed game instead. No file of the game is copied.
+
+## Look at it without the game
 
 ```sh
-python scripts/junction_demo.py area.osm.pbf --out build/junctions --center 11.5713,49.9456 --radius 700 \
-    --picture 11.577704,49.947240,57
-osm2ets-writer junctions --input build/junctions/junctions.json --game "<ETS2 game folder>" --out build/junctions/prefab
+python scripts/junction_picture.py build/test/map.ets.json --out junctions.png --at 4588,1131 --at=-3650,-2950,200
 ```
 
-The first command writes `junctions.json` and pictures (needs `matplotlib`), the second `.pmd`, `.pmg` and `.ppd`.
-
-| Central Bayreuth, 1.4 × 1.4 km | |
-|---|---|
-| Roads | 229 (21.1 km) |
-| Junctions | 102, all closed |
-| Lanes without connection | 0 |
-| Time, one process | about 15 s |
+`--at` takes x and z as shown in the editor and, if you like, the width in metres (default 120). Needs `matplotlib`.
 
 ## Files
 
 | File | |
 |---|---|
-| `osm2ets/junctions.py` | roads from OSM ways, grouping, cut, meshes |
-| `osm2ets/junction_lanes.py` | navigation curves, navigation nodes, conflicts |
-| `writer/Osm2Ets.Writer/JunctionPrefab.cs` | JSON → prefab |
-| `scripts/junction_demo.py`, `tests/test_junctions.py` | |
+| `osm2ets/junctions.py` | nodes, grouping, cut, turn restrictions |
+| `osm2ets/junction_shape.py` | surface, heights, markings, shoulder |
+| `osm2ets/junction_lanes.py` | driving lines, navigation nodes, conflicts |
+| `osm2ets/junction_map.py` | map and GPS |
+| `osm2ets/network.py` | the roads between the junctions, origin nodes, intermediate format |
+| `writer/Osm2Ets.Writer/Junctions.cs`, `ModelFile.cs` | `.pmd`, `.pmg`, `.ppd`, definition, placement |
+| `writer/Osm2Ets.Writer/JunctionArea.cs`, `Roads.cs` | terrain at the edge |
+| `tests/test_junctions.py`, `writer/Osm2Ets.Writer.Tests` | |
 
-## Connecting it to the generator
-
-Not done here: nothing in `build` or `write` calls this code yet.
-
-- `read_roads` builds its own road list. `roads.py` could deliver it instead: a `Road` needs its axis, half width, lane positions and the OSM nodes at both ends.
-- Each road is shortened by `Junction.cuts` at both ends. Roads in `Junction.inner` are not built at all.
-- The prefab is flat. In my generator each junction lies on an inclined plane through the heights of its arms, and the roads adapt to it.
-- `nodes[].terrain` is the outer edge of the sidewalk, where the terrain has to begin.
-- The origin node of a prefab needs a road that ends there, so sometimes a two-way road has to be reversed.
+`junctions[]` in the intermediate format: `name` (from an OSM node, so it stays the same in the next version), `osm`, `centre`, `origin`, `nodes` (position, direction
+into the junction, road or neighbouring junction, edge of the terrain), `rim`, `meshes`, `curves`, `lanes`, `nav_nodes`, `conflicts` and `map_points`. Points count from
+`centre`, `rim` from the origin of the map.
 
 ## Limits
 
 - Right-hand traffic only.
-- Six nodes per prefab. With more arms the smaller roads touch the asphalt but have no traffic.
-- Four curves after and before each curve, so with six arms some movements are missing. Every arm can still be entered and left.
-- No traffic lights, stop lines or lane markings.
-- Curves are drawn from entry to exit. Around a narrow median a U-turn can cross the kerb.
-- Lane use comes from the number of lanes, not from `turn:lanes`.
+- Six arms with traffic per prefab. With more, the least important ones touch the surface but have no connection.
+- Four curves after and before each curve and at most 176 conflicts, as in the prefabs of the game. In large junctions some movements are therefore missing; every arm can
+  still be entered and left.
+- No traffic lights, signs, stop lines, arrows or hatched areas yet. Kerbs and sidewalks are missing too, as on the roads.
+- A junction on a bridge has no superstructure; a stream below it runs in a culvert.
+- Lane use follows from the position of the lanes, not from `turn:lanes`.
+- Foot paths, cycle paths and earth tracks end beside the road, without a junction.

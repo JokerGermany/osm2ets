@@ -14,10 +14,10 @@ flowchart LR
     F --> H[name.mbd + sectors<br>ETS2 map]
 ```
 
-## Status (December 2026) – please read first
+## Status (January 2027) – please read first
 
-**Fresh start: this version generates the landscape and the roads of level L1 (motorways), still without junctions.**
-Junction areas, turn, acceleration and deceleration lanes, depots, buildings and railway tracks are still missing and are being rebuilt step by step. The previous generator is in the branch
+**Fresh start: this version generates the landscape and the roads of level L1 (motorways) with their junctions.**
+Traffic lights, signs, depots, buildings and railway tracks are still missing and are being rebuilt step by step. The previous generator is in the branch
 `old`.
 
 | Part | from OSM or the elevation model |
@@ -25,6 +25,7 @@ Junction areas, turn, acceleration and deceleration lanes, depots, buildings and
 | Terrain | elevation model (`--dem`, `--dtm`), 10 m grid |
 | Motorways | carriageways exactly on the OSM line, with embankments, cuttings and bridges |
 | Other roads (in L1: what is visible from the route) | classified roads, ramps, roundabouts, local and residential roads, service roads, parking aisles, tracks, foot and cycle paths |
+| Junctions | own prefabs shaped by the roads that meet there, from the farm track to the motorway exit, with markings, traffic, map and GPS |
 | Ground material | fields, meadows, lawns, farmyards, orchards and vineyards, heath, scrub, bare ground |
 | Water areas | ponds, basins, lakes, swimming pools, river areas |
 | Watercourses | rivers, canals, streams, ditches |
@@ -69,7 +70,7 @@ osm2ets build -i test.osm.pbf -o build/test \
     [--bbox minLon,minLat,maxLon,maxLat] [--dem terrain.tif …] [--dtm dgm.tif …] [--level L1] [--scale 1] [--origin lon,lat]
 ```
 
-Output: `map.ets.json`, `map.geojson` and `map.report.txt`. The GeoJSON file shows the areas, lines and trees that go into the game
+Output: `map.ets.json`, `map.geojson` and `map.report.txt`. The GeoJSON file shows the areas, lines, junctions and trees that go into the game
 (colour it in QGIS by `layer` and `kind`). The map area is `--bbox`; without it, the extent from the OSM file header. Without an
 elevation model the terrain is flat.
 
@@ -106,8 +107,11 @@ licence CC BY 4.0, modified (averaged, smoothed).
 
 ```sh
 osm2ets-writer write --input build/test/map.ets.json \
-    --out "<ETS2 user folder>/mod/user_map/map" --name osm_test --verify
+    --out "<ETS2 user folder>/mod/user_map/map" --name osm_test --verify [--game "<ETS2 folder>"]
 ```
+
+Beside the folder `map`, the writer puts the junctions into the mod (`prefab2/osm2ets`, `def/world/prefab.osm2ets.sii`). Map and junctions belong together: always
+copy both. `--game` reads the paths of the road materials from the installed game; without it those of version 1.61 are used.
 
 User folder on Windows: `Documents\Euro Truck Simulator 2`; under Proton (Linux) inside the Wine prefix:
 `steamapps/compatdata/227300/pfx/drive_c/users/steamuser/Documents/Euro Truck Simulator 2`. `--force` overwrites an existing
@@ -134,10 +138,11 @@ The same rules for all roads, without special cases:
 - **Line** (`roads.py`): ways without a branch of the same class form one road. A smooth curve follows the OSM points to within a few
   decimetres (the report states the largest offset); passing exactly through every point would make it wobble. Between
   two points it stays close to the straight connection as well.
-- **Lanes**: the through lanes are built. Acceleration and deceleration lanes (`placement=*`) belong to the junctions.
+- **Lanes**: the OSM line lies on the middle of the through lanes. Beside acceleration and deceleration lanes (`placement=*`) the road gets one
+  lane more on the right.
 - **Height**: smoothed profile of the terrain model below the line; across bridges it continues the slope of both sides.
 - **Pieces** (`Roads.cs`): game road pieces of up to 100 m, at most 5 cm beside the line. Templates `ger13` (2 lanes) and `ger16`
-  (3 lanes).
+  (3 lanes), with one lane more on the right `ger17` and `ger18`.
 - **Terrain**: it follows the carriageway: road height at the edge, back on the grid after 16 m. Below bridges it lies at least 1.9 m
   under the deck.
 - **Bridges** (`Bridges.cs`): superstructure, railings and pillars as on the German motorway bridges of the SCS map, all from the base
@@ -153,12 +158,14 @@ The same rules for all roads, without special cases:
 
 - **Other roads**: at every node they continue in the straightest way of the same class, number and type. Templates `ger1` (classified
   roads), `ger2`/`ger2a` (ramps and one-way roads of these classes with one lane), `ger9` (with two), `ger4` (all smaller ones),
-  `blke27` (gravel) and `un11_min_d` (earth and grass tracks, `grade5`). Where only the surface changes they join without a gap. Turn lanes belong to the junctions. Roundabouts are closed rings.
+  `blke27` (gravel) and `un11_min_d` (earth and grass tracks, `grade5`). There are no turn lanes yet.
 - **Foot and cycle paths**: paved ones 3 m wide (`un11_sw`), others as an earth trail 1.2 m wide (`look29`); not on the map or in the
   GPS. Across bridges they use the narrow road `ger4`, there is no superstructure for paths.
-- **Where roads meet**: they are built by rank. Where the surface of a road including its shoulder touches one already built, it ends
-  at the height of that road. Where two roads are closer together in OSM than the templates are wide, the less important one is left
-  out along that part. Close beside a more important road it follows its height.
+- **Junctions**: one rule for all of them, see [docs/junctions.md](docs/junctions.md). Every junction becomes its own prefab, shaped by the roads that meet
+  there; they all continue from it without a kink. The method and the first code are by [mattpadge](https://github.com/ffcro3)
+  ([commit](https://github.com/ffcro3/osm2ets/commit/e9a317a1abc7784142e494ff4cfb94a76f43b07a)). Foot paths, cycle paths and earth tracks end beside the road.
+- **Roads side by side**: where two roads are closer together in OSM than the templates are wide, the less important one moves aside by up to 5 m; if that
+  is not enough, it is left out along that part. Close beside a more important road it follows its height.
 - **Heights where roads cross on two levels**: the less important road gives way, downwards or upwards, with ramps of about 8 %.
 
 ### Levels
@@ -195,10 +202,11 @@ most 100 m away, parts below 50 m are left out.
 
 The look of materials, water colours and depths are assumptions and partly untested in the game.
 
-## Intermediate format (`osm2ets/intermediate`, version 7)
+## Intermediate format (`osm2ets/intermediate`, version 8)
 
-JSON with `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` row by row from the north), `roads` (`line` [x, y, z], `lanes`, `oneway`, `paved`,
-`bridges` in metres along the line, `crossings` = what passes below), `forests`, `tree_rows`,
+JSON with `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` row by row from the north), `road_types` (template and cross section), `roads`
+(`type`, `line` [x, y, z], `lanes`, `oneway`, `start` and `end` = junction and node there, `bridges` in metres along the line, `crossings` = what passes below), `junctions`
+(see [docs/junctions.md](docs/junctions.md)), `forests`, `tree_rows`,
 `trees`, `landcover`, `water` and `waterways`; coordinates [x, z] in game metres. The writer rejects files of older versions.
 
 ## Tests

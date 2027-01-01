@@ -18,9 +18,10 @@ public static class Bridges
     sealed record Body(string Railing, string Pillar, float[] At, bool Parapet = false);
 
     static readonly Body TwoLanes = new("dlc_it_13", "dlc_no_262", [1.8f]), ThreeLanes = new("dlc_it_4", "dlc_no_91", [-3.8f, 2.8f]);
+    static readonly Body FourLanes = new("dlc_it_5", "dlc_no_91", [-3.6f, 7.1f]);
     static readonly Body Country = new("dlc_it_10", "dlc_no_262", [0]), Narrow = new("dlc_balt_38", "dlc_no_262", [0], true);
     static readonly Body Ramp = new("dlc_it_7", "dlc_no_262", [-1.5f]), TwoLanesNarrow = new("dlc_it_9", "dlc_no_262", [0]);
-    static Body For(Roads.Look look) => look.Type switch { "ger13" => TwoLanes, "ger16" => ThreeLanes, "ger1" => Country, "ger2" or "ger2a" => Ramp, "ger9" => TwoLanesNarrow, _ => Narrow };
+    static Body For(Roads.Look look) => look.Type switch { "ger13" => TwoLanes, "ger16" or "ger17" => ThreeLanes, "ger18" => FourLanes, "ger1" => Country, "ger2" or "ger2a" => Ramp, "ger9" => TwoLanesNarrow, _ => Narrow };
 
     const string Railing = "mod_ger_3";
     /// <summary>Stütze für mehr als <see cref="TallFrom"/> m Höhe (reicht in der SCS-Karte bis 49 m hinab).</summary>
@@ -39,7 +40,7 @@ public static class Bridges
     {
         if (to - from <= Whole && Roads.Follows(line, from, to, WholeAside, WholeHeight) || to - from < 2 * EndPiece + Roads.MinPiece) return [to];
         var res = new List<float>();
-        float a = from > 0 ? from + EndPiece : from, b = to < line.Length ? to - EndPiece : to;
+        float a = from > 0 || line.Joined(false) ? from + EndPiece : from, b = to < line.Length || line.Joined(true) ? to - EndPiece : to;
         if (a > from) res.Add(a);
         int n = Math.Max(1, (int)MathF.Ceiling((b - a) / Roads.MaxPiece));
         while (n < (b - a) / Roads.MinPiece && Enumerable.Range(0, n).Any(k => !Roads.Follows(line, a + (b - a) * k / n, a + (b - a) * (k + 1) / n))) n++;
@@ -52,7 +53,9 @@ public static class Bridges
     internal static void Dress(Road r, Roads.Line line, float from, float to, float room)
     {
         var (a, b) = Extent(line, (from + to) / 2);
-        bool whole = from <= a + 0.01f && to >= b - 0.01f, end = from <= a + 0.01f && a > 1 || to >= b - 0.01f && b < line.Length - 1;     // am Kartenrand kein Widerlager
+        bool whole = from <= a + 0.01f && to >= b - 0.01f;
+        // am Kartenrand kein Widerlager
+        bool end = from <= a + 0.01f && (a > 1 || line.Joined(false)) || to >= b - 0.01f && (b < line.Length - 1 || line.Joined(true));
         // links 1 m neben der Fahrbahn, bei wenig Platz knapp vor der Mitte zur Gegenfahrbahn
         float left = Math.Clamp(room / 2 - 0.1f, 0.1f, 1f);
         r.Left.Railings.Models[0] = new Railing { Model = new Token(Railing), Offset = line.Deck.Left + left };
