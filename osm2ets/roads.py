@@ -616,7 +616,8 @@ def _pins(line: np.ndarray, refs: np.ndarray, on: np.ndarray, way: dict, built: 
 def _lane_offsets(chains: list) -> dict:
     """Wo sich eine Einbahnstraße teilt oder zwei sich vereinen, verteilen sich die Spuren des Stamms auf die Äste: der linke Ast bekommt
     die linken Spuren, der rechte die rechten, fehlt eine, teilen sie sich die mittlere. Rückgabe: je Knoten und Kette (Nummer in
-    ``chains``, kommt an?) die Lage ihrer Mitte rechts der Mitte des Stamms (m)."""
+    ``chains``, kommt an?) die Lage ihrer Mitte rechts der Mitte des Stamms (m). Teilt sich eine Straße mit Gegenverkehr in zwei Einbahnstraßen,
+    beginnt jede mit ihrer linken Spur auf der des Stamms, ihre linke Randlinie setzt dessen Mittellinie fort."""
     at: dict = {}
     for c, chain in enumerate(chains):
         for w in chain:
@@ -627,20 +628,35 @@ def _lane_offsets(chains: list) -> dict:
                     if 0 <= k < len(w["refs"]):
                         at.setdefault(int(ref), []).append((c, into, w, i))
     res: dict = {}
+
+    def away(a, reach=40.0):                     # Punkt des Arms ``reach`` m vom Knoten
+        _, into, w, i = a
+        q = w["p"][i::-1] if into else w["p"][i:]
+        s = _length(q)
+        return np.array([np.interp(min(reach, s[-1]), s, q[:, k]) for k in (0, 1)]) - w["p"][i]
     for ref, arms in at.items():
-        if len(arms) < 3 or not all(w["oneway"] for _, _, w, _ in arms):
+        both = [a for a in arms if not a[2]["oneway"]]
+        if len(arms) == 3 and len(both) == 1:
+            (trunk,), (come,), (go,) = both, *([[a for a in arms if a[2]["oneway"] and a[1] == into] or [None]][0][:1] for into in (True, False))
+            if come is None or go is None or come[0] == go[0] or not TYPES[trunk[2]["type"]].lines:
+                continue
+            v = -away(trunk, 20.0)
+            v /= max(np.hypot(*v), 1e-9)
+            to = [away(a) for a in (come, go)]
+            if any(o @ v < np.cos(np.radians(FORK)) * np.hypot(*o) for o in to) or (to[1] - to[0]) @ right_of(v) <= 0:
+                continue
+            for c, into, w, _ in (come, go):
+                t = TYPES[w["type"]]
+                res[ref, c, into] = TYPES[trunk[2]["type"]].lanes[0] - t.lanes[0]
+            res[ref, trunk[0], trunk[1]] = 0.0
+            continue
+        if len(arms) < 3 or both:
             continue
         single = [[a for a in arms if a[1] == into] for into in (True, False)]
         trunk = next((g[0] for g in single if len(g) == 1), None)
         if trunk is None:
             continue
         branches = [a for a in arms if a is not trunk]
-
-        def away(a, reach=40.0):                 # Punkt des Arms ``reach`` m vom Knoten
-            _, into, w, i = a
-            q = w["p"][i::-1] if into else w["p"][i:]
-            s = _length(q)
-            return np.array([np.interp(min(reach, s[-1]), s, q[:, k]) for k in (0, 1)]) - w["p"][i]
         v = away(trunk, 20.0) * (-1 if trunk[1] else 1)          # Fahrtrichtung am Stamm
         v /= max(np.hypot(*v), 1e-9)
         out = [away(a) * (-1 if a[1] else 1) for a in branches]
@@ -671,6 +687,7 @@ def _on_lane(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, chain: int, offse
         if key not in offsets:
             continue
         r, theirs = next(((r, v) for r in built for (ref, c, into), v in offsets.items() if ref == key[0] and c == r.road["chain"] and ref in r.refs), (None, 0))
+        facing = r is not None and not r.road["oneway"]          # Stamm mit Gegenverkehr
         if r is None:
             continue
         rel = offsets[key] - theirs
@@ -687,7 +704,7 @@ def _on_lane(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, chain: int, offse
         part = seg[np.clip(np.searchsorted(s, (at[1:] + at[:-1]) / 2) - 1, 0, len(seg) - 1)]
         side, along, k = r.aside(q, 60.0)
         beside = (k >= 0) & (along < 2 * SAMPLE)
-        if beside[1:4].all():
+        if beside[1:4].all() and not facing:
             outside = np.flatnonzero(~beside | (side * np.sign(rel) >= abs(rel)) if rel else ~beside | (np.abs(side) > 1.0))
             last = int(outside[outside > 0][0]) if (outside > 0).any() else len(q) - 1
             q[:last] = r.x[k[:last]] + right_of(r.dir[k[:last]]) * rel
@@ -910,8 +927,8 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
     others = _straight_chains([w for w in ways if w["highway"] not in DIVIDED and not w["ring"]] + rest)
     count = np.unique(np.concatenate([w["refs"] for w in ways] or [[0]]), return_counts=True)
     joints = set(count[0][count[1] > 1].tolist())
-    # befestigte und wichtige zuerst: Die übrigen richten sich in Lage und Höhe nach ihnen
-    others.sort(key=lambda c: (not TYPES[c[0]["type"]].drive, ORDER.index(c[0]["highway"]), -sum(_length(w["p"])[-1] for w in c)))
+    # befestigte und wichtige zuerst, Zubringer mit Gegenverkehr vor ihren Rampen: Die übrigen richten sich in Lage und Höhe nach ihnen
+    others.sort(key=lambda c: (not TYPES[c[0]["type"]].drive, ORDER.index(c[0]["highway"]), c[0]["highway"] in LINKS and c[0]["oneway"], -sum(_length(w["p"])[-1] for w in c)))
     every = chains + rings + others
     offsets = _lane_offsets(every)
     built: list = []

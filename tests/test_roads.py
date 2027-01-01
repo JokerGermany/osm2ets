@@ -4,6 +4,7 @@ import math
 
 import numpy as np
 
+from osm2ets import roads
 from osm2ets.pipeline import build
 from osm2ets.roads import smooth_heights, smooth_line, through_lanes
 
@@ -261,3 +262,13 @@ def test_crossing_road_is_cut_beside_the_motorway(tmp_path, profile):
     r, = [r for r in _build(tmp_path, profile, nodes, ways, "L1")["roads"] if r["highway"] == "tertiary"]
     z = [p[2] for p in r["line"]]
     assert 280 < max(z) < 310 and -310 < min(z) < -280 and len(r["bridges"]) == 1
+
+
+def test_ramps_start_on_their_side_of_the_centre_line():
+    def way(refs, p, kind, oneway):
+        return {"refs": refs, "p": np.array(p, float), "type": kind, "wide": kind, "oneway": oneway}
+    trunk = way([1, 2], [(-100, 0), (0, 0)], "country", False)
+    go, come = way([2, 3], [(0, 0), (80, 20)], "ramp", True), way([4, 2], [(80, -20), (0, 0)], "ramp", True)
+    assert roads._lane_offsets([[trunk], [go], [come]]) == {(2, 0, True): 0.0, (2, 1, False): 2.25, (2, 2, True): 2.25}
+    come["p"][0], go["p"][1] = (80, 20), (80, -20)          # über Kreuz: nicht anfassen
+    assert roads._lane_offsets([[trunk], [go], [come]]) == {}

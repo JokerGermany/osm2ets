@@ -239,6 +239,22 @@ def test_unpaved_track_joins_the_road():
         assert name in j["meshes"] and v[:, 2].min() + j["centre"][2] > 2.3
 
 
+def test_two_way_road_splits_into_ramps():
+    """Jede Rampe beginnt auf ihrer Spur; die Mittellinie teilt sich in ihre linken Randlinien, nichts kreuzt sich."""
+    from shapely.geometry import LineString
+    ramps = [street(2, [(0, 2.25), (40, 4), (120, 40)], [0, 3], "ramp", True), street(3, [(120, -40), (40, -4), (0, -2.25)], [4, 0], "ramp", True)]
+    _, (j,) = connect_streets([street(1, [(-100, 0), (0, 0)], [1, 0], "country"), *ramps], {})
+    assert len(j["nodes"]) == 3
+    c = np.array(j["centre"])[[0, 2]]
+    paths = [np.vstack([curve(*(np.array(q[k]) for k in ("p0", "d0", "p1", "d1")))[0][:, [0, 2]] + c for q in j["curves"] if (q["p0"][2] + c[1] > 0) == right]) for right in (True, False)]
+    for p, side in zip(paths, (1, -1)):
+        near = p[p[:, 0] < 15]
+        assert np.abs(near[:, 1] - side * 2.25).max() < 0.8              # ohne Schwenk von der Spur auf die Rampe
+    v, t = mesh(j, "line")
+    x = v[t][:, :, [0, 2]].mean(axis=1) + c
+    assert ((x[:, 0] > 2) & (x[:, 0] < 20) & (np.abs(x[:, 1]) < 1.5)).any()          # die geteilte Mittellinie
+
+
 def test_exit_leaves_the_right_lane():
     out = [(0, 2.25), (60, 4), (120, 12), (180, 30), (240, 60)]         # beginnt auf der rechten Spur
     roads = [street(1, [(-300, 0), (0, 0), (400, 0)], [1, 0, 2], "motorway2", True), street(2, out, [0, 3], "ramp", True)]

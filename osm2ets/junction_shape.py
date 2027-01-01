@@ -645,6 +645,9 @@ class Shape:
                 j = o + 2 * m
                 tris.extend([[j, j + 1, j + 3], [j, j + 3, j + 2]])
         order = sorted((b for b in self.bands if b.edge.type.kind == "asphalt"), key=lambda b: b.edge.number)
+        ends = [(k, b.edge, s) for b in self.bands if b.arm is not None for k, s in [(b.number, b.sign)]]
+        facing = {k for k, e, s in ends if e.oneway and len(ends) == 3 and sum(f.oneway for _, f, _ in ends) == 2 and sum(r for _, f, r in ends if f.oneway) == 0} \
+            if len(self.junction.nodes) == 1 else set()
         for b in order:
             n = max(2, int((b.s1 - b.s0) / 0.5) + 1)
             s = np.linspace(b.s0, b.s1, n)
@@ -653,6 +656,11 @@ class Shape:
                 solid = dash == SOLID
                 # verzieht sich die Breite, wandern die Randlinien mit
                 x = np.full(n, x0) if not solid else right - (b.edge.type.right - x0) if x0 > 0 else -left + (b.edge.type.left + x0)
+                own = b.edge.type.right - x0                 # am Stamm mit Gegenverkehr so weit vom Rand wie dessen Linie
+                margin = own + (0.68 - own) * (b.edge.type.right - right) / max(b.edge.type.right - right.min(), 0.01) if b.number in facing and own < 0.68 else 0.15
+                if solid and b.edge.oneway and len(ends) > 2:       # an Gabelungen: die Spur bleibt, nur der Seitenstreifen wird schmaler
+                    x = np.where(right < b.edge.type.right, np.minimum(x0, right - margin), x) if x0 > 0 else np.where(left < b.edge.type.left, np.maximum(x0, -left), x)
+                middle = solid and x0 < 0 and b.number in facing
                 q = b.at(s, x)
                 show = shapely.contains_xy(self.polygon.buffer(-0.05), q[:, 0], q[:, 1]) | (s == b.s0) | (s == b.s1)
                 if not solid:
@@ -666,6 +674,8 @@ class Shape:
                     e = b.edge.street.at(s)[1][:, [0, 2]]
                     along = np.abs((d * e).sum(axis=1)) > 0.94 * np.hypot(*d.T) * np.hypot(*e.T)          # etwa in gleicher Richtung
                     on = shapely.contains_xy(o.polygon, q[:, 0], q[:, 1])
+                    if middle and o.number in facing:        # die Mittellinie teilt sich in die linken Ränder der beiden Äste
+                        continue
                     lo, hi = (min(l[0] for l in o.edge.type.lines), max(l[0] for l in o.edge.type.lines)) if o.edge.type.lines else (-o.edge.type.left, o.edge.type.right)
                     lanes = on & (side > lo - 0.35) & (side < hi + 0.35)
                     if o.edge.number < b.edge.number:
@@ -674,7 +684,9 @@ class Shape:
                         beside = b.at(s, x + np.sign(x0) * 1.5)
                         _, side = o.local(beside)
                         at_side = shapely.contains_xy(o.polygon, beside[:, 0], beside[:, 1])
-                        wide |= along & at_side & (side > lo) & (side < hi)
+                        # neben dem Gegenverkehr bleibt sie durchgezogen
+                        against = b.edge.oneway and o.edge.oneway and float((d * e).sum()) < 0
+                        wide |= along & at_side & (side > lo) & (side < hi) & (not against)
                         beneath |= along & at_side
                 if solid:                    # hinter dem Rand geht die Fläche weiter: Mündung
                     edge = np.where(x0 > 0, right, -left)
@@ -684,6 +696,7 @@ class Shape:
                     if others and broken.any():          # an Betriebszufahrten bleibt die Randlinie der Autobahn durchgezogen
                         near = np.argmin([shapely.distance(o.polygon, shapely.points(out)) for o in others], axis=0)
                         broken &= ~np.array([barred(b.edge, o.edge) for o in others])[near]
+                    broken &= not middle
                     if b.edge.number != order[0].edge.number:
                         show &= ~broken
                         broken[:] = False

@@ -297,6 +297,9 @@ def _fork(j: Junction, edges: list) -> dict:
     ends = [*j.arms, *((k, s) for k in j.inner for s in (1, -1))]
     for n in j.nodes:
         arms = [((k, s), edges[k], s) for k, s in ends if (edges[k].a if s > 0 else edges[k].b) == n]
+        if len(arms) == 3 and sum(e.oneway for _, e, _ in arms) == 2:
+            res |= _facing(arms)
+            continue
         if len(arms) != 3 or not all(e.oneway for _, e, _ in arms):
             continue
         trunk = [a for a in arms if sum(b[2] == a[2] for b in arms) == 1]
@@ -319,6 +322,29 @@ def _fork(j: Junction, edges: list) -> dict:
             gap = abs(start[side] - own[side])
             if gap > 0.05:
                 res[i] = (tuple(start), min(40.0, max(15.0, 2 * TAPER * gap), f.length), 0.0)
+    return res
+
+
+def _facing(arms: list) -> dict:
+    """Teilt sich eine Straße mit Gegenverkehr in zwei Einbahnstraßen (roads._lane_offsets), wird jede vom Rand des Stamms und von der Mittellinie
+    aus auf ihre Breite weiter."""
+    (_, e, s), = [a for a in arms if not a[1].oneway]
+    branches = [a for a in arms if a[1].oneway]
+    if sum(r for *_, r in branches) != 0:
+        return {}
+    p, d = e.out(s, 0.0)
+    d = -d[0, [0, 2]]
+    res = {}
+    for i, f, r in branches:
+        q, g = f.out(r, 0.0)
+        at = float((q[0, [0, 2]] - p[0, [0, 2]]) @ right_of(d)) * r                       # rechts der Mittellinie, in Fahrtrichtung
+        if at < 1 or g[0, [0, 2]] @ d < math.cos(math.radians(BEND)) * np.hypot(*d):
+            return {}
+        start = list(f.sides(r))
+        side = 1 if r > 0 else 0
+        gap = start[side] - (e.sides(s)[0 if r > 0 else 1] - at)
+        start[side], start[1 - side] = start[side] - gap, min(start[1 - side], at)
+        res[i] = (tuple(start), min(40.0, max(15.0, 2 * TAPER * abs(gap)), f.length), 0.0)
     return res
 
 

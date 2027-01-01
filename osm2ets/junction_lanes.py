@@ -27,6 +27,7 @@ from .street import right_of
 STRAIGHT = 35.0                     # bis zu diesem Winkel (Grad) geht es geradeaus
 STUB = 1.0                          # gemeinsames Stück aller Wege an einem Knoten (m)
 NEXT_LANE = 3.4                     # so weit seitlich (m) darf die Spur liegen, auf der es geradeaus weitergeht
+SECOND_LANE = 5.5                   # ebenso, wenn es nur dort geradeaus weitergeht und dort mehr oder weniger Spuren sind
 MAX_LINKS, MAX_PARTS = 4, 7         # Nachfolger je Kurve; Kurven je Weg (eine Verbindung im Navi-Netz fasst acht, die letzte ist das Stück am Knoten)
 OFF, STEEP = 0.05, 0.04             # größte Abweichung einer Kurve von der Spurmitte und von der Fahrbahn (m)
 ASIDE = 0.3                         # so weit neben der Fahrbahn (m) lässt eine Verbindung sich verschmerzen
@@ -274,21 +275,27 @@ class Traffic:
         m, n = self.nodes[i], self.nodes[o]
         x, y = lanes_of(m)[0][li], lanes_of(n)[1][lo]
         cut = self._cut(m)
-        res.append(Rail(m.edge, *((m.edge.s0 + cut, m.edge.s0) if m.sign > 0 else (m.edge.s1 - cut, m.edge.s1)), self._lane(m, x, y)))
+        res.append(Rail(m.edge, *((m.edge.s0 + cut, m.edge.s0) if m.sign > 0 else (m.edge.s1 - cut, m.edge.s1)), self._lane(m, x, y, n, False)))
         for e, s in way:
             if e.length < shortest:          # kurze Verbindungen schneidet der Bogen
                 continue
             side = (e.type.lanes if s > 0 else [-x for x in e.type.back]) or (0.0,)
             res.append(Rail(e, *((e.s0, e.s1) if s > 0 else (e.s1, e.s0)), side[min(len(side) - 1, lo)]))
         cut = self._cut(n)
-        res.append(Rail(n.edge, *((n.edge.s0, n.edge.s0 + cut) if n.sign > 0 else (n.edge.s1, n.edge.s1 - cut)), self._lane(n, y, x)))
+        res.append(Rail(n.edge, *((n.edge.s0, n.edge.s0 + cut) if n.sign > 0 else (n.edge.s1, n.edge.s1 - cut)), self._lane(n, y, x, m, True)))
         return res
 
-    def _lane(self, m: Mouth, own: float, other: float):
+    def _lane(self, m: Mouth, own: float, other: float, n: Mouth, leaving: bool):
         """Seitliche Lage einer Spur auf einem Arm; verzieht sich dort die Breite, beginnt sie am Knoten auf der Spur davor."""
         taper = next(b.taper.get((b.number, b.sign)) for b in self.shape.bands if b.arm == m.arm)
         if taper is None:
             return own
+        # Äste einer Gabelung beginnen am Knoten neben ihrem Stamm, schon auf dessen Spur: von dort aus zählen
+        (p, d), q = m.edge.out(m.sign, 0.0), n.edge.out(n.sign, 0.0)[0]
+        shift = (p[0, [0, 2]] - q[0, [0, 2]]) @ right_of(d[0, [0, 2]]) * (m.sign if m.edge.oneway else 1 if leaving else -1)
+        if abs(shift) > 8:
+            return own
+        other -= shift
 
         def side(s):
             u = np.clip(np.abs(s - (m.edge.s0 if m.sign > 0 else m.edge.s1)) / (taper[1] + taper[2]), 0, 1)
@@ -398,12 +405,13 @@ class Traffic:
         for i in n:
             go = [(turn[i, o], o) for o in n if o != i and path.get((i, o)) is not None and abs(turn[i, o]) < 165]
             into = range(len(self.lanes[i]["in"]))
+            ahead = sum(abs(g) < STRAIGHT for g, _ in go)
             for g, o in go:
                 out = range(len(self.lanes[o]["out"]))
                 if abs(g) < STRAIGHT:
                     far = np.abs(self._aside(i, o)) if not path[i, o] else np.abs(np.subtract.outer(np.linspace(0, 1, len(into)), np.linspace(0, 1, len(out)))) * 4.5
                     pairs = {(li, int(far[li].argmin())) for li in into} | {(int(far[:, lo].argmin()), lo) for lo in out}
-                    pairs = {(li, lo) for li, lo in pairs if far[li, lo] < NEXT_LANE} or {min(pairs, key=lambda q: far[q])}
+                    pairs = {(li, lo) for li, lo in pairs if far[li, lo] < (NEXT_LANE if ahead > 1 or len(into) == len(out) else SECOND_LANE)} or {min(pairs, key=lambda q: far[q])}
                 else:                        # rechts ab von der rechten Spur auf die rechte, links von der linken auf die linke
                     pairs = {(len(into) - 1, len(out) - 1) if g > 0 else (0, 0)}
                 todo += [(abs(g), i, li, o, lo) for li, lo in pairs]
