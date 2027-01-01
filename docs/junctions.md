@@ -25,7 +25,7 @@ The method and the first code for it (grouping, cutting, permitted movements, co
    get the largest radius (12 m at most) that fits both roads. The asphalt texture is mirrored into them at the edge of the road. Widths change gradually, a lane that is added or ends tapers over 45 m.
 5. **Heights.** The smoothest surface through the profiles of all roads: exactly on the more important road, exactly at the height of every road at its mouth.
 6. **Edge.** A shoulder of 1 m like that of the roads, narrower where another road is close, wider where only a slit would be left between two of them. Islands are
-   grass. The outer edge is where the terrain starts.
+   grass; where separate roads of OSM enclose an area and 6 m² are left beside their lanes, there is always one. The outer edge is where the terrain starts.
 7. **Traffic.** One driving line per lane and permitted movement, in the middle of the lane and on the surface. One-way roads and
    `type=restriction` relations (`no_*`, `only_*`, via node or via ways) are followed along the inner roads. No lane is left without a connection,
    since a dead lane stops the traffic behind it.

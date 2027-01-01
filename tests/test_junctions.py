@@ -329,3 +329,16 @@ def test_main_road_keeps_its_width_past_the_side_road():
     assert marks[np.abs(marks[:, 1]) < 4, 0].min() < -5          # ihre Linien enden nicht in der Mitte der Mündung
     side = marks[(np.abs(marks[:, 0]) < 1) & (marks[:, 1] > 0.5)]
     assert side[:, 1].min() > 4.0                                # die der einmündenden Straße an ihrem Rand
+
+
+def test_island_between_separate_roads():
+    """Abbiegefahrbahn neben einer Einmündung: Dazwischen liegt eine Insel, keine Fahrspur führt über sie."""
+    roads, junctions, *_ = connect_streets([
+        street(1, [(-150, 0), (0, 0), (25, 0), (150, 0)], [1, 2, 3, 4], "country"),
+        street(2, [(0, 0), (0, -22), (0, -150)], [2, 5, 6], "country"),
+        street(3, [(25, 0), (0, -22)], [3, 5], "one_lane", oneway=True)], {})
+    check(roads, junctions)
+    j, = junctions
+    holes = [shapely.Polygon(h) for g in shapely.get_parts(surface(j)) for h in g.interiors if shapely.Polygon(h).area > 5]
+    assert len(holes) == 1
+    assert min(shapely.LineString(p[:, [0, 2]]).distance(holes[0]) for *_, p in paths(j)) > 1.5

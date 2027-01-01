@@ -27,6 +27,7 @@ EDGE = 3.0               # längstes Stück des Rands
 BLEND = 0.0735           # zweite Bildlage des Banketts: ein Streifen längs der Straße, außen bei 1, so viel je Meter (gemessen an SCS-Kreuzungen)
 GROUND = 0.2             # erste Bildlage des Banketts: das Gras des Geländes, flach aufgelegt, Kacheln je Meter
 SLIT = 0.8               # schmalere Schlitze zwischen zwei Banketten schließen sie selbst, dort passt kein Gelände hinein
+SMALL, TIP, MARGIN = 6.0, 0.4, 0.4     # kleinste Verkehrsinsel (m²), Halbmesser ihrer Spitzen, Abstand von der Randlinie einer Einbahnstraße (m)
 DECAL, LIFT = 0.16, 0.01           # halbe Breite des ausgefransten Rands, so viel liegen er und die Linien über der Fahrbahn
 # Lage des Belags im Bild: (Abstand von der Mitte, u), dazwischen linear; längs Kacheln je Meter. Gemessen an den deutschen Modellen
 TILES = {
@@ -222,6 +223,9 @@ class Shape:
         u = unary_union([b.polygon for b in self.bands] + [g.difference(outside) for g in soft])
         for grow in (0.02, -0.04, 0.02):                     # haarfeine Schlitze und Spitzen entfernen
             u = u.buffer(grow, join_style="mitre")
+        islands = self._islands(u)
+        if islands:
+            u = u.difference(unary_union(islands))
         u = max(parts(u), key=lambda g: (sum(g.distance(Point(m.p[[0, 2]])) < 0.05 for m in self.mouths), g.area))
         ring = np.array(u.exterior.coords)[:-1]
         if not u.exterior.is_ccw:
@@ -252,11 +256,38 @@ class Shape:
             chain = ring[[(a + k) % n for k in range((b - a) % n + 1)]] if a != b else ring[[a]]
             self.rims.append(_thin(chain))
         outline = np.vstack(self.rims)
-        holes = [np.array(h.coords) for h in u.interiors if Polygon(h).buffer(-1.0).area >= ISLAND]
+        holes = [np.array(h.coords) for h in u.interiors if Polygon(h).buffer(-1.0).area >= ISLAND or any(g.covers(Polygon(h).representative_point()) for g in islands)]
         self.holes = [_thin(h if h_is_cw(h) else h[::-1]) for h in holes]
         self.polygon = Polygon(outline, self.holes)
         if not self.polygon.is_valid:
             self.polygon = max(parts(self.polygon.buffer(0)), key=lambda g: g.area)
+
+    def _islands(self, area) -> list:
+        """Verkehrsinseln: OSM zeichnet Straßen getrennt, wenn zwischen ihnen etwas ist. Umschließen innere Straßen eine Fläche, in der nicht schon ein
+        großes Loch bleibt, liegt dort eine Insel; Einbahnstraßen brauchen daneben nur ihre Spur, nicht ihren Seitenstreifen."""
+        inner = [b for b in self.bands if b.arm is None and b.s0 == b.edge.s0 and b.s1 == b.edge.s1]
+        ends: dict = {}
+        for b in inner:
+            ends.setdefault(b.edge.a, []).append(b.axis[0])
+            ends.setdefault(b.edge.b, []).append(b.axis[-1])
+        at = {n: np.mean(p, axis=0) for n, p in ends.items()}
+        axes = [LineString(np.vstack([at[b.edge.a], b.axis[1:-1], at[b.edge.b]])) for b in inner]
+        res = []
+        holes = [Polygon(h) for g in parts(area) for h in g.interiors]
+        for face in shapely.get_parts(shapely.polygonize(shapely.get_parts(unary_union(axes)))) if axes else ():
+            if any(h.buffer(-1.0).area >= ISLAND and face.intersects(h) for h in holes):
+                continue
+            taken = []
+            for b in self.bands:
+                left, right = b.left, b.right
+                if b.edge.oneway and b.edge.type.lines:
+                    left = np.minimum(left, MARGIN - min(x for x, *_ in b.edge.type.lines))
+                    right = np.minimum(right, MARGIN + max(x for x, *_ in b.edge.type.lines))
+                taken.append(band(b.p, b.d, left, right))
+            for g in parts(face.difference(unary_union(taken)).buffer(-TIP, quad_segs=6).buffer(TIP, quad_segs=6)):
+                if g.area >= SMALL:
+                    res.append(g)
+        return res
 
     # ---- Netz ------------------------------------------------------------------------------------------------------------
 
