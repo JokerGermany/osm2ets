@@ -7,7 +7,7 @@ namespace Osm2Ets.Writer;
 public sealed class IntermediateFile
 {
     public const string ExpectedFormat = "osm2ets/intermediate";
-    public const int ExpectedVersion = 8;
+    public const int ExpectedVersion = 9;
 
     public string Format { get; set; } = "";
     public int Version { get; set; }
@@ -180,12 +180,15 @@ public sealed class JunctionNodeEntry
     public List<double[]> Terrain { get; set; } = [];
 }
 
-/// <summary>Netz: je Punkt <see cref="Stride"/> Zahlen – x, y, z, u, v, beim Bankett dazu u und v des Grases und die Deckung (0…255).</summary>
+/// <summary>Netz: je Punkt <see cref="Stride"/> Zahlen – x, y, z, u, v, beim Bankett dazu u und v des Streifens am Fahrbahnrand und seine Deckung (0…255).</summary>
 public sealed class MeshEntry
 {
     public float[] Vertices { get; set; } = [];
     public int Stride { get; set; } = 5;
     public int[] Triangles { get; set; } = [];
+
+    /// <summary>Beim Bankett: je Dreieck der Knoten, zu dessen Gelände es gehört.</summary>
+    public int[]? Nodes { get; set; }
 }
 
 /// <summary>Fahrlinie: Hermite-Kurve mit Tangenten von der Länge der Kurve.</summary>

@@ -299,14 +299,15 @@ def _junction(j: Junction, shape: Shape, traffic: Traffic, pieces: list, direct:
     for (rim, out, _) in shape.verges[:len(shape.rims)]:
         outer.append(np.column_stack([out[:, 0], shape.y(rim), out[:, 1]]))
     at = {shape.order[k]: k for k in range(len(shape.order))}
-    nodes, places = [], []
+    nodes, places, owner = [], [], {}            # owner: Rand → Knoten, zu dessen Gelände er gehört
     for z, m in enumerate(traffic.nodes):
         # Gelände von der rechten Seite dessen, der hineinfährt, bis zum nächsten Arm
         k = at[m.arm]
-        rim = [outer[k][::-1]]
+        rim, owner[k] = [outer[k][::-1]], z
         while shape.order[k - 1] not in {n.arm for n in traffic.nodes}:
             k = (k - 1) % len(shape.order)
             rim.append(outer[k][::-1])
+            owner[k] = z
         centre_line = m.edge.type.centre * m.sign
         p = m.p - np.array([m.across[0], 0, m.across[1]]) * centre_line
         places.append(p)
@@ -319,7 +320,14 @@ def _junction(j: Junction, shape: Shape, traffic: Traffic, pieces: list, direct:
             continue
         v, t = mesh
         v = np.column_stack([v[:, :3] - centre, v[:, 3:]])
-        meshes[name] = {"vertices": np.round(v, 3).ravel().tolist(), "stride": v.shape[1], "triangles": np.asarray(t).ravel().tolist()}
+        if name == "verge":
+            # ohne eigene Geländekante (Inseln, schmale Schlitze) gilt der nächste Knoten, der eine hat
+            with_terrain = [z for z, n in enumerate(nodes) if n["terrain"]] or [0]
+            middle = v[np.asarray(t)][:, :, [0, 2]].mean(axis=1)
+            spot = np.array([nodes[z]["position"] for z in with_terrain])[:, [0, 2]]
+            nearest = np.array(with_terrain)[np.hypot(*(middle[:, None] - spot[None]).transpose(2, 0, 1)).argmin(axis=1)]
+            part = [owner[k] if owner.get(k) in with_terrain else int(near) for k, near in zip(shape.verge_rims, nearest, strict=True)]
+        meshes[name] = {**({"nodes": part} if name == "verge" else {}), "vertices": np.round(v, 3).ravel().tolist(), "stride": v.shape[1], "triangles": np.asarray(t).ravel().tolist()}
     ring = np.vstack(outer)
     lanes = traffic.entry()
     for c in lanes["curves"]:

@@ -189,6 +189,8 @@ public static class Roads
         const float Level = 2f;
         /// <summary>Straßen mit den Wegen ihrer Knoten und je Stück, ob es links ein Bankett hat.</summary>
         internal readonly List<(Line Line, List<float> Nodes, bool[] Shoulder)> Lines = [];
+        /// <summary>Punkte, an denen mehrere Spalten eines Geländestreifens enden.</summary>
+        internal readonly List<Vector3> Fans = [];
         readonly List<Part> parts = [];
         readonly Dictionary<(int, int), List<(int Part, int Seg)>> cells = [];
         internal readonly List<JunctionArea> Junctions = [];
@@ -337,7 +339,7 @@ public static class Roads
         }
 
         /// <summary>So breit (m, höchstens <see cref="Side"/>) ist der Geländestreifen an der Stelle <paramref name="p"/> eines Fahrbahnrands in Richtung
-        /// <paramref name="n"/>: bis ein anderer Rand näher liegt und etwas darüber hinaus, damit sich die Streifen beider Seiten lückenlos treffen.
+        /// <paramref name="n"/>: bis ein anderer Rand näher liegt. Dort treffen sich die Streifen beider Seiten; liefen sie weiter, durchdrängen sie sich.
         /// Auch in engen Kurven und Ecken überschlägt er sich so nicht. Vor den Enden einer Straße liegt kein Streifen, dort läuft er durch.</summary>
         internal float Room(Vector2 p, Vector2 n)
         {
@@ -346,8 +348,8 @@ public static class Roads
             bool Free(float t) => Near(p + n * t, false).All(h => h.Beyond > 0 || h.Edge > 0.98f * t - 0.02f + start.GetValueOrDefault(h.Road));
             if (Free(Side)) return Side;
             float a = 0, b = Side;
-            while (b - a > 0.2f) { float c = (a + b) / 2; if (Free(c)) a = c; else b = c; }
-            return MathF.Min(Side, 1.1f * a + 0.3f);
+            while (b - a > 0.02f) { float c = (a + b) / 2; if (Free(c)) a = c; else b = c; }
+            return MathF.Min(Side, a + 0.05f);
         }
 
         /// <summary>Liegt ein Wasserlauf dieser halben Breite unter der Straße oder ihrer Böschung? Dort läuft er im Durchlass.</summary>
@@ -525,6 +527,7 @@ public static class Roads
                 if (Aside(line, at[id], o) is var d && d > aside) aside = d;
         }
         Junctions.Shape(sites ?? [], index, raw);
+        Meet(map, index.Fans);
         int pillars = Bridges.Pillars(map, index.Lines.Select(l => l.Line), index.Ground, raw);
         return new(roads.Sum(r => r.Made.Count), km, bridges, pillars, aside, radius);
     }
@@ -574,6 +577,82 @@ public static class Roads
         }
         var share = Shares(index, at, rows);
         for (int i = 0; i < at.Length; i++) Column(q, index, id, i, at[i].P, at[i].N, share[i], rows, a.P, raw);
+        Gather(q, [.. at.Select(p => p.P - a.P)], a.P, index.Fans);
+    }
+
+    /// <summary>Laufen mehrere Streifen auf dieselbe Stelle zu, etwa auf die Mitte einer Verkehrsinsel, treffen sich alle in einem Punkt.</summary>
+    internal static void Meet(Map map, List<Vector3> fans)
+    {
+        const float Reach = 1.2f;
+        static Vector2 Flat(Vector3 v) => new(v.X, v.Z);
+        var centres = new List<Vector3>();
+        foreach (var f in fans)
+        {
+            int k = centres.FindIndex(c => Vector2.Distance(Flat(c), Flat(f)) < Reach);
+            if (k < 0) centres.Add(f); else centres[k] = (centres[k] + f) / 2;
+        }
+        var cells = centres.ToLookup(c => ((int)MathF.Floor(c.X / 4), (int)MathF.Floor(c.Z / 4)));
+        var sides = map.MapItems.Values.OfType<Road>().SelectMany(r => new[] { (r.Node.Position, Q: r.Left.Terrain.QuadData, r.Left.Terrain.Size), (r.Node.Position, Q: r.Right.Terrain.QuadData, r.Right.Terrain.Size) })
+            .Concat(map.MapItems.Values.OfType<Prefab>().SelectMany(p => p.PrefabNodes.Take(p.Nodes.Count).Select(n => (p.Nodes[0].Position, Q: n.Terrain.QuadData, n.Terrain.Size))));
+        foreach (var (at, q, size) in sides.Where(s => s.Size > 0 && s.Q.Rows > 0))
+            for (int k = 0; k < q.Offsets.Count; k++)
+            {
+                if (q.Offsets[k].Y != q.Rows) continue;
+                var p = at + q.Offsets[k].Data; int x = (int)MathF.Floor(p.X / 4), z = (int)MathF.Floor(p.Z / 4);
+                var near = Enumerable.Range(-1, 3).SelectMany(i => Enumerable.Range(-1, 3).SelectMany(j => cells[(x + i, z + j)]))
+                    .Where(c => Vector2.Distance(Flat(c), Flat(p)) < Reach && MathF.Abs(c.Y - p.Y) < 0.5f).ToList();
+                if (near.Count > 0) q.Offsets[k] = q.Offsets[k] with { Data = near.MinBy(c => Vector2.Distance(Flat(c), Flat(p))) - at };
+            }
+    }
+
+    /// <summary>Wo Spalten zusammenlaufen (Inseln, Innenseiten von Bögen), enden sie in einem gemeinsamen Punkt. Sonst lägen dort schmale, steile oder
+    /// umgeklappte Dreiecke, die das Spiel dunkel zeichnet. Die erste und die letzte Spalte gehören auch dem Nachbarstreifen und bleiben stehen.</summary>
+    /// <param name="fans">Nimmt die Punkte auf, an denen mehrere Spalten enden (in Weltachsen).</param>
+    internal static void Gather(TerrainQuadData q, Vector3[] rim, Vector3 origin, List<Vector3> fans)
+    {
+        int cols = rim.Length, last = q.Rows; if (last < 1 || cols < 3) return;
+        var slot = new Dictionary<(int, int), int>();
+        for (int k = 0; k < q.Offsets.Count; k++) slot[(q.Offsets[k].X, q.Offsets[k].Y)] = k;
+        Vector3 Inner(int i) => last > 1 ? q.Offsets[slot[(i, last - 1)]].Data : rim[i];
+        var own = Enumerable.Range(0, cols).Select(i => q.Offsets[slot[(i, last)]].Data).ToArray();
+        var group = Enumerable.Range(0, cols).ToArray(); var end = own.ToArray();
+        static Vector2 Flat(Vector3 v) => new(v.X, v.Z);
+        static float Cross(Vector2 a, Vector2 b) => a.X * b.Y - a.Y * b.X;
+        bool Bad(int i)
+        {
+            Vector2 r = Flat(rim[i + 1] - rim[i]), a = Flat(Inner(i)), b = Flat(Inner(i + 1)), c = Flat(end[i]), d = Flat(end[i + 1]);
+            if (group[i] == group[i + 1]) return false;
+            if (Vector2.Distance(c, d) < 0.35f * MathF.Min(r.Length(), 1)) return true;
+            // gleiche Drehrichtung wie das Viereck am Rand, mit etwas Abstand zu entarteten Dreiecken
+            float turn = MathF.Sign(Cross(r, Flat(own[i] - rim[i]) + Flat(own[i + 1] - rim[i + 1])));
+            return turn * Cross(d - a, c - a) < 0.01f || turn * Cross(b - a, d - a) < 0;
+        }
+        for (int round = 0, left = 1; round < 200 && left > 0; round++)
+        {
+            left = 0;
+            for (int i = 0; i + 1 < cols; i++)
+            {
+                if (!Bad(i)) continue;
+                left++;
+                int from = group[i], to = group[i + 1];
+                var all = Enumerable.Range(0, cols).Where(k => group[k] == from || group[k] == to).ToList();
+                var mean = all.Aggregate(Vector3.Zero, (s, k) => s + own[k]) / all.Count; float low = all.Min(k => own[k].Y);
+                if (mean.Y - low > 0.4f) mean.Y = low;                 // neben einer tieferen Straße unter deren Streifen bleiben
+                var point = all[0] == 0 ? own[0] : all[^1] == cols - 1 ? own[^1] : mean;
+                if ((all[0] > 0 || all[^1] < cols - 1) && all.All(k => Vector2.Distance(Flat(own[k]), Flat(point)) < 2))
+                {
+                    foreach (int k in all) { end[k] = point; group[k] = from; }
+                    continue;
+                }
+                // liegen die Enden zu weit auseinander, werden beide Spalten kürzer
+                foreach (int g in new[] { from, to })
+                    foreach (int k in Enumerable.Range(0, cols).Where(k => group[k] == g && k > 0 && k < cols - 1))
+                        end[k] = own[k] = Vector3.Lerp(own[k], Inner(k), 0.05f);
+                for (int k = 1; k < cols - 1; k++) if (group[k] == from || group[k] == to) group[k] = k;
+            }
+        }
+        fans.AddRange(Enumerable.Range(0, cols).GroupBy(k => group[k]).Where(g => g.Count() > 3).Select(g => origin + end[g.First()]));
+        for (int i = 0; i < cols; i++) q.Offsets[slot[(i, last)]] = q.Offsets[slot[(i, last)]] with { Data = end[i] };
     }
 
     /// <summary>Anteil der vollen Breite, den jede Spalte eines Streifens bekommt: so viel Platz ist (<see cref="Index.Room"/>), aber nie über die Stelle
@@ -586,7 +665,7 @@ public static class Roads
         {
             Vector2 a = new(at[i].P.X, at[i].P.Z), b = new(at[i + 1].P.X, at[i + 1].P.Z), along = b - a, n = at[i].N + at[i + 1].N;
             float turn = MathF.Sign(Cross(along, n));
-            for (int j = 1; j < rows.Count; j++)
+            for (int j = 1; j < rows.Count - 1; j++)               // um die äußerste Reihe kümmert sich Gather
             {
                 Vector2 a0 = a + at[i].N * rows[j - 1] * res[i], a1 = a + at[i].N * rows[j] * res[i], b0 = b + at[i + 1].N * rows[j - 1] * res[i + 1], b1 = b + at[i + 1].N * rows[j] * res[i + 1];
                 if (MathF.Min(MathF.Min(Cross(b0 - a0, a1 - a0), Cross(b0 - a0, b1 - a0)), MathF.Min(Cross(b1 - a1, a1 - a0), Cross(b1 - a1, b1 - b0))) is var low
@@ -596,11 +675,11 @@ public static class Roads
             return false;
         }
         // abwechselnd beide Nachbarn kürzen; was danach noch fehlt, füllt das Raster darunter
-        for (int round = 0, folded = 1; round < 80 && folded > 0; round++)
+        for (int round = 0, folded = 1; round < 400 && folded > 0; round++)
         {
             folded = 0;
             for (int i = 0; i + 1 < at.Length; i++)
-                if (Folded(i)) { folded++; if (res[i] >= res[i + 1]) res[i] *= 0.96f; else res[i + 1] *= 0.96f; }
+                if (Folded(i)) { folded++; if (res[i] >= res[i + 1]) res[i] *= 0.99f; else res[i + 1] *= 0.99f; }
         }
         return res;
     }

@@ -25,6 +25,7 @@ CELL = 1.5               # Maschenweite der Höhenfläche
 SECTION = 4.0            # Abstand der Querschnitte im Netz
 EDGE = 3.0               # längstes Stück des Rands
 BLEND = 0.0735           # zweite Bildlage des Banketts: ein Streifen längs der Straße, außen bei 1, so viel je Meter (gemessen an SCS-Kreuzungen)
+GROUND = 0.2             # erste Bildlage des Banketts: das Gras des Geländes, flach aufgelegt, Kacheln je Meter
 SLIT = 0.8               # schmalere Schlitze zwischen zwei Banketten schließen sie selbst, dort passt kein Gelände hinein
 DECAL, LIFT = 0.16, 0.01           # halbe Breite des ausgefransten Rands, so viel liegen er und die Linien über der Fahrbahn
 # Lage des Belags im Bild: (Abstand von der Mitte, u), dazwischen linear; längs Kacheln je Meter. Gemessen an den deutschen Modellen
@@ -340,7 +341,7 @@ class Shape:
         return kinds[len(self.bands) - 1 - np.argmax(near[::-1], axis=0)]
 
     def edges(self) -> dict:
-        """Netze am Rand: verge (Punkte [x, y, z, u, v, u2, v2, Deckung], Dreiecke), edge und gravel_edge (Punkte [x, y, z, u, v], Dreiecke)."""
+        """Netze am Rand: verge (Punkte [x, y, z, u, v, u2, v2, Deckung], Dreiecke; ``self.verge_rims``: Rand jedes Dreiecks), edge und gravel_edge (Punkte [x, y, z, u, v], Dreiecke)."""
         res = {"verge": ([], []), "edge": ([], []), "gravel_edge": ([], [])}
 
         def strip(name, rows, flags=None):
@@ -352,14 +353,15 @@ class Shape:
                 if flags is None or flags[i]:
                     k = o + 2 * i
                     tris += [[k, k + 1, k + 3], [k, k + 3, k + 2]]
+        self.verge_rims = []
         for k, (rim, out, wide) in enumerate(self.verges):
             s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(rim, axis=0).T))])
             y, asphalt = self.y(rim), self.kind_at(rim)
             n = (out - rim) / np.maximum(wide, 1e-6)[:, None]
-            inner = np.column_stack([rim[:, 0], y, rim[:, 1], np.full(len(s), 0.27), 0.8 * s, np.full(len(s), 1 - BLEND), BLEND * s,
+            inner = np.column_stack([rim[:, 0], y, rim[:, 1], GROUND * rim, np.full(len(s), 1 - BLEND), BLEND * s,
                                      np.where(asphalt, 255, 0)])
             across = np.minimum(wide, 1)
-            outer = np.column_stack([out[:, 0], y, out[:, 1], 0.27 + 0.73 * across, 0.8 * s, 1 - BLEND + BLEND * across, BLEND * s,
+            outer = np.column_stack([out[:, 0], y, out[:, 1], GROUND * out, 1 - BLEND + BLEND * across, BLEND * s,
                                      np.where(asphalt, 255 * np.clip(1 - wide, 0, 1), 0)])
             strip("verge", (inner, outer))
             for name, mine, reach, (u0, u1), scale in (("edge", asphalt, DECAL, (0.642, 0.996), 0.133), ("gravel_edge", ~asphalt, 0.25, (0.933, 0.999), 0.09)):
@@ -374,9 +376,10 @@ class Shape:
                     verts, tris = res["verge"]
                     o = len(verts)
                     # überall der grasige äußerste Rand des Streifens
-                    verts += np.column_stack([tri[:, 0], self.y(tri), tri[:, 1], np.full((len(tri), 2), 0.5), np.full(len(tri), 0.995), BLEND * tri[:, 1],
+                    verts += np.column_stack([tri[:, 0], self.y(tri), tri[:, 1], GROUND * tri, np.full(len(tri), 0.999), BLEND * tri[:, 1],
                                               np.zeros(len(tri))]).tolist()
                     tris += [[i, i + 1, i + 2] for i in range(o, o + len(tri), 3)]
+            self.verge_rims += [k] * (len(res["verge"][1]) - len(self.verge_rims))
         return {k: (np.array(v), np.array(f, int)) for k, (v, f) in res.items() if f}
 
     # ---- Linien ----------------------------------------------------------------------------------------------------------

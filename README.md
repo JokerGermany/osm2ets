@@ -202,7 +202,7 @@ most 100 m away, parts below 50 m are left out.
 
 The look of materials, water colours and depths are assumptions and partly untested in the game.
 
-## Intermediate format (`osm2ets/intermediate`, version 8)
+## Intermediate format (`osm2ets/intermediate`, version 9)
 
 JSON with `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` row by row from the north), `road_types` (template and cross section), `roads`
 (`type`, `line` [x, y, z], `lanes`, `oneway`, `start` and `end` = junction and node there, `bridges` in metres along the line, `crossings` = what passes below), `junctions`

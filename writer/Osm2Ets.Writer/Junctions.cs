@@ -93,23 +93,35 @@ public static class Junctions
             if (!s.Entry.Meshes.TryGetValue(name, out var mesh)) continue;
             bool surface = Surfaces.Contains(name);
             var normals = surface ? smooth : Normals([mesh]);
-            var piece = new ModelFile.Piece(ModelFile.Visible, material, layers); int first = solid.Vertices.Count;
-            for (int i = 0; i < mesh.Vertices.Length; i += mesh.Stride)
+            int first = solid.Vertices.Count;
+            var points = new ModelFile.Vertex[mesh.Vertices.Length / mesh.Stride];
+            for (int i = 0; i < points.Length; i++)
             {
-                var v = mesh.Vertices.AsSpan(i, mesh.Stride); var p = new Vector3(v[0], v[1], v[2]);
+                var v = mesh.Vertices.AsSpan(i * mesh.Stride, mesh.Stride); var p = new Vector3(v[0], v[1], v[2]);
                 var at = s.Local(p); var n = s.Aligned(normals[Key(p)]);
                 // Deckung des Banketts: Schotter innen, Gras außen
-                piece.Vertices.Add(new(at, n, layers > 1 ? colour | (uint)Math.Clamp(v[7], 0, 255) << 24 : colour, new(v[3], v[4]), layers > 1 ? new(v[5], v[6]) : default));
+                points[i] = new(at, n, layers > 1 ? colour | (uint)Math.Clamp(v[7], 0, 255) << 24 : colour, new(v[3], v[4]), layers > 1 ? new(v[5], v[6]) : default);
                 if (surface) solid.Vertices.Add(new(at, n, 0xFF000000));
             }
-            for (int i = 0; i < mesh.Triangles.Length; i += 3)
+            // das Bankett je Knoten in einem eigenen Teil, alles andere in einem gemeinsamen
+            foreach (var part in Enumerable.Range(0, mesh.Triangles.Length / 3).GroupBy(k => mesh.Nodes is { } at ? ModelFile.Transition(at[k]) : ModelFile.Visible))
             {
-                int a = mesh.Triangles[i], b = mesh.Triangles[i + 1], c = mesh.Triangles[i + 2];
-                piece.Add(a, b, c);
-                if (surface) solid.Add(first + a, first + b, first + c);
+                var piece = new ModelFile.Piece(part.Key, material, layers); var index = new Dictionary<int, int>();
+                int Point(int i)
+                {
+                    if (!index.TryGetValue(i, out int at)) { index[i] = at = piece.Vertices.Count; piece.Vertices.Add(points[i]); }
+                    return at;
+                }
+                foreach (int k in part)
+                {
+                    int a = mesh.Triangles[3 * k], b = mesh.Triangles[3 * k + 1], c = mesh.Triangles[3 * k + 2];
+                    piece.Add(Point(a), Point(b), Point(c));
+                    if (surface) solid.Add(first + a, first + b, first + c);
+                }
+                if (piece.Triangles.Count > 0) res.Add(piece);
             }
-            if (piece.Triangles.Count > 0) res.Add(piece);
         }
+        res = [.. res.GroupBy(p => p.Part).SelectMany(g => g)];          // Stücke eines Teils hintereinander
         return res;
     }
 
@@ -265,6 +277,7 @@ public static class Junctions
                     int own = x == 0 ? Beside(j, e.Nodes[i]) : x == rim.Length - 1 ? Beside(j, next) : Roads.Index.Number(j);
                     Roads.Column(q, index, own, x, at[x].p, at[x].Item2, share[x], rows, s.At, raw);
                 }
+                Roads.Gather(q, [.. rim.Select(p => p - s.At)], s.At, index.Fans);
             }
         }
     }
@@ -279,7 +292,8 @@ public static class Junctions
     static Vector2 Outward(Vector3[] rim, int i)
     {
         static Vector3 Flat(Vector3 d) => new Vector3(d.X, 0, d.Z) is var f && f.LengthSquared() > 1e-10f ? Vector3.Normalize(f) : default;
-        Vector3 a = Flat(rim[i] - rim[i - 1]), b = Flat(rim[i + 1] - rim[i]), c = a + b;
+        // Tangente des Kreises durch die drei Punkte: In Bögen zeigen so alle Spalten auf denselben Mittelpunkt
+        Vector3 a = Flat(rim[i] - rim[i - 1]), b = Flat(rim[i + 1] - rim[i]), c = a * Vector3.Distance(rim[i + 1], rim[i]) + b * Vector3.Distance(rim[i], rim[i - 1]);
         return Right(c.LengthSquared() > 1e-4f ? c : a != default ? a : b);
     }
 }

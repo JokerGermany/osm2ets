@@ -81,6 +81,7 @@ def check(roads, junctions):
             q, k = mesh(j, name)
             n = np.cross(q[k[:, 1], :3] - q[k[:, 0], :3], q[k[:, 2], :3] - q[k[:, 0], :3])
             assert k.max() < len(q) and np.isfinite(q).all() and (np.abs(n[:, 1]) >= 0.5 * np.linalg.norm(n, axis=1) - 1e-3).all()
+        assert len(j["meshes"]["verge"]["nodes"]) == len(t) and set(j["meshes"]["verge"]["nodes"]) <= set(range(len(j["nodes"])))
         origin = j["nodes"][j["origin"]]
         assert origin["direct"] or roads[origin["road"]]["end"] and roads[origin["road"]]["end"].get("junction") == number
         for k, n in enumerate(j["nodes"]):

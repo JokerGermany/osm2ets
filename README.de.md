@@ -202,7 +202,7 @@ geht es höchstens 100 m weiter, Stücke unter 50 m entfallen.
 
 Aussehen der Materialien, Wasserfarben und Tiefen sind Annahmen und teils nicht im Spiel geprüft.
 
-## Zwischenformat (`osm2ets/intermediate`, Version 8)
+## Zwischenformat (`osm2ets/intermediate`, Version 9)
 
 JSON mit `projection`, `terrain_grid` (`origin`, `cell`, `nx`, `nz`, `heights` zeilenweise von Norden), `road_types` (Vorlage und Querschnitt), `roads`
 (`type`, `line` [x, y, z], `lanes`, `oneway`, `start` und `end` = Kreuzung und Knoten dort, `bridges` in Metern entlang der Linie, `crossings` = was darunter hindurchführt),

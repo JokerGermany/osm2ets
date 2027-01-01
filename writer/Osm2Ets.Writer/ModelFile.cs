@@ -14,6 +14,10 @@ internal static class ModelFile
     /// <summary>Teile, deren Name mit „coll“ beginnt, sind für das Spiel feste Körper, die anderen sichtbar.</summary>
     public const string Solid = "coll_base", Visible = "vis";
 
+    /// <summary>Übergang zum Gelände am Knoten <paramref name="node"/>: In Teilen dieses Namens zeigt das Spiel in der ersten Bildlage das Geländematerial des
+    /// Knotens (so in rund 2700 Prefabs des Spiels), in anderen bleibt dort ein grüner Platzhalter.</summary>
+    public static string Transition(int node) => $"tran_{node}";
+
     public readonly record struct Vertex(Vector3 Position, Vector3 Normal, uint Colour = 0xFF808080, Vector2 Image = default, Vector2 Second = default);
 
     /// <summary>Netz mit einem Material; <paramref name="layers"/>: Bildlagen.</summary>

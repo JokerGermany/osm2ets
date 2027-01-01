@@ -119,10 +119,10 @@ static void RejectsOtherFormats()
     try
     {
         string? Error(string json) { File.WriteAllText(path, json); try { IntermediateFile.Load(path); return null; } catch (InvalidDataException ex) { return ex.Message; } }
-        Check(Error("""{"format":"osm2ets/intermediate","version":7,"roads":[]}""")?.Contains("Formatversion 7") == true, "Fassung 7 angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":8}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
-        Check(Error("""{"format":"x","version":8}""")?.Contains("Format") == true, "fremdes Format angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":8,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
+        Check(Error("""{"format":"osm2ets/intermediate","version":8,"roads":[]}""")?.Contains("Formatversion 8") == true, "Fassung 8 angenommen");
+        Check(Error("""{"format":"osm2ets/intermediate","version":9}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
+        Check(Error("""{"format":"x","version":9}""")?.Contains("Format") == true, "fremdes Format angenommen");
+        Check(Error("""{"format":"osm2ets/intermediate","version":9,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
     }
     finally { File.Delete(path); }
 }
@@ -631,8 +631,11 @@ static void JunctionFiles()
             string path = Path.Combine(dir, s.Entry.Name);
             Check(def.Contains($"prefab_model : prefab.o2_{s.Entry.Name}\n") && def.Contains($"\"/prefab2/osm2ets/{s.Entry.Name}.ppd\""), "Definition");
             var pieces = Junctions.Model(s, m); var model = TruckLib.Models.Model.Open(path + ".pmd");
-            Check(model.Parts.Count == 2 && model.Parts[0].Name.ToString() == ModelFile.Solid && model.Parts.Sum(p => p.Pieces.Count) == pieces.Count, "Teile des Modells");
+            Check(model.Parts[0].Name.ToString() == ModelFile.Solid && model.Parts.Select(p => p.Name.ToString()).Distinct().Count() == model.Parts.Count && model.Parts.Sum(p => p.Pieces.Count) == pieces.Count, "Teile des Modells");
             Check(ModelFile.MaterialsOf(File.ReadAllBytes(path + ".pmd"), "default")!.SequenceEqual(pieces.Select(p => p.Material)) && ModelFile.MaterialsOf(File.ReadAllBytes(path + ".pmd"), "ger_1") is null, "Materialien");
+            // das Bankett liegt genau in den Teilen tran_<Knoten>, an deren Knoten Gelände anschließt
+            Check(pieces.All(p => (p.Material == m.Shoulder) == p.Part.StartsWith("tran_") || p.Part == ModelFile.Solid) &&
+                  pieces.Where(p => p.Part.StartsWith("tran_")).All(p => s.Entry.Nodes[int.Parse(p.Part[5..])].Terrain.Count > 1), "Teile des Banketts");
             foreach (var (want, got) in pieces.Zip(model.Parts.SelectMany(p => p.Pieces)))
                 Check(got.Vertices.Count == want.Vertices.Count && got.Triangles.Count * 3 == want.Triangles.Count && got.Vertices.Zip(want.Vertices).All(v => v.First.Position == v.Second.Position && v.First.Normal == v.Second.Normal) &&
                       want.Vertices.All(v => MathF.Abs(v.Normal.Length() - 1) < 1e-3f), $"Netz {want.Material}");
