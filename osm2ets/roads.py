@@ -37,7 +37,7 @@ from .network import connect_streets
 from .road_types import BOTH, FOOTWAYS, MIRROR, MOST, TYPES, type_of
 from .sight import Sight, eyes_on
 from .spans import plan
-from .street import SAMPLE, Area, Street, length as _length, right_of
+from .street import SAMPLE, Area, Curve, Street, length as _length, right_of
 from .tunnels import EARTH, LONGEST, REACH as TUNNEL_REACH, cover, place_portals, way_at
 
 log = logging.getLogger(__name__)
@@ -75,9 +75,11 @@ TURN = 100.0             # schärfer knickt keine Straße ab (Grad)
 STUB = 2.0               # kürzere Wegenden, die zwei Wege sich teilen, entfallen (Spielmeter)
 JOIN = 4.0               # so nah liegen die Enden zweier Straßen, die ineinander übergehen (Spielmeter)
 SHOULDER = 1.0           # Bankett (Spielmeter)
+MEETS = 0.45             # so steil trifft eine Straße mindestens auf einen Weg, der an ihrem Ende durchläuft (Sinus)
 ZONE = 3.0               # so weit neben der anderen Fahrbahn gilt die volle lichte Höhe (Spielmeter)
 LIFT = 0.02              # so viel liegt ein Weg an der Fahrbahn, an der er endet, über dem Bankett (Spielmeter)
 ALONG, ASIDE = 8.0, 1.2  # liegt ein Weg länger mit einer Kante auf der Fahrbahn, endet er schon an ihrem Bankett; so weit rückt er von ihr ab, damit sein Bankett nicht auf ihr liegt
+UNDER, FADE = 7.0, 25.0  # so weit beiderseits des Endes einer Straße liegt ein durchlaufender Weg knapp unter ihr, auf so vielen Metern kehrt er auf seine Höhe zurück
 SWING = (6.0, 8.0, 11.0, 15.0)   # auf so viel Metern schwenkt er davor ein, bis er rechtwinklig auf ihre Kante trifft
 LANDING = 5.0            # so weit liegt eine Brücke, an die ein schmaler Weg stößt, am Ende auf dem Boden auf (Echtmeter)
 HELD = 25.0              # so weit vor einer Brücke drückt eine Straße daneben den Weg nicht hinab (Echtmeter)
@@ -455,6 +457,49 @@ def _joined(chain: list) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return p[keep], seg[keep[1:]], refs[keep]
 
 
+def _mouths(ways: list, chains: list, scale: float) -> dict:
+    """OSM-Knoten, an denen eine einzige Straße endet und nur ein Weg daran vorbeiläuft: {Knoten: (Richtung des Wegs dort, seine Fläche)}. Dort läuft der
+    Weg durch, und die Straße liegt auf seinem Bankett auf."""
+    roads, arms, res = {}, {}, {}
+    for w in ways:
+        for i, ref in enumerate(w["refs"]):
+            out = [w["p"][k] for k in (i - 1, i + 1) if 0 <= k < len(w["refs"])]
+            if TYPES[w["type"]].drive:
+                roads[int(ref)] = roads.get(int(ref), 0) + len(out)
+            else:
+                arms.setdefault(int(ref), []).extend((q, w["p"][i], TYPES[w["type"]].left, w["bridge"] or w["tunnel"]) for q in out)
+    for ref, a in arms.items():
+        if roads.get(ref) != 1 or len(a) != 2 or any(up for *_, up in a):
+            continue
+        d, e = ((q - p) / max(np.hypot(*(q - p)), 1e-9) for q, p, *_ in a)
+        if d @ e < -0.3:
+            line, way = np.array([a[0][0], a[0][1], a[1][0]]), (d - e) / np.hypot(*(d - e))
+            for chain in chains:                              # so, wie er gebaut wird: in Knicken läuft er neben seinen OSM-Punkten
+                if TYPES[chain[0]["type"]].drive or not any(ref in w["refs"] for w in chain):
+                    continue
+                p, seg, refs = _joined(chain)
+                part = next((q for q, _, ids in _parts(p, seg, refs) if ref in ids[1:-1]), None)
+                if part is not None:
+                    fine = Curve(smooth_line(part, WAVES.get(chain[0]["highway"], WAVES["else"])[0] / scale)[0])
+                    x, t = fine.at(np.arange(0, fine.total, 0.5))
+                    far = np.hypot(*(x - a[0][1]).T)
+                    k = int(far.argmin())
+                    line, way = x[far < 30], t[k] / np.hypot(*t[k])
+            res[ref] = way, shapely.LineString(line).buffer(a[0][2] - 0.1, join_style="mitre")      # etwas schmaler: kein Spalt zwischen beiden
+    return res
+
+
+def _onto_path(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, mouths: dict) -> set:
+    """Knoten an den Enden einer Straße, an denen ein Weg durchläuft (:func:`_mouths`)."""
+    found = set()
+    for k, n in ((0, 1), (-1, -2)):
+        if int(refs[k]) in mouths and not seg[k, 0] and not seg[k, 2]:
+            way, d = mouths[int(refs[k])][0], p[n] - p[k]
+            if abs(d[0] * way[1] - d[1] * way[0]) > MEETS * np.hypot(*d):          # sonst läuft sie eher an ihm entlang
+                found.add(int(refs[k]))
+    return found
+
+
 def _parts(p: np.ndarray, seg: np.ndarray, refs: np.ndarray) -> list:
     """Teilt eine Straße an Knicken über ``TURN`` und wo sie wieder auf sich selbst trifft (Wendeschleifen): Dahinter beginnt
     eine neue, die an ihr endet wie an einer Kreuzung."""
@@ -601,6 +646,9 @@ def _pieces(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
         edge = np.any([r.on(x[a:b] + w * n[a:b], -rim)[0] for w in (-t.left, t.right)], axis=0)
         return a + (i if a > 0 and edge[:i].sum() * step < ALONG else 0), a + j if b < len(x) and edge[j:].sum() * step < ALONG else b
 
+    through = set()                                  # Straßenenden, unter denen dieser Weg durchläuft
+    if not t.drive:
+        through = {ref for k in near if isinstance(built[k], Street) for ref in built[k].road["mouths"]}
     crossed = np.zeros(len(at), bool)
     shared: set = set()                              # Knoten, die dieser Weg mit einer Straße teilt
     if not t.drive:
@@ -630,6 +678,8 @@ def _pieces(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
                     cut[a:b][at[a:b] < here[0]] = k
                 continue
             if len(here):
+                if through and all(int(refs[int(np.abs(s - v).argmin())]) in through for v in here):
+                    continue
                 if t.drive:
                     cut[a:b] = k
                 else:                               # Wege laufen über das Bankett bis an die Fahrbahn; in einer Kreuzung zählt deren Form, nicht die der Straßen
@@ -666,7 +716,7 @@ def _pieces(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
                 if far and min(far)[0] < 2:
                     _, j, k = min(far)
                     y = float(built[k].y[j])
-            to, level = (None, None) if crossing else joined(i, by if by >= 0 else None)
+            to, level = (None, None) if crossing or by < 0 and int(own) in through else joined(i, by if by >= 0 else None)
             ends.append(y if level is None else level)
             meet.append(to)
             onto.append(by >= 0 and to is None and not t.drive)
@@ -735,14 +785,15 @@ def _paved(built: list, line: np.ndarray):
     return on
 
 
-def _square(line: np.ndarray, paved, t) -> np.ndarray:
+def _square(line: np.ndarray, paved, t, over: np.ndarray | None = None) -> np.ndarray:
     """Weg, der (am Ende der Linie) auf eine Fahrbahn stößt: Auf den letzten Metern schwenkt er ein und endet rechtwinklig an ihrer Kante, ohne
     Lücke und ohne auf ihr zu liegen. Eine Vorlage kann nur quer zu ihrer Linie enden. Geht das nicht ganz, weil er zu dicht neben ihr herkommt,
-    gilt die beste Lage."""
+    gilt die beste Lage. ``over``: Richtung des Wegs, auf dem eine Straße endet. Sie darf auf ihm liegen und reicht so weit, dass ihre ganze
+    Breite anschließt."""
     s = _length(line)
     d = line[-1] - line[-2]
     d = d / max(np.hypot(*d), 1e-9)
-    ray = np.arange(-min(3.0, s[-1] / 2), 3.5, 0.02)
+    ray = np.arange(-min(6.0 if over is not None else 3.0, s[-1] / 2), 3.5, 0.02)
     hit = np.flatnonzero(paved(line[-1] + d * ray[:, None]))
     if not len(hit) or hit[0] == 0:
         return line
@@ -751,13 +802,13 @@ def _square(line: np.ndarray, paved, t) -> np.ndarray:
     g = np.linspace(-1, 1, 41) * max(1.0, t.left)
     disc = np.stack(np.meshgrid(g, g), -1).reshape(-1, 2)
     disc = disc[np.hypot(*disc.T) <= g[-1]]
-    n = disc[paved(edge + disc)].mean(axis=0)
+    n = disc[paved(edge + disc)].mean(axis=0) if over is None else right_of(over) * (np.sign(right_of(over) @ d) or 1)
     n = n / max(np.hypot(*n), 1e-9)
     turn = float(np.arctan2(d[0] * n[1] - d[1] * n[0], d @ n))
     if abs(turn) > np.radians(75):                                    # läuft fast neben ihr her
         return line
     across = np.linspace(-t.left - t.rim, t.right + t.rim, 15)
-    ahead = np.arange(0, 2.0, 0.05)
+    ahead = np.arange(0, 6.0 if over is not None else 2.0, 0.05)
     best = None
     for share in (1.0, 0.75, 0.5, 0.25, 0.0):
         a = turn * share
@@ -770,7 +821,12 @@ def _square(line: np.ndarray, paved, t) -> np.ndarray:
         end = edge - e * 0.02 * int(np.argmax(off))
         front = paved((end + right_of(e) * across[1:-1, None] + e * ahead[:, None, None]).reshape(-1, 2)).reshape(len(ahead), -1)
         gap = float(np.where(front.any(axis=0), ahead[front.argmax(axis=0)], ahead[-1]).mean())
-        for swing in SWING:
+        if over is not None:
+            if not front.any(axis=0).all():
+                continue
+            touch = ahead[front.argmax(axis=0)]
+            end, gap = end + e * touch.max(), float(touch.max() - touch.mean())
+        for swing in (*SWING, 20.0, 26.0) if over is not None else SWING:
             u = max(s[-1] - swing, s[-1] * 0.4)                       # kurze Wege behalten ihren Anfang
             p = np.array([np.interp(u, s, line[:, k]) for k in (0, 1)])
             q = np.array([np.interp(max(u - 0.5, 0), s, line[:, k]) for k in (0, 1)])
@@ -784,7 +840,7 @@ def _square(line: np.ndarray, paved, t) -> np.ndarray:
             if bend.max() * (max(t.left, t.right) + t.rim) > 0.9:     # innen überschlüge sich das Bankett
                 continue
             body = (c[:-1, None] + right_of(f)[:-1, None] * across[:, None]).reshape(-1, 2)
-            cost = gap + 20 * float(paved(body).mean()) + 0.002 * swing
+            cost = gap + (20 if over is None else 1) * float(paved(body).mean()) + 0.002 * swing
             if best is None or cost < best[0]:
                 best = cost, np.vstack([line[s < u - 0.3], c])
     return line if best is None else best[1]
@@ -1066,6 +1122,22 @@ def _beside(line: np.ndarray, h: np.ndarray, bridges: list, tunnels: list, half:
     return h
 
 
+def _under(line: np.ndarray, h: np.ndarray, refs: np.ndarray, on: np.ndarray, built: list) -> np.ndarray:
+    """Höhen eines Wegs, der am Ende einer Straße durchläuft: dort knapp unter ihrer Fläche."""
+    s = _length(line)
+    for r in built:
+        for ref, at in zip(refs, on):
+            if int(ref) not in r.road["mouths"]:
+                continue
+            k, n = (0, 1) if r.refs[int(ref)][0] < r.total / 2 else (-1, -2)
+            d = r.x[k] - r.x[n]
+            d = d / max(np.hypot(*d), 1e-9)
+            plane = r.y[k] + (r.y[k] - r.y[n]) / max(np.hypot(*(r.x[k] - r.x[n])), 1e-9) * np.clip((line - r.x[k]) @ d, -UNDER, UNDER) - LIFT
+            u = np.clip((np.abs(s - at) - UNDER) / FADE, 0, 1)
+            h = h + (plane - h) * (1 - u * u * (3 - 2 * u))
+    return h
+
+
 def _in(spans: list, at: float) -> bool:
     return any(a - 1 <= at <= b + 1 for a, b in spans)
 
@@ -1137,20 +1209,27 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
     # befestigte und wichtige zuerst, Zubringer mit Gegenverkehr vor ihren Rampen: Die übrigen richten sich in Lage und Höhe nach ihnen
     others.sort(key=lambda c: (not TYPES[c[0]["type"]].drive, ORDER.index(c[0]["highway"]), c[0]["highway"] in LINKS and c[0]["oneway"], -sum(_length(w["p"])[-1] for w in c)))
     every = chains + rings + others
+    passing = _mouths(ways, every, sh)
     offsets = _lane_offsets(every)
     built: list = []
 
-    def add(number, q, seg, refs, wave, height, lap=None, square=(), moves=()) -> Street:
-        """Straße entlang der OSM-Punkte q bauen; ``square``: Trifft sie am Anfang, am Ende auf eine Fahrbahn? ``moves``: Darf sich das Ende bewegen? ``lap``: Punktnummern der mittleren Runde eines Kreisverkehrs."""
+    def add(number, q, seg, refs, wave, height, lap=None, square=(), moves=(), mouths={}) -> Street:
+        """Straße entlang der OSM-Punkte q bauen; ``square``: Trifft sie am Anfang, am Ende auf eine Fahrbahn? ``moves``: Darf sich das Ende bewegen? ``mouths``: Knoten an
+        ihren Enden, an denen ein Weg durchläuft (:func:`_mouths`). ``lap``: Punktnummern der mittleren Runde eines Kreisverkehrs."""
         chain = every[number]
         w = chain[0]
         line, at = smooth_line(q, wave / sh)
         if square and not seg[:, [0, 2]].any():
             line = _beside_road(line, TYPES[w["type"]], [r for r in reversed(built) if r.touches(line, 5.0)], moves)
-        for k in (0, -1) if square else ():
-            if square[k] and not seg[k, 0] and not seg[k, 2]:                                     # Wege: rechtwinklig an die Kante der Fahrbahn, an der sie enden
+        for k in (0, -1):
+            under = int(refs[k]) in mouths                    # eine Straße an einem Weg, der an ihrem Ende durchläuft
+            if (under or square and square[k]) and not seg[k, 0] and not seg[k, 2]:           # rechtwinklig an die Kante, an der sie endet
                 old, way = line[::-1] if k == 0 else line, _length(line)
-                new = _square(old, _paved(built, np.vstack([old[-3:], old[-1] + [[4, 4], [-4, -4]]])), TYPES[w["type"]])
+                if under:
+                    along, band = mouths[int(refs[k])]
+                    new = _square(old, lambda x: shapely.contains_xy(band, x[:, 0], x[:, 1]), TYPES[w["type"]], along)
+                else:
+                    new = _square(old, _paved(built, np.vstack([old[-3:], old[-1] + [[4, 4], [-4, -4]]])), TYPES[w["type"]])
                 if new is not old:
                     on_ = np.interp(at, np.arange(len(line)), way)
                     line = new[::-1] if k == 0 else new
@@ -1167,7 +1246,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
                     b[0] += LANDING / sh * (np.hypot(*(line[0] - x)) < 1 and b[0] < 1)
                     b[1] -= LANDING / sh * (np.hypot(*(line[-1] - x)) < 1 and b[1] > s[-1] - 1)
         road = {"chain": number, "osm": [c["id"] for c in chain], "highway": w["highway"], "ref": w["ref"], "type": w["type"], "lanes": w["lanes"], "closed": w["closed"],
-                "oneway": w["oneway"], "half": TYPES[w["type"]].half, "rim": TYPES[w["type"]].rim, "ways": chain, "bridges": bridges,
+                "oneway": w["oneway"], "half": TYPES[w["type"]].half, "mouths": set(mouths), "rim": TYPES[w["type"]].rim, "ways": chain, "bridges": bridges,
                 "tunnels": [[float(on[a]), float(on[b])] for a, b in _runs(seg[:, 2])]}
         h = height(line, bridges, road, refs, on)
         near = np.column_stack([np.interp(at, np.arange(len(line)), line[:, k]) for k in (0, 1)])
@@ -1237,6 +1316,9 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         wave, wave_h = WAVES.get(w["highway"], WAVES["else"])
         p, seg, refs = _joined(chain)
         half = TYPES[w["type"]].half
+        ends_on: set = set()
+        if TYPES[w["type"]].drive and len(p) > 1:
+            ends_on = _onto_path(p, seg, refs, passing)
         parts = _parts(p, seg, refs) if len(p) > 1 else []
         if sight and w["highway"] not in core:
             parts = [q for part in parts for q in _shown(*part, sight, joints, sh)]
@@ -1259,10 +1341,11 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
                         others_ = [r for r in built[:done] if isinstance(r, Street)]
                         levels = _separated(line, bridges, road, half, others_, profile.scale_v)
                         h = road_heights(line, bridges, dem, grid, profile, wave_h, levels, _pins(line, refs, on, w, built[:done], ends), road["tunnels"])
-                        return _beside(line, h, bridges, road["tunnels"], half, levels, others_, profile,
-                                       [abutments.get(int(refs[k]), w["id"]) not in own for k in (0, -1)])
+                        h = _beside(line, h, bridges, road["tunnels"], half, levels, others_, profile,
+                                    [abutments.get(int(refs[k]), w["id"]) not in own for k in (0, -1)])
+                        return h if TYPES[w["type"]].drive else _under(line, h, refs, on, others_)
                     square = () if TYPES[w["type"]].drive else [s and e is not None for s, e in zip(onto, ends)]
-                    add(number, q, part, ids, wave, height, square=square, moves=[s or ids[k] not in joints for s, k in zip(square, (0, -1))])
+                    add(number, q, part, ids, wave, height, mouths={k: passing[k] for k in ends_on & {int(ids[0]), int(ids[-1])}}, square=square, moves=[s or ids[k] not in joints for s, k in zip(square, (0, -1))])
     if streets is None:
         streets = list(built)
         out, junctions = connect_streets(streets, turn_rules(ways, rd.restrictions))

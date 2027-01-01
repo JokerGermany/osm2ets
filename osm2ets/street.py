@@ -94,6 +94,8 @@ class Street(Curve):
         """Abschnitt von a bis b fürs Zwischenformat (``start``, ``end``: woran er anschließt)."""
         whole = a <= 0 and b >= self.total and not self.closed
         p = self.p if whole else self.at(np.linspace(a, b, max(2, int(round((b - a) / STEP)) + 1)))[0]
+        if not whole and self.road.get("mouths"):            # sie schwenkt am Ende ein (roads._square): eigene Punkte statt grober Schritte
+            p = self.at(np.concatenate([[a], self.s[(self.s > a + 0.3) & (self.s < b - 0.3)], [b]]))[0]
         laps = (0.0, self.total) if self.closed else (0.0,)
         bridges, tunnels = ([[max(u + lap, a) - a, min(v + lap, b) - a] for lap in laps for u, v in self.road.get(k, ())] for k in ("bridges", "tunnels"))
         points = [q for lap in laps for q, s in zip(self.road["points"], self.road["on"]) if a - 0.01 <= s + lap <= b + 0.01]

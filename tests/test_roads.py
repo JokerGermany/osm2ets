@@ -278,6 +278,27 @@ def test_path_ends_flush_with_the_asphalt(tmp_path, profile):
         assert every.min() > 2.35 and end.max() < 2.6                          # Fahrbahn 2,4 m breit je Seite
 
 
+def test_path_runs_on_where_a_road_ends_at_it(tmp_path, profile):
+    """Endet eine Straße an einem Weg, läuft er ohne Lücke durch; sie schwenkt ein, endet rechtwinklig an seinem Rand und liegt knapp über ihm.
+    Kommt noch eine Straße dazu, gilt das nicht."""
+    nodes = {1: pt(-200, 0), 2: pt(0, 0), 3: pt(-120, 130), 4: pt(120, -130), 5: pt(150, -20), 6: pt(-200, -150), 7: pt(-200, 150)}
+    road = {"highway": "residential"}
+    for path in ({"highway": "cycleway", "surface": "asphalt"}, {"highway": "path"}):
+        m = _build(tmp_path, profile, nodes, [(1, [1, 2], road), (2, [3, 2, 4], path), (3, [6, 1, 7], road)])
+        (r,), (w,) = _by(m, 1), _by(m, 2)
+        p = np.array(r["line"])
+        p = p if p[-1, 0] > p[0, 0] else p[::-1]
+        end, d = (q[0] for q in Curve(p).at(Curve(p).total))
+        x, t = Curve(np.array(w["line"])).at(np.linspace(0, Curve(np.array(w["line"])).total, 2000))
+        far = np.hypot(*(x - end)[:, [0, 2]].T)
+        k = far.argmin()
+        across = abs(d[[0, 2]] @ t[k, [0, 2]]) / np.hypot(*d[[0, 2]]) / np.hypot(*t[k, [0, 2]])
+        half = TYPES[w["type"]].left
+        assert across < 0.1 and half - 0.5 < far[k] < half and 0.005 < end[1] - x[k, 1] < 0.05
+    m = _build(tmp_path, profile, nodes, [(1, [1, 2], road), (2, [3, 2, 4], path), (3, [2, 5], {"highway": "service"})])
+    assert len(_by(m, 2)) == 2
+
+
 def test_path_beside_a_road_keeps_its_verge_off_the_asphalt(tmp_path, profile):
     """Ein Gehweg dicht neben der Straße rückt ab, damit sein Bankett nicht auf ihr liegt."""
     nodes = {1: pt(-200, 0), 2: pt(200, 0), 3: pt(-150, 4.3), 4: pt(150, 4.3)}
