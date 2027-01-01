@@ -17,7 +17,7 @@ from scipy.spatial import cKDTree
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
-from .junctions import ISLAND, Edge, Junction, _taper, band, caps, parts, widths
+from .junctions import ISLAND, Edge, Junction, _taper, band, barred, caps, parts, widths
 from .road_types import SOLID
 from .street import right_of
 
@@ -436,6 +436,10 @@ class Shape:
                     edge = np.where(x0 > 0, right, -left)
                     out = b.at(s, edge + np.sign(x0) * 0.5)
                     broken = shapely.contains_xy(self.polygon, out[:, 0], out[:, 1]) & ~wide & ~beneath
+                    others = [o for o in self.bands if o.edge.number != b.edge.number]
+                    if others and broken.any():          # an Betriebszufahrten bleibt die Randlinie der Autobahn durchgezogen
+                        near = np.argmin([shapely.distance(o.polygon, shapely.points(out)) for o in others], axis=0)
+                        broken &= ~np.array([barred(b.edge, o.edge) for o in others])[near]
                     if b.edge.number != order[0].edge.number:
                         show &= ~broken
                         broken[:] = False

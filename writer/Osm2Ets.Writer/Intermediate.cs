@@ -178,6 +178,16 @@ public sealed class JunctionNodeEntry
     public int[]? Direct { get; set; }
     /// <summary>Außenkante des Banketts von der rechten Seite dieses Knotens (hineinwärts gesehen) bis zum nächsten.</summary>
     public List<double[]> Terrain { get; set; } = [];
+    /// <summary>Arme ohne Knoten, an denen das Gelände unterbrochen ist.</summary>
+    public List<TerrainGapEntry> Gaps { get; set; } = [];
+}
+
+/// <summary>Lücke in der Geländekante: Nach dem Punkt <see cref="At"/> folgen zwei dicht hinter den Ecken der Mündung, dann geht die Kante weiter.</summary>
+public sealed class TerrainGapEntry
+{
+    public int At { get; set; }
+    /// <summary>Straße, die dort an die Fläche grenzt.</summary>
+    public int? Road { get; set; }
 }
 
 /// <summary>Netz: je Punkt <see cref="Stride"/> Zahlen – x, y, z, u, v, beim Bankett dazu u und v des Streifens am Fahrbahnrand und seine Deckung (0…255).</summary>

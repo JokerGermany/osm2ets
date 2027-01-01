@@ -293,6 +293,22 @@ def _clean(p: np.ndarray) -> np.ndarray:
     return res if np.hypot(*np.ptp(res[:, [0, 2]], axis=0)) > 0.1 else res[:0]
 
 
+def _terrain(rims: list, roads: list, local) -> dict:
+    """Geländekante eines Knotens. Arme ohne Knoten unterbrechen sie (``gaps``: letzter Punkt davor, Straße dort): Zwei Punkte dicht hinter den
+    Ecken der Mündung, an denen der Writer den Streifen auf nichts zusammenzieht, sonst läge er quer über der Straße."""
+    clean = [_clean(r) for r in rims]
+    if not any(len(c) for c in clean):
+        return {"terrain": []}
+    clean = [c if len(c) else r[:1] for c, r in zip(clean, rims)]
+    points, gaps = list(clean[0]), []
+    for c, road in zip(clean[1:], roads):
+        a, b = points[-1], c[0]
+        step = (b - a) * 0.03 / max(np.linalg.norm(b - a), 0.1)
+        gaps.append({"at": len(points) - 1, "road": road})
+        points += [a + step, b - step, *c]
+    return {"terrain": local(np.array(points)), **({"gaps": gaps} if gaps else {})}
+
+
 def _junction(j: Junction, shape: Shape, traffic: Traffic, pieces: list, direct: dict, number: int, origin, around: _Around, names: set) -> dict:
     shape.verge(around.of(shape))
     centre = np.round(np.mean([m.p for m in shape.mouths], axis=0), 2)
@@ -305,19 +321,21 @@ def _junction(j: Junction, shape: Shape, traffic: Traffic, pieces: list, direct:
     at = {shape.order[k]: k for k in range(len(shape.order))}
     nodes, places, owner = [], [], {}            # owner: Rand → Knoten, zu dessen Gelände er gehört
     for z, m in enumerate(traffic.nodes):
-        # Gelände von der rechten Seite dessen, der hineinfährt, bis zum nächsten Arm
+        # Gelände von der rechten Seite dessen, der hineinfährt, bis zum nächsten Arm mit Knoten
         k = at[m.arm]
-        rim, owner[k] = [outer[k][::-1]], z
+        rim, loose, owner[k] = [outer[k][::-1]], [], z
         while shape.order[k - 1] not in {n.arm for n in traffic.nodes}:
             k = (k - 1) % len(shape.order)
             rim.append(outer[k][::-1])
+            loose.append(shape.order[k])
             owner[k] = z
         centre_line = m.edge.type.centre * m.sign
         p = m.p - np.array([m.across[0], 0, m.across[1]]) * centre_line
         places.append(p)
         road = next((q.number for q in pieces if (number, z) in (q.start, q.end)), None)
         nodes.append({"position": local(p), "direction": [round(float(v), 5) for v in -m.slope], "road": road,
-                      "direct": list(direct[number, z]) if (number, z) in direct else None, "terrain": local(_clean(np.vstack(rim)))})
+                      "direct": list(direct[number, z]) if (number, z) in direct else None, **_terrain(rim, [next((q.number for q in pieces if q.edge is edge and q.touches[s < 0]), None)
+                                         for edge, s in ((shape.mouths[i].edge, shape.mouths[i].sign) for i in loose)], local)})
     meshes = {}
     for name, mesh in {**shape.pavement(), **shape.edges(), "line": shape.lines()}.items():
         if mesh is None or not len(mesh[1]):

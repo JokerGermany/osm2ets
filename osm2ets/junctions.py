@@ -76,6 +76,12 @@ class Edge:
         return (self.type.left, self.type.right) if sign > 0 else (self.type.right, self.type.left)
 
 
+def barred(e, f) -> bool:
+    """Kein Verkehr zwischen der Autobahn und Straßen, die keine Rampen sind (Betriebszufahrten, in OSM meist gesperrt)."""
+    a, b = (x.street.road["highway"] for x in (e, f))
+    return (a == "motorway") != (b == "motorway") and not (a if b == "motorway" else b).endswith("_link")
+
+
 class Junction:
     """``nodes``: OSM-Knoten darin, ``inner``: Straßen zwischen ihnen, ``arms``: [(Kante, 1 = beginnt hier, −1 = endet hier)]."""
 

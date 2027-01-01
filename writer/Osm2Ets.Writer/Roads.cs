@@ -651,11 +651,11 @@ public static class Roads
     /// <summary>Wo Spalten zusammenlaufen (Inseln, Innenseiten von Bögen), enden sie in einem gemeinsamen Punkt. Sonst lägen dort schmale, steile oder
     /// umgeklappte Dreiecke, die das Spiel dunkel zeichnet. Die erste und die letzte Spalte gehören auch dem Nachbarstreifen und bleiben stehen.</summary>
     /// <param name="fans">Nimmt die Punkte auf, an denen mehrere Spalten enden (in Weltachsen).</param>
-    internal static void Gather(TerrainQuadData q, Vector3[] rim, Vector3 origin, List<Vector3> fans)
+    internal static void Gather(TerrainQuadData q, Vector3[] rim, Vector3 origin, List<Vector3> fans, int first = 0)
     {
         int cols = rim.Length, last = q.Rows; if (last < 1 || cols < 3) return;
         var slot = new Dictionary<(int, int), int>();
-        for (int k = 0; k < q.Offsets.Count; k++) slot[(q.Offsets[k].X, q.Offsets[k].Y)] = k;
+        for (int k = 0; k < q.Offsets.Count; k++) slot[(q.Offsets[k].X - first, q.Offsets[k].Y)] = k;
         Vector3 Inner(int i) => last > 1 ? q.Offsets[slot[(i, last - 1)]].Data : rim[i];
         var own = Enumerable.Range(0, cols).Select(i => q.Offsets[slot[(i, last)]].Data).ToArray();
         var group = Enumerable.Range(0, cols).ToArray(); var end = own.ToArray();

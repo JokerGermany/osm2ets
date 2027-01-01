@@ -270,14 +270,27 @@ public static class Junctions
                 q.Offsets.Clear();
                 var next = e.Nodes[(i - 1 + count) % count];
                 // rechts neben dem, der hier hineinfährt, links neben dem am nächsten Knoten, sonst quer zum Rand
-                var at = rim.Select((p, x) => (p, x == 0 ? Right(V(e.Nodes[i].Direction)) : x == rim.Length - 1 ? -Right(V(next.Direction)) : Outward(rim, x))).ToArray();
-                var share = Roads.Shares(index, at, rows);
-                for (int x = 0; x < rim.Length; x++)
+                // An Armen ohne Knoten ist der Streifen unterbrochen: Beide Teile enden längs der Straße dort, dazwischen liegen alle Reihen auf dem Rand
+                var gaps = e.Nodes[i].Gaps;
+                void Nothing(int x) { for (int y = 1; y < rows.Count; y++) q.Offsets.Add(new VertexData { X = (ushort)x, Y = (ushort)y, Data = rim[x] - s.At }); }
+                static Vector2 Along(Vector3 a, Vector3 b) => Vector2.Normalize(new(b.X - a.X, b.Z - a.Z));
+                for (int part = 0; part <= gaps.Count; part++)
                 {
-                    int own = x == 0 ? Beside(j, e.Nodes[i]) : x == rim.Length - 1 ? Beside(j, next) : Roads.Index.Number(j);
-                    Roads.Column(q, index, own, x, at[x].p, at[x].Item2, share[x], rows, s.At, raw);
+                    int from = part == 0 ? 0 : gaps[part - 1].At + 3, to = part == gaps.Count ? rim.Length - 1 : gaps[part].At;
+                    if (part > 0) { Nothing(from - 2); Nothing(from - 1); }
+                    if (from == to && gaps.Count > 0) { Nothing(from); continue; }
+                    var own = rim[from..(to + 1)];
+                    var at = own.Select((p, x) => (p, x == 0 ? part == 0 ? Right(V(e.Nodes[i].Direction)) : Along(rim[from - 1], rim[from])
+                        : x == own.Length - 1 ? part == gaps.Count ? -Right(V(next.Direction)) : Along(rim[to + 1], rim[to]) : Outward(own, x))).ToArray();
+                    var share = Roads.Shares(index, at, rows);
+                    for (int x = 0; x < own.Length; x++)
+                    {
+                        int road = x == 0 ? part == 0 ? Beside(j, e.Nodes[i]) : gaps[part - 1].Road ?? Roads.Index.Number(j)
+                            : x == own.Length - 1 ? part == gaps.Count ? Beside(j, next) : gaps[part].Road ?? Roads.Index.Number(j) : Roads.Index.Number(j);
+                        Roads.Column(q, index, road, from + x, at[x].p, at[x].Item2, share[x], rows, s.At, raw);
+                    }
+                    Roads.Gather(q, [.. own.Select(p => p - s.At)], s.At, index.Fans, from);
                 }
-                Roads.Gather(q, [.. rim.Select(p => p - s.At)], s.At, index.Fans);
             }
         }
     }

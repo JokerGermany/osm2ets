@@ -145,6 +145,11 @@ def test_service_road_touches_the_motorway_without_traffic(tmp_path, profile):
             (r,) = _by(m, 2)
             loose = next(r[k] for k in ("start", "end") if r[k])
             assert len(j["nodes"]) == 2 and set(loose) == {"direction"}       # Fläche reicht bis an die Zufahrt, kein Knoten
+            (gap,) = [g for n in j["nodes"] for g in n.get("gaps", [])]           # das Gelände spart sie aus
+            assert m["roads"][gap["road"]] is r
+            v = np.array(j["meshes"]["line"]["vertices"]).reshape(-1, j["meshes"]["line"]["stride"])[:, [0, 2]]
+            x = np.sort(v[np.abs(v[:, 1] + j["centre"][2] + 4.3) < 0.3][:, 0])
+            assert len(x) and np.diff(x).max() < 1.6                              # Randlinie ohne Unterbrechung
         end = [n for n, x in enumerate(j["nodes"]) if m["roads"][x["road"]]["highway"] == "motorway"]
         own = {(min(a, b), max(a, b)) for a, b in _ways(j)}
         assert tuple(end) in own and not any((a in end) != (b in end) for a, b in own)

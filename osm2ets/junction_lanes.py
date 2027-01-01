@@ -21,7 +21,7 @@ from scipy.spatial import cKDTree
 from shapely.geometry import LineString
 
 from .junction_shape import Mouth, Shape
-from .junctions import MAX_NODES
+from .junctions import MAX_NODES, barred
 from .street import right_of
 
 STRAIGHT = 35.0                     # bis zu diesem Winkel (Grad) geht es geradeaus
@@ -54,12 +54,6 @@ def curve(p0, d0, p1, d1) -> tuple[np.ndarray, float]:
 
 
 # ---- erlaubte Wege (mattpadge) -------------------------------------------------------------------------------------------
-
-def barred(e, f) -> bool:
-    """Kein Verkehr zwischen der Autobahn und Straßen, die keine Rampen sind (Betriebszufahrten, in OSM meist gesperrt)."""
-    a, b = (x.street.road["highway"] for x in (e, f))
-    return (a == "motorway") != (b == "motorway") and not (a if b == "motorway" else b).endswith("_link")
-
 
 class Ways:
     """Wege durch die inneren Straßen einer Kreuzung."""

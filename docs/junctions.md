@@ -30,7 +30,7 @@ The method and the first code for it (grouping, cutting, permitted movements, co
    `type=restriction` relations (`no_*`, `only_*`, via node or via ways) are followed along the inner roads. No lane is left without a connection,
    since a dead lane stops the traffic behind it.
    Service roads that meet a motorway (emergency and maintenance access) join its surface, but without driving lines: only slip roads carry
-   traffic onto a motorway.
+   traffic onto a motorway. Its edge line runs on past them.
 8. **Map and GPS.** Each arm is drawn to its OSM node, inner roads between the nodes, so a roundabout is a ring on the map too.
 
 ## In the map
