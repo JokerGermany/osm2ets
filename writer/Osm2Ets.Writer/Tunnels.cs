@@ -18,6 +18,7 @@ public static class Tunnels
 {
     public const string Folder = "model/osm2ets", DefFile = "def/world/model.osm2ets.sii";
     const string Concrete = "concrete";
+    internal const string ConcreteMaterial = $"/{Folder}/{Concrete}.mat";
 
     /// <summary>Böschung am Portal 1:1,5; ebener Streifen neben dem Bankett (m). Auch in osm2ets/tunnels.py.</summary>
     internal const float Slope = 1.5f, Flat = 0.5f;
@@ -304,6 +305,8 @@ public static class Tunnels
     public sealed class Site
     {
         internal Tube Tube = null!;
+        /// <summary>Name im Editor.</summary>
+        internal string Label = "";
         internal List<ModelFile.Piece> Pieces = [];
         public string Name { get; internal set; } = "";
         public Token Unit => "o2" + Name;
@@ -327,20 +330,27 @@ public static class Tunnels
             {
                 Patch(map, q, +1, fill); Patch(map, q, -1, fill);
             }
-            // Ursprung auf 1/256 m, so speichert die Karte einen Knoten
-            static float Grid(float x) => MathF.Truncate(x * 256) / 256;
-            var mid = t.Axis[t.Axis.Length / 2].P; var at = new Vector3(Grid(mid.X), Grid(mid.Y), Grid(mid.Z));
-            var s = new Site { Tube = t, At = at, Name = Unique(t.Entry.Osm, names), Pieces = Mesh(t, at, ground, out float high) };
+            var at = Grid(t.Axis[t.Axis.Length / 2].P);
+            var s = new Site { Tube = t, At = at, Name = Unique("t", t.Entry.Osm, names), Label = $"tunnel w{t.Entry.Osm}", Pieces = Mesh(t, at, ground, out float high) };
             highest = MathF.Max(highest, high);
             for (int i = 0; i + 1 < t.Axis.Length; i++) metres += Vector3.Distance(t.Axis[i].P, t.Axis[i + 1].P);
-            var m = Model.Add(map, at, s.Unit, "default", "default");
-            m.ViewDistance = 1400;
-            var all = s.Pieces.SelectMany(p => p.Vertices).Select(v => v.Position).ToList();
-            Kdop.ModelBoxes[m] = (all.Aggregate(Vector3.Min), all.Aggregate(Vector3.Max));
-            map.AddSector(Map.GetSectorOfCoordinate(at));
+            Place(map, s);
             res.Sites.Add(s);
         }
         return res with { Erased = erased, Metres = metres, Highest = highest };
+    }
+
+    /// <summary>Ursprung eines Modells auf 1/256 m, so speichert die Karte einen Knoten.</summary>
+    internal static Vector3 Grid(Vector3 p) => new(MathF.Truncate(p.X * 256) / 256, MathF.Truncate(p.Y * 256) / 256, MathF.Truncate(p.Z * 256) / 256);
+
+    /// <summary>Setzt ein Modell in die Karte.</summary>
+    internal static void Place(Map map, Site s)
+    {
+        var m = Model.Add(map, s.At, s.Unit, "default", "default");
+        m.ViewDistance = 1400;
+        var all = s.Pieces.SelectMany(p => p.Vertices).Select(v => v.Position).ToList();
+        Kdop.ModelBoxes[m] = (all.Aggregate(Vector3.Min), all.Aggregate(Vector3.Max));
+        map.AddSector(Map.GetSectorOfCoordinate(s.At));
     }
 
     /// <summary>Gelände dicht vor und hinter der Stirnwand, <paramref name="v"/> m rechts der Mitte.</summary>
@@ -351,11 +361,11 @@ public static class Tunnels
     }
 
     /// <summary>Kennung aus der Nummer des OSM-Wegs; liegt er in zwei Stücken vor, mit angehängtem Buchstaben.</summary>
-    static string Unique(long osm, HashSet<string> names)
+    internal static string Unique(string kind, long osm, HashSet<string> names)
     {
         const string digits = "0123456789abcdefghijklmnopqrstuvwxyz"; string s = "";
         for (long v = Math.Abs(osm); v > 0; v /= 36) s = digits[(int)(v % 36)] + s;
-        string name = "t" + s; for (char c = 'a'; !names.Add(name); c++) name = "t" + s + c;
+        string name = kind + s; for (char c = 'a'; !names.Add(name); c++) name = kind + s + c;
         return name;
     }
 
@@ -445,7 +455,7 @@ public static class Tunnels
     static List<ModelFile.Piece> Mesh(Tube t, Vector3 at, Func<float, float, float> ground, out float highest)
     {
         var solid = new ModelFile.Piece(ModelFile.Solid, Materials.BuiltIn.Solid, 0);
-        var seen = new ModelFile.Piece(ModelFile.Visible, $"/{Folder}/{Concrete}.mat", 1);
+        var seen = new ModelFile.Piece(ModelFile.Visible, ConcreteMaterial, 1);
         // Viereck a-b-c-d; light: Helligkeit an den Ecken (1: wie im Freien)
         void Quad(Vector3[] p, Vector3 n, Vector2[] uv, float[]? light = null, bool body = true)
         {
@@ -576,11 +586,11 @@ public static class Tunnels
         if (sites.Count == 0) return;
         Directory.CreateDirectory(dir); Directory.CreateDirectory(Path.GetDirectoryName(def)!);
         Textures.Save(dir, Folder, Concrete, Textures.ConcreteSize, Textures.Concrete());
-        var sii = new StringBuilder("SiiNunit\n{\n# Tunnel, erzeugt von osm2ets\n");
+        var sii = new StringBuilder("SiiNunit\n{\n# Tunnel und Brücken, erzeugt von osm2ets\n");
         foreach (var s in sites)
         {
             ModelFile.Save(Path.Combine(dir, s.Name), s.Pieces);
-            sii.Append($"model_def : model.{s.Unit}\n{{\n\tmodel_desc: \"/{Folder}/{s.Name}.pmd\"\n\tname: \"osm2ets tunnel w{s.Tube.Entry.Osm}\"\n\tcategory: \"osm2ets\"\n}}\n\n");
+            sii.Append($"model_def : model.{s.Unit}\n{{\n\tmodel_desc: \"/{Folder}/{s.Name}.pmd\"\n\tname: \"osm2ets {s.Label}\"\n\tcategory: \"osm2ets\"\n}}\n\n");
         }
         File.WriteAllText(def, sii.Append("}\n").ToString(), new UTF8Encoding(false));
     }

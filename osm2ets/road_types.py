@@ -106,7 +106,7 @@ TYPES.update({name: _oneway(*n) for n, name in ONEWAY.items()})
 MOTORWAY = {(n, k): f"motorway{n}" + ("" if not k else "x" if k == 1 else f"x{k}") for n in range(2, MOST + 1) for k in range(5)}
 TYPES.update({name: _motorway(*n, "", 0.0) for n, name in MOTORWAY.items() if name not in TYPES})
 MIRROR = {name: BOTH[b, a] for (a, b), name in BOTH.items()}                        # dieselbe Straße in Gegenrichtung
-# Ohne Vorlage bestehen Straßen ganz aus Kreuzungen (junctions.py). Wo das nicht geht, am freien Ende und auf Brücken, die ähnlichste mit Vorlage
+# Ohne Vorlage bestehen Straßen ganz aus Kreuzungen (junctions.py), auf Brücken und in Tunneln siehe spans.py. Bleibt doch ein Stück übrig: die ähnlichste mit Vorlage
 NEAREST = {**{name: BOTH[min(a, 2), min(b, 2)] for (a, b), name in BOTH.items()}, **{name: "two_lanes" for name in ONEWAY.values()},
            **{name: MOTORWAY[min(n, 3), min(k, 1)] for (n, k), name in MOTORWAY.items()}}
 
@@ -126,8 +126,8 @@ def type_of(highway: str, lanes: int, oneway: bool, paved: bool = True, ground: 
     return "narrow" if paved else "earth" if ground else "gravel"
 
 
-def table() -> dict:
-    """Für den Writer: Vorlage mit Lage der Mitte und der Ränder ab der Vorlagenlinie."""
+def table(used=()) -> dict:
+    """Für den Writer: Vorlage mit Lage der Mitte und der Ränder ab der Vorlagenlinie; Typen ohne Vorlage nur, wenn sie vorkommen (``used``)."""
     return {name: {"template": t.template, "centre": t.centre, "left": round(t.left - t.centre, 3), "right": round(t.right + t.centre, 3),
                    "surface": t.surface, "variant": t.variant, "shoulder": t.shoulder, "rim": t.rim, "material": t.material, "deck": t.deck}
-            for name, t in TYPES.items() if t.template}
+            for name, t in TYPES.items() if t.template or name in used}

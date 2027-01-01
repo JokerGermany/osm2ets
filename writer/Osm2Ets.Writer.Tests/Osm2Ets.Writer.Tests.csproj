@@ -20,6 +20,7 @@
   <ItemGroup>
     <!-- kleine Karte mit Kreuzungen; neu schreiben: python -m tests.test_junctions -->
     <None Include="kreuzungen.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="bruecken.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

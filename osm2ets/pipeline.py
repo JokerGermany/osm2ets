@@ -106,7 +106,7 @@ def build(input_path: str, profile: Profile, bbox=None, dem_path=None) -> dict:
         "elevation": {"source": dem_label(dem_path, dem)},
         "terrain_grid": terrain_grid,
         "level": profile.roads.get("level"),
-        "road_types": table(),
+        "road_types": table({r["type"] for r in roads}),
         "roads": roads,
         "junctions": junctions,
         "forests": greenery["forests"],

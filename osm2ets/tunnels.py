@@ -88,7 +88,7 @@ def place_portals(roads: list, junctions: list) -> int:
     """Rückt die Portale aller Tunnel, wo nötig, nach außen; Rückgabe: Zahl der Tunnel."""
     count = 0
     lines = [np.array(r["line"]) for r in roads]
-    rims = [np.array(j["rim"]) for j in junctions]
+    rims = [np.array(j["rim"]) for j in junctions if not j.get("span")]
     shapes = [shapely.Polygon(p[:, [0, 2]]).buffer(0) for p in rims]
     for road, line in zip(roads, lines):
         s = length(line)

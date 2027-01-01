@@ -64,6 +64,7 @@ python scripts/junction_picture.py build/test/map.ets.json --out junctions.png -
 | `osm2ets/junction_shape.py` | surface, heights, markings, shoulder |
 | `osm2ets/junction_lanes.py` | driving lines, navigation nodes, conflicts |
 | `osm2ets/turn_lanes.py` | `turn:lanes`: exits and arrows |
+| `osm2ets/spans.py`, `writer/Osm2Ets.Writer/Decks.cs` | bridges and tunnels of roads without a template |
 | `osm2ets/junction_map.py` | map and GPS |
 | `osm2ets/network.py` | the roads between the junctions, origin nodes, intermediate format |
 | `writer/Osm2Ets.Writer/Junctions.cs`, `ModelFile.cs` | `.pmd`, `.pmg`, `.ppd`, definition, placement |
@@ -83,6 +84,8 @@ into the junction, road or neighbouring junction, edge of the terrain), `rim`, `
 - No traffic lights, signs, stop lines or hatched areas yet. Kerbs and sidewalks are missing too, as on the roads.
 - A junction on a bridge has no superstructure; a stream below it runs in a culvert.
 - Without `turn:lanes` the use of the lanes follows from their position. At most 12 lanes per direction. Four connections per lane, as above.
-- Where a road has more lanes than any template of the game, it consists of junction prefabs. These have no superstructure, so on bridges, in tunnels and at loose ends
-  the road falls back to the nearest template (2 lanes per direction, 3 on motorways).
+- Where a road has more lanes than any template of the game, it consists of junction prefabs. On bridges and in tunnels (`osm2ets/spans.py`) they have neither verge nor
+  terrain and change exactly at the abutments or portals, 8 m beyond the ends in OSM. A helper line (`roads[]` with `ghost`) carries the rest: the writer builds the deck along it
+  (`Decks.cs`, a concrete slab with kerbs, railings and abutments as wide as the road), the tube (`Tunnels.cs`), the pillars and the cut below. At a loose end the prefab reaches
+  the end of the road and has an unconnected node there (`free`). Only where another carriageway overlaps the loose end does the most similar template remain.
 - Foot paths and cycle paths end beside the road, without a junction.

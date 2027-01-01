@@ -33,8 +33,9 @@ import osmium
 from .bridges import BODY, GRADE, add_crossings, clearance, hits
 from .junctions import turn_rules
 from .network import connect_streets
-from .road_types import BOTH, FOOTWAYS, MIRROR, MOST, NEAREST, TYPES, type_of
+from .road_types import BOTH, FOOTWAYS, MIRROR, MOST, TYPES, type_of
 from .sight import Sight, eyes_on
+from .spans import plan
 from .street import SAMPLE, Area, Street, length as _length, right_of
 from .tunnels import EARTH, LONGEST, REACH as TUNNEL_REACH, cover, place_portals, way_at
 
@@ -158,8 +159,6 @@ class _Reader(osmium.SimpleHandler):
         wide = type_of(hw, count if oneway and not ring else lanes, oneway, paved, ground, extra)
         if not oneway and paved and hw not in FOOTWAYS:
             wide = BOTH.get(tuple(min(n, MOST) for n in split_lanes(t)), kind)
-        if t.get("bridge") not in (None, "no") or t.get("tunnel") == "yes":
-            wide = NEAREST.get(wide, wide)              # Kreuzungen, aus denen sie sonst bestünde, haben keinen Überbau
         turns = (turn_lanes(t.get("turn:lanes") or t.get("turn:lanes:forward")), None) if oneway \
             else (turn_lanes(t.get("turn:lanes:forward")), turn_lanes(t.get("turn:lanes:backward")))
         if t.get("oneway") == "-1":
@@ -997,6 +996,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         for a, b, wide in sorted((a, b, list(TYPES)[k - 1]) for k in np.unique(seg[:, 1]) if k for a, b in _runs(seg[:, 1] == k)):
             head = types.pop()
             types += [part for part in ([head[0], float(on[a]), w["type"]], [float(on[a]), float(on[b]), wide], [float(on[b]), head[1], w["type"]]) if part[1] - part[0] > 1]
+        types, road["spans"] = (types, []) if lap else plan(types, bridges, road["tunnels"])
         road["turns"] = []                                       # Abbiegespuren: [von, bis, (in Richtung, dagegen)]
         for k, c in enumerate(chain):
             for a, b in _runs(seg[:, 3] == k + 1) if any(c.get("turns", ())) else ():
@@ -1042,7 +1042,9 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         if streets is None and not TYPES[w["type"]].drive:
             streets = list(built)
             out, junctions = connect_streets(streets, turn_rules(ways, rd.restrictions))
-            built += [Area(j.pop("area"), np.array(j["rim"]), j["osm"]) for j in junctions]
+            areas = [(j.pop("area"), j) for j in junctions]
+            built += [Area(a, np.array(j["rim"]), j["osm"]) for a, j in areas if not j.get("span")]
+            known = len(built)
         wave, wave_h = WAVES.get(w["highway"], WAVES["else"])
         p, seg, refs = _joined(chain)
         half = TYPES[w["type"]].half
@@ -1063,23 +1065,26 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
                     ends = tuple(e if np.hypot(*(q[k] - q0[k])) < 0.1 else None for k, e in zip((0, -1), y))
 
                     def height(line, bridges, road, refs, on):
-                        known = [r for r in built[:done] if isinstance(r, Street)]
-                        levels = _separated(line, bridges, road, half, known, profile.scale_v)
+                        others_ = [r for r in built[:done] if isinstance(r, Street)]
+                        levels = _separated(line, bridges, road, half, others_, profile.scale_v)
                         h = road_heights(line, bridges, dem, grid, profile, wave_h, levels, _pins(line, refs, on, w, built[:done], ends), road["tunnels"])
-                        return _beside(line, h, bridges, road["tunnels"], half, levels, known, profile)
+                        return _beside(line, h, bridges, road["tunnels"], half, levels, others_, profile)
                     add(number, q, part, ids, wave, height)
     if streets is None:
         streets = list(built)
         out, junctions = connect_streets(streets, turn_rules(ways, rd.restrictions))
+        known = len(built)
         for j in junctions:
             del j["area"]
-    out += [r.entry(0.0, r.total) for r in built[len(streets) + len(junctions):]]
+    out += [r.entry(0.0, r.total) for r in built[known:]]
     stats["ways"] = len({i for r in out for i in r["osm"]})
     for r in out:
+        if r.get("ghost"):
+            continue
         key = r["ref"] or r["highway"]
         stats["km"][key] = stats["km"].get(key, 0.0) + _length(np.array(r["line"]))[-1] * sh / 1000
     stats["km"] = {k: round(float(v), 2) for k, v in stats["km"].items()}
-    stats["roads"] = len(out)
+    stats["roads"] = sum(not r.get("ghost") for r in out)
     stats["bridges"] = sum(len(r["bridges"]) for r in out)
     for j in junctions:
         stats["junctions"][len(j["nodes"])] = stats["junctions"].get(len(j["nodes"]), 0) + 1

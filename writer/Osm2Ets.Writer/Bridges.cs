@@ -23,6 +23,13 @@ public static class Bridges
     static readonly Body Ramp = new("dlc_it_7", "dlc_no_262", [-1.5f]), TwoLanesNarrow = new("dlc_it_9", "dlc_no_262", [0]);
     static Body For(Roads.Look look) => look.Type switch { "ger13" => TwoLanes, "ger16" or "ger17" => ThreeLanes, "ger18" => FourLanes, "ger1" or "ger24" or "ger25" or "ger29" => Country, "ger2" or "ger2a" => Ramp, "ger9" => TwoLanesNarrow, _ => Narrow };
 
+    /// <summary>Überbau aus Prefabs (<see cref="Decks"/>): gleichmäßig verteilte Stützen unter der ganzen Breite.</summary>
+    static Body Own(Roads.Look look, bool tall)
+    {
+        float width = look.Left + look.Right; int n = Math.Max(1, (int)MathF.Round(width / (tall ? 14f : 10f)));
+        return new("", "dlc_no_262", [.. Enumerable.Range(0, n).Select(k => width * (k + 0.5f) / n - look.Left)]);
+    }
+
     const string Railing = "mod_ger_3";
     /// <summary>Stütze für mehr als <see cref="TallFrom"/> m Höhe (reicht in der SCS-Karte bis 49 m hinab).</summary>
     const string TallPillar = "dlc_no_90";
@@ -79,13 +86,14 @@ public static class Bridges
     sealed class Span
     {
         public readonly Roads.Line Line; public readonly float From, Length; public readonly bool Tall;
-        readonly Body body; readonly Func<Vector3, float> height; readonly bool[] free;
+        Body body; readonly Func<Vector3, float> height; readonly bool[] free;
         public float Max => Tall ? TallField : Field;
 
         public Span(Roads.Line line, float from, float length, Func<Vector3, float> height)
         {
             (Line, From, Length, this.height, body) = (line, from, length, height, For(line.Deck));
             Tall = Enumerable.Range(0, (int)length / 5).Max(k => height(At(k * 5).P)) > TallFrom;
+            if (line.Entry.Ghost) body = Own(line.Look, Tall);
             var lower = line.Entry.Crossings.Select(c => (Half: (float)c.Half, P: c.Points.Select(p => new Vector2((float)p[0], (float)p[2])).ToArray())).ToList();
             free = [.. Enumerable.Range(0, (int)length + 1).Select(k => k > 5 && k < length - 5 &&
                 Feet(k).All(f => height(f.P) > 3 && lower.All(l => !Blocked(f.P, f.T, l.P, l.Half + Clear))))];
@@ -97,7 +105,7 @@ public static class Bridges
         public IEnumerable<(Vector3 P, Vector2 T)> Feet(float at)
         {
             var (p, t) = At(at);
-            foreach (float x in Tall ? [body.At.Average()] : body.At) yield return (new(p.X - t.Y * x, p.Y, p.Z + t.X * x), t);
+            foreach (float x in Tall && !Line.Entry.Ghost ? [body.At.Average()] : body.At) yield return (new(p.X - t.Y * x, p.Y, p.Z + t.X * x), t);
         }
 
         public string Model => Tall ? TallPillar : body.Pillar;

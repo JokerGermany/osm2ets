@@ -138,7 +138,7 @@ public static class Roads
         for (int k = 0; k + 1 < breaks.Count; k++)
         {
             float at = breaks[k], end = breaks[k + 1];
-            if (line.Bridge((at + end) / 2)) { res.AddRange(Bridges.Pieces(line, at, end)); continue; }
+            if (line.Bridge((at + end) / 2) && !line.Entry.Ghost) { res.AddRange(Bridges.Pieces(line, at, end)); continue; }
             while (end - at > 1e-3f)
             {
                 float len = MathF.Min(MaxPiece, end - at);
@@ -250,7 +250,7 @@ public static class Roads
             foreach (var j in junctions ?? [])
             {
                 var area = new JunctionArea(j);
-                foreach (var c in Cells(area.Min - new Vector2(Reach), area.Max + new Vector2(Reach)))
+                if (j.Span is null) foreach (var c in Cells(area.Min - new Vector2(Reach), area.Max + new Vector2(Reach)))
                 {
                     if (!around.TryGetValue(c, out var l)) around[c] = l = [];
                     l.Add(Junctions.Count);
@@ -260,7 +260,7 @@ public static class Roads
             foreach (var line in roads.Select(e => new Line(e, types)))
             {
                 var nodes = Fit(line);
-                if (ground is not null) Divide(line, nodes, ground);
+                if (ground is not null && !line.Entry.Ghost) Divide(line, nodes, ground);
                 Lines.Add((line, nodes, Enumerable.Repeat(true, nodes.Count - 1).ToArray()));
                 foreach (var t in line.Entry.Tunnels)
                 {
@@ -352,7 +352,7 @@ public static class Roads
             var res = new List<Hit>(); var cell = ((int)MathF.Floor(p.X / Cell), (int)MathF.Floor(p.Y / Cell));
             if (around.TryGetValue(cell, out var js))
                 foreach (int j in js)
-                    if (Junctions[j].At(p, Reach) is { } a) res.Add(new(Number(j), a.Edge, a.Y, 0, false, a.Q));
+                    if (Junctions[j].At(p, Reach) is { } a) res.Add(new(Number(j), a.Edge, a.Y, 0, false, a.Q, Junctions[j].End(p)));
             var l = cells.GetValueOrDefault(cell) ?? None;
             for (int x = 0; x < l.Count;)
             {
@@ -530,7 +530,7 @@ public static class Roads
         {
             var res = passages.ZoneRects();
             res.AddRange(Tunnels.ZoneRects());
-            foreach (var j in Junctions)
+            foreach (var j in Junctions.Where(j => j.Shapes))
                 for (float x = j.Min.X - Reach; x < j.Max.X + Reach; x += Tile)
                     for (float z = j.Min.Y - Reach; z < j.Max.Y + Reach; z += Tile)
                         if (j.At(new(x + Tile / 2, z + Tile / 2), Reach + Tile * 0.71f) is not null) res.Add((new(x, z), new(x + Tile, z + Tile), false));
@@ -557,8 +557,11 @@ public static class Roads
     {
         int bridges = 0; float aside = 0, radius = float.PositiveInfinity;
         var km = new Dictionary<string, float>();
-        var at = index.Lines.Select(l => l.Nodes.Select(l.Line.Node).ToList()).ToList();
-        var roads = index.Lines.Select((l, id) => (l.Line.Entry, Made: Build(map, index, id, at[id]))).ToList();
+        // Hilfslinien stehen hinter allen Straßen
+        var lines = index.Lines.Where(l => !l.Line.Entry.Ghost).ToList();
+        if (index.Lines.Take(lines.Count).Any(l => l.Line.Entry.Ghost)) throw new InvalidDataException("roads: Hilfslinien (ghost) müssen hinter allen Straßen stehen");
+        var at = lines.Select(l => l.Nodes.Select(l.Line.Node).ToList()).ToList();
+        var roads = lines.Select((l, id) => (l.Line.Entry, Made: Build(map, index, id, at[id]))).ToList();
         // Übergänge ohne Kreuzung teilen sich einen Knoten, die Kreuzungen hängen an den Enden ihrer Straßen
         foreach (var (e, made) in roads)
             if (e.End?.Road is { } next) made[^1].ForwardNode.Merge(roads[next].Made[0].Node);
@@ -591,6 +594,7 @@ public static class Roads
             foreach (var o in e.Points)
                 if (Aside(line, at[id], o) is var d && d > aside) aside = d;
         }
+        bridges += index.Lines.Skip(lines.Count).Sum(l => l.Line.Entry.Bridges.Count);
         Junctions.Shape(sites ?? [], index, raw);
         Meet(map, index.Fans);
         int pillars = Bridges.Pillars(map, index.Lines.Select(l => l.Line), index.Ground, raw);

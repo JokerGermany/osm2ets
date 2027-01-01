@@ -16,6 +16,7 @@ https://github.com/ffcro3/osm2ets/commit/e9a317a1abc7784142e494ff4cfb94a76f43b07
 from __future__ import annotations
 
 import collections
+import copy
 import logging
 import math
 from dataclasses import dataclass, field
@@ -26,6 +27,7 @@ from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
 from .road_types import NEAREST, TYPES, RoadType
+from .spans import clear_of
 from .street import Street, right_of
 
 log = logging.getLogger(__name__)
@@ -64,6 +66,7 @@ class Edge:
     before_b: int = -1
     rules: list = field(default_factory=list)
     swallowed: bool = False
+    last: bool = False       # endet frei und besteht ganz aus Kreuzungen
 
     @property
     def length(self) -> float:
@@ -97,6 +100,8 @@ class Junction:
         self.area = None                     # Fläche bis weit in die Arme hinein
         self.corners: list = []
         self.stop: list = []                 # Länge jedes Arms ohne den Platz für Abbiegepfeile
+        self.open: set = set()               # Arme, die bis zum freien Ende einer Straße ohne Vorlage reichen
+        self.span: tuple | None = None       # liegt ganz auf einer Brücke oder in einem Tunnel: (Straße, Nummer des Abschnitts, Art)
         self.stuck: set = set()              # Arme ohne freien Querschnitt
 
     def __repr__(self):
@@ -194,6 +199,10 @@ def _edges(streets: list, rules: dict) -> tuple[list[Edge], set]:
         for a, *_ in st.types[1:]:
             if not any(abs(s - a) < 1.0 for s, _ in stops):
                 stops.append((a, next((r for r, at in st.refs.items() if min(abs(s - a) for s in at) < 1.0), next(free))))
+        st.spans = [] if st.closed else clear_of(st.road.get("spans") or [], [s for s, _ in stops if 0.5 < s < st.total - 0.5 and not any(abs(s - t[0]) < 1.0 for t in st.types[1:])])
+        for a, b, _ in st.spans:                             # Brücken und Tunnel: eigene Prefabs
+            n = int((b - a) // WHOLE) + 1
+            stops += [(a + (b - a) * (i + 0.5) / n, next(free)) for i in range(n)]
         for a, b, name in st.types:                          # ohne Vorlage: lange Abschnitte in Stücke
             if not TYPES[name].template and not st.closed:
                 inside = sorted({a, b, *(s for s, _ in stops if a < s < b)})
@@ -226,12 +235,48 @@ def _edges(streets: list, rules: dict) -> tuple[list[Edge], set]:
             e.before_b = next((r for s, r in reversed(known) if s < s1 - 0.01), -1)
             e.rules = rules.get((e.before_b, b), []) + ([] if e.oneway else rules.get((e.after_a, a), []))
             edges.append(e)
+    # Straßen ohne Vorlage enden mit einem Prefab; steht an ihnen keine Kreuzung, zu der es gehören kann, bekommen sie dafür einen Knoten
     ends = collections.Counter(n for e in edges for n in (e.a, e.b))
-    for e in edges:                                          # freies Ende: dort steht keine Kreuzung, aus der sie bestehen könnte
-        if not e.type.template and min(ends[e.a], ends[e.b]) < 2:
-            e.name = NEAREST[e.name]
-            e.type = TYPES[e.name]
+    for e in [e for e in edges if not e.type.template and min(ends[e.a], ends[e.b]) < 2]:
+        u, v = e.s0, e.s1
+        border = [s for span in e.street.spans for s in span[:2] if u + 1 < s < v - 1]
+        if border and ends[e.a] < 2 <= ends[e.b]:
+            v = min(border)
+        elif border and ends[e.b] < 2 <= ends[e.a]:
+            u = max(border)
+        elif max(ends[e.a], ends[e.b]) > 1:
+            continue
+        if v - u > MIN_ROAD:
+            f = copy.copy(e)
+            e.s1 = f.s0 = (u + v) / 2
+            e.b = f.a = next(free)
+            e.rules, f.rules = [r for r in e.rules if r in rules.get((e.after_a, e.a), [])], [r for r in e.rules if r in rules.get((e.before_b, f.b), [])]
+            edges.append(f)
+    ends = collections.Counter(n for e in edges for n in (e.a, e.b))
+    for e in edges:
+        e.last = not e.type.template and min(ends[e.a], ends[e.b]) < 2 <= max(ends[e.a], ends[e.b])
+    # Ragt eine andere Fahrbahn in ein solches Ende, weil beide breiter sind, als OSM sie auseinander zeichnet, passt keine Mündung dorthin: die ähnlichste Vorlage
+    for e in [e for e in edges if e.last and _crowded(e, 1 if ends[e.a] < 2 else -1, edges)]:
+        e.name, e.last = NEAREST[e.name], False
+        e.type = TYPES[e.name]
     return edges, bends
+
+
+def _crowded(e: Edge, sign: int, edges: list) -> bool:
+    """Liegt auf den letzten Metern am freien Ende (``sign``: 1 am Anfang) eine andere Fahrbahn gleicher Höhe an oder auf dieser?"""
+    def strip(f, s, t):
+        p, d = f.out(s, t)
+        return band(p, d, *(np.full(len(t), w) for w in f.sides(s)))
+    own, y = strip(e, sign, np.linspace(0, min(5.0, e.length), 6)), e.out(sign, 0.0)[0][0, 1]
+    for f in edges:
+        if f is e or f.street is e.street and min(abs(f.s1 - e.s0), abs(f.s0 - e.s1)) < 0.05 or not f.street.touches(np.array(own.exterior.coords), 0.3):
+            continue
+        t = np.linspace(0, f.length, max(2, int(f.length / 2)))
+        p = f.out(1, t)[0]
+        near = np.hypot(p[:, 0] - own.centroid.x, p[:, 2] - own.centroid.y)
+        if near.min() < 60 and abs(p[near.argmin(), 1] - y) < 2 and strip(f, 1, t).distance(own) < 0.3:
+            return True
+    return False
 
 
 def _links(edges: list, bends: set) -> dict:
@@ -294,7 +339,8 @@ def _taper(j: Junction, edges: list) -> dict:
     if ea.type.lanes and eb.type.lanes and len(ea.type.lanes) != len(eb.type.lanes) and ea.oneway and eb.oneway:
         # eine Spur mehr: Sie entsteht oder endet auf dem breiten Arm (an Gabelungen nimmt sie der andere Ast auf)
         if len(j.arms) == 2:
-            res[j.arms[a if wide_a else b]] = ((wb if wide_a else wa[::-1]), LANE_TAPER, 0.0)
+            wide = ea if wide_a else eb
+            res[j.arms[a if wide_a else b]] = ((wb if wide_a else wa[::-1]), min(LANE_TAPER, 0.9 * wide.length) if wide.last else LANE_TAPER, 0.0)
         return res
     length = min(30.0, max(8.0, TAPER * gap))
     wide, thin = (a, b) if wide_a else (b, a)
@@ -576,7 +622,7 @@ def find_junctions(edges: list, links: dict) -> list[Junction]:
         for k, e in enumerate(edges):
             a, b = root(e.a), root(e.b)
             at_a, at_b = (k, 1) in cut, (k, -1) in cut
-            if not at_a and not at_b or cut.get((k, 1), 0) + cut.get((k, -1), 0) <= e.length - (0.0 if at_a and at_b else 3.0):
+            if not at_a and not at_b or e.last or cut.get((k, 1), 0) + cut.get((k, -1), 0) <= e.length - (0.0 if at_a and at_b else 3.0):
                 continue
             e.swallowed = True
             if a != b:
@@ -601,10 +647,26 @@ def find_junctions(edges: list, links: dict) -> list[Junction]:
         more = len(q) if flat.all() else int(np.argmin(flat))                  # nicht auf Brücken und in Tunnel
         j.cuts[i] += max(0.0, min(APPROACH, room, more - 2.0))
     for k, e in enumerate(edges):
+        for s in (1, -1):
+            if not e.type.template and (k, s) in at and (k, -s) not in at:      # bis zum freien Ende
+                j, i = at[k, s]
+                j.cuts[i] = e.length
+                j.open.add(i)
         if (k, 1) in at and (k, -1) in at:
             (ja, ia), (jb, ib) = at[k, 1], at[k, -1]
             rest = e.length - ja.cuts[ia] - jb.cuts[ib]
-            if 0 <= rest < (MIN_ROAD if e.type.template else math.inf):      # zu kurz für eine Straße oder ohne Vorlage: beide Prefabs treffen sich in der Mitte
+            border = next(((z, i, v - e.s0) for z, span in enumerate(e.street.spans) for i, v in enumerate(span[:2]) if e.s0 + 1 < v < e.s1 - 1), None)
+            if border and ja.stop[ia] + jb.stop[ib] <= e.length:                # Widerlager oder Portal: genau dort wechselt das Prefab
+                z, i, at_ = border
+                ja.cuts[ia] = min(max(at_, ja.stop[ia]), e.length - jb.stop[ib])
+                jb.cuts[ib] = e.length - ja.cuts[ia]
+            elif 0 <= rest < (MIN_ROAD if e.type.template else math.inf):      # zu kurz für eine Straße oder ohne Vorlage: beide Prefabs treffen sich in der Mitte
                 ja.cuts[ia] += rest / 2
                 jb.cuts[ib] = e.length - ja.cuts[ia]
+    for j in js.values():
+        on = {(id(e.street), z) for k, s in j.arms for e in (edges[k],) for z, (a, b, _) in enumerate(e.street.spans) if a - 0.01 <= (e.s0 if s > 0 else e.s1) <= b + 0.01}
+        if len(on) == 1 and not j.inner and all(edges[k].street is edges[j.arms[0][0]].street for k, _ in j.arms):
+            street, z = edges[j.arms[0][0]].street, next(iter(on))[1]
+            if all(street.spans[z][0] - 0.01 <= (edges[k].s0 if s > 0 else edges[k].s1) <= street.spans[z][1] + 0.01 for k, s in j.arms):
+                j.span = street, z, street.spans[z][2]
     return list(js.values())

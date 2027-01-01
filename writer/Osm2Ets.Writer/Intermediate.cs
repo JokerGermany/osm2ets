@@ -148,6 +148,8 @@ public sealed class RoadEntry
     public List<CrossingEntry> Crossings { get; set; } = [];
     /// <summary>Unterführungen dieser Straße unter einer anderen.</summary>
     public List<TunnelEntry> Tunnels { get; set; } = [];
+    /// <summary>Hilfslinie einer Brücke oder eines Tunnels, deren Fahrbahn aus Prefabs besteht (osm2ets/spans.py): kommt nicht als Straße in die Karte.</summary>
+    public bool Ghost { get; set; }
 }
 
 /// <summary>Tunnel von <see cref="From"/> bis <see cref="To"/> (Meter entlang <see cref="RoadEntry.Line"/>, dort stehen die Portale).</summary>
@@ -167,6 +169,8 @@ public sealed class JunctionEntry
     /// <summary>Kennung, auch der Name der Dateien.</summary>
     public string Name { get; set; } = "";
     public long[] Osm { get; set; } = [];
+    /// <summary>„bridge“ oder „tunnel“, wenn sie ganz darauf bzw. darin liegt: Dort formt sie kein Gelände.</summary>
+    public string? Span { get; set; }
     public double[] Centre { get; set; } = [0, 0, 0];
     /// <summary>Knoten, nach dem das Spiel das Prefab ausrichtet; dort endet eine Straße oder schließt eine andere Kreuzung an.</summary>
     public int Origin { get; set; }
@@ -195,6 +199,8 @@ public sealed class JunctionNodeEntry
     public int? Road { get; set; }
     /// <summary>Kreuzung und Knoten, die hier direkt anschließen.</summary>
     public int[]? Direct { get; set; }
+    /// <summary>Freies Ende einer Straße aus Prefabs: Hier schließt nichts an.</summary>
+    public bool Free { get; set; }
     /// <summary>Außenkante des Banketts von der rechten Seite dieses Knotens (hineinwärts gesehen) bis zum nächsten.</summary>
     public List<double[]> Terrain { get; set; } = [];
     /// <summary>Arme ohne Knoten, an denen das Gelände unterbrochen ist.</summary>

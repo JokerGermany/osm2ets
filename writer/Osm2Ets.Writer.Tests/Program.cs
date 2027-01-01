@@ -30,6 +30,7 @@ var tests = new List<(string Name, Action Body)>
     ("Straßen: Knoten bleiben nach vielen Durchläufen auf der Linie (TieredPGO muss aus sein)", NodesStayOnLine),
     ("Kreuzungen: Lage nach der Formel des Spiels, Knoten wie in der SCS-Karte, jede Straße hängt an ihrer Mündung", JunctionsInMap),
     ("Kreuzungen: Gelände am Rand auf Höhe der Fläche, nie darüber, ohne Lücke bis ins Raster", JunctionTerrain),
+    ("Brücken und Tunnel aus Prefabs: Überbau, Röhre und freies Ende; Gelände weder im Überbau noch in der Röhre", SpansOfPrefabs),
     ("Kreuzungen: Modell, Beschreibung und Definition im Mod, Material aus Modellen des Spiels", JunctionFiles),
     ("Wald: Waldwände an Rändern und Lichtungen, innen leer", ForestWalls),
     ("Baumreihe: Bögen an der Reihe, am Wasser unterbrochen", TreeRowAsCurve),
@@ -790,6 +791,43 @@ static void JunctionTerrain()
             }
         }
     }
+}
+
+static void SpansOfPrefabs()
+{
+    var input = IntermediateFile.Load(Path.Combine(AppContext.BaseDirectory, "bruecken.json")); var (map, result) = MapWriter.Build(input); var g = new Ground(map, result.Junctions);
+    var ghosts = input.Roads.Where(r => r.Ghost).OrderBy(r => r.Type).ToList();
+    Check(ghosts.Count == 2 && map.MapItems.Values.OfType<Road>().All(r => r.RoadType.ToString() == "ger1"), "Hilfslinien stehen als Straße in der Karte");
+    Check(map.MapItems.Values.OfType<Prefab>().Count() == input.Junctions.Count && result.Tunnels.Count == 1 && result.Decks.Count == 2, $"{result.Decks.Count} Brückenteile, {result.Tunnels.Count} Tunnel");
+    Check(map.MapItems.Values.OfType<Sign>().Count() == 2, $"{map.MapItems.Values.OfType<Sign>().Count()} Stützen");
+    // Überbau: unter der ganzen Brücke kein Gelände in ihm, Kappen neben der Fahrbahn, Unterseite geschlossen
+    var (type, line) = (input.RoadTypes["one_3"], ghosts[0].Line); double x0 = line[0][0], x1 = line[^1][0];
+    for (float x = (float)x0 + 1.5f; x < x1 - 1.5f; x++)
+        for (float z = -80 - (float)type.Left; z <= -80 + (float)type.Right; z++) Check(g.At(new(x, z)) < 10 - Decks.Thick, $"Gelände im Überbau bei {x}, {z}: {g.At(new(x, z))}");
+    var all = result.Decks.SelectMany(s => s.Pieces.Single(p => p.Part == ModelFile.Visible).Vertices.Select(v => v.Position + s.At)).ToList();
+    Check(MathF.Abs(all.Min(p => p.X) - (float)x0) < 0.05f && MathF.Abs(all.Max(p => p.X) - (float)x1) < 0.05f, "Länge des Überbaus");
+    Check(MathF.Abs(all.Min(p => p.Z) + 80 + (float)type.Left + Decks.Cap) < 0.02f && MathF.Abs(all.Max(p => p.Z) + 80 - (float)type.Right - Decks.Cap) < 0.02f, "Breite des Überbaus");
+    foreach (var s in result.Decks)
+        foreach (var p in s.Pieces)
+            for (int i = 0; i < p.Triangles.Count; i += 3)
+            {
+                var (a, b, c) = (p.Vertices[p.Triangles[i]], p.Vertices[p.Triangles[i + 1]], p.Vertices[p.Triangles[i + 2]]);
+                Check(Vector3.Dot(Vector3.Cross(b.Position - a.Position, c.Position - a.Position), a.Normal) <= 1e-6f, "Fläche zeigt nach innen");
+            }
+    // Röhre: frei und so breit wie die Fahrbahn
+    var tube = result.Tunnels[0].Tube; var road = input.RoadTypes["two_4"];
+    Check(tube.WallLeft > road.Left && tube.WallRight > road.Right, "Röhre zu schmal");
+    foreach (var (p, t) in tube.Axis[1..^1])
+        for (float s = -tube.WallLeft; s <= tube.WallRight; s += 0.5f)
+            Check(g.All(new(p.X - t.Y * s, p.Z + t.X * s)).All(y => y < p.Y + 0.02f || y > p.Y + tube.Clear), $"Gelände in der Röhre {s} m neben der Mitte");
+    // neben der Fahrbahn vor Brücke und Tunnel schließt das Gelände an
+    foreach (var (z, at, t) in new[] { (-80f, (float)x0 - 2, type), (80f, tube.Axis[0].P.X - 4, road) })
+        foreach (float e in new[] { -(float)t.Left - 1.1f, (float)t.Right + 1.1f }) Check(MathF.Abs(g.At(new(at, z + e))!.Value - 10) < 0.3f, $"Gelände neben der Fahrbahn bei {at}, {z + e}: {g.At(new(at, z + e))}");
+    // ganz aus Prefabs: Ein Ursprung liegt am freien Ende und hängt an nichts, davor schließt das Gelände an
+    var free = result.Junctions.Where(s => s.Entry.Nodes[s.Entry.Origin].Free).ToList();
+    Check(free.Count == 1 && free[0].Placed!.Nodes[0] is { IsRed: true, BackwardItem: null } n && n.ForwardItem == free[0].Placed, "freies Ende");
+    foreach (float x in new[] { -161f, -162.5f, -165, -59, -57.5f, -55 })
+        for (float z = -9; z <= 13; z++) Check(g.At(new(x, z)) is { } y && MathF.Abs(y - 10) < 0.25f, $"Gelände vor dem freien Ende bei {x}, {z}: {g.At(new(x, z))}");
 }
 
 static void JunctionFiles()

@@ -58,7 +58,29 @@ def connect_streets(streets: list, rules: dict) -> tuple[list, list]:
     around = _Around(streets)
     names: set = set()
     out = [_junction(j, s, t, pieces, direct, number, origins.get(number), around, names) for number, (j, s, t) in enumerate(junctions)]
-    return [p.entry() for p in pieces], out
+    return [p.entry() for p in pieces] + _ghosts([j for j, *_ in junctions], edges), out
+
+
+def _ghosts(junctions: list, edges: list) -> list:
+    """Hilfslinien für Brücken und Tunnel, deren Fahrbahn aus Prefabs besteht (spans.py)."""
+    reach: dict = {}
+    for j in junctions:
+        if j.span:
+            street, z, kind = j.span
+            key = id(street), z
+            for (k, s), cut in zip(j.arms, j.cuts):
+                at = edges[k].s0 if s > 0 else edges[k].s1
+                _, _, a, b = reach.get(key, (street, kind, at, at))
+                reach[key] = street, kind, min(a, at, at + s * cut), max(b, at, at + s * cut)
+    res = []
+    for street, kind, a, b in reach.values():
+        r = street.entry(a, b)
+        size = float(np.hypot(*np.diff(np.array(r["line"])[:, [0, 2]], axis=0).T).sum())
+        ends = street.at(np.array([a, min(b, street.total - 1e-6)]))[1]
+        r["start"], r["end"] = ({"direction": [round(float(v), 5) for v in d / np.linalg.norm(d)]} for d in ends)
+        r.update(ghost=True, points=[], bridges=[[0.0, round(size, 2)]] if kind == "bridge" else [], tunnels=[street._tunnel(a, 0.0, round(size, 2))] if kind == "tunnel" else [])
+        res.append(r)
+    return res
 
 
 # ---- Straßen zwischen den Kreuzungen ---------------------------------------------------------------------------------------
@@ -198,6 +220,8 @@ def _origins(pieces: list, direct: dict, junctions: list) -> dict:
             options[chain[0].start[0]].append((w, chain[0].start[1]))
     for a, b in direct.items():
         options[a[0]].append((("direct", *sorted((a, b))), a[1]))
+    for j, (junction, _, traffic) in enumerate(junctions):       # am freien Ende einer Straße aus Prefabs schließt nichts an
+        options[j] += [(("free", j, z), z) for z, m in enumerate(traffic.nodes) if m.arm in junction.open]
     used: dict = {}                              # Verbindung -> (Kreuzung, Knoten)
 
     def place(j, tried) -> bool:
@@ -338,11 +362,11 @@ def _junction(j: Junction, shape: Shape, traffic: Traffic, pieces: list, direct:
         places.append(p)
         road = next((q.number for q in pieces if (number, z) in (q.start, q.end)), None)
         nodes.append({"position": local(p), "direction": [round(float(v), 5) for v in -m.slope], "road": road,
-                      "direct": list(direct[number, z]) if (number, z) in direct else None, **_terrain(rim, [next((q.number for q in pieces if q.edge is edge and q.touches[s < 0]), None)
+                      "direct": list(direct[number, z]) if (number, z) in direct else None, **({"free": True} if m.arm in j.open else {}), **_terrain(rim, [next((q.number for q in pieces if q.edge is edge and q.touches[s < 0]), None)
                                          for edge, s in ((shape.mouths[i].edge, shape.mouths[i].sign) for i in loose)], local)})
     meshes = {}
     for name, mesh in {**shape.pavement(), **shape.edges(), "line": shape.lines(), "arrow": shape.arrows(), "crumble": shape.crumble(), "tracks": shape.tracks(traffic.ways())}.items():
-        if mesh is None or not len(mesh[1]):
+        if mesh is None or not len(mesh[1]) or j.span and name in ("verge", "earth_verge", "edge", "gravel_edge"):
             continue
         v, t = mesh
         v = np.column_stack([v[:, :3] - centre, v[:, 3:]])
@@ -359,6 +383,10 @@ def _junction(j: Junction, shape: Shape, traffic: Traffic, pieces: list, direct:
     for c in lanes["curves"]:
         c["p0"], c["p1"] = (local(c[k]) for k in ("p0", "p1"))
     points = [{**q, "position": local(q["position"])} for q in map_points(shape, traffic.nodes, places)]
+    if j.span:                                   # auf Brücken und in Tunneln schließt kein Gelände an
+        for n in nodes:
+            n["terrain"] = []
+            n.pop("gaps", None)
     area = unary_union([shape.polygon, *parts(Polygon(ring[:, [0, 2]]).buffer(0))])
     return {"name": _name(j.nodes, names), "osm": sorted(int(n) for n in j.nodes if n >= 0), "centre": centre.tolist(), "origin": origin, "nodes": nodes,
-            "rim": np.round(ring, 3).tolist(), "meshes": meshes, **lanes, "map_points": points, "area": area}
+            "rim": np.round(ring, 3).tolist(), "meshes": meshes, **lanes, "map_points": points, "area": area, **({"span": j.span[2]} if j.span else {})}

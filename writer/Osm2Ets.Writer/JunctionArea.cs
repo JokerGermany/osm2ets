@@ -11,9 +11,16 @@ internal sealed class JunctionArea
     /// <summary>Dreiecke der Oberfläche nach Zellen (Nummer ihres ersten Punkts).</summary>
     readonly Dictionary<(int, int), List<int>> cells = [];
     public readonly Vector2 Min, Max;
+    /// <summary>Formt sie das Gelände? Auf Brücken und in Tunneln nicht.</summary>
+    public readonly bool Shapes;
+
+    /// <summary>Freie Enden der Straße: Lage und Richtung in die Fläche hinein.</summary>
+    readonly (Vector2 P, Vector2 In)[] open;
 
     public JunctionArea(JunctionEntry e)
     {
+        open = [.. e.Nodes.Where(n => n.Free).Select(n => (new Vector2((float)(e.Centre[0] + n.Position[0]), (float)(e.Centre[2] + n.Position[2])), Vector2.Normalize(new((float)n.Direction[0], (float)n.Direction[2]))))];
+        Shapes = e.Span is null;
         rim = [.. e.Rim.Select(p => new Vector3((float)p[0], (float)p[1], (float)p[2]))];
         Min = new(rim.Min(p => p.X), rim.Min(p => p.Z)); Max = new(rim.Max(p => p.X), rim.Max(p => p.Z));
         var l = new List<Vector3>();
@@ -51,6 +58,14 @@ internal sealed class JunctionArea
         float edge = MathF.Sqrt(best);
         if (inside) return (-edge, Surface(p) ?? y, p);
         return edge < reach ? (edge, y, q) : null;
+    }
+
+    /// <summary>Abstand eines Punkts zum nächsten freien Ende der Straße.</summary>
+    public float End(Vector2 p)
+    {
+        float d = float.PositiveInfinity;
+        foreach (var (q, n) in open) if (MathF.Abs((p - q).X * n.Y - (p - q).Y * n.X) < 40) d = MathF.Min(d, MathF.Abs(Vector2.Dot(p - q, n)));
+        return d;
     }
 
     /// <summary>Höhe der Fahrbahn, des Banketts oder der Insel an einem Punkt.</summary>

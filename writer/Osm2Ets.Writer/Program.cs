@@ -143,9 +143,9 @@ public static class Program
         Junctions.Write(modRoot, result.Junctions, materials);
         if (result.Junctions.Count > 0)
             Console.WriteLine($"Prefabs:   {result.Junctions.Count} Kreuzungen in {Path.Combine(modRoot, Junctions.Folder)}" + (isMod ? "" : " – im Mod gehören prefab2 und def neben den Ordner map"));
-        Tunnels.Write(modRoot, result.Tunnels);
-        if (result.Tunnels.Count > 0)
-            Console.WriteLine($"Modelle:   {result.Tunnels.Count} Tunnel in {Path.Combine(modRoot, Tunnels.Folder)}" + (isMod ? "" : " – im Mod gehören model und def neben den Ordner map"));
+        Tunnels.Write(modRoot, [.. result.Tunnels, .. result.Decks]);
+        if (result.Tunnels.Count + result.Decks.Count > 0)
+            Console.WriteLine($"Modelle:   {result.Tunnels.Count} Tunnel, {result.Decks.Count} Teile eigener Brücken in {Path.Combine(modRoot, Tunnels.Folder)}" + (isMod ? "" : " – im Mod gehören model und def neben den Ordner map"));
         Console.WriteLine($"Geschrieben: {mbd}");
         Console.WriteLine($"  Sektoren {Directory.EnumerateFiles(sectorDir, "*.base").Count()}, " +
                           $"leere .layer-Dateien angelegt: {layerFiles}");

@@ -275,6 +275,8 @@ public static class Junctions
                 // An Armen ohne Knoten ist der Streifen unterbrochen: Beide Teile enden längs der Straße dort, dazwischen liegen alle Reihen auf dem Rand
                 var gaps = e.Nodes[i].Gaps;
                 void Nothing(int x) { for (int y = 1; y < rows.Count; y++) q.Offsets.Add(new VertexData { X = (ushort)x, Y = (ushort)y, Data = rim[x] - s.At }); }
+                // an einer Mündung quer zur Straße, vor einem Tunnel längs seiner Stirnwand
+                Vector2 Mouth(JunctionNodeEntry n, int side) { var p = s.World(V(n.Position)); return index.Tunnels.Against(new(p.X, p.Z), side * Right(V(n.Direction))); }
                 static Vector2 Along(Vector3 a, Vector3 b) => Vector2.Normalize(new(b.X - a.X, b.Z - a.Z));
                 for (int part = 0; part <= gaps.Count; part++)
                 {
@@ -282,13 +284,13 @@ public static class Junctions
                     if (part > 0) { Nothing(from - 2); Nothing(from - 1); }
                     if (from == to && gaps.Count > 0) { Nothing(from); continue; }
                     var own = rim[from..(to + 1)];
-                    var at = own.Select((p, x) => (p, x == 0 ? part == 0 ? Right(V(e.Nodes[i].Direction)) : Along(rim[from - 1], rim[from])
-                        : x == own.Length - 1 ? part == gaps.Count ? -Right(V(next.Direction)) : Along(rim[to + 1], rim[to]) : Outward(own, x))).ToArray();
+                    var at = own.Select((p, x) => (p, x == 0 ? part == 0 ? Mouth(e.Nodes[i], 1) : Along(rim[from - 1], rim[from])
+                        : x == own.Length - 1 ? part == gaps.Count ? Mouth(next, -1) : Along(rim[to + 1], rim[to]) : Outward(own, x))).ToArray();
                     var share = Roads.Shares(index, at, rows);
                     for (int x = 0; x < own.Length; x++)
                     {
-                        int road = x == 0 ? part == 0 ? Beside(j, e.Nodes[i]) : gaps[part - 1].Road ?? Roads.Index.Number(j)
-                            : x == own.Length - 1 ? part == gaps.Count ? Beside(j, next) : gaps[part].Road ?? Roads.Index.Number(j) : Roads.Index.Number(j);
+                        int road = x == 0 ? part == 0 ? Beside(sites, j, e.Nodes[i]) : gaps[part - 1].Road ?? Roads.Index.Number(j)
+                            : x == own.Length - 1 ? part == gaps.Count ? Beside(sites, j, next) : gaps[part].Road ?? Roads.Index.Number(j) : Roads.Index.Number(j);
                         Roads.Column(q, index, road, from + x, at[x].p, at[x].Item2, share[x], rows, s.At, raw);
                     }
                     Roads.Gather(q, [.. own.Select(p => p - s.At)], s.At, index.Fans, from);
@@ -298,8 +300,8 @@ public static class Junctions
     }
 
     /// <summary>Nummer der Fahrbahn, die an einem Knoten anschließt: Beide Seiten der Mündung rechnen mit derselben.</summary>
-    static int Beside(int junction, JunctionNodeEntry n) =>
-        n.Road ?? (n.Direct is [var other, _] ? Roads.Index.Number(Math.Max(junction, other)) : Roads.Index.Number(junction));
+    static int Beside(IReadOnlyList<Site> sites, int junction, JunctionNodeEntry n) =>
+        n.Road ?? (n.Direct is [var other, _] && sites[other].Entry.Span is null ? Roads.Index.Number(Math.Max(junction, other)) : Roads.Index.Number(junction));
 
     static Vector2 Right(Vector3 d) => Vector2.Normalize(new(-d.Z, d.X));
 

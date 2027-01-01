@@ -17,9 +17,11 @@ from osm2ets.junctions import turn_rules
 from osm2ets.network import connect_streets
 from osm2ets.pipeline import FORMAT_NAME, FORMAT_VERSION
 from osm2ets.road_types import TYPES, table
+from osm2ets.spans import clear_of, plan
 from osm2ets.street import Street
 
 EXAMPLE = Path(__file__).parents[1] / "writer/Osm2Ets.Writer.Tests/kreuzungen.json"
+SPANS = EXAMPLE.with_name("bruecken.json")
 
 
 def street(way, points, refs, kind="narrow", oneway=False, height=lambda p: 0.0 * p[:, 0]):
@@ -265,8 +267,75 @@ def test_road_without_template_is_all_junction():
         for j in js:
             for n, lanes in zip(j["nodes"], j["lanes"]):
                 assert len(lanes["in"]) + len(lanes["out"]) == (4 if n["direct"] else 2)
-    roads, _ = connect_streets([street(1, [(-120, 0), (0, 0)], [1, 0], "country"), street(2, [(0, 0), (60, 0)], [0, 2], "one_3")], {})
-    assert sorted(r["type"] for r in roads) == ["country", "one_two"]          # freies Ende: die ähnlichste Vorlage
+    roads, js = connect_streets([street(1, [(-120, 0), (0, 0)], [1, 0], "country"), street(2, [(0, 0), (60, 0)], [0, 2], "one_3")], {})
+    (j,) = js                                                                  # bis zum freien Ende, dort mit allen Spuren
+    (n,), (m,) = [n for n in j["nodes"] if n.get("free")], [n for n in j["nodes"] if not n.get("free")]
+    assert [r["type"] for r in roads] == ["country"] and abs(n["position"][0] + j["centre"][0] - 60) < 0.05 and m["road"] == 0 and n["road"] is n["direct"] is None
+    assert [len(lanes["in"]) + len(lanes["out"]) for lanes in j["lanes"]] == [4 if n.get("free") else 2 for n in j["nodes"]]
+    # besteht die ganze Straße aus Prefabs, liegt ein Ursprung am freien Ende
+    roads, js = connect_streets([street(1, [(0, 0), (60, 0)], [0, 1], "one_3"), street(2, [(0, 60), (200, 60)], [2, 3], "two_3"),
+                                 street(3, [(0, 120), (80, 120)], [4, 5], "oneway4", True)], {})
+    assert not roads and sum(bool(n.get("free")) for j in js for n in j["nodes"]) == 6 and len(js) == 4
+    for j in js:
+        n = j["nodes"][j["origin"]]
+        assert n.get("free") or js[n["direct"][0]]["origin"] != n["direct"][1]
+        assert all(c["next"] or c["previous"] for c in j["curves"])
+
+
+def test_overlapping_loose_ends_keep_the_template():
+    """Gegenläufige Fahrbahnen, enger gezeichnet als breit: Die Kreuzung davor bleibt heil und hat alle vier Mündungen."""
+    for gap, other, kinds in ((13.0, "oneway3", {"country", "two_lanes"}), (11.0, "two_lanes", {"country", "two_lanes"}), (18.0, "oneway3", {"country"})):
+        roads, js = connect_streets([street(1, [(0, 0), (0, 120)], [1, 9], "country"), street(2, [(-120, 0), (0, 0)], [2, 1], "country"),
+                                     street(3, [(0, 0), (30, gap / 2), (110, gap / 2)], [1, 3, 4], "oneway3", True),
+                                     street(5, [(112, -gap / 2), (30, -gap / 2), (0, 0)], [5, 6, 1], other, True)], {})
+        assert {r["type"] for r in roads} == kinds and max(len(j["nodes"]) for j in js) == 4
+
+
+def spans():
+    """Karte für die Tests des Writers: 3 + 1 Spuren über eine Brücke, 4 + 2 durch einen Tunnel unter einem Damm und eine lose Straße aus Prefabs."""
+    def wide(way, z, kind, span, art, y):
+        s = street(way, [(-200, z), (200, z)], [10 * way, 10 * way + 1], "country", height=lambda p: 0 * p[:, 0] + y)
+        s.road["tunnels" if art == "tunnel" else "bridges"] = [[200 - span, 200 + span]]
+        s.road["ways"] = [{"id": way, "p": np.array([[-200.0, z], [200.0, z]]), "highway": "primary", "maxheight": None}]
+        types, s.road["spans"] = plan([[0.0, 120.0, "country"], [120.0, 280.0, kind], [280.0, 400.0, "country"]], s.road["bridges"], s.road.get("tunnels", []))
+        return Street({**s.road, "tunnels": s.road.get("tunnels", [])}, s.p, [(10 * way, 0.0), (10 * way + 1, 400.0)], types)
+    roads, junctions = connect_streets([wide(1, -80.0, "one_3", 32, "bridge", 10.0), wide(2, 80.0, "two_4", 15, "tunnel", 10.0),
+                                        street(3, [(0, 30), (0, 130)], [30, 31], "country", height=lambda p: 0 * p[:, 0] + 16.5),
+                                        street(4, [(-160, 0), (-60, 0)], [40, 41], "two_3", height=lambda p: 0 * p[:, 0] + 10.0)], {})
+    for j in junctions:
+        del j["area"]
+    x, z = np.meshgrid(np.arange(-250, 260, 10.0), np.arange(-200, 210, 10.0))
+    heights = 10 - 10 * ((np.abs(x) < 25) & (z < -40)) + 6.5 * ((np.abs(x) < 9) & (z > 20) & (z < 140))
+    for r in roads:
+        r["crossings"], r["ways"] = [], []
+    return {"format": FORMAT_NAME, "version": FORMAT_VERSION, "road_types": table({r["type"] for r in roads}), "roads": roads, "junctions": junctions,
+            "terrain_grid": {"origin": [-250.0, -200.0], "cell": 10.0, "nx": x.shape[1], "nz": x.shape[0], "heights": heights.ravel().tolist()}}
+
+
+def test_bridge_and_tunnel_without_template():
+    """Auf ihnen liegen eigene Prefabs ohne Bankett und Gelände, die genau an ihren Enden beginnen; die Hilfslinie trägt Überbau und Röhre."""
+    m = spans()
+    ghosts = sorted((r for r in m["roads"] if r.get("ghost")), key=lambda r: r["type"])
+    assert [r.get("ghost", False) for r in m["roads"]] == sorted(r.get("ghost", False) for r in m["roads"])           # hinter allen Straßen
+    assert [(r["type"], bool(r["bridges"]), bool(r["tunnels"])) for r in ghosts] == [("one_3", True, False), ("two_4", False, True)]
+    for r, half in zip(ghosts, (40, 23)):                                     # 8 m über die Enden in OSM hinaus
+        assert np.allclose([r["line"][0][0], r["line"][-1][0]], [-half, half], atol=0.05)
+    for j in m["junctions"]:
+        x = [n["position"][0] + j["centre"][0] for n in j["nodes"]]
+        if j.get("span"):
+            assert all(not n["terrain"] for n in j["nodes"]) and not {"verge", "edge"} & set(j["meshes"])
+            assert max(map(abs, x)) < {"bridge": 40.05, "tunnel": 23.05}[j["span"]]
+        elif abs(j["centre"][2]) > 50:
+            assert min(map(abs, x)) > {True: 39.95, False: 22.95}[j["centre"][2] < 0]
+    assert SPANS.exists() and len(json.loads(SPANS.read_text(encoding="utf-8"))["junctions"]) == len(m["junctions"])
+
+
+def test_span_is_as_wide_as_its_widest_part():
+    types, found = plan([[0.0, 100.0, "motorway3"], [100.0, 120.0, "motorway4"], [120.0, 400.0, "motorway3x"]], [[90.0, 150.0]], [])
+    assert found == [[82.0, 158.0, "bridge"]] and types == [[0.0, 32.0, "motorway3"], [32.0, 208.0, "motorway4x"], [208.0, 400.0, "motorway3x"]]
+    same = [[0.0, 400.0, "motorway3"]]
+    assert plan(same, [[90.0, 150.0]], []) == (same, [])                       # mit Vorlage bleibt es bei der Brücke des Spiels
+    assert clear_of([[0.0, 100.0, "bridge"]], [50.0]) == [[0.0, 35.0, "bridge"], [65.0, 100.0, "bridge"]]
 
 
 def test_two_way_road_splits_into_ramps():
@@ -365,6 +434,7 @@ def test_example_for_the_writer():
 
 if __name__ == "__main__":
     EXAMPLE.write_text(json.dumps(example(), separators=(",", ":")) + "\n", encoding="utf-8")
+    SPANS.write_text(json.dumps(spans(), separators=(",", ":")) + "\n", encoding="utf-8")
 
 
 def test_corner_does_not_stretch_the_asphalt():
