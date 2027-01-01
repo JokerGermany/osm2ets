@@ -217,19 +217,19 @@ def test_change_of_surface_and_width():
     assert {"asphalt", "gravel", "verge", "gravel_edge", "line"} <= set(j["meshes"]) and len(j["nodes"]) == 2
 
 
-def test_earth_track_joins_the_road():
+def test_unpaved_track_joins_the_road():
     """Ein Erdweg mündet wie jede Straße; zwischen zwei unbefestigten liegt der durchgehende oben."""
-    for main, side in (("narrow", "earth"), ("earth", "gravel")):
+    for main, side in (("narrow", "earth"), ("narrow", "gravel"), ("earth", "gravel")):
         roads, (j,) = connect_streets([street(1, [(-100, 0), (0, 0), (100, 0)], [1, 0, 2], main), street(2, [(0, 0), (0, 100)], [0, 3], side)], {})
         assert len(j["nodes"]) == 3 and len(roads) == 3
         name = "asphalt" if main == "narrow" else main
-        assert "earth_verge" in j["meshes"]
+        assert ("earth_verge" in j["meshes"]) == ("earth" in (main, side))
         if name == "asphalt":                  # er ragt mit ausgebrochener Kante in die Mündung, höher als die Erde; Schmutz zieht auf ihn
             v, t = mesh(j, "asphalt")
             z = v[:, 2] + j["centre"][2]
             assert 4 < z.max() < 5.2 and {"crumble", "tracks"} <= set(j["meshes"])
             v, _ = mesh(j, "tracks")
-            assert v[:, 2].min() + j["centre"][2] < 0 and v[:, 5].max() <= 150 and v[:3, 5].max() == 0
+            assert v[:, 2].min() + j["centre"][2] < 0 and v[:, 5].max() <= 200 and v[:3, 5].max() == 0
             assert (v[:, 1] > mesh(j, "crumble")[0][:, 1].min()).all()
         else:
             assert "tracks" not in j["meshes"]

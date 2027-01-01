@@ -811,7 +811,7 @@ static void JunctionFiles()
             Check(ModelFile.MaterialsOf(File.ReadAllBytes(path + ".pmd"), "default")!.SequenceEqual(pieces.Select(p => p.Material)) && ModelFile.MaterialsOf(File.ReadAllBytes(path + ".pmd"), "ger_1") is null, "Materialien");
             // das Bankett liegt genau in den Teilen tran_<Knoten>, an deren Knoten Gelände anschließt
             Check(pieces.All(p => (p.Material == m.Shoulder || p.Material == m.EarthShoulder) == p.Part.StartsWith("tran_") || p.Part == ModelFile.Solid) &&
-                  pieces.Where(p => p.Part.StartsWith("tran_")).All(p => s.Entry.Nodes[int.Parse(p.Part[5..])].Terrain.Count > 1), "Teile des Banketts");
+                  pieces.Where(p => p.Part.StartsWith("tran_")).All(p => s.Entry.Nodes[int.Parse(p.Part.Split('_')[1])].Terrain.Count > 1), "Teile des Banketts");
             foreach (var (want, got) in pieces.Zip(model.Parts.SelectMany(p => p.Pieces)))
                 Check(got.Vertices.Count == want.Vertices.Count && got.Triangles.Count * 3 == want.Triangles.Count && got.Vertices.Zip(want.Vertices).All(v => v.First.Position == v.Second.Position && v.First.Normal == v.Second.Normal) &&
                       want.Vertices.All(v => MathF.Abs(v.Normal.Length() - 1) < 1e-3f), $"Netz {want.Material}");
@@ -828,7 +828,7 @@ static void JunctionFiles()
             var pmd = ModelFile.Pmd([.. names.Select(n => new ModelFile.Piece(ModelFile.Visible, n, 1))]);
             BitConverter.TryWriteBytes(pmd.AsSpan(64), ((Token)"ger_1").Value); return pmd;
         }
-        byte[] Game(string p) => p.Contains("shoulder_dirt") ? Template("net", "x", "soil") : p.Contains("minim_dirt") ? Template("net", "mud") : p.Contains("shoulder") ? Template("net", "edge", "verge") : p.Contains("ger_road") ? Template("line", "asphalt") : Template("0", "1", "2", "3", "gravel", "fringe");
+        byte[] Game(string p) => p.Contains("field_t_sh") ? Template("net", "x", "soil") : p.Contains("minim_dirt") ? Template("net", "mud") : p.Contains("shoulder") ? Template("net", "edge", "verge") : p.Contains("ger_road") ? Template("line", "asphalt") : Template("0", "1", "2", "3", "gravel", "fringe");
         Check(Materials.Find(Game) == new Materials("asphalt", "line", "verge", "edge", "gravel", "fringe", "net", "mud", "soil", "3"), "Materialien des Spiels");
         Check(Materials.Find(p => p.Contains("shoulder") ? null : Game(p)) is null && Materials.Find(_ => Template("nur", "zwei")) is null, "fehlendes Modell nicht bemerkt");
         Junctions.Write(root, [], m);

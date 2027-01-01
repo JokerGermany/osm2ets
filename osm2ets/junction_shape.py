@@ -47,11 +47,23 @@ TILES["one_lane"] = TILES["ramp"]
 # Querschnitt der Schotterstraße mit Fahrspuren (Abstand von der Mitte, Höhe); in der Kreuzung läuft er auf RUTS Metern eben aus
 GRAVEL, RUTS = ((-2.4, 0.0), (-2.08, -0.1), (-0.6, -0.1), (0.0, -0.05), (0.6, -0.1), (2.08, -0.1), (2.4, 0.0)), 1.3
 
-# Übergang von Asphalt zu Erde, gemessen an der Vorlage „fr r1 x ger r1 minim dirt t“: So weit ragt der Asphalt am Rand und in der Mitte
-# der Mündung über die Straße hinaus, so viel liegt er dort höher, so breit ist seine Bruchkante (m)
-APRON, STEP, CRUMBLE = (0.9, 2.2), 0.03, 0.05
+# Übergang von Asphalt zu Erde oder Schotter, gemessen an „ger r1 x r1 minim dirt t“ (ger_r1_x_r1_minim_field_t): So weit ragt der Asphalt am
+# Rand und in der Mitte der Mündung über die Straße hinaus, so viel liegt er dort höher, so breit ist seine Bruchkante (m), so hell oben und unten
+APRON, STEP, CRUMBLE, SHADE = (0.9, 2.2), 0.03, 0.035, (128, 60)
+NOTCHES = ((0.9, 0.2), (0.35, 0.13), (0.12, 0.04))         # Ausbrüche der Kante: Länge, Tiefe
 # Schmutzspuren auf dem Asphalt: so weit auf der Erde und auf dem Asphalt (m), halbe Breite, Deckung, Lagen im Bild längs und quer
-TRACKS, WHEELS, DIRTY, ALONG, ACROSS = (3.0, 11.0), 1.15, 150, (0.94, 1.69), ((0.362, 0.455), (0.25, 0.343))
+TRACKS, WHEELS, DIRTY, ALONG, ACROSS = (5.5, 11.0), 1.5, 200, (0.94, 1.69), ((0.362, 0.455), (0.25, 0.343))
+# Schmutz längs über der Naht: Lage längs (Anteil der Mündung), Länge, Rand auf dem Asphalt und auf der Erde, Drehung (Steigung), v dort, Deckung
+STAINS = ((-0.02, 9.9, -1.65, 3.0, 0.02, 0.2495, 0.1207, 145), (0.0, 9.2, -2.8, 1.45, -0.2, 0.1284, 0.0, 145), (0.15, 11.3, -2.3, 2.35, 0.5, 0.1207, 0.2495, 79))
+
+
+def _notched(s: np.ndarray, rng) -> np.ndarray:
+    """Unregelmäßige Tiefe der Bruchkante an den Stellen s (m)."""
+    res = np.zeros(len(s))
+    for size, deep in NOTCHES:
+        at = np.arange(-size, s[-1] + 2 * size, size) + rng.uniform(-0.35, 0.35, len(np.arange(-size, s[-1] + 2 * size, size))) * size
+        res += np.interp(s, at, rng.uniform(-deep, deep, len(at)))
+    return res
 
 
 def across(side: np.ndarray, tiles: tuple) -> np.ndarray:
@@ -308,12 +320,12 @@ class Shape:
         return own
 
     def _ragged(self, j: Junction) -> None:
-        """Asphalt endet nicht an einer geraden Kante, sondern ausgebrochen ein Stück in der Mündung eines Erdwegs: ``self.apron`` (Fläche) und
-        ``self.breaks`` (Bruchkanten: Punkte und Richtung nach außen)."""
-        self.apron, self.breaks = Polygon(), []
+        """Asphalt endet nicht an einer geraden Kante, sondern ausgebrochen ein Stück in der Mündung eines Erd- oder Schotterwegs: ``self.apron`` (Fläche),
+        ``self.breaks`` (Bruchkanten) und ``self.seams`` (Rand der Straße dahinter), je Punkte und Richtung nach außen."""
+        self.apron, self.breaks, self.seams = Polygon(), [], []
         hard = [b.polygon for b in self.bands if b.edge.type.kind == "asphalt"]
         self.hard = unary_union(hard)
-        if not hard or all(b.edge.type.kind != "earth" for b in self.bands):
+        if not hard or len(hard) == len(self.bands):
             return
         rng = np.random.default_rng(abs(min(int(n) for n in j.nodes)))
         free = self.polygon.difference(unary_union([LineString([m.corner(-1), m.corner(1)]).buffer(1.0) for m in self.mouths]))
@@ -321,7 +333,7 @@ class Shape:
         for line in shapely.get_parts(rims):
             if line.geom_type != "LineString" or line.length < 1.0:
                 continue
-            t = np.linspace(0, 1, max(8, int(line.length / 0.3)) + 1)
+            t = np.linspace(0, 1, max(8, int(line.length / 0.1)) + 1)
             p = shapely.get_coordinates(shapely.line_interpolate_point(line, t, normalized=True))
             d = shapely.get_coordinates(shapely.line_interpolate_point(line, np.minimum(t * line.length + 0.5, line.length))) \
                 - shapely.get_coordinates(shapely.line_interpolate_point(line, np.maximum(t * line.length - 0.5, 0)))
@@ -329,16 +341,17 @@ class Shape:
             at = len(t) // 2
             if self.hard.contains(Point(p[at] + n[at] * 0.1)):
                 n = -n
-            if self._own(Point(p[at] + n[at] * 0.3)).edge.type.kind != "earth":
+            if self._own(Point(p[at] + n[at] * 0.3)).edge.type.kind == "asphalt":
                 continue
             s = t * line.length
-            deep = APRON[0] + (APRON[1] - APRON[0]) * np.sin(np.pi * t) + 0.16 * np.sin(s * 2.1 + rng.uniform(0, 6)) + rng.uniform(-0.17, 0.17, len(t))
+            deep = APRON[0] + (APRON[1] - APRON[0]) * np.sin(np.pi * t) + _notched(s, rng)
             out = p + n * deep[:, None]
             piece = shapely.intersection(Polygon(np.vstack([p - n * 0.05, out[::-1]])).buffer(0), free).difference(self.hard)
             piece = max(parts(piece), key=lambda g: g.area, default=None)
             if piece is None or piece.area < 0.5:
                 continue
             self.apron = self.apron.union(piece)
+            self.seams.append((p, n))
             # was weder an der Straße noch am Rand liegt, ist Bruchkante
             edge = shapely.boundary(piece).difference(unary_union([self.hard.buffer(0.03), shapely.boundary(self.polygon).buffer(0.03)]))
             for c in shapely.get_parts(shapely.line_merge(edge)):
@@ -353,7 +366,7 @@ class Shape:
                     self.breaks.append((q, m))
 
     def step(self, q: np.ndarray) -> np.ndarray:
-        """So viel liegt der Asphalt in der Mündung eines Erdwegs über der Fläche."""
+        """So viel liegt der Asphalt in der Mündung eines unbefestigten Wegs über der Fläche."""
         if self.apron.is_empty:
             return np.zeros(len(q))
         p = shapely.points(q)
@@ -361,33 +374,65 @@ class Shape:
         return np.where(on, STEP * np.clip(shapely.distance(self.hard, p) / 0.6, 0, 1) * np.clip(shapely.distance(shapely.boundary(self.polygon), p) / 0.4, 0, 1), 0.0)
 
     def crumble(self) -> tuple | None:
-        """Bruchkante des Asphalts hinunter zur Erde (Punkte [x, y, z, u, v], Dreiecke)."""
+        """Bruchkante des Asphalts hinunter zur Erde (Punkte [x, y, z, u, v, Helligkeit], Dreiecke)."""
         verts, tris = [], []
         for q, n in self.breaks:
             b = self._paved(q[len(q) // 2])
             s, side = b.local(q)
             tiles, scale = TILES[b.edge.name]
-            u, y, o = across(side, tiles), self.y(q), len(verts)
+            u, y, o = self._beyond(side, tiles), self.y(q), len(verts)
             low = q + n * CRUMBLE
             for a, h, c, w, v in zip(q, y + self.step(q), low, u, s * scale):
-                verts += [[a[0], h, a[1], w, v], [c[0], 0.0, c[1], w + 0.003, v]]
+                verts += [[a[0], h, a[1], w, v, SHADE[0]], [c[0], 0.0, c[1], w + 0.003, v, SHADE[1]]]
             for i, h in enumerate(self.y(low)):
                 verts[o + 2 * i + 1][1] = h + 0.002
             tris += [t for i in range(o, o + 2 * len(q) - 2, 2) for t in ([i, i + 1, i + 3], [i, i + 3, i + 2])]
         return (np.array(verts), np.array(tris, int)) if tris else None
+
+    @staticmethod
+    def _beyond(side: np.ndarray, tiles: tuple) -> np.ndarray:
+        """Bildlage quer auf dem Stück in der Mündung: Das Bild läuft hinter dem Rand der Straße weiter."""
+        x, u = np.array(tiles).T
+        return np.where(side < x[0], u[0] + (side - x[0]) * (u[1] - u[0]) / (x[1] - x[0]), np.where(side > x[-1], u[-1] + (side - x[-1]) * (u[-1] - u[-2]) / (x[-1] - x[-2]), np.interp(side, x, u)))
 
     def _paved(self, p) -> Band:
         """Nächste Asphaltstraße."""
         return min((b for b in self.bands if b.edge.type.kind == "asphalt"), key=lambda b: b.polygon.distance(Point(p)))
 
     def tracks(self, ways: list) -> tuple | None:
-        """Schmutz, den Fahrzeuge von Erdwegen auf den Asphalt ziehen, entlang ihrer Fahrlinien ``ways`` [(Punkte [x, y, z], Art der ersten, der letzten Straße)]:
+        """Schmutz über der Naht und was Fahrzeuge von unbefestigten Wegen auf den Asphalt ziehen, entlang ihrer Fahrlinien ``ways`` [(Punkte [x, y, z], Art der ersten, der letzten Straße)]:
         (Punkte [x, y, z, u, v, Deckung], Dreiecke)."""
         verts, tris = [], []
+
+        def strip(rows, u, vs, covers):
+            """Streifen aus mehreren Punktreihen, neben der Fahrbahn unsichtbar."""
+            o, w = len(verts), len(rows)
+            ys = [self.y(q) + self.step(q) + LIFT * 1.5 for q in rows]
+            covers = [np.where(shapely.contains_xy(self.polygon, *q.T), c, 0) for q, c in zip(rows, covers)]
+            for i in range(len(u)):
+                verts.extend([q[i, 0], y[i], q[i, 1], u[i], v, c[i]] for q, y, v, c in zip(rows, ys, vs, covers))
+            for i in range(o, o + w * (len(u) - 1), w):
+                for k in range(i, i + w - 1):
+                    tris.extend([[k, k + 1, k + w + 1], [k, k + w + 1, k + w]])
+
+        for p, n in self.seams:
+            size = float(np.hypot(*np.diff(p, axis=0).T).sum())
+            line = LineString(p)
+            mid = np.array(line.interpolate(size / 2).coords[0])
+            out = n[len(n) // 2]
+            way = right_of(out[None])[0]
+            for at, length, hard, soft, turn, v0, v1, cover in STAINS:
+                length = min(length, 1.1 * size)
+                s = np.linspace(-length / 2, length / 2, int(np.ceil(length / 0.6)) + 1)
+                fade = np.clip((length / 2 - np.abs(s)) / 0.8, 0, 1)
+                x = np.linspace(hard, soft, 9)
+                rows = [mid + way * (at * size + s)[:, None] + out * (k + turn * s / 2)[:, None] for k in x]
+                ends = np.clip(np.minimum(x - hard, soft - x) / 0.5, 0, 1)
+                strip(rows, s / length + 0.5, np.linspace(v0, v1, len(x)), [cover * fade * e for e in ends])
         for number, (path, first, last) in enumerate(ways):
-            if {first, last} != {"earth", "asphalt"}:
+            if (first == "asphalt") == (last == "asphalt"):
                 continue
-            line = LineString((path if first == "earth" else path[::-1])[:, [0, 2]])
+            line = LineString((path if first != "asphalt" else path[::-1])[:, [0, 2]])
             at = np.arange(0, line.length, 0.25)
             on = shapely.contains(self.hard, shapely.line_interpolate_point(line, at))
             if not on.any():
@@ -402,17 +447,9 @@ class Shape:
             n = right_of(d / np.maximum(np.hypot(*d.T), 1e-9)[:, None])
             cover = DIRTY * np.minimum(np.clip((s - a) / max(zero - a, 0.5), 0, 1), np.clip((c - s) / (0.6 * (c - zero)), 0, 1))
             cover[0] = cover[-1] = 0
-            u = ALONG[0] + (ALONG[1] - ALONG[0]) * (s - a) / sum(TRACKS)
+            x = np.linspace(-WHEELS, WHEELS, 7)
             v0, v1 = ACROSS[number % 2]
-            o = len(verts)
-            rows = [(p + n * x, v0 + (v1 - v0) * (x / WHEELS + 1) / 2) for x in (-WHEELS, 0.0, WHEELS)]
-            ys = [self.y(q) + self.step(q) + LIFT * 1.5 for q, _ in rows]
-            covers = [np.where(shapely.contains_xy(self.polygon, *q.T), cover, 0) for q, _ in rows]        # nicht aufs Bankett
-            for i in range(len(s)):
-                verts += [[q[i, 0], y[i], q[i, 1], u[i], v, k[i]] for (q, v), y, k in zip(rows, ys, covers)]
-            for i in range(o, o + 3 * (len(s) - 1), 3):
-                for k in (i, i + 1):
-                    tris += [[k, k + 1, k + 4], [k, k + 4, k + 3]]
+            strip([p + n * k for k in x], ALONG[0] + (ALONG[1] - ALONG[0]) * (s - a) / sum(TRACKS), np.linspace(v0, v1, len(x)), [cover] * len(x))
         return (np.array(verts), np.array(tris, int)) if tris else None
 
     # ---- Netz ------------------------------------------------------------------------------------------------------------
@@ -472,22 +509,23 @@ class Shape:
         """Netze je Belag: {asphalt | gravel | earth: (Punkte [x, y, z, u, v], Dreiecke)}."""
         mesh: dict = {}
         for f, b in self.faces():
+            over = self.apron.contains(f.representative_point())
             kind = b.edge.type.kind
             tri = shapely.get_parts(shapely.constrained_delaunay_triangles(f))
             q = shapely.get_coordinates(tri).reshape(-1, 4, 2)[:, :3].reshape(-1, 2)
-            mesh.setdefault(kind, []).append((q, b))
+            mesh.setdefault(kind, []).append((q, b, over))
         res = {}
         for kind, items in mesh.items():
             index: dict = {}
             verts, tris = [], []
-            for q, b in items:
+            for q, b, over in items:
                 s, side = b.local(q)
                 tiles, scale = TILES[b.edge.name]
-                u = across(side / b.stretch(side, b.tree.query(q)[1]), tiles)
+                u = (self._beyond if over else across)(side / b.stretch(side, b.tree.query(q)[1]), tiles)
                 y = self.y(q) + self.ruts(b, s, side) + (self.step(q) if kind == "asphalt" else 0)
                 ids = []
                 for x, h, a, v in zip(q, y, u, s * scale):
-                    key = (round(x[0], 3), round(x[1], 3), id(b))
+                    key = (round(x[0], 3), round(x[1], 3), id(b), over)
                     if key not in index:
                         index[key] = len(verts)
                         verts.append([x[0], h, x[1], a, v])
@@ -548,7 +586,7 @@ class Shape:
             strip("verge", (inner, outer), ~both)
             if both.any():                                                 # Erde läuft ins Gras aus, an ihren Enden auch längs
                 full = np.where(soil & np.append(True, soil[:-1]) & np.append(soil[1:], True), 255, 0)
-                strip("earth_verge", [np.column_stack([q[:, 0], y, q[:, 1], s / 15, 1 - t, 0.759 + 0.071 * t, s / 15, full * (1 - t)])
+                strip("earth_verge", [np.column_stack([q[:, 0], y, q[:, 1], GROUND * q, 0.759 + 0.082 * t, s / 15, full * (1 - t)])
                                       for q, t in ((rim, np.zeros(len(s))), (out, across))], both)
             for name, mine, reach, (u0, u1), scale in (("edge", asphalt, DECAL, (0.642, 0.996), 0.133), ("gravel_edge", kind == "gravel", 0.25, (0.933, 0.999), 0.09)):
                 flags = mine[:-1] & mine[1:]

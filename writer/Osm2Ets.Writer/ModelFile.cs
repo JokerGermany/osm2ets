@@ -15,8 +15,9 @@ internal static class ModelFile
     public const string Solid = "coll_base", Visible = "vis";
 
     /// <summary>Übergang zum Gelände am Knoten <paramref name="node"/>: In Teilen dieses Namens zeigt das Spiel in der ersten Bildlage das Geländematerial des
-    /// Knotens (so in rund 2700 Prefabs des Spiels), in anderen bleibt dort ein grüner Platzhalter.</summary>
-    public static string Transition(int node) => $"tran_{node}";
+    /// Knotens (so in rund 2700 Prefabs des Spiels), in anderen und beim zweiten
+    /// Stück eines Teils bleibt dort ein grüner Platzhalter. Erde bekommt deshalb wie in den Eckmodellen des Spiels einen eigenen Teil.</summary>
+    public static string Transition(int node, bool earth = false) => $"tran_{node}{(earth ? "_dirt" : "")}";
 
     public readonly record struct Vertex(Vector3 Position, Vector3 Normal, uint Colour = 0xFF808080, Vector2 Image = default, Vector2 Second = default);
 

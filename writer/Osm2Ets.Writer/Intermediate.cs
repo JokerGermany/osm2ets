@@ -209,7 +209,7 @@ public sealed class TerrainGapEntry
     public int? Road { get; set; }
 }
 
-/// <summary>Netz: je Punkt <see cref="Stride"/> Zahlen – x, y, z, u, v, beim Bankett dazu u und v des Streifens am Fahrbahnrand und seine Deckung (0…255), bei Schmutzspuren nur die Deckung.</summary>
+/// <summary>Netz: je Punkt <see cref="Stride"/> Zahlen – x, y, z, u, v, beim Bankett dazu u und v des Streifens am Fahrbahnrand und seine Deckung (0…255), bei Schmutzspuren nur die Deckung, bei der Bruchkante die Helligkeit.</summary>
 public sealed class MeshEntry
 {
     public float[] Vertices { get; set; } = [];

@@ -101,11 +101,12 @@ public static class Junctions
                 var v = mesh.Vertices.AsSpan(i * mesh.Stride, mesh.Stride); var p = new Vector3(v[0], v[1], v[2]);
                 var at = s.Local(p); var n = s.Aligned(normals[Key(p)]);
                 // Deckung des Banketts (Schotter innen, Gras außen) und der Schmutzspuren
-                points[i] = new(at, n, mesh.Stride is 6 or 8 ? colour | (uint)Math.Clamp(v[mesh.Stride - 1], 0, 255) << 24 : colour, new(v[3], v[4]), layers > 1 ? new(v[5], v[6]) : default);
+                uint last = (uint)Math.Clamp(v[mesh.Stride - 1], 0, 255);
+                points[i] = new(at, n, name == "crumble" ? last * 0x010101 : mesh.Stride is 6 or 8 ? colour | last << 24 : colour, new(v[3], v[4]), layers > 1 ? new(v[5], v[6]) : default);
                 if (surface) solid.Vertices.Add(new(at, n, 0xFF000000));
             }
-            // das Bankett je Knoten in einem eigenen Teil, alles andere in einem gemeinsamen
-            foreach (var part in Enumerable.Range(0, mesh.Triangles.Length / 3).GroupBy(k => mesh.Nodes is { } at ? ModelFile.Transition(at[k]) : ModelFile.Visible))
+            // das Bankett je Knoten und Belag in einem eigenen Teil (das Spiel legt nur unter das erste Stück das Gelände), alles andere in einem gemeinsamen
+            foreach (var part in Enumerable.Range(0, mesh.Triangles.Length / 3).GroupBy(k => mesh.Nodes is { } at ? ModelFile.Transition(at[k], name == "earth_verge") : ModelFile.Visible))
             {
                 var piece = new ModelFile.Piece(part.Key, material, layers); var index = new Dictionary<int, int>();
                 int Point(int i)
@@ -318,11 +319,11 @@ public sealed record Materials(string Asphalt, string Line, string Shoulder, str
 {
     public static readonly Materials BuiltIn = new("/automat/d3/d3aef5fb94829cd7.mat", "/automat/67/672a03c6ba2f0402.mat", "/automat/92/9209881f3e782aff.mat",
         "/automat/d1/d1db8b7df91598de.mat", "/automat/23/236572a7aacaf9c3.mat", "/automat/cb/cb3a77de591419d7.mat", "/automat/40/408526e9278658d1.mat",
-        "/automat/48/4846cdcef4a914ac.mat", "/automat/bd/bdac08d9943f70c7.mat", "/automat/60/60bec8969712f8b5.mat");
+        "/automat/48/4846cdcef4a914ac.mat", "/automat/19/1999e732448c47cf.mat", "/automat/60/60bec8969712f8b5.mat");
 
     const string Look = "ger_1", Road = "/road_template/ger/ger_road_1.pmd", Verge = "/road_template/ger/ger_shoulder_15.pmd",
         Field = "/prefab2/cross_temp/at/at_r1_x_r1_t_minim_field_tmpl.pmd", 
-        Track = "/road_template/ger/ger_r1_minim_dirt.pmd", TrackVerge = "/road_template/ger/ger_shoulder_dirt.pmd", TrackMouth = "/prefab2/cross_temp/ger/ger_r1_x_r1_minim_field_t.pmd";
+        Track = "/road_template/ger/ger_r1_minim_dirt.pmd", TrackVerge = "/prefab2/corners/ger/ger_r1_x_r1_minim_field_t_sh.pmd", TrackMouth = "/prefab2/cross_temp/ger/ger_r1_x_r1_minim_field_t.pmd";
 
     /// <summary>Aus den Modellen des Spiels; <paramref name="read"/> liefert den Inhalt einer Datei oder null. Null, wenn eins fehlt oder anders aufgebaut ist.</summary>
     public static Materials? Find(Func<string, byte[]?> read)
