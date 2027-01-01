@@ -73,6 +73,7 @@ class Piece:
         self.number = -1
         self.dirs: list = [None, None]
         self.fix: dict = {}
+        self.touches = (False, False)            # endet an der Fläche einer Kreuzung ohne Knoten (am Anfang der Kante, an ihrem Ende)
 
     def flip(self) -> None:
         self.flipped = not self.flipped
@@ -95,7 +96,9 @@ class Piece:
             r["line"][k] = p
         for key, node, other, end in (("start", self.start, self.before, False), ("end", self.end, self.after, True)):
             r[key] = {"junction": node[0], "node": node[1]} if node else {"road": other.number} if other else None
-            d = self.tangent(end) if node else self.dirs[end]
+            if r[key] is None and self.touches[end != self.flipped]:
+                r[key] = {}                      # kein Knoten, aber auch kein freies Ende
+            d = self.tangent(end) if node or r[key] == {} else self.dirs[end]
             if d is not None:
                 r[key]["direction"] = [round(float(v), 5) for v in d]
         return r
@@ -120,6 +123,7 @@ def _pieces(edges: list, arms: dict, inner: set) -> tuple[list, dict]:
         p = Piece(e, e.s0 + ca, e.s1 - cb, start, end)
         p.nodes = {e.a: 0, e.b: 1}
         p.ends = ((k, 1) not in arms, (k, -1) not in arms)       # frei für einen glatten Übergang?
+        p.touches = tuple((k, s) in arms and arms[k, s][0] is not None and n is None for s, n in ((1, na), (-1, nb)))
         p.number = len(pieces)
         pieces.append(p)
     return pieces, direct

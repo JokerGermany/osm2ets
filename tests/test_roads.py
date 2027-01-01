@@ -134,6 +134,38 @@ def test_ramp_leaves_the_motorway_in_a_junction(tmp_path, profile):
     assert r["line"][0][0] < r["line"][-1][0]                                 # Fahrtrichtung bleibt
 
 
+def test_service_road_touches_the_motorway_without_traffic(tmp_path, profile):
+    nodes = {1: pt(-600, 0), 2: pt(0, 0), 3: pt(600, 0), 4: pt(10, -30), 5: pt(10, -200), 6: pt(-200, -33), 7: pt(200, -33)}
+    for cross in ([], [(3, [6, 4, 7], {"highway": "unclassified"})]):       # mit Querstraße dicht daneben: alles ein Prefab
+        m = _build(tmp_path, profile, nodes, [(1, [1, 2, 3], {"highway": "motorway", "oneway": "yes"}),
+                                              (2, [2, 4, 5], {"highway": "service", "access": "no"}), *cross])
+        j = next(j for j in m["junctions"] if 2 in j["osm"])
+        assert len(_by(m, 1)) == 2 and len([n for n in j["nodes"] if m["roads"][n["road"]]["highway"] == "motorway"]) == 2
+        if not cross:
+            (r,) = _by(m, 2)
+            loose = next(r[k] for k in ("start", "end") if r[k])
+            assert len(j["nodes"]) == 2 and set(loose) == {"direction"}       # Fläche reicht bis an die Zufahrt, kein Knoten
+        end = [n for n, x in enumerate(j["nodes"]) if m["roads"][x["road"]]["highway"] == "motorway"]
+        own = {(min(a, b), max(a, b)) for a, b in _ways(j)}
+        assert tuple(end) in own and not any((a in end) != (b in end) for a, b in own)
+
+
+def _ways(j):
+    """Verbundene Knoten eines Prefabs (Knoten, Knoten)."""
+    into = {c: z for z in range(len(j["nodes"])) for c in j["lanes"][z]["in"]}
+    out = {c: z for z in range(len(j["nodes"])) for c in j["lanes"][z]["out"]}
+    for c, a in into.items():
+        seen, todo = set(), [c]
+        while todo:
+            k = todo.pop()
+            if k in seen:
+                continue
+            seen.add(k)
+            if k in out:
+                yield a, out[k]
+            todo += [x for x in j["curves"][k]["next"] if x >= 0]
+
+
 def test_roundabout_is_built_round(tmp_path, profile):
     ring = {k: pt(25 * math.cos(k * math.pi / 4), 25 * math.sin(k * math.pi / 4)) for k in range(1, 9)}
     nodes = {**ring, 20: pt(300, 0), 21: pt(-300, 0)}

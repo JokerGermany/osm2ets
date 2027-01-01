@@ -132,7 +132,7 @@ def test_more_than_six_arms():
     check(roads, [j])
     assert len(j["nodes"]) == 6 and len(roads) == 8
     assert sum(roads[n["road"]]["type"] == "country" for n in j["nodes"]) == 2          # die wichtige Straße behält ihren Verkehr
-    assert sum(r["start"] is None and r["end"] is None for r in roads) == 2
+    assert sum(r["start"] is None and "junction" not in r["end"] or r["end"] is None and "junction" not in r["start"] for r in roads) == 2
 
 
 def test_one_way_and_restriction():
@@ -296,3 +296,19 @@ def test_example_for_the_writer():
 
 if __name__ == "__main__":
     EXAMPLE.write_text(json.dumps(example(), separators=(",", ":")) + "\n", encoding="utf-8")
+
+
+def test_corner_does_not_stretch_the_asphalt():
+    from osm2ets.junction_shape import TILES
+    _, (j,) = connect_streets(star((0, 90, 180), {}), {})
+    m = j["meshes"]["asphalt"]
+    v, t = np.array(m["vertices"]).reshape(-1, m["stride"]), np.array(m["triangles"]).reshape(-1, 3)
+    a, b, c = (v[t[:, k]] for k in range(3))
+    def cross(p, q):
+        return np.abs(p[:, 0] * q[:, 1] - p[:, 1] * q[:, 0])
+    ground, image = cross((b - a)[:, [0, 2]], (c - a)[:, [0, 2]]), cross((b - a)[:, 3:], (c - a)[:, 3:])
+    tiles, along = TILES["narrow"]
+    want = abs(tiles[1][1] - tiles[0][1]) / (tiles[1][0] - tiles[0][0]) * along
+    big = ground > 0.2
+    flat = image[big] / ground[big] < 0.3 * want
+    assert ground[big][flat].sum() < 0.03 * ground.sum()

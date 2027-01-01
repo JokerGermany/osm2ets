@@ -427,11 +427,9 @@ def _rings(ways: list) -> tuple[list, list]:
 
 
 def _meets(w: dict, r) -> bool:
-    """Bilden beide Straßen an einem gemeinsamen OSM-Knoten eine Kreuzung? An der Autobahn nur ihre Rampen."""
-    if isinstance(r, Area) or not (TYPES[w["type"]].drive and TYPES[r.road["type"]].drive):
-        return False
-    pair = {w["highway"], r.road["highway"]}
-    return not pair & set(DIVIDED) or all(h in DIVIDED or h.endswith("_link") for h in pair)
+    """Bilden beide Straßen an einem gemeinsamen OSM-Knoten eine Kreuzung? Auch Betriebszufahrten an der Autobahn, dort aber ohne Verkehr
+    (junction_lanes.py)."""
+    return not isinstance(r, Area) and TYPES[w["type"]].drive and TYPES[r.road["type"]].drive
 
 
 def _snapped(p: np.ndarray, refs: np.ndarray, way: dict, built: list) -> np.ndarray:

@@ -22,13 +22,15 @@ The method and the first code for it (grouping, cutting, permitted movements, co
 3. **Cut.** Each arm ends at the first cross section that lies clear of all others, shoulder included, and stays clear for 4 m. The prefab node goes
    there, on the line of the road and in its direction, slope included, so the road continues without a kink.
 4. **Surface.** Every road keeps its cross section, texture and markings inside the junction, the more important one on top. The corners between them
-   get the largest radius (12 m at most) that fits both roads. Widths change gradually, a lane that is added or ends tapers over 45 m.
+   get the largest radius (12 m at most) that fits both roads. The asphalt texture is mirrored into them at the edge of the road. Widths change gradually, a lane that is added or ends tapers over 45 m.
 5. **Heights.** The smoothest surface through the profiles of all roads: exactly on the more important road, exactly at the height of every road at its mouth.
 6. **Edge.** A shoulder of 1 m like that of the roads, narrower where another road is close, wider where only a slit would be left between two of them. Islands are
    grass. The outer edge is where the terrain starts.
 7. **Traffic.** One driving line per lane and permitted movement, in the middle of the lane and on the surface. One-way roads and
    `type=restriction` relations (`no_*`, `only_*`, via node or via ways) are followed along the inner roads. No lane is left without a connection,
    since a dead lane stops the traffic behind it.
+   Service roads that meet a motorway (emergency and maintenance access) join its surface, but without driving lines: only slip roads carry
+   traffic onto a motorway.
 8. **Map and GPS.** Each arm is drawn to its OSM node, inner roads between the nodes, so a roundabout is a ring on the map too.
 
 ## In the map

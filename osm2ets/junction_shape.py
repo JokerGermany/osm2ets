@@ -45,6 +45,13 @@ TILES["one_lane"] = TILES["ramp"]
 GRAVEL, RUTS = ((-2.4, 0.0), (-2.08, -0.1), (-0.6, -0.1), (0.0, -0.05), (0.6, -0.1), (2.08, -0.1), (2.4, 0.0)), 1.3
 
 
+def across(side: np.ndarray, tiles: tuple) -> np.ndarray:
+    """Bildlage quer zur Straße. Neben ihr, in den ausgerundeten Ecken, läuft das Bild gespiegelt zurück; am Rand festgehalten zöge es Streifen."""
+    lo, hi = tiles[0][0], tiles[-1][0]
+    fold = np.mod(side - lo, 2 * (hi - lo))
+    return np.interp(lo + np.minimum(fold, 2 * (hi - lo) - fold), [x for x, _ in tiles], [v for _, v in tiles])
+
+
 @dataclass(eq=False)
 class Band:
     """Stück einer Straße in der Kreuzung: von s0 bis s1 auf ihrer Linie."""
@@ -246,6 +253,8 @@ class Shape:
         lines = [shapely.boundary(self.polygon)]
         inner = self.polygon.buffer(-0.05, join_style="mitre")
         ring = lines[0]
+        # wo keine Straße liegt, braucht das Netz die Knicke des gespiegelten Bilds
+        beside = inner.difference(unary_union([band(b.p, b.d, -TILES[b.edge.name][0][0][0], TILES[b.edge.name][0][-1][0]) for b in self.bands]).buffer(0.02))
         for b in self.bands:
             cuts = []
             tiles = TILES[b.edge.name][0]
@@ -260,7 +269,10 @@ class Shape:
                 cuts.append(LineString(b.at([end, end], np.array([-b.left[0], b.right[0]]))))
                 a, c = sorted((end, b.s1 if b.sign > 0 else b.s0))
                 cuts += [LineString(b.at([a, c], x)) for x, _ in GRAVEL[1:-1]]
-            for g in shapely.get_parts(shapely.intersection(np.array(cuts), inner)):
+            lo, hi = tiles[0][0], tiles[-1][0]
+            folds = [LineString(b.axis + b.n * x).simplify(0.01) for x in [2 * hi - t for t, _ in tiles[:-1]] + [2 * lo - t for t, _ in tiles[1:]]]
+            folds += [LineString(b.axis + b.n * x).simplify(0.01) for x, w in ((lo, -b.left), (hi, b.right)) if np.abs(w - x).max() > 0.1]
+            for g in [*shapely.get_parts(shapely.intersection(np.array(cuts), inner)), *shapely.get_parts(shapely.intersection(np.array(folds), beside))]:
                 if g.geom_type != "LineString" or g.length < 0.01:
                     continue
                 q = np.array(g.coords)
@@ -305,7 +317,7 @@ class Shape:
             for q, b in items:
                 s, side = b.local(q)
                 tiles, scale = TILES[b.edge.name]
-                u = np.interp(side, [x for x, _ in tiles], [v for _, v in tiles])
+                u = across(side, tiles)
                 y = self.y(q) + self.ruts(b, s, side)
                 ids = []
                 for x, h, a, v in zip(q, y, u, s * scale):

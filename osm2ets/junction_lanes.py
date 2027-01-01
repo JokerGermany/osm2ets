@@ -55,6 +55,12 @@ def curve(p0, d0, p1, d1) -> tuple[np.ndarray, float]:
 
 # ---- erlaubte Wege (mattpadge) -------------------------------------------------------------------------------------------
 
+def barred(e, f) -> bool:
+    """Kein Verkehr zwischen der Autobahn und Straßen, die keine Rampen sind (Betriebszufahrten, in OSM meist gesperrt)."""
+    a, b = (x.street.road["highway"] for x in (e, f))
+    return (a == "motorway") != (b == "motorway") and not (a if b == "motorway" else b).endswith("_link")
+
+
 class Ways:
     """Wege durch die inneren Straßen einer Kreuzung."""
 
@@ -98,14 +104,14 @@ class Ways:
         while heap:
             size, _, way = heapq.heappop(heap)
             here = self.last(*way[-1])[1]
-            if here == self.first(*goal)[0] and (not rules or self.allowed(way, goal)):
+            if here == self.first(*goal)[0] and not barred(way[-1][0], mo.edge) and (not rules or self.allowed(way, goal)):
                 return list(way[1:])
             key = (id(way[-1][0]), way[-1][1])
             if key in seen and len(way) > 1:
                 continue
             seen.add(key)
             for _, w, e, s in (self.next if oneway else self.every)[here]:
-                if (e is not way[-1][0] or s != -way[-1][1]) and (id(e), s) not in seen and (not rules or self.allowed(way, (e, s))):
+                if (e is not way[-1][0] or s != -way[-1][1]) and (id(e), s) not in seen and not barred(way[-1][0], e) and (not rules or self.allowed(way, (e, s))):
                     n += 1
                     heapq.heappush(heap, (size + w, n, way + ((e, s),)))
         return None
@@ -201,7 +207,8 @@ class Traffic:
     def __init__(self, shape: Shape):
         self.shape = shape
         self.curves: list = []
-        order = shape.order
+        # Zufahrten an der Autobahn berühren nur die Fläche
+        order = [i for i in shape.order if not self._closed(shape, shape.mouths[i])] or shape.order
         if len(order) > MAX_NODES:           # die kleineren berühren nur die Fläche; eine Straße hinein und eine hinaus muss bleiben
             rank = sorted(order, key=lambda i: (shape.mouths[i].edge.type.kind != "asphalt", shape.mouths[i].edge.number))
             for hinein in (0, 1):
@@ -223,6 +230,11 @@ class Traffic:
         self._connect()
         self._navigation()
         self._conflicts()
+
+    @staticmethod
+    def _closed(shape: Shape, m: Mouth) -> bool:
+        node = m.edge.a if m.sign > 0 else m.edge.b
+        return m.edge.street.road["highway"] != "motorway" and any(node in (b.edge.a, b.edge.b) and barred(m.edge, b.edge) for b in shape.bands)
 
     # ---- Kurven ----------------------------------------------------------------------------------------------------------
 
