@@ -342,3 +342,19 @@ def test_island_between_separate_roads():
     holes = [shapely.Polygon(h) for g in shapely.get_parts(surface(j)) for h in g.interiors if shapely.Polygon(h).area > 5]
     assert len(holes) == 1
     assert min(shapely.LineString(p[:, [0, 2]]).distance(holes[0]) for *_, p in paths(j)) > 1.5
+
+
+def test_edge_line_runs_round_the_corners():
+    """Zwei Landstraßen: Die Randlinie läuft auf beiden Seiten der Einmündung ohne Lücke von der einen in die andere."""
+    _, junctions, *_ = connect_streets(star([90, 180, 270], {i: "country" for i in (1, 2, 3)}), {})
+    j, = junctions
+    v, t = mesh(j, "line")
+    lines = shapely.union_all([shapely.Polygon(q).buffer(0.05) for q in v[t][:, :, [0, 2]]])
+    for n in range(len(j["nodes"])):
+        q = np.array(j["nodes"][n]["position"])[[0, 2]]
+        d = np.array(j["nodes"][n]["direction"])[[0, 2]]
+        for side in (1, -1):
+            start = shapely.Point(q + d * 0.5 + side * 4.57 * np.array([-d[1], d[0]]))
+            part, = [g for g in lines.geoms if g.distance(start) < 0.3]
+            others = [m for m in range(len(j["nodes"])) if part.distance(shapely.Point(np.array(j["nodes"][m]["position"])[[0, 2]])) < 6]
+            assert len(others) == 2

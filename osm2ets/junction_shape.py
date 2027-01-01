@@ -28,6 +28,7 @@ BLEND = 0.0735           # zweite Bildlage des Banketts: ein Streifen längs der
 GROUND = 0.2             # erste Bildlage des Banketts: das Gras des Geländes, flach aufgelegt, Kacheln je Meter
 SLIT = 0.8               # schmalere Schlitze zwischen zwei Banketten schließen sie selbst, dort passt kein Gelände hinein
 SMALL, TIP, MARGIN = 6.0, 0.4, 0.4     # kleinste Verkehrsinsel (m²), Halbmesser ihrer Spitzen, Abstand von der Randlinie einer Einbahnstraße (m)
+NEAR, CORNER = 3.0, 40.0  # so weit liegen Randlinien höchstens vom Rand; so lange Lücken zwischen ihnen schließt eine Linie um die Ecke (m)
 DECAL, LIFT = 0.16, 0.01           # halbe Breite des ausgefransten Rands, so viel liegen er und die Linien über der Fahrbahn
 # Lage des Belags im Bild: (Abstand von der Mitte, u), dazwischen linear; längs Kacheln je Meter. Gemessen an den deutschen Modellen
 TILES = {
@@ -442,7 +443,18 @@ class Shape:
     def lines(self) -> tuple | None:
         """Linien der Straßen in der Kreuzung (Punkte [x, y, z, u, v], Dreiecke). Die wichtigere Straße behält ihre: vor einer Mündung ist die
         Randlinie unterbrochen, neben einer Spur, die abzweigt oder dazukommt, breit gestrichelt. Die der anderen enden an ihr."""
-        verts, tris = [], []
+        verts, tris, solids = [], [], []
+
+        def draw(rows, along):
+            """Strich zwischen zwei Punktreihen; ``along``: Meter längs."""
+            o = len(verts)
+            ys = [self.y(r) + LIFT for r in rows]
+            for m in range(len(along)):
+                for r, yy, tex in zip(rows, ys, (0.0, 0.0625)):
+                    verts.append([r[m, 0], yy[m], r[m, 1], tex, along[m] * 0.2125])
+            for m in range(len(along) - 1):
+                j = o + 2 * m
+                tris.extend([[j, j + 1, j + 3], [j, j + 3, j + 2]])
         order = sorted((b for b in self.bands if b.edge.type.kind == "asphalt"), key=lambda b: b.edge.number)
         for b in order:
             n = max(2, int((b.s1 - b.s0) / 0.5) + 1)
@@ -477,7 +489,7 @@ class Shape:
                         beneath |= along & at_side
                 if solid:                    # hinter dem Rand geht die Fläche weiter: Mündung
                     edge = np.where(x0 > 0, right, -left)
-                    out = b.at(s, edge + np.sign(x0) * 0.5)
+                    out = b.at(s, edge + np.sign(x0) * 0.12)
                     broken = shapely.contains_xy(self.polygon, out[:, 0], out[:, 1]) & ~wide & ~beneath
                     others = [o for o in self.bands if o.edge.number != b.edge.number]
                     if others and broken.any():          # an Betriebszufahrten bleibt die Randlinie der Autobahn durchgezogen
@@ -498,16 +510,61 @@ class Shape:
                                 continue
                             at = np.linspace(u, v, max(2, int(np.ceil((v - u) / 1.5)) + 1))
                             mid = np.interp(at, s, x)
-                            rows = [b.at(at, mid + w * width / 2) for w in (-1, 1)]
-                            o = len(verts)
-                            ys = [self.y(r) + LIFT for r in rows]
-                            for m in range(len(at)):
-                                for r, yy, tex in zip(rows, ys, (0.0, 0.0625)):
-                                    verts.append([r[m, 0], yy[m], r[m, 1], tex, (at[m] - u) * 0.2125])
-                            for m in range(len(at) - 1):
-                                j = o + 2 * m
-                                tris += [[j, j + 1, j + 3], [j, j + 3, j + 2]]
+                            draw([b.at(at, mid + w * width / 2) for w in (-1, 1)], at - u)
+                            if solid and not on:
+                                solids.append((b.at(at, mid), width))
+        for mid, width in self._round(solids):
+            n = np.gradient(mid, axis=0)
+            n = right_of(n / np.maximum(np.hypot(*n.T), 1e-9)[:, None]) * width / 2
+            draw([mid - n, mid + n], np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(mid, axis=0).T))]))
         return (np.array(verts), np.array(tris, int)) if tris else None
+
+
+    def _round(self, solids: list) -> list:
+        """Randlinien laufen um Ecken und Inseln herum durch: Stücke [(Mitte, Breite)] entlang des Rands zwischen zwei durchgezogenen Linien, ihr Abstand
+        vom Rand geht von dem der einen in den der anderen über. Neben Straßen ohne Linien bleibt die Lücke."""
+        res = []
+        marked = np.array([bool(b.edge.type.lines) for b in self.bands])
+        for k, rim in enumerate([*self.rims, *self.holes]):
+            ring = k >= len(self.rims)
+            if len(rim) < 2:
+                continue
+            line = LineString(rim)
+            covered = []
+            for q, width in solids:
+                far = shapely.distance(line, shapely.points(q))
+                if far.max() > NEAR:
+                    continue
+                at = shapely.line_locate_point(line, shapely.points(q))
+                if ring:                                        # über den Anfang des Rings hinweg
+                    at = np.unwrap(at, period=line.length)
+                a, c = (0, -1) if at[0] < at[-1] else (-1, 0)
+                if abs(at[-1] - at[0]) > 0.3:
+                    covered.append((at[a], at[c], far[a], far[c], width))
+            covered.sort()
+            if ring and covered:
+                a, c, *rest = covered[0]
+                covered.append((a + line.length, c + line.length, *rest))
+            for (_, a, near, _, w0), (c, _, far, _, w1) in [((p[0], p[1], p[3], 0, p[4]), q) for p, q in zip(covered, covered[1:])]:
+                if not 0.3 < c - a < CORNER or abs(far - near) > max(0.5, 0.25 * (c - a)):       # sonst ein Zacken
+                    continue
+                at = np.linspace(a, c, max(3, int(np.ceil((c - a) / 0.5)) + 1))
+                where = at % line.length if ring else at
+                p = shapely.get_coordinates(shapely.line_interpolate_point(line, where))
+                gap = np.array([shapely.distance(b.polygon, shapely.points(p)) for b in self.bands])
+                if not marked[len(self.bands) - 1 - np.argmax((gap <= gap.min(axis=0) + 0.3)[::-1], axis=0)].all():
+                    continue
+                def point(s):
+                    return shapely.get_coordinates(shapely.line_interpolate_point(line, s % line.length if ring else np.clip(s, 0, line.length)))
+                t = point(at + 0.25) - point(at - 0.25)
+                n = right_of(t / np.maximum(np.hypot(*t.T), 1e-9)[:, None])
+                if not shapely.contains_xy(self.polygon, *(p[len(p) // 2] + n[len(p) // 2] * 0.1)):
+                    n = -n
+                u = (at - a) / (c - a)
+                mid = p + n * (near + (far - near) * u * u * (3 - 2 * u))[:, None]
+                if shapely.contains_xy(self.polygon, mid[:, 0], mid[:, 1]).all():
+                    res.append((mid, (w0 + w1) / 2))
+        return res
 
 
 def _spans(mask: np.ndarray) -> list:

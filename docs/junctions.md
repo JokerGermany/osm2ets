@@ -22,7 +22,7 @@ The method and the first code for it (grouping, cutting, permitted movements, co
 3. **Cut.** Each arm ends at the first cross section that lies clear of all others, shoulder included, and stays clear for 4 m. The prefab node goes
    there, on the line of the road and in its direction, slope included, so the road continues without a kink.
 4. **Surface.** Every road keeps its cross section, texture and markings inside the junction, the more important one on top. The corners between them
-   get the largest radius (12 m at most) that fits both roads. The asphalt texture is mirrored into them at the edge of the road. Widths change gradually, a lane that is added or ends tapers over 45 m.
+   get the largest radius (12 m at most) that fits both roads. The edge lines run on round the corners and islands. The asphalt texture is mirrored into them at the edge of the road. Widths change gradually, a lane that is added or ends tapers over 45 m.
 5. **Heights.** The smoothest surface through the profiles of all roads: exactly on the more important road, exactly at the height of every road at its mouth.
 6. **Edge.** A shoulder of 1 m like that of the roads, narrower where another road is close, wider where only a slit would be left between two of them. Islands are
    grass; where separate roads of OSM enclose an area and 6 m² are left beside their lanes, there is always one. The outer edge is where the terrain starts.
