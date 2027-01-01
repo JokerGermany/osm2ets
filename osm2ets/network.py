@@ -20,7 +20,7 @@ from .junction_lanes import Traffic
 from .junction_map import map_points
 from .junction_shape import Shape
 from .junctions import MIN_ROAD, Edge, Junction, _edges, _links, find_junctions, parts
-from .road_types import MIRROR
+from .road_types import MIRROR, NEAREST, TYPES
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +89,7 @@ class Piece:
 
     def entry(self) -> dict:
         r = self.edge.street.entry(self.s0, self.s1)
+        r["type"] = r["type"] if TYPES[r["type"]].template else NEAREST[r["type"]]
         if self.flipped:
             length = self.s1 - self.s0
             r["type"] = MIRROR.get(r["type"], r["type"])
@@ -340,7 +341,7 @@ def _junction(j: Junction, shape: Shape, traffic: Traffic, pieces: list, direct:
                       "direct": list(direct[number, z]) if (number, z) in direct else None, **_terrain(rim, [next((q.number for q in pieces if q.edge is edge and q.touches[s < 0]), None)
                                          for edge, s in ((shape.mouths[i].edge, shape.mouths[i].sign) for i in loose)], local)})
     meshes = {}
-    for name, mesh in {**shape.pavement(), **shape.edges(), "line": shape.lines(), "crumble": shape.crumble(), "tracks": shape.tracks(traffic.ways())}.items():
+    for name, mesh in {**shape.pavement(), **shape.edges(), "line": shape.lines(), "arrow": shape.arrows(), "crumble": shape.crumble(), "tracks": shape.tracks(traffic.ways())}.items():
         if mesh is None or not len(mesh[1]):
             continue
         v, t = mesh

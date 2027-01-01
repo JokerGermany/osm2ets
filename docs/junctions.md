@@ -33,6 +33,8 @@ The method and the first code for it (grouping, cutting, permitted movements, co
    since a dead lane stops the traffic behind it.
    Service roads that meet a motorway (emergency and maintenance access) join its surface, but without driving lines: only slip roads carry
    traffic onto a motorway. Its edge line runs on past them.
+   `turn:lanes` decides which lane leads where: each turn belongs to the exit closest to its direction, lanes that turn together stay in order. The tag counts
+   at the junction where it ends, not at side roads before it. The junction then reaches 28 m further into that road and shows two rows of arrows.
 8. **Map and GPS.** Each arm is drawn to its OSM node, inner roads between the nodes, so a roundabout is a ring on the map too.
 
 ## In the map
@@ -61,6 +63,7 @@ python scripts/junction_picture.py build/test/map.ets.json --out junctions.png -
 | `osm2ets/junctions.py` | nodes, grouping, cut, turn restrictions |
 | `osm2ets/junction_shape.py` | surface, heights, markings, shoulder |
 | `osm2ets/junction_lanes.py` | driving lines, navigation nodes, conflicts |
+| `osm2ets/turn_lanes.py` | `turn:lanes`: exits and arrows |
 | `osm2ets/junction_map.py` | map and GPS |
 | `osm2ets/network.py` | the roads between the junctions, origin nodes, intermediate format |
 | `writer/Osm2Ets.Writer/Junctions.cs`, `ModelFile.cs` | `.pmd`, `.pmg`, `.ppd`, definition, placement |
@@ -77,7 +80,9 @@ into the junction, road or neighbouring junction, edge of the terrain), `rim`, `
 - Six arms with traffic per prefab. With more, the least important ones touch the surface but have no connection.
 - Four curves after and before each curve and at most 176 conflicts, as in the prefabs of the game. In large junctions some movements are therefore missing; every arm can
   still be entered and left.
-- No traffic lights, signs, stop lines, arrows or hatched areas yet. Kerbs and sidewalks are missing too, as on the roads.
+- No traffic lights, signs, stop lines or hatched areas yet. Kerbs and sidewalks are missing too, as on the roads.
 - A junction on a bridge has no superstructure; a stream below it runs in a culvert.
-- Lane use follows from the position of the lanes, not from `turn:lanes`.
+- Without `turn:lanes` the use of the lanes follows from their position. At most 12 lanes per direction. Four connections per lane, as above.
+- Where a road has more lanes than any template of the game, it consists of junction prefabs. These have no superstructure, so on bridges, in tunnels and at loose ends
+  the road falls back to the nearest template (2 lanes per direction, 3 on motorways).
 - Foot paths and cycle paths end beside the road, without a junction.

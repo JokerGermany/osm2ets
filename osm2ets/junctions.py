@@ -25,7 +25,7 @@ import shapely
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
-from .road_types import RoadType
+from .road_types import NEAREST, TYPES, RoadType
 from .street import Street, right_of
 
 log = logging.getLogger(__name__)
@@ -33,6 +33,8 @@ log = logging.getLogger(__name__)
 MAX_NODES = 6            # so viele Arme mit Verkehr fasst ein Prefab; weitere berühren nur die Fläche
 MIN_ROAD = 5.0           # kürzeste Straße zwischen zwei Kreuzungen (Spielmeter, wie alle Maße hier)
 CLEAR, APART = 1.0, 0.2  # so weit liegen die Querschnitte an den Mündungen samt Bankett auseinander, und die Fahrbahnen beider Richtungen
+WHOLE = 90.0             # so lang sind Straßen ohne Vorlage höchstens zwischen zwei Kreuzungen, aus denen sie bestehen (m)
+APPROACH = 28.0          # so weit reichen Kreuzungen in Straßen mit Abbiegespuren hinein, damit deren Pfeile Platz haben (m)
 STAYS = 4                # so viele Meter muss ein Querschnitt frei bleiben
 REACH, SIDE_BY_SIDE = 70.0, 260.0      # so weit wird ein Arm untersucht; Richtungsfahrbahnen und Rampen laufen lange nebeneinander
 ROUND = 12.0             # größter Halbmesser der Ecken; je Ecke gilt der kleinere ihrer beiden Straßen
@@ -94,10 +96,32 @@ class Junction:
         self.scale = SCALES[0]
         self.area = None                     # Fläche bis weit in die Arme hinein
         self.corners: list = []
+        self.stop: list = []                 # Länge jedes Arms ohne den Platz für Abbiegepfeile
         self.stuck: set = set()              # Arme ohne freien Querschnitt
 
     def __repr__(self):
         return f"Junction({sorted(self.nodes)}, {len(self.arms)} Arme)"
+
+
+def turns_at(j: Junction, edges: list, arm: tuple) -> tuple | None:
+    """Richtungen der Spuren, auf denen man über den Arm ankommt (``turn:lanes``, von links nach rechts), wenn sie dieser Kreuzung gelten: Die Angabe endet
+    hier. An Einmündungen davor läuft sie weiter."""
+    k, s = arm
+    e = edges[k]
+    spans, side = e.street.road.get("turns") or (), 1 if s > 0 else 0           # am Anfang der Kante kommt man gegen ihre Richtung an
+    here = e.s0 if s > 0 else e.s1
+    span = next(((a, b, t[side]) for a, b, t in spans if a - 0.5 <= here + s * 1.0 <= b + 0.5 and t[side]), None)
+    if span is None or len(span[2]) != (len(e.type.back) if s > 0 else len(e.type.lanes)):
+        return None
+    far = here                                                                  # so weit reicht die Kreuzung auf dieser Straße
+    for _ in j.inner:
+        far = next((f.s0 if s > 0 else f.s1 for f in (edges[i] for i in j.inner) if f.street is e.street and abs((f.s1 if s > 0 else f.s0) - far) < 0.05), far)
+    end = span[0] if s > 0 else span[1]
+    if (end - here) * -s < -3 or (end - far) * -s > 3:
+        return None
+    if len(j.arms) < 3 and any(a - 1 <= end - s * 1.0 <= b + 1 and t[side] for a, b, t in spans if (a, b) != (span[0], span[1])):
+        return None                                                             # nur ein Wechsel der Angabe mitten auf der Straße
+    return span[2]
 
 
 # ---- Abbiegeverbote (mattpadge) ------------------------------------------------------------------------------------------
@@ -170,6 +194,10 @@ def _edges(streets: list, rules: dict) -> tuple[list[Edge], set]:
         for a, *_ in st.types[1:]:
             if not any(abs(s - a) < 1.0 for s, _ in stops):
                 stops.append((a, next((r for r, at in st.refs.items() if min(abs(s - a) for s in at) < 1.0), next(free))))
+        for a, b, name in st.types:                          # ohne Vorlage: lange Abschnitte in Stücke
+            if not TYPES[name].template and not st.closed:
+                inside = sorted({a, b, *(s for s, _ in stops if a < s < b)})
+                stops += [(u + (v - u) * i / n, next(free)) for u, v in zip(inside, inside[1:]) for n in [int((v - u) // WHOLE) + 1] for i in range(1, n)]
         for s in _bends(st):
             if all(abs(s - q) > 3.0 for q, _ in stops) and (st.closed or 3.0 < s < st.total - 3.0):
                 bends.add(next(free))
@@ -198,6 +226,11 @@ def _edges(streets: list, rules: dict) -> tuple[list[Edge], set]:
             e.before_b = next((r for s, r in reversed(known) if s < s1 - 0.01), -1)
             e.rules = rules.get((e.before_b, b), []) + ([] if e.oneway else rules.get((e.after_a, a), []))
             edges.append(e)
+    ends = collections.Counter(n for e in edges for n in (e.a, e.b))
+    for e in edges:                                          # freies Ende: dort steht keine Kreuzung, aus der sie bestehen könnte
+        if not e.type.template and min(ends[e.a], ends[e.b]) < 2:
+            e.name = NEAREST[e.name]
+            e.type = TYPES[e.name]
     return edges, bends
 
 
@@ -218,7 +251,7 @@ def _links(edges: list, bends: set) -> dict:
         (_, d), (_, g) = e.out(si, 1.0), f.out(sj, 1.0)
         straight = -float(d[0, [0, 2]] @ g[0, [0, 2]]) > math.cos(math.radians(BEND))
         same = e.sides(si) == f.sides(-sj) and (e.type.centre * si, e.type.rim) == (f.type.centre * -sj, f.type.rim)
-        if straight and same:
+        if straight and same and e.type.template and f.type.template:
             res[n] = arms
     return res
 
@@ -246,7 +279,7 @@ def _taper(j: Junction, edges: list) -> dict:
     res: dict = {}
     forks = _fork(j, edges)
     if forks or len(j.nodes) > 1 or j.inner:
-        return forks
+        return _steps(j, edges) | forks
     ends = [edges[k].out(s, 2.0)[1][0, [0, 2]] for k, s in j.arms]
     pairs = [(float(ends[a] @ ends[b]), a, b) for a in range(len(ends)) for b in range(a)]
     if not pairs or min(pairs)[0] > -math.cos(math.radians(BEND)):
@@ -269,6 +302,25 @@ def _taper(j: Junction, edges: list) -> dict:
     if hold:
         length = max(SHORT_TAPER, min(length, edges[j.arms[thin][0]].length - ONWARD - hold))
     res[j.arms[thin]] = ((wa[::-1] if wide_a else wb), length, hold)
+    return res
+
+
+def _steps(j: Junction, edges: list) -> dict:
+    """Ändert eine Straße mit Gegenverkehr ihre Spurzahl irgendwo in einer größeren Kreuzung, läuft der schmalere Teil von der Breite des anderen aus."""
+    res: dict = {}
+    at = collections.defaultdict(list)
+    for k, s in [*j.arms, *((k, s) for k in j.inner for s in (1, -1))]:
+        at[edges[k].a if s > 0 else edges[k].b].append((k, s))
+    for ends in at.values():
+        for k, s in ends:
+            for m, r in ends:
+                e, f = edges[k], edges[m]
+                if r != -s or e.street is not f.street or e.oneway or e.type.kind != f.type.kind or abs((e.s0 if s > 0 else e.s1) - (f.s0 if r > 0 else f.s1)) > 0.05:
+                    continue
+                own, other = e.sides(s), f.sides(r)[::-1]
+                gap = max(w - x for x, w in zip(own, other))
+                if gap > 0.5 and sum(other) > sum(own):
+                    res[k, s] = (other, min(30.0, max(8.0, TAPER * gap), 0.9 * e.length), 0.0)
     return res
 
 
@@ -536,11 +588,23 @@ def find_junctions(edges: list, links: dict) -> list[Junction]:
             break
         make({root(n) for n in changed})
     at = {arm: (j, i) for j in js.values() for i, arm in enumerate(j.arms)}
+    for j in js.values():
+        j.stop = list(j.cuts)
+    for (k, s), (j, i) in at.items():
+        e = edges[k]
+        if turns_at(j, edges, (k, s)) is None:
+            continue
+        other = at.get((k, -s))
+        room = e.length - j.cuts[i] - (other[0].cuts[other[1]] if other else 0.0) - MIN_ROAD
+        q = np.arange(j.cuts[i], j.cuts[i] + max(0.0, min(APPROACH, room)) + 1.0)
+        flat = e.street.level[np.clip(((e.s0 + q if s > 0 else e.s1 - q) / e.street.total * (len(e.street.level) - 1)).astype(int), 0, len(e.street.level) - 1)] == 0
+        more = len(q) if flat.all() else int(np.argmin(flat))                  # nicht auf Brücken und in Tunnel
+        j.cuts[i] += max(0.0, min(APPROACH, room, more - 2.0))
     for k, e in enumerate(edges):
         if (k, 1) in at and (k, -1) in at:
             (ja, ia), (jb, ib) = at[k, 1], at[k, -1]
             rest = e.length - ja.cuts[ia] - jb.cuts[ib]
-            if 0 <= rest < MIN_ROAD:                     # zu kurz für eine Straße: beide Prefabs treffen sich in der Mitte
+            if 0 <= rest < (MIN_ROAD if e.type.template else math.inf):      # zu kurz für eine Straße oder ohne Vorlage: beide Prefabs treffen sich in der Mitte
                 ja.cuts[ia] += rest / 2
                 jb.cuts[ib] = e.length - ja.cuts[ia]
     return list(js.values())

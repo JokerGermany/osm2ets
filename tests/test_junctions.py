@@ -255,6 +255,20 @@ def test_road_gets_more_lanes(wide, lanes):
     assert np.allclose([-end.min(), end.max()], [TYPES[wide].left, TYPES[wide].right], atol=0.02)
 
 
+def test_road_without_template_is_all_junction():
+    """Drei Spuren in einer Richtung hat keine Vorlage: Die Kreuzungen an beiden Enden treffen sich, lange Abschnitte bekommen welche dazwischen."""
+    for length, count in ((60, 2), (250, 4)):
+        roads, js = connect_streets([street(1, [(-120, 0), (0, 0)], [1, 0], "country"), street(2, [(0, 0), (length, 0)], [0, 2], "one_3"),
+                                     street(3, [(length, 0), (length + 120, 0)], [2, 3], "country")], {})
+        assert len(js) == count and {r["type"] for r in roads} == {"country"}
+        assert sum(n["direct"] is not None for j in js for n in j["nodes"]) == 2 * (count - 1)
+        for j in js:
+            for n, lanes in zip(j["nodes"], j["lanes"]):
+                assert len(lanes["in"]) + len(lanes["out"]) == (4 if n["direct"] else 2)
+    roads, _ = connect_streets([street(1, [(-120, 0), (0, 0)], [1, 0], "country"), street(2, [(0, 0), (60, 0)], [0, 2], "one_3")], {})
+    assert sorted(r["type"] for r in roads) == ["country", "one_two"]          # freies Ende: die ähnlichste Vorlage
+
+
 def test_two_way_road_splits_into_ramps():
     """Jede Rampe beginnt auf ihrer Spur; die Mittellinie teilt sich in ihre linken Randlinien, nichts kreuzt sich."""
     from shapely.geometry import LineString

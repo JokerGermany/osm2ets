@@ -17,9 +17,10 @@ from scipy.spatial import cKDTree
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
-from .junctions import ISLAND, Edge, Junction, _taper, band, barred, caps, parts, widths
-from .road_types import SOLID
+from .junctions import ISLAND, Edge, Junction, _taper, band, barred, caps, parts, turns_at, widths
+from .road_types import BOTH, MOTORWAY, ONEWAY, SOLID, TYPES, WIDE
 from .street import right_of
+from .turn_lanes import arrow
 
 CELL = 1.5               # Maschenweite der Höhenfläche
 SECTION = 4.0            # Abstand der Querschnitte im Netz
@@ -29,6 +30,7 @@ GROUND = 0.2             # erste Bildlage des Banketts: das Gras des Geländes, 
 SLIT = 0.8               # schmalere Schlitze zwischen zwei Banketten schließen sie selbst, dort passt kein Gelände hinein
 SMALL, TIP, MARGIN = 6.0, 0.4, 0.4     # kleinste Verkehrsinsel (m²), Halbmesser ihrer Spitzen, Abstand von der Randlinie einer Einbahnstraße (m)
 NEAR, CORNER = 3.0, 40.0  # so weit liegen Randlinien höchstens vom Rand; so lange Lücken zwischen ihnen schließt eine Linie um die Ecke (m)
+ARROWS = (4.5, 20.0)     # so weit vor der Kreuzung liegt die Mitte der Abbiegepfeile (m)
 DECAL, LIFT = 0.16, 0.01           # halbe Breite des ausgefransten Rands, so viel liegen er und die Linien über der Fahrbahn
 # Lage des Belags im Bild: (Abstand von der Mitte, u), dazwischen linear; längs Kacheln je Meter. Gemessen an den deutschen Modellen
 TILES = {
@@ -39,14 +41,17 @@ TILES = {
     "ramp": (((-3.25, 1.26), (-2.25, 1.334), (2.25, 1.667), (4.75, 1.927)), 1 / 15),
     "country": (((-5.25, 0.678), (0.0, 0.32), (5.25, 0.678)), 1 / 18),
     "two_lanes": (((-4.75, 0.644), (0.0, 0.32), (4.75, 0.644)), 1 / 18),
-    "one_two": (((-4.75, 0.32), (0.0, 0.644), (4.75, 0.32), (9.5, 0.644)), 1 / 18),
-    "two_one": (((-9.5, 0.644), (-4.75, 0.32), (0.0, 0.644), (4.75, 0.32)), 1 / 18),
-    "two_two": (((-9.5, 0.644), (-4.75, 0.32), (0.0, 0.644), (4.75, 0.32), (9.5, 0.644)), 1 / 18),
     "narrow": (((-2.4, 0.646), (0.0, 0.482), (2.4, 0.646)), 1 / 18),
     "gravel": (((-2.4, 0.944), (0.0, 0.625), (2.4, 0.944)), 0.09),
     "earth": (((-2.4, 0.759), (0.0, 0.6), (2.4, 0.759)), 1 / 15),
 }
 TILES["one_lane"] = TILES["ramp"]
+TILES |= {name: (tuple((WIDE * i, 0.32 if i % 2 else 0.644) for i in range(-b, a + 1)), 1 / 18) for (a, b), name in BOTH.items()}
+# dieselben Bilder für jede Spurzahl: Fahrstreifen abwechselnd gespiegelt, an der Autobahn rechts der letzte und der Seitenstreifen
+TILES |= {name: (tuple((x, 0.32 if i % 2 else 0.644) for i, x in enumerate([-TYPES[name].left, *(4.5 * i - 2.25 * n for i in range(1, n + k)), TYPES[name].right])), 1 / 18)
+          for (n, k), name in ONEWAY.items()}
+TILES |= {name: ((*((4.5 * i - 2.25 * n, 1.667 if i == n + k else 1.334 if (n + k - i) % 2 else 1.007) for i in range(n + k + 1)), (TYPES[name].right, 1.927)), 1 / 15)
+          for (n, k), name in MOTORWAY.items() if name not in TILES}
 # Querschnitt der Schotterstraße mit Fahrspuren (Abstand von der Mitte, Höhe); in der Kreuzung läuft er auf RUTS Metern eben aus
 GRAVEL, RUTS = ((-2.4, 0.0), (-2.08, -0.1), (-0.6, -0.1), (0.0, -0.05), (0.6, -0.1), (2.08, -0.1), (2.4, 0.0)), 1.3
 
@@ -215,7 +220,7 @@ class Shape:
 
     def __init__(self, j: Junction, edges: list):
         taper = _taper(j, edges)
-        self.junction = j
+        self.junction, self.edges_ = j, edges
         self.bands, self.mouths = [], []
         for i, ((k, s), cut) in enumerate(zip(j.arms, j.cuts)):
             e = edges[k]
@@ -414,6 +419,33 @@ class Shape:
         """Bildlage quer auf dem Stück in der Mündung: Das Bild läuft hinter dem Rand der Straße weiter."""
         x, u = np.array(tiles).T
         return np.where(side < x[0], u[0] + (side - x[0]) * (u[1] - u[0]) / (x[1] - x[0]), np.where(side > x[-1], u[-1] + (side - x[-1]) * (u[-1] - u[-2]) / (x[-1] - x[-2]), np.interp(side, x, u)))
+
+    def arrows(self) -> tuple | None:
+        """Pfeile der Abbiegespuren (Punkte [x, y, z, u, v], Dreiecke), vor der Kreuzung in zwei Reihen, wenn Platz ist."""
+        verts, tris = [], []
+        for m, (k, sign), stop, cut in zip(self.mouths, self.junction.arms, self.junction.stop, self.junction.cuts):
+            turns = turns_at(self.junction, self.edges_, (k, sign))
+            band = next((b for b in self.bands if b.arm == m.arm), None)
+            if turns is None or band is None or m.edge.type.kind != "asphalt":
+                continue
+            middle = [x for x in (-x for x in m.edge.type.back)] if sign > 0 else list(m.edge.type.lanes)      # rechts in Fahrtrichtung
+            for away in ARROWS:
+                if stop + away + 3 > cut:
+                    break
+                for x0, lane in zip(middle, turns):
+                    tri = arrow(lane)
+                    if not len(tri):
+                        continue
+                    x, y = tri.reshape(-1, 2).T
+                    d = stop + away - y                            # Meter vom Knoten
+                    q = band.at(m.edge.s0 + d if sign > 0 else m.edge.s1 - d, (x0 + x) * -sign)
+                    if not shapely.contains_xy(self.polygon, *q.T).all():
+                        continue
+                    o = len(verts)
+                    # überall dieselbe weiße Stelle aus der Mitte einer Linie
+                    verts += np.column_stack([q[:, 0], self.y(q) + LIFT, q[:, 1], 0.031 + 0.01 * x, 0.2 + 0.01 * y]).tolist()
+                    tris += [[i, i + 1, i + 2] for i in range(o, o + len(q), 3)]
+        return (np.array(verts), np.array(tris, int)) if tris else None
 
     def _paved(self, p) -> Band:
         """Nächste Asphaltstraße."""

@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from osm2ets.junction_lanes import curve            # noqa: E402
 
 GRASS, VERGE = "#8fa876", "#a3a68c"
-COLOURS = {"verge": VERGE, "asphalt": "#5d626b", "gravel": "#a08c6c", "earth": "#8f7458", "earth_verge": "#99885f", "crumble": "#2c2c2c", "line": "#f2f2ee"}
+COLOURS = {"verge": VERGE, "asphalt": "#5d626b", "gravel": "#a08c6c", "earth": "#8f7458", "earth_verge": "#99885f", "crumble": "#2c2c2c", "line": "#f2f2ee", "arrow": "#f2f2ee"}
 SURFACES = {"gravel": "#b3a284", "earth": "#a5927a", "path": "#a9a9a6", "trail": "#b8ad8f"}     # other roads are asphalt
 
 

@@ -21,8 +21,9 @@ from scipy.spatial import cKDTree
 from shapely.geometry import LineString
 
 from .junction_shape import Mouth, Shape
-from .junctions import MAX_NODES, barred
+from .junctions import MAX_NODES, barred, turns_at
 from .street import right_of
+from .turn_lanes import exits, lane_pairs
 
 STRAIGHT = 35.0                     # bis zu diesem Winkel (Grad) geht es geradeaus
 STUB = 1.0                          # gemeinsames Stück aller Wege an einem Knoten (m)
@@ -231,6 +232,11 @@ class Traffic:
         node = m.edge.a if m.sign > 0 else m.edge.b
         return m.edge.street.road["highway"] != "motorway" and any(node in (b.edge.a, b.edge.b) and barred(m.edge, b.edge) for b in shape.bands)
 
+    def turns(self, i: int) -> tuple | None:
+        """Richtungen der Spuren an einem Arm aus ``turn:lanes``."""
+        j = self.shape.junction
+        return turns_at(j, self.shape.edges_, j.arms[self.nodes[i].arm])
+
     def ways(self) -> list:
         """Alle Wege: (Punkte [x, y, z], Belag der ersten, Belag der letzten Straße)."""
         return [(np.vstack([self.curves[c]["path"] for c in (start, *ids)]), self.nodes[i].edge.type.kind, self.nodes[o].edge.type.kind)
@@ -406,6 +412,15 @@ class Traffic:
             go = [(turn[i, o], o) for o in n if o != i and path.get((i, o)) is not None and abs(turn[i, o]) < 165]
             into = range(len(self.lanes[i]["in"]))
             ahead = sum(abs(g) < STRAIGHT for g, _ in go)
+            lanes = self.turns(i)
+            if lanes is not None and len(go) > 1:                # turn:lanes: jede Spur nur dorthin, wohin sie zeigt
+                to = exits(lanes, {o: g for g, o in go})
+                served = {li for v in to.values() for li in v}
+                if to and len(served) == len(into):
+                    for o, li in to.items():
+                        far = np.abs(self._aside(i, o)) if not path[i, o] else np.abs(np.subtract.outer(np.linspace(0, 1, len(into)), np.linspace(0, 1, len(self.lanes[o]["out"])))) * 4.5
+                        todo += [(abs(turn[i, o]), i, a, o, b) for a, b in lane_pairs(li, turn[i, o], far, SECOND_LANE)]
+                    continue
             for g, o in go:
                 out = range(len(self.lanes[o]["out"]))
                 if abs(g) < STRAIGHT:

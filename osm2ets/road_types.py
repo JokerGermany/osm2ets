@@ -65,14 +65,6 @@ TYPES = {
                         variant="broken_de"),
     "two_lanes": RoadType("ger9", 4.75, 4.75, (-2.25, 2.25), corner=12, lines=((0.0, 0.15, LANE), (-4.55, 0.3, SOLID), (4.55, 0.3, SOLID)),
                           variant="default"),
-    # drei und vier Spuren mit Gegenverkehr, gemessen an den Knoten der Kreuzungen mit „1 plus 2“ und „2 no offset“: Die Linie der Vorlage liegt
-    # zwischen den Richtungen, zusätzliche Spuren kommen außen dazu
-    "one_two": RoadType("ger25", 4.75, 9.5, (2.25, 6.75), (-2.25,), corner=12, variant="default",
-                        lines=((0.0, 0.15, WARN), (4.75, 0.15, LANE), (-4.55, 0.3, SOLID), (9.3, 0.3, SOLID))),
-    "two_one": RoadType("ger24", 9.5, 4.75, (2.25,), (-2.25, -6.75), corner=12, variant="default",
-                        lines=((0.0, 0.15, WARN), (-4.75, 0.15, LANE), (-9.3, 0.3, SOLID), (4.55, 0.3, SOLID))),
-    "two_two": RoadType("ger29", 9.5, 9.5, (2.25, 6.75), (-2.25, -6.75), corner=12, variant="default",
-                        lines=((0.0, 0.15, WARN), (4.75, 0.15, LANE), (-4.75, 0.15, LANE), (-9.3, 0.3, SOLID), (9.3, 0.3, SOLID))),
     "narrow": RoadType("ger4", 2.4, 2.4, **_SINGLE, variant="no_lanes"),
     "gravel": RoadType("blke27", 2.4, 2.4, **_SINGLE, kind="gravel", corner=6, surface="1_blke", variant="no_lanes", shoulder="blke_sh_dirt"),
     "earth": RoadType("ger37", 2.4, 2.4, **_SINGLE, kind="earth", corner=6, variant="default", shoulder="ger_sh_dirt"),
@@ -82,20 +74,53 @@ TYPES = {
 }
 TYPES["one_lane"] = RoadType(**{**TYPES["ramp"].__dict__, "template": "ger2a"})      # wie die Rampe, mit langsamerem Verkehr
 
-BOTH = {(2, 1): "one_two", (1, 2): "two_one", (2, 2): "two_two"}                  # nach Spuren in und gegen die Richtung des Wegs; die Vorlagen nennen zuerst die linken
-MIRROR = {"one_two": "two_one", "two_one": "one_two"}                             # dieselbe Straße in Gegenrichtung
+WIDE, MOST = 4.75, 12    # Breite eines Fahrstreifens mehrspuriger Straßen mit Gegenverkehr; höchstens so viele je Richtung (in OSM mehr nur durch Tippfehler)
+_NUMBER = ("", "one", "two", *map(str, range(3, MOST + 1)))
+
+
+def _both(ahead: int, back: int, template: str = "") -> RoadType:
+    """Mehr als zwei Spuren mit Gegenverkehr, gemessen an den Knoten der Kreuzungen mit „1 plus 2“ und „2 no offset“: Die Linie der Vorlage liegt
+    zwischen den Richtungen, zusätzliche Spuren kommen außen dazu. Ohne Vorlage liegen sie in der Mitte ihres Streifens."""
+    def centres(n):
+        return tuple(4.5 * i + 2.25 if template else WIDE * (i + 0.5) for i in range(n))
+    lines = ((0.0, 0.15, WARN), *((WIDE * i, 0.15, LANE) for i in range(1, ahead)), *((-WIDE * i, 0.15, LANE) for i in range(1, back)),
+             (0.2 - WIDE * back, 0.3, SOLID), (WIDE * ahead - 0.2, 0.3, SOLID))
+    return RoadType(template, WIDE * back, WIDE * ahead, centres(ahead), tuple(-x for x in centres(back)), corner=12, variant="default", lines=lines)
+
+
+def _oneway(through: int, extra: int) -> RoadType:
+    """Einbahnstraße wie „two_lanes“ mit beliebig vielen Spuren, ``extra`` davon rechts neben den durchgehenden."""
+    left, n = 2.25 * through + 0.25, through + extra
+    right = left + 4.5 * extra
+    return RoadType("", left, right, tuple(4.5 * i - 2.25 * (through - 1) for i in range(n)), corner=12, variant="default",
+                    lines=(*((4.5 * i - 2.25 * through, 0.15, LANE) for i in range(1, n)), (0.2 - left, 0.3, SOLID), (right - 0.2, 0.3, SOLID)))
+
+
+# nach Spuren in und gegen die Richtung des Wegs; die Namen nennen wie die Vorlagen zuerst die linken
+BOTH = {(a, b): f"{_NUMBER[b]}_{_NUMBER[a]}" for a in range(1, MOST + 1) for b in range(1, MOST + 1) if a + b > 2}
+_TEMPLATES = {(2, 1): "ger25", (1, 2): "ger24", (2, 2): "ger29"}
+TYPES.update({name: _both(*n, _TEMPLATES.get(n, "")) for n, name in BOTH.items()})
+ONEWAY = {(n, k): f"oneway{n}" + (f"x{k}" if k else "") for n in range(1, MOST + 1) for k in range(5) if n > 2 or k}
+TYPES.update({name: _oneway(*n) for n, name in ONEWAY.items()})
+# durchgehende Spuren und Ein- oder Ausfädelspuren rechts davon
+MOTORWAY = {(n, k): f"motorway{n}" + ("" if not k else "x" if k == 1 else f"x{k}") for n in range(2, MOST + 1) for k in range(5)}
+TYPES.update({name: _motorway(*n, "", 0.0) for n, name in MOTORWAY.items() if name not in TYPES})
+MIRROR = {name: BOTH[b, a] for (a, b), name in BOTH.items()}                        # dieselbe Straße in Gegenrichtung
+# Ohne Vorlage bestehen Straßen ganz aus Kreuzungen (junctions.py). Wo das nicht geht, am freien Ende und auf Brücken, die ähnlichste mit Vorlage
+NEAREST = {**{name: BOTH[min(a, 2), min(b, 2)] for (a, b), name in BOTH.items()}, **{name: "two_lanes" for name in ONEWAY.values()},
+           **{name: MOTORWAY[min(n, 3), min(k, 1)] for (n, k), name in MOTORWAY.items()}}
 
 CLASSIFIED = ("trunk", "primary", "secondary", "tertiary")
 FOOTWAYS = ("pedestrian", "cycleway", "footway", "path", "bridleway", "steps")
 
 
 def type_of(highway: str, lanes: int, oneway: bool, paved: bool = True, ground: bool = False, extra: int = 0) -> str:
-    """Autobahnen nach der Zahl durchgehender Spuren (mehr als drei hat keine deutsche Vorlage), Bundes-, Staats- und Kreisstraßen
-    und Rampen als Landstraße, in einer Richtung mit einer oder zwei Spuren, alles darunter schmal."""
+    """Autobahnen nach der Zahl durchgehender Spuren, Bundes-, Staats- und Kreisstraßen und Rampen als Landstraße, in einer Richtung mit beliebig
+    vielen Spuren, alles darunter schmal; mehrere Spuren mit Gegenverkehr stehen in ``BOTH``."""
     if highway == "motorway":
-        return ("motorway2" if lanes <= 2 else "motorway3") + ("x" if extra else "")
+        return MOTORWAY[min(max(lanes, 2), MOST), min(extra, 4)]
     if highway in CLASSIFIED or highway.endswith("_link"):
-        return "country" if not oneway else "two_lanes" if lanes >= 2 else "ramp" if highway == "motorway_link" else "one_lane"
+        return "country" if not oneway else ONEWAY[min(lanes, MOST), min(extra, 4)] if lanes > 2 or extra else "two_lanes" if lanes == 2 else "ramp" if highway == "motorway_link" else "one_lane"
     if highway in FOOTWAYS:
         return "path" if paved else "trail"
     return "narrow" if paved else "earth" if ground else "gravel"
@@ -105,4 +130,4 @@ def table() -> dict:
     """Für den Writer: Vorlage mit Lage der Mitte und der Ränder ab der Vorlagenlinie."""
     return {name: {"template": t.template, "centre": t.centre, "left": round(t.left - t.centre, 3), "right": round(t.right + t.centre, 3),
                    "surface": t.surface, "variant": t.variant, "shoulder": t.shoulder, "rim": t.rim, "material": t.material, "deck": t.deck}
-            for name, t in TYPES.items()}
+            for name, t in TYPES.items() if t.template}

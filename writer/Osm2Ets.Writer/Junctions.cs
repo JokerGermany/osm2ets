@@ -88,7 +88,7 @@ public static class Junctions
                  {
                      ("asphalt", m.Asphalt, 1, 0x00808080u), ("gravel", m.Gravel, 1, 0xFF808080), ("earth", m.Earth, 1, 0xFF808080), ("verge", m.Shoulder, 2, 0x00808080u),
                      ("earth_verge", m.EarthShoulder, 2, 0x00808080u), ("crumble", m.Asphalt, 1, 0x003C3C3Cu), ("tracks", m.Dirt, 1, 0x0023282Eu),
-                     ("edge", m.Edge, 1, 0xFF808080), ("gravel_edge", m.GravelEdge, 1, 0xFF808080), ("line", m.Line, 1, 0xFF808080),
+                     ("edge", m.Edge, 1, 0xFF808080), ("gravel_edge", m.GravelEdge, 1, 0xFF808080), ("line", m.Line, 1, 0xFF808080), ("arrow", m.Line, 1, 0xFF808080),
                  })
         {
             if (!s.Entry.Meshes.TryGetValue(name, out var mesh)) continue;
