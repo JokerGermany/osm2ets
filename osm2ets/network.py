@@ -338,19 +338,19 @@ def _junction(j: Junction, shape: Shape, traffic: Traffic, pieces: list, direct:
                       "direct": list(direct[number, z]) if (number, z) in direct else None, **_terrain(rim, [next((q.number for q in pieces if q.edge is edge and q.touches[s < 0]), None)
                                          for edge, s in ((shape.mouths[i].edge, shape.mouths[i].sign) for i in loose)], local)})
     meshes = {}
-    for name, mesh in {**shape.pavement(), **shape.edges(), "line": shape.lines()}.items():
+    for name, mesh in {**shape.pavement(), **shape.edges(), "line": shape.lines(), "crumble": shape.crumble(), "tracks": shape.tracks(traffic.ways())}.items():
         if mesh is None or not len(mesh[1]):
             continue
         v, t = mesh
         v = np.column_stack([v[:, :3] - centre, v[:, 3:]])
-        if name == "verge":
+        if name in shape.verge_rims:
             # ohne eigene Geländekante (Inseln, schmale Schlitze) gilt der nächste Knoten, der eine hat
             with_terrain = [z for z, n in enumerate(nodes) if n["terrain"]] or [0]
             middle = v[np.asarray(t)][:, :, [0, 2]].mean(axis=1)
             spot = np.array([nodes[z]["position"] for z in with_terrain])[:, [0, 2]]
             nearest = np.array(with_terrain)[np.hypot(*(middle[:, None] - spot[None]).transpose(2, 0, 1)).argmin(axis=1)]
-            part = [owner[k] if owner.get(k) in with_terrain else int(near) for k, near in zip(shape.verge_rims, nearest, strict=True)]
-        meshes[name] = {**({"nodes": part} if name == "verge" else {}), "vertices": np.round(v, 3).ravel().tolist(), "stride": v.shape[1], "triangles": np.asarray(t).ravel().tolist()}
+            part = [owner[k] if owner.get(k) in with_terrain else int(near) for k, near in zip(shape.verge_rims[name], nearest, strict=True)]
+        meshes[name] = {**({"nodes": part} if name in shape.verge_rims else {}), "vertices": np.round(v, 3).ravel().tolist(), "stride": v.shape[1], "triangles": np.asarray(t).ravel().tolist()}
     ring = np.vstack(outer)
     lanes = traffic.entry()
     for c in lanes["curves"]:

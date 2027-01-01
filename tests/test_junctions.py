@@ -223,6 +223,16 @@ def test_earth_track_joins_the_road():
         roads, (j,) = connect_streets([street(1, [(-100, 0), (0, 0), (100, 0)], [1, 0, 2], main), street(2, [(0, 0), (0, 100)], [0, 3], side)], {})
         assert len(j["nodes"]) == 3 and len(roads) == 3
         name = "asphalt" if main == "narrow" else main
+        assert "earth_verge" in j["meshes"]
+        if name == "asphalt":                  # er ragt mit ausgebrochener Kante in die Mündung, höher als die Erde; Schmutz zieht auf ihn
+            v, t = mesh(j, "asphalt")
+            z = v[:, 2] + j["centre"][2]
+            assert 4 < z.max() < 5.2 and {"crumble", "tracks"} <= set(j["meshes"])
+            v, _ = mesh(j, "tracks")
+            assert v[:, 2].min() + j["centre"][2] < 0 and v[:, 5].max() <= 150 and v[:3, 5].max() == 0
+            assert (v[:, 1] > mesh(j, "crumble")[0][:, 1].min()).all()
+        else:
+            assert "tracks" not in j["meshes"]
         v, _ = mesh(j, side)
         assert name in j["meshes"] and v[:, 2].min() + j["centre"][2] > 2.3
 
@@ -281,6 +291,7 @@ def example():
     roads, junctions = connect_streets([
         street(1, [(-95, 0), (0, 0), (110, 0), (195, 0)], [10, 1, 2, 11], "country", **slope),
         street(2, [(0, 0), (0, 24), (0, 90)], [1, 3, 12], **slope), street(3, [(0, 24), (60, 50)], [3, 13], **slope),
+        street(6, [(0, 24), (-60, 45)], [3, 16], "earth", **slope),
         street(4, [(110, 0), (130, -85)], [2, 14], "gravel", **slope), street(5, [(95, 85), (110, 0)], [15, 2], "one_lane", True, **slope)], {})
     for j in junctions:
         del j["area"]

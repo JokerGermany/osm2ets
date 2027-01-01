@@ -230,6 +230,11 @@ class Traffic:
         node = m.edge.a if m.sign > 0 else m.edge.b
         return m.edge.street.road["highway"] != "motorway" and any(node in (b.edge.a, b.edge.b) and barred(m.edge, b.edge) for b in shape.bands)
 
+    def ways(self) -> list:
+        """Alle Wege: (Punkte [x, y, z], Belag der ersten, Belag der letzten Straße)."""
+        return [(np.vstack([self.curves[c]["path"] for c in (start, *ids)]), self.nodes[i].edge.type.kind, self.nodes[o].edge.type.kind)
+                for start, i, _, o, _, ids in self.links]
+
     # ---- Kurven ----------------------------------------------------------------------------------------------------------
 
     def _lift(self, p: np.ndarray, d: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

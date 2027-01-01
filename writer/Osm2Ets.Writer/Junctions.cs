@@ -18,7 +18,7 @@ public static class Junctions
     /// <summary>Ordner der Modelle und Datei der Definitionen im Mod.</summary>
     public const string Folder = "prefab2/osm2ets", DefFile = "def/world/prefab.osm2ets.sii";
     /// <summary>Netze, auf denen man fahren kann; die übrigen liegen als Bilder darüber.</summary>
-    internal static readonly string[] Surfaces = ["asphalt", "gravel", "earth", "verge"];
+    internal static readonly string[] Surfaces = ["asphalt", "gravel", "earth", "verge", "earth_verge"];
 
     /// <summary>
     /// Kreuzung an ihrem Platz. Das Spiel richtet ein Prefab nach seinem Ursprungsknoten aus, auch nach dessen Neigung (gemessen an 3357 Prefabs der
@@ -87,6 +87,7 @@ public static class Junctions
         foreach (var (name, material, layers, colour) in new[]
                  {
                      ("asphalt", m.Asphalt, 1, 0x00808080u), ("gravel", m.Gravel, 1, 0xFF808080), ("earth", m.Earth, 1, 0xFF808080), ("verge", m.Shoulder, 2, 0x00808080u),
+                     ("earth_verge", m.EarthShoulder, 2, 0x00808080u), ("crumble", m.Asphalt, 1, 0x003C3C3Cu), ("tracks", m.Dirt, 1, 0x0023282Eu),
                      ("edge", m.Edge, 1, 0xFF808080), ("gravel_edge", m.GravelEdge, 1, 0xFF808080), ("line", m.Line, 1, 0xFF808080),
                  })
         {
@@ -99,8 +100,8 @@ public static class Junctions
             {
                 var v = mesh.Vertices.AsSpan(i * mesh.Stride, mesh.Stride); var p = new Vector3(v[0], v[1], v[2]);
                 var at = s.Local(p); var n = s.Aligned(normals[Key(p)]);
-                // Deckung des Banketts: Schotter innen, Gras außen
-                points[i] = new(at, n, layers > 1 ? colour | (uint)Math.Clamp(v[7], 0, 255) << 24 : colour, new(v[3], v[4]), layers > 1 ? new(v[5], v[6]) : default);
+                // Deckung des Banketts (Schotter innen, Gras außen) und der Schmutzspuren
+                points[i] = new(at, n, mesh.Stride is 6 or 8 ? colour | (uint)Math.Clamp(v[mesh.Stride - 1], 0, 255) << 24 : colour, new(v[3], v[4]), layers > 1 ? new(v[5], v[6]) : default);
                 if (surface) solid.Vertices.Add(new(at, n, 0xFF000000));
             }
             // das Bankett je Knoten in einem eigenen Teil, alles andere in einem gemeinsamen
@@ -313,19 +314,21 @@ public static class Junctions
 
 /// <summary>Materialien der Kreuzungen: die der deutschen Straßenvorlagen, damit Prefab und Straße gleich aussehen. Eingebaut sind die Pfade des
 /// Grundspiels 1.61; mit <c>--game</c> liest der Writer sie aus dem installierten Spiel.</summary>
-public sealed record Materials(string Asphalt, string Line, string Shoulder, string Edge, string Gravel, string GravelEdge, string Solid, string Earth)
+public sealed record Materials(string Asphalt, string Line, string Shoulder, string Edge, string Gravel, string GravelEdge, string Solid, string Earth, string EarthShoulder, string Dirt)
 {
     public static readonly Materials BuiltIn = new("/automat/d3/d3aef5fb94829cd7.mat", "/automat/67/672a03c6ba2f0402.mat", "/automat/92/9209881f3e782aff.mat",
         "/automat/d1/d1db8b7df91598de.mat", "/automat/23/236572a7aacaf9c3.mat", "/automat/cb/cb3a77de591419d7.mat", "/automat/40/408526e9278658d1.mat",
-        "/automat/51/513e84004672bd46.mat");
+        "/automat/48/4846cdcef4a914ac.mat", "/automat/bd/bdac08d9943f70c7.mat", "/automat/60/60bec8969712f8b5.mat");
 
     const string Look = "ger_1", Road = "/road_template/ger/ger_road_1.pmd", Verge = "/road_template/ger/ger_shoulder_15.pmd",
-        Field = "/prefab2/cross_temp/at/at_r1_x_r1_t_minim_field_tmpl.pmd", Dirt = "/road_template/un/un_1-1_dirt_minim.pmd", Mud = "mud_01";
+        Field = "/prefab2/cross_temp/at/at_r1_x_r1_t_minim_field_tmpl.pmd", 
+        Track = "/road_template/ger/ger_r1_minim_dirt.pmd", TrackVerge = "/road_template/ger/ger_shoulder_dirt.pmd", TrackMouth = "/prefab2/cross_temp/ger/ger_r1_x_r1_minim_field_t.pmd";
 
     /// <summary>Aus den Modellen des Spiels; <paramref name="read"/> liefert den Inhalt einer Datei oder null. Null, wenn eins fehlt oder anders aufgebaut ist.</summary>
     public static Materials? Find(Func<string, byte[]?> read)
     {
-        string[]? Of(string path, int least, string look = Look) => read(path) is { } b && ModelFile.MaterialsOf(b, look) is { } m && m.Length >= least ? m : null;
-        return Of(Road, 2) is { } r && Of(Verge, 3) is { } v && Of(Field, 6) is { } f && Of(Dirt, 2, Mud) is { } d ? new(r[1], r[0], v[2], v[1], f[4], f[5], v[0], d[1]) : null;
+        string[]? Of(string path, int least) => read(path) is { } b && ModelFile.MaterialsOf(b, Look) is { } m && m.Length >= least ? m : null;
+        return Of(Road, 2) is { } r && Of(Verge, 3) is { } v && Of(Field, 6) is { } f && Of(Track, 2) is { } t && Of(TrackVerge, 3) is { } w && Of(TrackMouth, 4) is { } d
+            ? new(r[1], r[0], v[2], v[1], f[4], f[5], v[0], t[1], w[2], d[3]) : null;
     }
 }

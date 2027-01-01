@@ -157,7 +157,7 @@ Dieselben Regeln für alle Straßen, ohne Sonderfälle:
 
 - **Übrige Straßen**: Sie laufen an jedem Knoten im geradesten Weg gleicher Klasse, Nummer und Bauart weiter. Vorlagen `ger1`
   (Bundes-, Staats-, Kreisstraßen), `ger2`/`ger2a` (Rampen und Einbahnstraßen dieser Klassen mit einer Spur), `ger9` (mit zwei),
-  `ger4` (alle kleineren), `blke27` (Schotter) und `un11_min_d` (Erd- und Graswege, `grade5`). Abbiegespuren gibt es noch nicht.
+  `ger4` (alle kleineren), `blke27` (Schotter) und `ger37` (Erd- und Graswege, `grade5`). Abbiegespuren gibt es noch nicht.
 - **Fuß- und Radwege**: befestigt 3 m breit (`un11_sw`), sonst als 1,2 m breiter Erdpfad (`look29`); nicht auf Karte und Navi. Über
   Brücken führt sie die schmale Straße `ger4`, für Wege gibt es keinen Überbau.
 - **Kreuzungen**: eine Regel für alle, siehe [docs/junctions.md](docs/junctions.md) (englisch). Jede Kreuzung wird ein eigenes Prefab, geformt von den

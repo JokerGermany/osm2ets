@@ -174,7 +174,7 @@ public sealed class JunctionEntry
     public List<JunctionNodeEntry> Nodes { get; set; } = [];
     /// <summary>Außenkante des Banketts um die ganze Kreuzung [x, y, z] in Spielkoordinaten, im Uhrzeigersinn.</summary>
     public List<double[]> Rim { get; set; } = [];
-    /// <summary>Netze: asphalt, gravel, verge (Bankett), edge und gravel_edge (ausgefranster Rand), line (Linien).</summary>
+    /// <summary>Netze: asphalt, gravel, earth, verge und earth_verge (Bankett), edge und gravel_edge (ausgefranster Rand), line (Linien), crumble (Bruchkante des Asphalts), tracks (Schmutzspuren).</summary>
     public Dictionary<string, MeshEntry> Meshes { get; set; } = [];
     public List<JunctionCurveEntry> Curves { get; set; } = [];
     /// <summary>Je Knoten die Kurven der Spuren hinein und hinaus, von links nach rechts.</summary>
@@ -209,7 +209,7 @@ public sealed class TerrainGapEntry
     public int? Road { get; set; }
 }
 
-/// <summary>Netz: je Punkt <see cref="Stride"/> Zahlen – x, y, z, u, v, beim Bankett dazu u und v des Streifens am Fahrbahnrand und seine Deckung (0…255).</summary>
+/// <summary>Netz: je Punkt <see cref="Stride"/> Zahlen – x, y, z, u, v, beim Bankett dazu u und v des Streifens am Fahrbahnrand und seine Deckung (0…255), bei Schmutzspuren nur die Deckung.</summary>
 public sealed class MeshEntry
 {
     public float[] Vertices { get; set; } = [];

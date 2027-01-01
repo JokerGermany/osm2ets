@@ -810,7 +810,7 @@ static void JunctionFiles()
             Check(model.Parts[0].Name.ToString() == ModelFile.Solid && model.Parts.Select(p => p.Name.ToString()).Distinct().Count() == model.Parts.Count && model.Parts.Sum(p => p.Pieces.Count) == pieces.Count, "Teile des Modells");
             Check(ModelFile.MaterialsOf(File.ReadAllBytes(path + ".pmd"), "default")!.SequenceEqual(pieces.Select(p => p.Material)) && ModelFile.MaterialsOf(File.ReadAllBytes(path + ".pmd"), "ger_1") is null, "Materialien");
             // das Bankett liegt genau in den Teilen tran_<Knoten>, an deren Knoten Gelände anschließt
-            Check(pieces.All(p => (p.Material == m.Shoulder) == p.Part.StartsWith("tran_") || p.Part == ModelFile.Solid) &&
+            Check(pieces.All(p => (p.Material == m.Shoulder || p.Material == m.EarthShoulder) == p.Part.StartsWith("tran_") || p.Part == ModelFile.Solid) &&
                   pieces.Where(p => p.Part.StartsWith("tran_")).All(p => s.Entry.Nodes[int.Parse(p.Part[5..])].Terrain.Count > 1), "Teile des Banketts");
             foreach (var (want, got) in pieces.Zip(model.Parts.SelectMany(p => p.Pieces)))
                 Check(got.Vertices.Count == want.Vertices.Count && got.Triangles.Count * 3 == want.Triangles.Count && got.Vertices.Zip(want.Vertices).All(v => v.First.Position == v.Second.Position && v.First.Normal == v.Second.Normal) &&
@@ -823,14 +823,13 @@ static void JunctionFiles()
             Check(d.Nodes.Zip(e.Nodes).All(n => n.First.TerrainPoints[0].Count == n.Second.Terrain.Count), "Geländekante");
         }
         // Die Materialien des Spiels stehen in den Modellen der Straßenvorlagen; fehlt eins, gelten die eingebauten
-        byte[] Look(string look, params string[] names)
+        byte[] Template(params string[] names)
         {
             var pmd = ModelFile.Pmd([.. names.Select(n => new ModelFile.Piece(ModelFile.Visible, n, 1))]);
-            BitConverter.TryWriteBytes(pmd.AsSpan(64), ((Token)look).Value); return pmd;
+            BitConverter.TryWriteBytes(pmd.AsSpan(64), ((Token)"ger_1").Value); return pmd;
         }
-        byte[] Template(params string[] names) => Look("ger_1", names);
-        byte[] Game(string p) => p.Contains("shoulder") ? Template("net", "edge", "verge") : p.Contains("ger_road") ? Template("line", "asphalt") : p.Contains("dirt") ? Look("mud_01", "net", "mud", "rim") : Template("0", "1", "2", "3", "gravel", "fringe");
-        Check(Materials.Find(Game) == new Materials("asphalt", "line", "verge", "edge", "gravel", "fringe", "net", "mud"), "Materialien des Spiels");
+        byte[] Game(string p) => p.Contains("shoulder_dirt") ? Template("net", "x", "soil") : p.Contains("minim_dirt") ? Template("net", "mud") : p.Contains("shoulder") ? Template("net", "edge", "verge") : p.Contains("ger_road") ? Template("line", "asphalt") : Template("0", "1", "2", "3", "gravel", "fringe");
+        Check(Materials.Find(Game) == new Materials("asphalt", "line", "verge", "edge", "gravel", "fringe", "net", "mud", "soil", "3"), "Materialien des Spiels");
         Check(Materials.Find(p => p.Contains("shoulder") ? null : Game(p)) is null && Materials.Find(_ => Template("nur", "zwei")) is null, "fehlendes Modell nicht bemerkt");
         Junctions.Write(root, [], m);
         Check(!Directory.Exists(dir) && !File.Exists(Path.Combine(root, "def", "world", "prefab.osm2ets.sii")), "Dateien eines früheren Laufs");
