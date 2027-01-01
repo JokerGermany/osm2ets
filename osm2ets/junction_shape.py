@@ -51,6 +51,8 @@ GRAVEL, RUTS = ((-2.4, 0.0), (-2.08, -0.1), (-0.6, -0.1), (0.0, -0.05), (0.6, -0
 # Rand und in der Mitte der Mündung über die Straße hinaus, so viel liegt er dort höher, so breit ist seine Bruchkante (m), so hell oben und unten
 APRON, STEP, CRUMBLE, SHADE = (0.9, 2.2), 0.03, 0.035, (128, 60)
 NOTCHES = ((0.9, 0.2), (0.35, 0.13), (0.12, 0.04))         # Ausbrüche der Kante: Länge, Tiefe
+# Erde und Schotter sind an der Bruchkante dunkel und werden auf dieser Breite (m, ± Welle) wieder hell
+DARK, DUSK = 59, (1.0, 0.3)
 # Schmutzspuren auf dem Asphalt: so weit auf der Erde und auf dem Asphalt (m), halbe Breite, Deckung, Lagen im Bild längs und quer
 TRACKS, WHEELS, DIRTY, ALONG, ACROSS = (5.5, 11.0), 1.5, 200, (0.94, 1.69), ((0.362, 0.455), (0.25, 0.343))
 # Schmutz längs über der Naht: Lage längs (Anteil der Mündung), Länge, Rand auf dem Asphalt und auf der Erde, Drehung (Steigung), v dort, Deckung
@@ -322,7 +324,8 @@ class Shape:
     def _ragged(self, j: Junction) -> None:
         """Asphalt endet nicht an einer geraden Kante, sondern ausgebrochen ein Stück in der Mündung eines Erd- oder Schotterwegs: ``self.apron`` (Fläche),
         ``self.breaks`` (Bruchkanten) und ``self.seams`` (Rand der Straße dahinter), je Punkte und Richtung nach außen."""
-        self.apron, self.breaks, self.seams = Polygon(), [], []
+        self.apron, self.breaks, self.seams, dusk = Polygon(), [], [], []
+        self.dusk, self.dawn = Polygon(), LineString()            # dunkler Streifen davor und sein heller Rand
         hard = [b.polygon for b in self.bands if b.edge.type.kind == "asphalt"]
         self.hard = unary_union(hard)
         if not hard or len(hard) == len(self.bands):
@@ -352,6 +355,9 @@ class Shape:
                 continue
             self.apron = self.apron.union(piece)
             self.seams.append((p, n))
+            wave = DUSK[0] + np.interp(s, np.arange(-1, s[-1] + 1.4, 0.45), rng.uniform(-DUSK[1], DUSK[1], len(np.arange(-1, s[-1] + 1.4, 0.45))))
+            far = LineString((out + n * wave[:, None])[::2]).simplify(0.005)
+            dusk.append(shapely.intersection(Polygon(np.vstack([p - n * 0.05, shapely.get_coordinates(far)[::-1]])).buffer(0), free))
             # was weder an der Straße noch am Rand liegt, ist Bruchkante
             edge = shapely.boundary(piece).difference(unary_union([self.hard.buffer(0.03), shapely.boundary(self.polygon).buffer(0.03)]))
             for c in shapely.get_parts(shapely.line_merge(edge)):
@@ -364,6 +370,17 @@ class Shape:
                     if piece.contains(Point(mid + m[k] * 0.02)):
                         m = -m
                     self.breaks.append((q, m))
+
+        if dusk:
+            self.dusk = unary_union(dusk).difference(unary_union([self.hard, self.apron]))
+            self.dawn = shapely.boundary(self.dusk).difference(unary_union([self.hard.buffer(0.03), self.apron.buffer(0.03), shapely.boundary(self.polygon).buffer(0.03)]))
+
+    def shade(self, q: np.ndarray) -> np.ndarray:
+        """Helligkeit der Erde oder des Schotters: dunkel an der Bruchkante, 128 ist normal."""
+        p = shapely.points(q)
+        near, far = shapely.distance(self.apron, p), shapely.distance(self.dawn, p)
+        inside = (shapely.distance(self.dusk, p) < 0.002) & (far > 0.002)
+        return np.where(inside, DARK + (128 - DARK) * near / np.maximum(near + far, 1e-6), 128).round()
 
     def step(self, q: np.ndarray) -> np.ndarray:
         """So viel liegt der Asphalt in der Mündung eines unbefestigten Wegs über der Fläche."""
@@ -487,7 +504,7 @@ class Shape:
                     if x.distance(Point(q[k])) < 0.4:
                         q = np.vstack([[x.coords[0]], q]) if k == 0 else np.vstack([q, [x.coords[0]]])
                 lines.append(LineString(q))
-        lines += [shapely.boundary(g) for g in parts(self.apron)]
+        lines += [shapely.boundary(g) for g in [*parts(self.apron), *parts(self.dusk)]]
         net = shapely.union_all(np.array(lines), grid_size=0.001)
         res = []
         ground = self.polygon.buffer(0.01)
@@ -506,7 +523,7 @@ class Shape:
         return deep * np.clip(1 - np.abs(s - (b.s1 if b.sign > 0 else b.s0)) / RUTS, 0, 1)
 
     def pavement(self) -> dict:
-        """Netze je Belag: {asphalt | gravel | earth: (Punkte [x, y, z, u, v], Dreiecke)}."""
+        """Netze je Belag: {asphalt | gravel | earth: (Punkte [x, y, z, u, v], Dreiecke)}. Erde und Schotter vor einer Bruchkante haben dazu ihre Helligkeit."""
         mesh: dict = {}
         for f, b in self.faces():
             over = self.apron.contains(f.representative_point())
@@ -531,7 +548,10 @@ class Shape:
                         verts.append([x[0], h, x[1], a, v])
                     ids.append(index[key])
                 tris += [ids[i:i + 3] for i in range(0, len(ids), 3) if len(set(ids[i:i + 3])) == 3]
-            res[kind] = (np.array(verts), np.array(tris, int))
+            verts = np.array(verts)
+            if kind != "asphalt" and not self.dusk.is_empty:
+                verts = np.column_stack([verts, self.shade(verts[:, [0, 2]])])
+            res[kind] = (verts, np.array(tris, int))
         return res
 
     # ---- Rand ------------------------------------------------------------------------------------------------------------

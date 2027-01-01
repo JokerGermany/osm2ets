@@ -102,7 +102,7 @@ public static class Junctions
                 var at = s.Local(p); var n = s.Aligned(normals[Key(p)]);
                 // Deckung des Banketts (Schotter innen, Gras außen) und der Schmutzspuren
                 uint last = (uint)Math.Clamp(v[mesh.Stride - 1], 0, 255);
-                points[i] = new(at, n, name == "crumble" ? last * 0x010101 : mesh.Stride is 6 or 8 ? colour | last << 24 : colour, new(v[3], v[4]), layers > 1 ? new(v[5], v[6]) : default);
+                points[i] = new(at, n, name == "crumble" ? last * 0x010101 : surface && mesh.Stride == 6 ? 0xFF000000 | last * 0x010101 : mesh.Stride is 6 or 8 ? colour | last << 24 : colour, new(v[3], v[4]), layers > 1 ? new(v[5], v[6]) : default);
                 if (surface) solid.Vertices.Add(new(at, n, 0xFF000000));
             }
             // das Bankett je Knoten und Belag in einem eigenen Teil (das Spiel legt nur unter das erste Stück das Gelände), alles andere in einem gemeinsamen

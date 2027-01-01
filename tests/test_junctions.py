@@ -228,6 +228,8 @@ def test_unpaved_track_joins_the_road():
             v, t = mesh(j, "asphalt")
             z = v[:, 2] + j["centre"][2]
             assert 4 < z.max() < 5.2 and {"crumble", "tracks"} <= set(j["meshes"])
+            v, _ = mesh(j, side)                # an der Kante dunkel, zur Mündung hin normal
+            assert v[:, 5].min() == 59 and v[v[:, 2] + j["centre"][2] > 6, 5].min() == 128 and v[:, 5].max() == 128
             v, _ = mesh(j, "tracks")
             assert v[:, 2].min() + j["centre"][2] < 0 and v[:, 5].max() <= 200 and v[:3, 5].max() == 0
             assert (v[:, 1] > mesh(j, "crumble")[0][:, 1].min()).all()

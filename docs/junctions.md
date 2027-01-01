@@ -24,7 +24,7 @@ The method and the first code for it (grouping, cutting, permitted movements, co
 4. **Surface.** Every road keeps its cross section, texture and markings inside the junction, the more important one on top. The corners between them
    get the largest radius (12 m at most) that fits both roads. The edge lines run on round the corners and islands. The asphalt texture is mirrored into them at the edge of the road. Widths change gradually, a lane that is added or ends tapers over 45 m.
    Where an earth or gravel track joins an asphalt road, the transition follows the game's template "ger r1 x r1 minim dirt t": the asphalt reaches 1 to 2 m into the mouth and
-   ends in a broken edge 3 cm high, dirt lies across the seam, tyre tracks run along the driving lines onto the asphalt, and the earth fades into the grass over 1 m.
+   ends in a broken edge 3 cm high, in front of which the earth is dark, dirt lies across the seam, tyre tracks run along the driving lines onto the asphalt, and the earth fades into the grass over 1 m.
 5. **Heights.** The smoothest surface through the profiles of all roads: exactly on the more important road, exactly at the height of every road at its mouth.
 6. **Edge.** A shoulder of 1 m like that of the roads, narrower where another road is close, wider where only a slit would be left between two of them. Islands are
    grass; where separate roads of OSM enclose an area and 6 m² are left beside their lanes, there is always one. The outer edge is where the terrain starts.
