@@ -24,7 +24,8 @@ public static class MapWriter
         var waterways = new Waterways.Index(input.Waterways);
         water.ComputeLevels(grid.HeightAt);
         // Die Fahrbahnen geben das Gelände neben sich vor; Wasserläufe unterqueren sie im Durchlass
-        var roads = new Roads.Index(input.Roads, input.RoadTypes, input.Junctions);
+        var ground = new Landcover.Index(input.Landcover);
+        var roads = new Roads.Index(input.Roads, input.RoadTypes, input.Junctions, ground);
         var sites = input.Junctions.Select(j => new Junctions.Site(j)).ToList();
         waterways.ComputeLevels(grid.HeightAt, roads.Covers);
         roads.Wet = (x, z, h) => water.Post(x, z, waterways.Post(x, z, h));
@@ -37,7 +38,6 @@ public static class MapWriter
         infos.Add($"Kreuzungen: {sites.Count} eigene Prefabs mit {sites.Sum(s => s.Entry.Nodes.Count)} Mündungen und {sites.Sum(s => s.Entry.Curves.Count)} Fahrlinien" +
                   Kinds(sites.GroupBy(s => s.Entry.Nodes.Count).ToDictionary(g => $"{g.Key} Arme", g => (float)g.Count())));
         grid.Post = roads.Fill;
-        var ground = new Landcover.Index(input.Landcover);
         var tf = TerrainFill.Build(map, grid, [.. water.ZoneRects(), .. waterways.ZoneRects(), .. roads.ZoneRects()], ground.EdgeIn);
         grid.Post = roads.Ground;
         infos.Add($"Gelände: {tf.Items} Stücke in {tf.Rows} Reihen, {tf.AreaKm2:0.0} km², offen {tf.Uncovered:P2}" +

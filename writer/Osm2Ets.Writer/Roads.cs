@@ -151,6 +151,43 @@ public static class Roads
         return res;
     }
 
+    /// <summary>Teilt die Stücke zusätzlich dort, wo neben der Straße der Boden wechselt: Der Außenrand des Banketts hat je Stück und Seite nur
+    /// ein Material. Liegt schon ein Knoten zu nah, rückt er dorthin, wenn die Linie das zulässt. Wechsel unter <see cref="MinNarrow"/> m zählen nicht.</summary>
+    internal static void Divide(Line line, List<float> nodes, Landcover.Index ground)
+    {
+        if (line.Length < 2 * MinNarrow) return;
+        var fix = line.Breaks();
+        foreach (float sign in new[] { -1f, 1f })
+        {
+            float edge = (sign < 0 ? line.Look.Left : line.Look.Right) + line.Look.Rim;
+            (Token, float)? At(float s)
+            {
+                var (p, d) = line.Node(s); var n = Vector2.Normalize(new Vector2(-d.Z, d.X)) * sign;
+                return ground.Beside(new Vector2(p.X, p.Z) + n * edge, n);
+            }
+            var runs = new List<(float From, (Token, float)? Mat)> { (0, At(0)) };
+            for (float s = 1; s < line.Length; s++)
+                if (!Equals(At(s), runs[^1].Mat))
+                {
+                    float a = s - 1, b = s;
+                    for (int k = 0; k < 5; k++) { float c = (a + b) / 2; if (Equals(At(c), runs[^1].Mat)) a = c; else b = c; }
+                    if (s - runs[^1].From < MinNarrow && runs.Count > 1) runs.RemoveAt(runs.Count - 1);
+                    if (!Equals(At(s), runs[^1].Mat)) runs.Add((b, At(s)));
+                }
+            foreach (var (cut, _) in runs.Skip(1))
+            {
+                int i = nodes.FindIndex(x => x > cut);
+                if (i < 1 || line.Bridge(cut)) continue;
+                float before = cut - nodes[i - 1], after = nodes[i] - cut;
+                if (before >= MinNarrow && after >= MinNarrow) { nodes.Insert(i, cut); continue; }
+                int near = before < after ? i - 1 : i;
+                if (MathF.Min(before, after) < 0.3f || near == 0 || near == nodes.Count - 1 || fix.Any(f => MathF.Abs(f - nodes[near]) < 0.01f)) continue;
+                float prev = nodes[near - 1], next = nodes[near + 1];
+                if (cut - prev >= MinNarrow && next - cut >= MinNarrow && Follows(line, prev, cut) && Follows(line, cut, next)) nodes[near] = cut;
+            }
+        }
+    }
+
     /// <summary>Bleibt ein Stück von <paramref name="from"/> bis <paramref name="to"/> dicht genug an der Linie?</summary>
     internal static bool Follows(Line line, float from, float to, float maxAside = MaxAside, float maxHeight = MaxHeight)
     {
@@ -204,7 +241,7 @@ public static class Roads
         /// <summary>Durchfahrten unter den Brücken.</summary>
         readonly Bridges.Passages passages;
 
-        public Index(IReadOnlyList<RoadEntry> roads, IReadOnlyDictionary<string, RoadTypeEntry> types, IEnumerable<JunctionEntry>? junctions = null)
+        public Index(IReadOnlyList<RoadEntry> roads, IReadOnlyDictionary<string, RoadTypeEntry> types, IEnumerable<JunctionEntry>? junctions = null, Landcover.Index? ground = null)
         {
             passages = new(roads.SelectMany(r => r.Crossings));
             foreach (var j in junctions ?? [])
@@ -220,6 +257,7 @@ public static class Roads
             foreach (var line in roads.Select(e => new Line(e, types)))
             {
                 var nodes = Fit(line);
+                if (ground is not null) Divide(line, nodes, ground);
                 Lines.Add((line, nodes, Enumerable.Repeat(true, nodes.Count - 1).ToArray()));
             }
             Rebuild();

@@ -166,6 +166,14 @@ public static class Landcover
             return ReferenceEquals(p, q) || p is not null && q is not null && p.Mat == q.Mat && p.Angle.Equals(q.Angle);
         }
 
+        /// <summary>Boden neben einem Fahrbahnrand an der Stelle <paramref name="p"/>, quer dazu <paramref name="n"/>: der erste innerhalb von
+        /// <see cref="Sliver"/>; null für Gras.</summary>
+        internal (Token Mat, float Angle)? Beside(Vector2 p, Vector2 n)
+        {
+            for (float d = 0.5f; d < Sliver; d++) if (At(p + n * d) is { } f) return (f.Mat, f.Angle);
+            return null;
+        }
+
         static float Signed(Vector2[] r)
         {
             float a = 0;
@@ -324,6 +332,27 @@ public static class Landcover
                 if (rot != 0) rotated++;
                 byKind[m.Kind] = byKind.GetValueOrDefault(m.Kind) + 1;
             }
+        }
+        if (strip) Base(q);
+    }
+
+    /// <summary>Den häufigsten Boden direkt am Fahrbahnrand zum ersten Material machen: Mit dem färbt das Spiel den Außenrand des Banketts
+    /// (in der Originalkarte ist der Boden am Rand zu 93 % das erste Material).</summary>
+    static void Base(TerrainQuadData q)
+    {
+        int b = Enumerable.Range(0, q.Cols).GroupBy(i => (int)q.Quads[i * q.Rows].MainMaterial).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).First().Key;
+        if (b == 0) return;
+        (q.BrushMaterials[0], q.BrushMaterials[b]) = (q.BrushMaterials[b], q.BrushMaterials[0]);
+        Nibble Swap(Nibble m) => (int)m == 0 ? (Nibble)b : (int)m == b ? (Nibble)0 : m;
+        for (int k = 0; k < q.Quads.Count; k++)
+        {
+            var o = q.Quads[k];         // neu anlegen: TruckLib verodert neue Werte mit den alten
+            q.Quads[k] = new TerrainQuad
+            {
+                MainMaterial = Swap(o.MainMaterial), BlendMaterial = (int)o.Opacity == 0 ? o.BlendMaterial : Swap(o.BlendMaterial), Opacity = o.Opacity,
+                ColorBottomLeft = o.ColorBottomLeft, ColorBottomRight = o.ColorBottomRight, ColorTopLeft = o.ColorTopLeft, ColorTopRight = o.ColorTopRight,
+                Vegetation = o.Vegetation, NoDetailVegetation = o.NoDetailVegetation,
+            };
         }
     }
 }

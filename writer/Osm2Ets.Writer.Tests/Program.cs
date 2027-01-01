@@ -24,6 +24,7 @@ var tests = new List<(string Name, Action Body)>
     ("Brücken: Durchfahrt frei, Stützen in gleichen Feldern neben den unteren Wegen", BridgePassage),
     ("Straßen: Landstraße, schmale Straße und Feldweg; unter einer Brücke frei und mit beiden Banketten", RoadBelowBridge),
     ("Geländematerial: Eckpunkte auf dem Umriss, kein Grasstreifen neben der Straße", LandcoverEdges),
+    ("Straßen: geteilt, wo der Boden daneben wechselt", DivideAtGround),
     ("Straßen: Knoten bleiben nach vielen Durchläufen auf der Linie (TieredPGO muss aus sein)", NodesStayOnLine),
     ("Kreuzungen: Lage nach der Formel des Spiels, Knoten wie in der SCS-Karte, jede Straße hängt an ihrer Mündung", JunctionsInMap),
     ("Kreuzungen: Gelände am Rand auf Höhe der Fläche, nie darüber, ohne Lücke bis ins Raster", JunctionTerrain),
@@ -569,8 +570,23 @@ static void LandcoverEdges()
     for (int j = 0; j <= 4; j++) Check(MathF.Abs(P(L, 3, j).X - 33) < 0.1f && P(L, 0, j).X == 0 && P(L, 10, j).X == 100, $"Spalte 3 bei {P(L, 3, j)}");
     Check(L.Quads[2 * 4].MainMaterial != 0 && L.Quads[3 * 4].MainMaterial == 0, "Grenze bei x = 33");
     var R = road.Right.Terrain.QuadData;
-    Check(Enumerable.Range(0, 40).All(k => R.Quads[k].MainMaterial != 0), "Grasstreifen neben der Straße");
-    Check(R.Offsets.All(o => o.Y > 0) && road.Left.Terrain.QuadData.Quads.All(q => q.MainMaterial == 0), "Straße links bleibt Gras");
+    Check(R.Quads.All(q => q.MainMaterial == 0) && R.BrushMaterials[0].Name.ToString() == Landcover.Materials["farmyard"], $"Grundmaterial neben der Straße: {string.Join(",", R.BrushMaterials.Select(m => m.Name))}, Felder {string.Join("", R.Quads.Select(q => (int)q.MainMaterial))}");
+    Check(R.Offsets.All(o => o.Y > 0) && road.Left.Terrain.QuadData.Quads.All(q => q.MainMaterial == 0) && road.Left.Terrain.QuadData.BrushMaterials[0].Name.ToString() == Landcover.Default, "Straße links bleibt Gras");
+}
+
+static void DivideAtGround()
+{
+    // gerade Straße über 100 m, rechts ab x = 40 ein Hof, links ab x = 42 ein Acker von 3 m Länge (zu kurz)
+    var e = new RoadEntry { Highway = "service", Type = "t", Line = [[0, 0, 0], [50, 0, 0], [100, 0, 0]] };
+    var line = new Roads.Line(e, new Dictionary<string, RoadTypeEntry> { ["t"] = new() { Template = "ger1", Left = 3, Right = 3, Rim = 1 } });
+    var ground = new Landcover.Index([
+        new LandcoverEntry { Osm = "w1", Kind = "farmyard", Outer = [[40, 5], [200, 5], [200, 50], [40, 50]] },
+        new LandcoverEntry { Osm = "w2", Kind = "farmland", Outer = [[62, -50], [65, -50], [65, -4], [62, -4]] },
+    ]);
+    List<float> nodes = [0, 100]; Roads.Divide(line, nodes, ground);
+    Check(nodes.Count == 3 && MathF.Abs(nodes[1] - 40) < 0.1f, "geteilt bei " + string.Join(" ", nodes));
+    nodes = [0, 43, 100]; Roads.Divide(line, nodes, ground);
+    Check(nodes.Count == 3 && MathF.Abs(nodes[1] - 40) < 0.1f, "gerückt: " + string.Join(" ", nodes));
 }
 
 static void NodesStayOnLine()
