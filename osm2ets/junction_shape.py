@@ -41,6 +41,7 @@ TILES = {
     "two_lanes": (((-4.75, 0.644), (0.0, 0.32), (4.75, 0.644)), 1 / 18),
     "narrow": (((-2.4, 0.646), (0.0, 0.482), (2.4, 0.646)), 1 / 18),
     "gravel": (((-2.4, 0.944), (0.0, 0.625), (2.4, 0.944)), 0.09),
+    "earth": (((-2.4, 0.773), (-2.15, 0.75), (0.0, 0.45), (2.15, 0.75), (2.4, 0.773)), 1 / 15),
 }
 TILES["one_lane"] = TILES["ramp"]
 # Querschnitt der Schotterstraße mit Fahrspuren (Abstand von der Mitte, Höhe); in der Kreuzung läuft er auf RUTS Metern eben aus
@@ -347,7 +348,7 @@ class Shape:
         return deep * np.clip(1 - np.abs(s - (b.s1 if b.sign > 0 else b.s0)) / RUTS, 0, 1)
 
     def pavement(self) -> dict:
-        """Netze je Belag: {asphalt | gravel: (Punkte [x, y, z, u, v], Dreiecke)}."""
+        """Netze je Belag: {asphalt | gravel | earth: (Punkte [x, y, z, u, v], Dreiecke)}."""
         mesh: dict = {}
         for f, b in self.faces():
             kind = b.edge.type.kind
@@ -389,9 +390,9 @@ class Shape:
             self.verges.append((hole, *_outward(hole, None, edge, others)))
 
     def kind_at(self, q: np.ndarray) -> np.ndarray:
-        """Grenzt dort Asphalt an den Rand (sonst Schotter)?"""
+        """Belag, der dort an den Rand grenzt."""
         far = np.array([shapely.distance(b.polygon, shapely.points(q)) for b in self.bands])
-        kinds = np.array([b.edge.type.kind == "asphalt" for b in self.bands])
+        kinds = np.array([b.edge.type.kind for b in self.bands])
         near = far <= far.min(axis=0) + 0.3
         # Ecken gehören zur unwichtigeren Straße
         return kinds[len(self.bands) - 1 - np.argmax(near[::-1], axis=0)]
@@ -412,7 +413,8 @@ class Shape:
         self.verge_rims = []
         for k, (rim, out, wide) in enumerate(self.verges):
             s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(rim, axis=0).T))])
-            y, asphalt = self.y(rim), self.kind_at(rim)
+            y, kind = self.y(rim), self.kind_at(rim)
+            asphalt = kind == "asphalt"
             n = (out - rim) / np.maximum(wide, 1e-6)[:, None]
             inner = np.column_stack([rim[:, 0], y, rim[:, 1], GROUND * rim, np.full(len(s), 1 - BLEND), BLEND * s,
                                      np.where(asphalt, 255, 0)])
@@ -420,7 +422,7 @@ class Shape:
             outer = np.column_stack([out[:, 0], y, out[:, 1], GROUND * out, 1 - BLEND + BLEND * across, BLEND * s,
                                      np.where(asphalt, 255 * np.clip(1 - wide, 0, 1), 0)])
             strip("verge", (inner, outer))
-            for name, mine, reach, (u0, u1), scale in (("edge", asphalt, DECAL, (0.642, 0.996), 0.133), ("gravel_edge", ~asphalt, 0.25, (0.933, 0.999), 0.09)):
+            for name, mine, reach, (u0, u1), scale in (("edge", asphalt, DECAL, (0.642, 0.996), 0.133), ("gravel_edge", kind == "gravel", 0.25, (0.933, 0.999), 0.09)):
                 flags = mine[:-1] & mine[1:]
                 if flags.any():
                     a, b = rim - n * reach, rim + n * np.minimum(reach, wide)[:, None]

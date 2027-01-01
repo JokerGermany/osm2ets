@@ -37,7 +37,7 @@ class RoadType:
     @property
     def drive(self) -> bool:
         """Für Fahrzeuge befestigt: Nur solche Straßen treffen sich in Kreuzungen."""
-        return self.kind in ("asphalt", "gravel")
+        return self.kind in ("asphalt", "gravel", "earth")
 
     @property
     def half(self) -> float:
@@ -67,7 +67,7 @@ TYPES = {
                           variant="default"),
     "narrow": RoadType("ger4", 2.4, 2.4, **_SINGLE, variant="no_lanes"),
     "gravel": RoadType("blke27", 2.4, 2.4, **_SINGLE, kind="gravel", corner=6, surface="1_blke", variant="no_lanes", shoulder="blke_sh_dirt"),
-    "earth": RoadType("un11_min_d", 2.4, 2.4, **_SINGLE, kind="earth", surface="mud_01", variant="no_lines", shoulder="un_sh_15_d"),
+    "earth": RoadType("un11_min_d", 2.4, 2.4, **_SINGLE, kind="earth", corner=6, surface="mud_01", variant="no_lines", shoulder="un_sh_15_d"),
     "path": RoadType("un11_sw", 1.5, 1.5, (), kind="path", surface="asph_new_01", variant="no_lines", shoulder="un_sh_15", deck="narrow"),
     # „narrow way walkers“: je Seite 0,4 m und 0,2 m Rand, Belag 32 = Erde
     "trail": RoadType("look29", 0.4, 0.4, (), kind="trail", surface="", shoulder="", rim=0.2, material="32", deck="narrow"),

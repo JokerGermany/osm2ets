@@ -51,7 +51,7 @@ def mesh(j, name):
 
 def surface(j):
     """Fahrbahn einer Kreuzung (Lage ab ihrer Mitte)."""
-    tris = [v[t][:, :, [0, 2]] for v, t in (mesh(j, n) for n in ("asphalt", "gravel") if n in j["meshes"])]
+    tris = [v[t][:, :, [0, 2]] for v, t in (mesh(j, n) for n in ("asphalt", "gravel", "earth") if n in j["meshes"])]
     return shapely.union_all([shapely.Polygon(q).buffer(1e-4) for t in tris for q in t])
 
 
@@ -215,6 +215,16 @@ def test_change_of_surface_and_width():
     roads, (j,) = connect_streets([street(1, [(-100, 0), (0, 0)], [1, 0], "country"), street(2, [(0, 0), (100, 0)], [0, 2], "gravel")], {})
     check(roads, [j])
     assert {"asphalt", "gravel", "verge", "gravel_edge", "line"} <= set(j["meshes"]) and len(j["nodes"]) == 2
+
+
+def test_earth_track_joins_the_road():
+    """Ein Erdweg mündet wie jede Straße; zwischen zwei unbefestigten liegt der durchgehende oben."""
+    for main, side in (("narrow", "earth"), ("earth", "gravel")):
+        roads, (j,) = connect_streets([street(1, [(-100, 0), (0, 0), (100, 0)], [1, 0, 2], main), street(2, [(0, 0), (0, 100)], [0, 3], side)], {})
+        assert len(j["nodes"]) == 3 and len(roads) == 3
+        name = "asphalt" if main == "narrow" else main
+        v, _ = mesh(j, side)
+        assert name in j["meshes"] and v[:, 2].min() + j["centre"][2] > 2.3
 
 
 def test_exit_leaves_the_right_lane():

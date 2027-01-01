@@ -823,13 +823,14 @@ static void JunctionFiles()
             Check(d.Nodes.Zip(e.Nodes).All(n => n.First.TerrainPoints[0].Count == n.Second.Terrain.Count), "Geländekante");
         }
         // Die Materialien des Spiels stehen in den Modellen der Straßenvorlagen; fehlt eins, gelten die eingebauten
-        byte[] Template(params string[] names)
+        byte[] Look(string look, params string[] names)
         {
             var pmd = ModelFile.Pmd([.. names.Select(n => new ModelFile.Piece(ModelFile.Visible, n, 1))]);
-            BitConverter.TryWriteBytes(pmd.AsSpan(64), ((Token)"ger_1").Value); return pmd;
+            BitConverter.TryWriteBytes(pmd.AsSpan(64), ((Token)look).Value); return pmd;
         }
-        byte[] Game(string p) => p.Contains("shoulder") ? Template("net", "edge", "verge") : p.Contains("ger_road") ? Template("line", "asphalt") : Template("0", "1", "2", "3", "gravel", "fringe");
-        Check(Materials.Find(Game) == new Materials("asphalt", "line", "verge", "edge", "gravel", "fringe", "net"), "Materialien des Spiels");
+        byte[] Template(params string[] names) => Look("ger_1", names);
+        byte[] Game(string p) => p.Contains("shoulder") ? Template("net", "edge", "verge") : p.Contains("ger_road") ? Template("line", "asphalt") : p.Contains("dirt") ? Look("mud_01", "net", "mud", "rim") : Template("0", "1", "2", "3", "gravel", "fringe");
+        Check(Materials.Find(Game) == new Materials("asphalt", "line", "verge", "edge", "gravel", "fringe", "net", "mud"), "Materialien des Spiels");
         Check(Materials.Find(p => p.Contains("shoulder") ? null : Game(p)) is null && Materials.Find(_ => Template("nur", "zwei")) is null, "fehlendes Modell nicht bemerkt");
         Junctions.Write(root, [], m);
         Check(!Directory.Exists(dir) && !File.Exists(Path.Combine(root, "def", "world", "prefab.osm2ets.sii")), "Dateien eines früheren Laufs");

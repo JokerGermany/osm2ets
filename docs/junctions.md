@@ -78,4 +78,4 @@ into the junction, road or neighbouring junction, edge of the terrain), `rim`, `
 - No traffic lights, signs, stop lines, arrows or hatched areas yet. Kerbs and sidewalks are missing too, as on the roads.
 - A junction on a bridge has no superstructure; a stream below it runs in a culvert.
 - Lane use follows from the position of the lanes, not from `turn:lanes`.
-- Foot paths, cycle paths and earth tracks end beside the road, without a junction.
+- Foot paths and cycle paths end beside the road, without a junction.

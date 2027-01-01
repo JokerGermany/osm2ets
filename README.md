@@ -163,7 +163,7 @@ The same rules for all roads, without special cases:
   GPS. Across bridges they use the narrow road `ger4`, there is no superstructure for paths.
 - **Junctions**: one rule for all of them, see [docs/junctions.md](docs/junctions.md). Every junction becomes its own prefab, shaped by the roads that meet
   there; they all continue from it without a kink. The method and the first code are by [mattpadge](https://github.com/ffcro3)
-  ([commit](https://github.com/ffcro3/osm2ets/commit/e9a317a1abc7784142e494ff4cfb94a76f43b07a)). Foot paths, cycle paths and earth tracks end beside the road.
+  ([commit](https://github.com/ffcro3/osm2ets/commit/e9a317a1abc7784142e494ff4cfb94a76f43b07a)). Foot paths and cycle paths end beside the road.
 - **Roads side by side**: where two roads are closer together in OSM than the templates are wide, the less important one moves aside by up to 5 m; if that
   is not enough, it is left out along that part. Close beside a more important road it follows its height.
 - **Heights where roads cross on two levels**: the less important road gives way, downwards or upwards, with ramps of about 8 %.
