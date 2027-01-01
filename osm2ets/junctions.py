@@ -27,7 +27,7 @@ import shapely
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
-from .road_types import NEAREST, TYPES, RoadType
+from .road_types import NEAREST, SOLID, TYPES, RoadType
 from .spans import clear_of
 from .street import Street, right_of
 
@@ -320,6 +320,12 @@ def parts(g) -> list:
     return [q for q in getattr(g, "geoms", [g]) if q.geom_type == "Polygon" and not q.is_empty]
 
 
+def line_margin(kind, right: bool) -> float | None:
+    """Abstand der Randlinie vom Rand der Fahrbahn."""
+    at = [x for x, _, dash in kind.lines if dash == SOLID and (x > 0) == right]
+    return None if not at else (kind.right if right else kind.left) - max(map(abs, at))
+
+
 class Taper(NamedTuple):
     """Verziehung am Ende einer Straße, vom Knoten aus gesehen."""
     start: tuple             # Ränder am Knoten
@@ -412,7 +418,7 @@ def _own_taper(j: Junction, edges: list) -> dict:
         # eine Spur mehr: Sie entsteht oder endet auf dem breiten Arm (an Gabelungen nimmt sie der andere Ast auf)
         if len(j.arms) == 2:
             wide = ea if wide_a else eb
-            res[j.arms[a if wide_a else b]] = ((wb if wide_a else wa[::-1]), min(LANE_TAPER, 0.9 * wide.length) if wide.last else LANE_TAPER, 0.0)
+            res[j.arms[a if wide_a else b]] = ((wb if wide_a else wa[::-1]), min(LANE_TAPER, 0.9 * wide.length) if wide.last else LANE_TAPER, 0.0, 0.0, (eb if wide_a else ea).name)
         return res
     length = min(30.0, max(8.0, TAPER * gap))
     wide, thin = (a, b) if wide_a else (b, a)
@@ -437,6 +443,9 @@ def _steps(j: Junction, edges: list) -> dict:
         for k, s in ends:
             for m, r in ends:
                 e, f = edges[k], edges[m]
+                if r == -s and len(ends) == 2 and e.oneway and f.oneway and e.type.kind == f.type.kind and len(e.type.lanes) > len(f.type.lanes) > 0:
+                    res[k, s] = f.sides(r)[::-1], min(LANE_TAPER, 0.5 * e.length), 0.0, 0.0, f.name          # die zweite Spur entsteht oder endet erst hier
+                    continue
                 if r != -s or e.street is not f.street or e.oneway or e.type.kind != f.type.kind or abs((e.s0 if s > 0 else e.s1) - (f.s0 if r > 0 else f.s1)) > 0.05:
                     continue
                 own, other = e.sides(s), f.sides(r)[::-1]
@@ -497,7 +506,9 @@ def _fork(j: Junction, edges: list) -> dict:
             own = list(f.sides(r))
             start = list(own)
             start[side] = right - at[q][0] if side else left + at[q][0]
-            gap = abs(start[side] - own[side])
+            # auch wenn nur die Randlinie anders liegt (an Rampen neben einem breiten Seitenstreifen)
+            lines = [line_margin(t, (side == 1) == (w > 0)) for t, w in ((e.type, -s), (f.type, r))]
+            gap = max(abs(start[side] - own[side]), abs(lines[0] - lines[1]) if None not in lines else 0.0)
             if gap > 0.05:
                 res[i] = tuple(start), min(40.0, max(15.0, 2 * TAPER * gap), f.length), 0.0, 0.0, e.name
     return res

@@ -297,6 +297,27 @@ def test_edge_lines_run_on_where_lanes_end():
             assert np.diff(at).max() < 1.6
 
 
+def test_one_lane_becomes_two():
+    """Rampe mit Seitenstreifen und zwei Spuren: Randlinien und Bild des Belags gehen ohne Versatz ineinander über, die Leitlinie beginnt erst dahinter."""
+    for first in ("ramp", "one_lane"):
+        s = street(1, [(-120, 0), (0, 0), (120, 0)], [1, 0, 2], first, True)
+        main = Street(s.road, s.p, [(1, 0.0), (0, 120.0), (2, 240.0)], [[0.0, 120.0, first], [120.0, 240.0, "two_lanes"]])
+        _, (j,) = connect_streets([main], {})
+        c = np.array(j["centre"])[[0, 2]]
+        v, _ = mesh(j, "line")
+        x = v[:, [0, 2]] + c
+        for side, near in ((-1, 2), (1, 2)):
+            q = x[side * x[:, 1] > near]
+            assert max(np.ptp(q[np.abs(q[:, 0] - at) < 0.05][:, 1]) for at in q[:, 0]) < 0.35
+        assert x[np.abs(x[:, 1]) < 1][:, 0].min() > 15
+        q = j["meshes"]["asphalt"]
+        v = np.array(q["vertices"]).reshape(-1, q["stride"])
+        x, u = v[:, [0, 2]] + c, v[:, 3] % 1
+        at = np.abs(x[:, 0]) < 0.01
+        left, right = (np.ptp(u[at & (np.abs(x[:, 1] - z) < 0.01)]) for z in (-2.25, 2.25))
+        assert max(left, right) < 0.02
+
+
 def _hatched(j):
     """Flächen der Pfeile und Sperrstreifen [(Mitte x, z)] und ihre Größe (m²)."""
     v, t = mesh(j, "arrow")

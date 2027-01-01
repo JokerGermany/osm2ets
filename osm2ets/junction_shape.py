@@ -17,7 +17,7 @@ from scipy.spatial import cKDTree
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
-from .junctions import ISLAND, Edge, Junction, _taper, band, barred, caps, parts, turns_at, widths
+from .junctions import ISLAND, Edge, Junction, _taper, band, barred, caps, line_margin, parts, turns_at, widths
 from .road_types import BOTH, MOTORWAY, ONEWAY, SOLID, TYPES, WIDE
 from .street import right_of
 from .turn_lanes import arrow
@@ -55,6 +55,7 @@ TILES |= {name: (tuple((x, 0.32 if i % 2 else 0.644) for i, x in enumerate([-TYP
           for (n, k), name in ONEWAY.items()}
 TILES |= {name: ((*((4.5 * i - 2.25 * n, 1.667 if i == n + k else 1.334 if (n + k - i) % 2 else 1.007) for i in range(n + k + 1)), (TYPES[name].right, 1.927)), 1 / 15)
           for (n, k), name in MOTORWAY.items() if name not in TILES}
+_ONE = {"ramp", "one_lane"}             # eine Spur mit Seitenstreifen rechts
 _MANY = set(BOTH.values())               # mehrspurige Straßen mit Gegenverkehr
 # Querschnitt der Schotterstraße mit Fahrspuren (Abstand von der Mitte, Höhe); in der Kreuzung läuft er auf RUTS Metern eben aus
 GRAVEL, RUTS = ((-2.4, 0.0), (-2.08, -0.1), (-0.6, -0.1), (0.0, -0.05), (0.6, -0.1), (2.08, -0.1), (2.4, 0.0)), 1.3
@@ -85,12 +86,6 @@ def across(side: np.ndarray, tiles: tuple) -> np.ndarray:
     lo, hi = tiles[0][0], tiles[-1][0]
     fold = np.mod(side - lo, 2 * (hi - lo))
     return np.interp(lo + np.minimum(fold, 2 * (hi - lo) - fold), [x for x, _ in tiles], [v for _, v in tiles])
-
-
-def _margin(kind, right: bool) -> float | None:
-    """Abstand der Randlinie vom Rand der Fahrbahn."""
-    at = [x for x, _, dash in kind.lines if dash == SOLID and (x > 0) == right]
-    return None if not at else (kind.right if right else kind.left) - max(map(abs, at))
 
 
 @dataclass(eq=False)
@@ -145,12 +140,28 @@ class Band:
             res.append((TILES[wide][0], share if wide == self.edge.name else 1 - share, 1 if TYPES[wide].right >= TYPES[wide].left else -1))
         return res
 
+    def _split(self, s: np.ndarray) -> np.ndarray | None:
+        """Wo aus einer Spur zwei werden: Anteil der einen an den Stellen s."""
+        if self.edge.name != "two_lanes":
+            return None
+        return next((t.left(np.abs(s - (self.edge.s0 if way > 0 else self.edge.s1))) for (k, way), t in self.taper.items() if k == self.number and t.other in _ONE), None)
+
     def sliding(self, s: np.ndarray) -> list:
         """Seitliche Lage der Knicke des wandernden Bilds an den Stellen s."""
+        one = self._split(s)
+        if one is not None:
+            return [-2.25 * one, 4.75 - 2.5 * one]
         return [x - way * WIDE * part for tiles, part, way in self._shift(s) if part.min() < 1 for x in np.arange(tiles[0][0] - WIDE, tiles[-1][0] + 1.5 * WIDE, WIDE)]
 
     def slide(self, s: np.ndarray, side: np.ndarray, u: np.ndarray) -> np.ndarray:
         """Bildlage quer zur Straße, wo sich die Spurzahl ändert: Das Bild der breiteren wandert mit der Spur, die weiterführt."""
+        one = self._split(s)
+        if one is not None:                  # die rechte Spur kommt aus der einen, rechts von ihr läuft der Seitenstreifen aus, links liegt ihr Spiegelbild
+            middle, size = -2.25 * one, 4.75 - 0.25 * one
+            low, high = 0.32 + 0.014 * one, 0.644 + 0.023 * one
+            away = np.abs(side - middle) / size
+            lane = low + (high - low) * np.minimum(away, 1)
+            return np.where(side > middle + size, high + (side - middle - size) * 0.104, lane)
         for tiles, part, way in self._shift(s):
             own = np.clip((part - 0.9) / 0.1, 0, 1)                    # am Ende das der Landstraße, das etwas breiter ist
             if self.edge.name == "country":
@@ -829,9 +840,9 @@ class Shape:
                 came = b.before(s)
                 if solid:                                    # wechselt die Spurzahl, geht auch ihr Abstand vom Rand stetig aus dem davor über
                     for other, share in came:
-                        gap = _margin(other, x0 > 0)
+                        gap = line_margin(other, x0 > 0)
                         if gap is not None:
-                            x = x + np.sign(x0) * (_margin(b.edge.type, x0 > 0) - gap) * share
+                            x = x + np.sign(x0) * (line_margin(b.edge.type, x0 > 0) - gap) * share
                 own = b.edge.type.right - x0                 # am Stamm mit Gegenverkehr so weit vom Rand wie dessen Linie
                 margin = own + (0.68 - own) * (b.edge.type.right - right) / max(b.edge.type.right - right.min(), 0.01) if b.number in facing and own < 0.68 else 0.15
                 kept = x
@@ -844,6 +855,9 @@ class Shape:
                 show = shapely.contains_xy(self.polygon.buffer(-0.05), q[:, 0], q[:, 1]) | (s == b.s0) | (s == b.s1)
                 if not solid:
                     show &= right - (b.edge.type.right - max(l[0] for l in b.edge.type.lines)) - x0 > 2.0
+                    for other, share in came:                    # erst wo die Spuren auseinander sind, liegt eine Linie zwischen ihnen
+                        if b.edge.oneway and len(other.lanes) < len(b.edge.type.lanes):
+                            show &= share < 0.5
                 broken, wide, beneath = np.zeros(n, bool), np.zeros(n, bool), np.zeros(n, bool)
                 for o in order:
                     if o is b or o.edge.number == b.edge.number:
