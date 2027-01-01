@@ -7,7 +7,7 @@ import numpy as np
 from osm2ets import roads
 from osm2ets.pipeline import build
 from osm2ets.road_types import BOTH, TYPES
-from osm2ets.roads import _beside, smooth_heights, smooth_line, through_lanes
+from osm2ets.roads import _beside, closed, smooth_heights, smooth_line, through_lanes
 
 from .conftest import box, pt, write_osm
 
@@ -244,12 +244,34 @@ def test_path_bridge_goes_on_from_the_road(tmp_path, profile):
                                           (4, [4, 5], {"highway": "residential"}), (5, [6, 7], {"highway": "unclassified"})])
     (track,), (bridge,), (trail,), (road,) = (_by(m, i) for i in (1, 2, 3, 4))
     j, = m["junctions"]
-    assert (bridge["type"], trail["type"]) == ("narrow", "trail") and {n["road"] for n in j["nodes"]} == {m["roads"].index(track), m["roads"].index(bridge)}
+    assert (bridge["type"], trail["type"]) == ("narrow", "trail") and [n["road"] for n in j["nodes"]] == [m["roads"].index(track)]        # für Kfz gesperrt: Ihr Verkehr endet davor
+    assert bridge["closed"] and trail["closed"] and not track["closed"]
     (a, b), = bridge["bridges"]
     assert 50 < b - a < 56                                                    # am Trampelpfad liegt sie 5 m auf festem Boden auf
     for other in (bridge, road):
         p, q = min(((p, q) for p in (trail["line"][0], trail["line"][-1]) for q in (other["line"][0], other["line"][-1])), key=lambda e: math.dist(*e))
         assert math.dist(p[::2], q[::2]) < 0.05 and abs(p[1] - q[1]) < 0.3          # auf ebenem Gelände steigt er steil zur Brücke, die Glättung gibt etwas nach
+
+
+def test_what_counts_as_closed():
+    for tags, want in (({}, False), ({"motor_vehicle": "no"}, True), ({"vehicle": "no", "motor_vehicle": "yes"}, False), ({"access": "no"}, True), ({"access": "private"}, False),
+                       ({"access": "no", "motor_vehicle": "destination"}, False), ({"vehicle": "agricultural;forestry"}, True), ({"vehicle": "destination;agricultural"}, False),
+                       ({"hgv": "no"}, False), ({"motorcar": "no"}, True)):
+        assert closed({"highway": "track", **tags}) == want, tags
+    assert closed({"highway": "path"}) and not closed({"highway": "footway", "motor_vehicle": "destination"})
+
+
+def test_no_traffic_into_closed_roads(tmp_path, profile):
+    nodes = {1: pt(-200, 0), 2: pt(0, 0), 3: pt(200, 0), 4: pt(0, 200), 5: pt(0, 400)}
+    road = {"highway": "residential"}
+    m = _build(tmp_path, profile, nodes, [(1, [1, 2], road), (2, [2, 3], road), (3, [2, 4], {**road, "motor_vehicle": "no"}), (4, [4, 5], road)])
+    (main, *_), (shut,), (behind,) = _by(m, 1), _by(m, 3), _by(m, 4)
+    assert [r["closed"] for r in (main, shut, behind)] == [False, True, False]
+    roads = [{n["road"] for n in j["nodes"]} for j in m["junctions"]]
+    assert all(m["roads"].index(shut) not in r for r in roads) and any(m["roads"].index(behind) in r for r in roads)          # sie stößt nur an
+    assert not any(j["closed"] for j in m["junctions"])
+    shut = _build(tmp_path, profile, nodes, [(i, r, {**road, "access": "no"}) for i, r in ((1, [1, 2]), (2, [2, 3]), (3, [2, 4]))])
+    assert all(j["closed"] and len(j["nodes"]) == 3 for j in shut["junctions"])
 
 
 def test_road_stays_up_where_a_bridge_begins(profile):
@@ -312,7 +334,7 @@ def test_lanes_per_direction():
 def test_lanes_turn_with_the_way():
     """Läuft ein Weg gegen die Straße, tauschen seine Richtungen."""
     def way(k, refs, p, wide):
-        return {"id": k, "refs": refs, "p": np.array(p, float), "highway": "tertiary", "ref": None, "oneway": False, "lanes": 2, "paved": True, "ground": False,
+        return {"id": k, "refs": refs, "p": np.array(p, float), "highway": "tertiary", "ref": None, "oneway": False, "lanes": 2, "closed": False, "paved": True, "ground": False,
                 "type": "country", "wide": wide, "bridge": False, "tunnel": False}
     (chain,) = roads._straight_chains([way(1, [1, 2], [(0, 0), (100, 0)], "country"), way(2, [3, 2], [(200, 0), (100, 0)], "one_two")])
     assert [w["wide"] for w in chain] == (["country", "two_one"] if chain[0]["id"] == 1 else ["one_two", "country"])

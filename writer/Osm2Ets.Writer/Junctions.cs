@@ -215,6 +215,7 @@ public static class Junctions
         {
             var pf = Prefab.Add(map, s.At, s.Unit, Descriptor(s), new TruckLib.Models.Model(), s.Turn);
             (pf.Look, pf.Variant, pf.ViewDistance) = ("default", "default", 1400);
+            if (s.Entry.Closed) pf.AiVehicles = false;
             if (s.Entry.Origin != 0) pf.ChangeOrigin((ushort)s.Entry.Origin);
             for (int i = 0; i < s.Entry.Nodes.Count; i++)
             {

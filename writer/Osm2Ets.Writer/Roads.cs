@@ -616,6 +616,7 @@ public static class Roads
             r.Right.LeftEdge = shoulder[i] ? look.Shoulder : "";
             r.Right.RightEdge = look.Shoulder;
             if (look.Material != "") r.Material = look.Material;
+            if (line.Entry.Closed) { r.AiVehicles = false; r.GpsAvoid = true; }
             if (IsFoot(line.Entry)) { r.ShowInUiMap = false; r.GpsAvoid = true; }
             r.ViewDistance = 1400;
             if (bridge) Bridges.Dress(r, line, nodes[i], nodes[i + 1], index.RoomLeft(id, i));

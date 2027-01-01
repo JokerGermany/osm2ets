@@ -394,5 +394,5 @@ def _junction(j: Junction, shape: Shape, traffic: Traffic, pieces: list, direct:
             n["terrain"] = []
             n.pop("gaps", None)
     area = unary_union([shape.polygon, *parts(Polygon(ring[:, [0, 2]]).buffer(0))])
-    return {"name": _name(j.nodes, names), "osm": sorted(int(n) for n in j.nodes if n >= 0), "centre": centre.tolist(), "origin": origin, "nodes": nodes,
+    return {"name": _name(j.nodes, names), "osm": sorted(int(n) for n in j.nodes if n >= 0), "centre": centre.tolist(), "origin": origin, "closed": all(bool(edges_[k].street.road.get("closed")) for edges_ in (shape.edges_,) for k, _ in j.arms), "nodes": nodes,
             "rim": np.round(ring, 3).tolist(), "meshes": meshes, **lanes, "map_points": points, "area": area, **({"span": j.span[2]} if j.span else {})}

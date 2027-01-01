@@ -164,6 +164,8 @@ The same rules for all roads, without special cases:
   where and paints the arrows. Behind left-turn lanes and in the gores of ramps there is hatching. On bridges they get a concrete deck of their own, in tunnels a tube, each as wide as the road.
 - **Foot and cycle paths**: paved ones 3 m wide (`un11_sw`), others as an earth trail 1.2 m wide (`look29`); not on the map or in the
   GPS. Across bridges they use the narrow road `ger4`, there is no superstructure for paths. Where such a bridge goes on from a road, both are joined.
+- **Closed roads**: where OSM excludes motor vehicles (`motorcar`, `motor_vehicle`, `vehicle` or `access` set to `no`, `agricultural`, `forestry`; always on foot and cycle paths)
+  there is no AI traffic, the GPS avoids the road, and no driving line leads into it at junctions. `private` does not count.
 - **Change of surface**: where asphalt, gravel and earth meet there is a prefab with a broken edge, also between junctions.
 - **Junctions**: one rule for all of them, see [docs/junctions.md](docs/junctions.md). Every junction becomes its own prefab, shaped by the roads that meet
   there; they all continue from it without a kink. The method and the first code are by [mattpadge](https://github.com/ffcro3)

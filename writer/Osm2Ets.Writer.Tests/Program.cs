@@ -28,6 +28,7 @@ var tests = new List<(string Name, Action Body)>
     ("Geländematerial: Eckpunkte auf dem Umriss, kein Grasstreifen neben der Straße", LandcoverEdges),
     ("Straßen: geteilt, wo der Boden daneben wechselt", DivideAtGround),
     ("Straßen: Knoten bleiben nach vielen Durchläufen auf der Linie (TieredPGO muss aus sein)", NodesStayOnLine),
+    ("Gesperrte Straßen: kein KI-Verkehr, das Navi meidet sie", ClosedRoads),
     ("Kreuzungen: Lage nach der Formel des Spiels, Knoten wie in der SCS-Karte, jede Straße hängt an ihrer Mündung", JunctionsInMap),
     ("Kreuzungen: Gelände am Rand auf Höhe der Fläche, nie darüber, ohne Lücke bis ins Raster", JunctionTerrain),
     ("Brücken und Tunnel aus Prefabs: Überbau, Röhre und freies Ende; Gelände weder im Überbau noch in der Röhre", SpansOfPrefabs),
@@ -714,6 +715,18 @@ static void NodesStayOnLine()
                 float at = l.Length * k / 4; var (p, _) = l.Node(at); var q = l.Sample(at).P;
                 if (Vector2.Distance(new(p.X, p.Z), new(q.X, q.Z)) > 5) throw new Exception($"Durchlauf {round}: Knoten bei {p} statt {q}");
             }
+}
+
+static void ClosedRoads()
+{
+    var input = Example(); input.Roads[0].Closed = true; input.Junctions[1].Closed = true;
+    var (map, result) = MapWriter.Build(input); var (roads, prefabs) = (map.MapItems.Values.OfType<Road>().ToList(), map.MapItems.Values.OfType<Prefab>().ToList());
+    int n = roads.Count(r => !r.AiVehicles);
+    Check(n > 0 && n < roads.Count && roads.All(r => r.GpsAvoid == !r.AiVehicles), "Straßen");
+    Check(prefabs.Count(p => !p.AiVehicles) == 1 && !result.Junctions[1].Placed!.AiVehicles, "Kreuzungen");
+    var root = Directory.CreateTempSubdirectory("osm2ets-closed").FullName;
+    try { map.Save(root, "closed", true); Check(Map.Open(Path.Combine(root, "closed.mbd")).MapItems.Values.OfType<Road>().Count(r => !r.AiVehicles) == n, "nach dem Laden"); }
+    finally { Directory.Delete(root, true); }
 }
 
 static void JunctionsInMap()

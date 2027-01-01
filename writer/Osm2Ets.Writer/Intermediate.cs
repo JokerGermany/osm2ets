@@ -148,6 +148,8 @@ public sealed class RoadEntry
     public List<CrossingEntry> Crossings { get; set; } = [];
     /// <summary>Unterführungen dieser Straße unter einer anderen.</summary>
     public List<TunnelEntry> Tunnels { get; set; } = [];
+    /// <summary>In OSM für Kraftfahrzeuge gesperrt: kein KI-Verkehr, das Navi meidet sie.</summary>
+    public bool Closed { get; set; }
     /// <summary>Hilfslinie einer Brücke oder eines Tunnels, deren Fahrbahn aus Prefabs besteht (osm2ets/spans.py): kommt nicht als Straße in die Karte.</summary>
     public bool Ghost { get; set; }
 }
@@ -169,6 +171,8 @@ public sealed class JunctionEntry
     /// <summary>Kennung, auch der Name der Dateien.</summary>
     public string Name { get; set; } = "";
     public long[] Osm { get; set; } = [];
+    /// <summary>Alle Straßen hier sind gesperrt.</summary>
+    public bool Closed { get; set; }
     /// <summary>„bridge“ oder „tunnel“, wenn sie ganz darauf bzw. darin liegt: Dort formt sie kein Gelände.</summary>
     public string? Span { get; set; }
     public double[] Centre { get; set; } = [0, 0, 0];

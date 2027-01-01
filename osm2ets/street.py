@@ -97,7 +97,7 @@ class Street(Curve):
         laps = (0.0, self.total) if self.closed else (0.0,)
         bridges, tunnels = ([[max(u + lap, a) - a, min(v + lap, b) - a] for lap in laps for u, v in self.road.get(k, ())] for k in ("bridges", "tunnels"))
         points = [q for lap in laps for q, s in zip(self.road["points"], self.road["on"]) if a - 0.01 <= s + lap <= b + 0.01]
-        return {**{k: self.road[k] for k in ("osm", "highway", "ref", "lanes", "oneway", "half", "ways")}, "type": self.name_at(((a + b) / 2) % (self.total + 1e-9)),
+        return {**{k: self.road[k] for k in ("osm", "highway", "ref", "lanes", "oneway", "half", "ways")}, "closed": bool(self.road.get("closed")), "type": self.name_at(((a + b) / 2) % (self.total + 1e-9)),
                 "line": [[round(float(v), 3) for v in q] for q in p], "bridges": [[round(float(u), 2), round(float(v), 2)] for u, v in bridges if v - u > 0.05],
                 "tunnels": [self._tunnel(a, round(float(u), 2), round(float(v), 2)) for u, v in tunnels if v - u > 0.05],
                 "points": [[round(float(v), 2) for v in q] for q in points], "start": start, "end": end}

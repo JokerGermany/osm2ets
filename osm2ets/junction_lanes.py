@@ -230,7 +230,9 @@ class Traffic:
     @staticmethod
     def _closed(shape: Shape, m: Mouth) -> bool:
         node = m.edge.a if m.sign > 0 else m.edge.b
-        return m.edge.street.road["highway"] != "motorway" and any(node in (b.edge.a, b.edge.b) and barred(m.edge, b.edge) for b in shape.bands)
+        if m.edge.street.road.get("closed"):         # gesperrt: kein Verkehr hinein, außer alle sind es
+            return not all(b.edge.street.road.get("closed") for b in shape.bands)
+        return m.edge.street.road["highway"] != "motorway" and any(node in (b.edge.a, b.edge.b) and not b.edge.street.road.get("closed") and barred(m.edge, b.edge) for b in shape.bands)
 
     def turns(self, i: int) -> tuple | None:
         """Richtungen der Spuren an einem Arm aus ``turn:lanes``."""

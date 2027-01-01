@@ -163,6 +163,8 @@ Dieselben Regeln für alle Straßen, ohne Sonderfälle:
   Spur wohin führt, und malt die Pfeile. Hinter Linksabbiegespuren und im Keil an Aus- und Einfahrten liegen Sperrflächen. Auf Brücken bekommen sie einen eigenen Überbau aus Beton in ihrer Breite, in Tunneln eine ebenso breite Röhre.
 - **Fuß- und Radwege**: befestigt 3 m breit (`un11_sw`), sonst als 1,2 m breiter Erdpfad (`look29`); nicht auf Karte und Navi. Über
   Brücken führt sie die schmale Straße `ger4`, für Wege gibt es keinen Überbau. Setzt eine solche Brücke eine Straße fort, sind beide verbunden.
+- **Gesperrte Straßen**: Wo OSM Kraftfahrzeuge ausschließt (`motorcar`, `motor_vehicle`, `vehicle` oder `access` mit `no`, `agricultural`, `forestry`; Fuß- und Radwege immer), fährt
+  kein KI-Verkehr, das Navi meidet die Straße, und an Kreuzungen führt keine Fahrlinie hinein. `private` zählt nicht dazu.
 - **Wechsel des Belags**: Wo Asphalt, Schotter und Erde ineinander übergehen, liegt ein Prefab mit Bruchkante, auch mitten auf der Strecke.
 - **Kreuzungen**: eine Regel für alle, siehe [docs/junctions.md](docs/junctions.md) (englisch). Jede Kreuzung wird ein eigenes Prefab, geformt von den
   Straßen, die sich dort treffen; alle gehen ohne Knick daraus hervor. Das Verfahren und der erste Code stammen von [mattpadge](https://github.com/ffcro3)

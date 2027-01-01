@@ -100,6 +100,15 @@ def _extra(lanes, through: int, placement) -> int:
     return max(0, int(lanes) - through) if placement and str(lanes or "").isdigit() else 0
 
 
+def closed(t) -> bool:
+    """Ist der Weg für Kraftfahrzeuge gesperrt? Es gilt die genaueste Angabe; land- und forstwirtschaftlicher Verkehr allein zählt als gesperrt, ``private`` nicht.
+    Fuß-, Rad- und Reitwege sind es ohne Freigabe immer."""
+    tag = next((t.get(k) for k in ("motorcar", "motor_vehicle", "vehicle") if t.get(k)), None)
+    if tag is None and t.get("highway") in FOOTWAYS:
+        return True
+    return {v.strip() for v in (tag or t.get("access") or "yes").split(";")} <= {"no", "agricultural", "forestry", "emergency"}
+
+
 def _count(v) -> int:
     return int(v) if str(v or "").isdigit() else 0
 
@@ -168,7 +177,7 @@ class _Reader(osmium.SimpleHandler):
             refs.reverse()
         self.ways.append({"id": w.id, "highway": hw, "ref": t.get("ref"), "refs": refs, "ll": pts,
                           "lanes": lanes, "extra": extra, "oneway": oneway, "ring": ring,
-                          "type": kind, "wide": wide, "turns": turns,
+                          "type": kind, "wide": wide, "turns": turns, "closed": closed(t),
                           "skip": any(t.get(k) in v for k, v in self.skip.get(hw, {}).items()),
                           "bridge": t.get("bridge") not in (None, "no"), "paved": paved, "ground": ground, "maxheight": t.get("maxheight"),
                           "tunnel": hw not in DIVIDED and t.get("tunnel") == "yes"})
@@ -462,7 +471,7 @@ def _straight_chains(ways: list) -> list:
     Nummer und Bauart fort (höchstens 45° Knick), auch wenn dort andere abzweigen; treffen sich nur zwei, auch um die Ecke.
     Einbahnstraßen nur in Fahrtrichtung."""
     def fits(a, b):
-        return a[0] is not b[0] and all(a[0][k] == b[0][k] for k in ("highway", "ref", "oneway", "lanes", "paved", "ground")) \
+        return a[0] is not b[0] and all(a[0][k] == b[0][k] for k in ("highway", "ref", "oneway", "lanes", "paved", "ground", "closed")) \
             and (not a[0]["oneway"] or a[1] != b[1])
     at: dict = {}
     for w in ways:
@@ -1005,7 +1014,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
                 if b[1] - b[0] > 4 * LANDING:
                     b[0] += LANDING / sh * (np.hypot(*(line[0] - x)) < 1 and b[0] < 1)
                     b[1] -= LANDING / sh * (np.hypot(*(line[-1] - x)) < 1 and b[1] > s[-1] - 1)
-        road = {"chain": number, "osm": [c["id"] for c in chain], "highway": w["highway"], "ref": w["ref"], "type": w["type"], "lanes": w["lanes"],
+        road = {"chain": number, "osm": [c["id"] for c in chain], "highway": w["highway"], "ref": w["ref"], "type": w["type"], "lanes": w["lanes"], "closed": w["closed"],
                 "oneway": w["oneway"], "half": TYPES[w["type"]].half, "rim": TYPES[w["type"]].rim, "ways": chain, "bridges": bridges,
                 "tunnels": [[float(on[a]), float(on[b])] for a, b in _runs(seg[:, 2])]}
         h = height(line, bridges, road, refs, on)

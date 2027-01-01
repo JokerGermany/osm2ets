@@ -33,6 +33,7 @@ The method and the first code for it (grouping, cutting, permitted movements, co
    since a dead lane stops the traffic behind it.
    Service roads that meet a motorway (emergency and maintenance access) join its surface, but without driving lines: only slip roads carry
    traffic onto a motorway. Its edge line runs on past them.
+   Roads closed to motor vehicles join the surface in the same way, without driving lines.
    `turn:lanes` decides which lane leads where: each turn belongs to the exit closest to its direction, lanes that turn together stay in order. The tag counts
    at the junction where it ends, not at side roads before it. The junction then reaches 28 m further into that road and shows two rows of arrows.
    Behind a lane that only turns left, the lane ahead runs straight on for up to 14 m and then returns over 32 m; the space beside the oncoming lane is hatched. The gore between
