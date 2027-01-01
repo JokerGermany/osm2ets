@@ -37,7 +37,8 @@ public static class MapWriter
         infos.Add($"Kreuzungen: {sites.Count} eigene Prefabs mit {sites.Sum(s => s.Entry.Nodes.Count)} Mündungen und {sites.Sum(s => s.Entry.Curves.Count)} Fahrlinien" +
                   Kinds(sites.GroupBy(s => s.Entry.Nodes.Count).ToDictionary(g => $"{g.Key} Arme", g => (float)g.Count())));
         grid.Post = roads.Fill;
-        var tf = TerrainFill.Build(map, grid, [.. water.ZoneRects(), .. waterways.ZoneRects(), .. roads.ZoneRects()]);
+        var ground = new Landcover.Index(input.Landcover);
+        var tf = TerrainFill.Build(map, grid, [.. water.ZoneRects(), .. waterways.ZoneRects(), .. roads.ZoneRects()], ground.EdgeIn);
         grid.Post = roads.Ground;
         infos.Add($"Gelände: {tf.Items} Stücke in {tf.Rows} Reihen, {tf.AreaKm2:0.0} km², offen {tf.Uncovered:P2}" +
                   (tf.Mismatch > 0 ? $", {tf.Mismatch} Seiten mit unerwartetem Raster (bleiben eben)" : ""));
@@ -51,7 +52,7 @@ public static class MapWriter
                   Kinds(wr.ByKind.ToDictionary(kv => kv.Key, kv => (float)kv.Value)));
         var sk = TerrainSkirts.Apply(map, TerrainFill.Material());
         infos.Add($"Geländestufen: {sk.Items} Böschungen auf {sk.Metres:0} m, höchste Stufe {sk.Highest:0.0} m; {TerrainSkirts.Linings.Items} Unterlagen");
-        var lc = Landcover.Apply(map, input.Landcover);
+        var lc = Landcover.Apply(map, ground);
         infos.Add($"Bodenmaterial: {lc.Quads} Vierecke in {input.Landcover.Count} Flächen{Kinds(lc.ByKind.ToDictionary(kv => kv.Key, kv => (float)kv.Value))}");
         var fr = Forests.Apply(map, input, grid.HeightAt, Closed);
         infos.Add($"Wälder: {fr.Forests} Flächen, {fr.EdgeKm:0.0} km Waldrand, {fr.Items} Kurven in {fr.Rows} Reihen; " +

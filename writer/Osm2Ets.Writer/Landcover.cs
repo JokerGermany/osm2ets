@@ -12,7 +12,8 @@ namespace Osm2Ets.Writer;
 /// terrain_material.base_share.sii): je Acker ein Bild (Weizen grün/jung/reif, Stoppeln, Mais, Raps, grünes
 /// Feld, gepflügt, Reihenkultur) nach crop=* oder – ohne Angabe – fest nach der OSM-Kennung gestreut. Furchen und Pflanzreihen (Äcker, Obst- und
 /// Rebanlagen, Baumschulen) folgen der Längsseite der Fläche (Materialdrehung je Geländeseite).
-/// Gemalt wird je Quad des Geländes nach seiner Mitte; in Überschneidungen gilt die kleinere Fläche. Reihenfolge der
+/// Gemalt wird je Quad des Geländes nach seiner Mitte; in Überschneidungen gilt die kleinere Fläche. Vorher rücken die
+/// Eckpunkte an einer Flächengrenze auf den Umriss (<see cref="Snap"/>), damit der Rand nicht im Raster springt. Reihenfolge der
 /// Quads: Spalte für Spalte, je Spalte die Reihen nach außen.
 /// Ungeprüft: Aussehen der Materialien, Richtung der Materialdrehung (OSM2ETS_FIELD_ROT_SIGN=-1 dreht andersherum,
 /// OSM2ETS_FIELD_ROT_OFFSET=90 quer), dass die gemeinsamen Materialien im Grundspiel ohne DLC vorhanden sind.
@@ -107,7 +108,9 @@ public static class Landcover
     public sealed class Index
     {
         const float Cell = 100f;
+        const float EdgeCell = 4f;
         readonly Dictionary<(int, int), List<Poly>> cells = [];
+        readonly HashSet<(int, int)> edges = [];
         public int Count { get; }
         /// <summary>Äcker je Feldbild.</summary>
         public readonly Dictionary<string, int> Fields = [];
@@ -136,9 +139,31 @@ public static class Landcover
                         if (!cells.TryGetValue((i, j), out var l)) cells[(i, j)] = l = [];
                         l.Add(poly);
                     }
+                foreach (var ring in inner.Prepend(o))
+                    for (int i = 0, j = ring.Length - 1; i < ring.Length; j = i++)
+                    {
+                        int n = (int)(Vector2.Distance(ring[i], ring[j]) / (EdgeCell / 2)) + 1;
+                        for (int k = 0; k < n; k++) { var p = Vector2.Lerp(ring[j], ring[i], k / (float)n); edges.Add(((int)MathF.Floor(p.X / EdgeCell), (int)MathF.Floor(p.Y / EdgeCell))); }
+                    }
                 Count++;
             }
             foreach (var l in cells.Values) l.Sort((a, b) => a.Area.CompareTo(b.Area));   // kleinste zuerst
+        }
+
+        /// <summary>Läuft eine Flächengrenze durch das Rechteck (auf <see cref="EdgeCell"/> genau)?</summary>
+        public bool EdgeIn(float x0, float x1, float z0, float z1)
+        {
+            for (int i = (int)MathF.Floor(x0 / EdgeCell); i <= (int)MathF.Floor(x1 / EdgeCell); i++)
+                for (int j = (int)MathF.Floor(z0 / EdgeCell); j <= (int)MathF.Floor(z1 / EdgeCell); j++)
+                    if (edges.Contains((i, j))) return true;
+            return false;
+        }
+
+        /// <summary>Liegen zwei Punkte in Flächen mit demselben Boden (oder beide in keiner)?</summary>
+        internal bool Same(Vector2 a, Vector2 b)
+        {
+            Poly? p = At(a), q = At(b);
+            return ReferenceEquals(p, q) || p is not null && q is not null && p.Mat == q.Mat && p.Angle.Equals(q.Angle);
         }
 
         static float Signed(Vector2[] r)
@@ -178,9 +203,8 @@ public static class Landcover
 
     /// <summary>Quads des Geländes nach der Bodenbedeckung bemalen. Nach dem Formen des Geländes aufrufen (die Quad-Ecken stehen
     /// dann in den Offsets).</summary>
-    public static Result Apply(Map map, IEnumerable<LandcoverEntry> entries)
+    public static Result Apply(Map map, Index ix)
     {
-        var ix = new Index(entries);
         int quads = 0, rotated = 0;
         var byKind = new Dictionary<string, int>();
         if (ix.Count > 0)
@@ -190,31 +214,95 @@ public static class Landcover
         if (ix.Count > 0)
             foreach (var r in map.MapItems.Values.OfType<Road>())
                 foreach (var side in new[] { r.Left.Terrain, r.Right.Terrain })
-                    Paint(side, r.Node.Position, Dir(r.Node.Position, r.ForwardNode.Position), ix, byKind, ref quads, ref rotated);
+                    Paint(side, r.Node.Position, Dir(r.Node.Position, r.ForwardNode.Position), ix, byKind, ref quads, ref rotated, true);
         if (ix.Count > 0)
             foreach (var p in map.MapItems.Values.OfType<Prefab>())
-                foreach (var side in p.PrefabNodes) Paint(side.Terrain, p.Nodes[0].Position, float.NaN, ix, byKind, ref quads, ref rotated);
+                foreach (var side in p.PrefabNodes) Paint(side.Terrain, p.Nodes[0].Position, float.NaN, ix, byKind, ref quads, ref rotated, true);
         return new Result(quads, byKind, ix.Fields, rotated);
     }
 
     /// <summary>Richtung eines Elements (Anfangs- zum Endknoten) in Grad, x-z-Ebene.</summary>
     static float Dir(Vector3 a, Vector3 b) => MathF.Atan2(b.Z - a.Z, b.X - a.X) * 180f / MathF.PI;
 
+    /// <summary>Grasstreifen zwischen Fahrbahnrand und Fläche, die schmaler sind (m), bekommen den Boden der Fläche: So genau ist OSM nicht.</summary>
+    public const float Sliver = 3f;
+
+    /// <summary>
+    /// Eckpunkte auf die Flächengrenzen rücken: Liegen die beiden Enden einer Rasterkante auf verschiedenem Boden, wandert das nähere
+    /// Ende auf die Grenze. Es bleibt dabei auf der Kante, das Gelände behält also seine Form. Fest bleiben die Enden des Stücks
+    /// (Anschluss ans nächste) und bei Straßen und Kreuzungen der Innen- und der Außenrand.
+    /// </summary>
+    static void Snap(TerrainQuadData q, Dictionary<(int, int), Vector3> at, bool strip, Index ix)
+    {
+        static Vector2 Flat(Vector3 v) => new(v.X, v.Z);
+        float x0 = at.Values.Min(p => p.X), x1 = at.Values.Max(p => p.X), z0 = at.Values.Min(p => p.Z), z1 = at.Values.Max(p => p.Z);
+        if (!ix.EdgeIn(x0, x1, z0, z1)) return;
+        var old = new Dictionary<(int, int), Vector3>(at);
+        // Umlaufsinn und Form der vier Vierecke um einen Punkt: keins darf umklappen
+        bool Sound(int i, int j)
+        {
+            for (int a = Math.Max(0, i - 1); a <= Math.Min(q.Cols - 1, i); a++)
+                for (int b = Math.Max(0, j - 1); b <= Math.Min(q.Rows - 1, j); b++)
+                {
+                    (int, int)[] c = [(a, b), (a + 1, b), (a + 1, b + 1), (a, b + 1)];
+                    if (!c.All(at.ContainsKey)) return false;
+                    float Cross(Dictionary<(int, int), Vector3> m, int k)
+                    {
+                        Vector2 u = Flat(m[c[(k + 1) % 4]]) - Flat(m[c[k]]), v = Flat(m[c[(k + 2) % 4]]) - Flat(m[c[(k + 1) % 4]]);
+                        return u.X * v.Y - u.Y * v.X;
+                    }
+                    for (int k = 0; k < 4; k++) if (Cross(at, k) * MathF.Sign(Cross(old, k)) < 0.05f) return false;
+                }
+            return true;
+        }
+        for (int j = strip ? 1 : 0; j <= (strip ? q.Rows - 1 : q.Rows); j++)
+            for (int i = 1; i < q.Cols; i++)
+            {
+                if (!old.TryGetValue((i, j), out var p)) continue;
+                float best = 0.5f; Vector3 to = p;
+                foreach (var (di, dj) in new[] { (-1, 0), (1, 0), (0, -1), (0, 1) })
+                {
+                    if (dj != 0 && (j == 0 || j == q.Rows)) continue;           // Mittellinie und Außenrand nur längs
+                    if (!old.TryGetValue((i + di, j + dj), out var n) || ix.Same(Flat(p), Flat(n))) continue;
+                    float a = 0, b = 1;
+                    for (int k = 0; k < 9; k++) { float c = (a + b) / 2; if (ix.Same(Flat(p), Flat(Vector3.Lerp(p, n, c)))) a = c; else b = c; }
+                    if (b <= best) { best = b; to = Vector3.Lerp(p, n, b); }
+                }
+                if (to == p) continue;
+                at[(i, j)] = to;
+                if (!Sound(i, j)) at[(i, j)] = p;
+            }
+    }
+
     /// <param name="dir">Richtung des Elements; NaN: ohne Drehung (Ränder der Kreuzungen laufen im Bogen).</param>
-    static void Paint(EdgeTerrain side, Vector3 origin, float dir, Index ix, Dictionary<string, int> byKind, ref int painted, ref int rotated)
+    static void Paint(EdgeTerrain side, Vector3 origin, float dir, Index ix, Dictionary<string, int> byKind, ref int painted, ref int rotated, bool strip = false)
     {
         var q = side.QuadData;
         // Wasser hat ein anderes Grundmaterial
         if (side.Size <= 0 || q.Offsets.Count == 0 || q.Quads.Count != q.Cols * q.Rows || q.BrushMaterials[0].Name != new Token(Default)) return;
         var at = new Dictionary<(int, int), Vector3>(q.Offsets.Count);
         foreach (var o in q.Offsets) at[(o.X, o.Y)] = origin + o.Data;       // Weltachsen ab Anfangsknoten
+        // Reihe 0 setzt das Spiel an den Modellrand, sie steht nicht in den Daten; die ersten beiden Reihen sind gleich breit
+        if (strip)
+            for (int i = 0; i <= q.Cols; i++)
+                if (!at.ContainsKey((i, 0)) && at.TryGetValue((i, 1), out var p1) && at.TryGetValue((i, 2), out var p2)) at[(i, 0)] = 2 * p1 - p2;
+        Snap(q, at, strip, ix);
+        for (int k = 0; k < q.Offsets.Count; k++) q.Offsets[k] = q.Offsets[k] with { Data = at[(q.Offsets[k].X, q.Offsets[k].Y)] - origin };
         for (int i = 0; i < q.Cols; i++)
+        {
+            (string Kind, Token Mat, float Angle)? first = null; int rows = 0;      // Boden bis Sliver vom Fahrbahnrand und die Grasreihen davor
+            if (strip && at.TryGetValue((i, 0), out var rim))
+                for (; rows < q.Rows && first is null; rows++)
+                {
+                    if (!at.TryGetValue((i, rows), out var u) || !at.TryGetValue((i + 1, rows + 1), out var v) || Vector3.Distance(rim, u) > Sliver) break;
+                    var mid = (u + v) / 2; first = ix.MaterialAt(new Vector2(mid.X, mid.Z));
+                }
             for (int j = 0; j < q.Rows; j++)
             {
                 if (!at.TryGetValue((i, j), out var p00) || !at.TryGetValue((i + 1, j), out var p10) ||
                     !at.TryGetValue((i, j + 1), out var p01) || !at.TryGetValue((i + 1, j + 1), out var p11)) continue;
                 var c = (p00 + p10 + p01 + p11) / 4;
-                if (ix.MaterialAt(new Vector2(c.X, c.Z)) is not { } m) continue;
+                if ((ix.MaterialAt(new Vector2(c.X, c.Z)) ?? (j < rows ? first : null)) is not { } m) continue;
                 int k = i * q.Rows + j;
                 var quad = q.Quads[k];
                 if (quad.MainMaterial != 0) continue;       // schon bemalt (Grund im Wasser)
@@ -236,5 +324,6 @@ public static class Landcover
                 if (rot != 0) rotated++;
                 byKind[m.Kind] = byKind.GetValueOrDefault(m.Kind) + 1;
             }
+        }
     }
 }

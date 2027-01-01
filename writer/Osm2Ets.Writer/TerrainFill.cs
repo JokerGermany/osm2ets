@@ -31,7 +31,9 @@ public static class TerrainFill
     public sealed record Result(int Items, int Rows, double AreaKm2, int Mismatch, double Uncovered);
 
     /// <param name="zones">Rechtecke mit feinen Reihen; Fine: 2-m- statt 4-m-Raster längs.</param>
-    public static Result Build(Map map, TerrainGridEntry grid, IReadOnlyList<(Vector2 Min, Vector2 Max, bool Fine)> zones)
+    /// <param name="edgeIn">Läuft durch das Rechteck x0, x1, z0, z1 eine Grenze des Bodenmaterials? Dann 4-m- statt 16-m-Raster längs.</param>
+    public static Result Build(Map map, TerrainGridEntry grid, IReadOnlyList<(Vector2 Min, Vector2 Max, bool Fine)> zones,
+                               Func<float, float, float, float, bool>? edgeIn = null)
     {
         float x0 = (float)grid.Origin[0], z0 = (float)grid.Origin[1];
         float x1 = x0 + (float)grid.Cell * (grid.Nx - 1), z1 = z0 + (float)grid.Cell * (grid.Nz - 1);
@@ -135,7 +137,7 @@ public static class TerrainFill
                         var (fx, fl, fr) = run[0]; var (lx, ll, lr) = run[^1];
                         if (Free(fx - pad, z)) run.Insert(0, (fx - pad, fl, fr));
                         if (Free(lx + pad, z)) run.Add((lx + pad, ll, lr));
-                        items += Emit(map, grid, run, z, material, zonePass, fineCells, ref area, ref mismatch, (xa, xb, l, r) =>
+                        items += Emit(map, grid, run, z, material, zonePass, fineCells, edgeIn, ref area, ref mismatch, (xa, xb, l, r) =>
                         {
                             Cover(xa, xb, z - l + 2, z + r - 2);
                             Mark2(full, xa, xb, z - l, z + r);
@@ -190,7 +192,7 @@ public static class TerrainFill
     /// <summary>Reihe in Stücke teilen und setzen. Knoten gierig so weit wie möglich: Höhe linear (±<see cref="MaxBend"/>), Breiten fast
     /// gleich, höchstens <see cref="MaxPiece"/> m. In Wasserzonen ohne Höhenprüfung: ihre Form geben die Höhenpunkte aller Zeilen vor.</summary>
     private static int Emit(Map map, TerrainGridEntry grid, List<(float X, float L, float R)> run, float z, Token material, bool zonePiece,
-                            HashSet<(int, int)> fineCells, ref double area, ref int mismatch, Action<float, float, float, float> placed)
+                            HashSet<(int, int)> fineCells, Func<float, float, float, float, bool>? edgeIn, ref double area, ref int mismatch, Action<float, float, float, float> placed)
     {
         var h = run.Select(p => grid.HeightAt(p.X, z)).ToArray();
         // an den verlängerten Enden kann das Raster fehlen
@@ -237,7 +239,7 @@ public static class TerrainFill
             // flaches Feld braucht keine feinen Quads; ein Stück kürzer als die Schrittweite zeichnet das Spiel als schwarze
             // Fläche („Terrain item is too short“)
             float len = pb.X - pa.X;
-            float step = !zonePiece ? 16 : InCells(fineCells, pa.X, pb.X, z - l, z + r) ? 2 : 4;
+            float step = !zonePiece ? edgeIn?.Invoke(pa.X, pb.X, z - l, z + r) == true ? 4 : 16 : InCells(fineCells, pa.X, pb.X, z - l, z + r) ? 2 : 4;
             if (len < step) step = len < 4 ? 2 : 4;
             t.StepSize = step == 2 ? StepSize.Meters2 : step == 4 ? StepSize.Meters4 : StepSize.Meters16;
             t.Recalculate();

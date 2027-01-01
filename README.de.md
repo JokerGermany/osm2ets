@@ -199,6 +199,7 @@ geht es höchstens 100 m weiter, Stücke unter 50 m entfallen.
   Einzelbäume nach `genus`, `leaf_type` und `height`.
 - **Bodenmaterial** (`Landcover.cs`): überall Gras, in OSM-Flächen das passende Material; Äcker nach `crop`, sonst fest nach der
   OSM-Kennung gestreut, Furchen entlang der Längsseite.
+  Eckpunkte des Geländes rücken auf den Umriss der Flächen; Grasstreifen unter 3 m neben Straßen werden geschlossen.
 
 Aussehen der Materialien, Wasserfarben und Tiefen sind Annahmen und teils nicht im Spiel geprüft.
 

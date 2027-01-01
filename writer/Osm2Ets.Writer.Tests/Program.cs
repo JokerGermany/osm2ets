@@ -23,6 +23,7 @@ var tests = new List<(string Name, Action Body)>
     ("Brücken: Überbau und Geländer, kurze in einem Stück, lange nur an den Enden mit Widerlager", BridgeBodies),
     ("Brücken: Durchfahrt frei, Stützen in gleichen Feldern neben den unteren Wegen", BridgePassage),
     ("Straßen: Landstraße, schmale Straße und Feldweg; unter einer Brücke frei und mit beiden Banketten", RoadBelowBridge),
+    ("Geländematerial: Eckpunkte auf dem Umriss, kein Grasstreifen neben der Straße", LandcoverEdges),
     ("Straßen: Knoten bleiben nach vielen Durchläufen auf der Linie (TieredPGO muss aus sein)", NodesStayOnLine),
     ("Kreuzungen: Lage nach der Formel des Spiels, Knoten wie in der SCS-Karte, jede Straße hängt an ihrer Mündung", JunctionsInMap),
     ("Kreuzungen: Gelände am Rand auf Höhe der Fläche, nie darüber, ohne Lücke bis ins Raster", JunctionTerrain),
@@ -238,7 +239,7 @@ static void LandcoverPaint()
             new LandcoverEntry { Osm = "w3", Kind = "nursery", Outer = [[70, 0], [90, 0], [90, 30], [70, 30]], Angle = -90 },
         ],
     };
-    var r = Landcover.Apply(map, input.Landcover);
+    var r = Landcover.Apply(map, new Landcover.Index(input.Landcover));
     string corn = Landcover.FieldLooks.First(f => f.Name == "corn").Material;
     var L = t.Left.Terrain.QuadData; var R = t.Right.Terrain.QuadData;
     Check(L.BrushMaterials[0].Name.ToString() == Landcover.Default && R.BrushMaterials[0].Name.ToString() == Landcover.Default, "Grundmaterial");
@@ -538,6 +539,38 @@ static void RoadBelowBridge()
                 Check(g.At(p) is { } y && y < q[1] + 0.02, $"{type}: Gelände {g.At(p) - q[1]:0.00} m über der Fahrbahn bei {p}");
             }
     }
+}
+
+static void LandcoverEdges()
+{
+    // Gelände: Quads 10 × 10 m, der Acker endet bei x = 33 → Spalte 3 rückt von 30 auf 33, die Enden des Stücks bleiben.
+    // Straße: Reihe 0 fehlt in den Daten, der Acker beginnt 1,8 m neben dem Fahrbahnrand → trotzdem kein Grasstreifen.
+    var map = new Map();
+    var t = Terrain.Add(map, new Vector3(0, 0, 0), new Vector3(100, 0, 0), TerrainFill.Material(), 40, 40);
+    var road = Road.Add(map, new Vector3(0, 0, 200), new Vector3(100, 0, 200), "ger1", 10, 10);
+    foreach (var (side, from, sign) in new[] { (t.Left.Terrain, 0, -1f), (t.Right.Terrain, 0, 1f), (road.Left.Terrain, 1, -1f), (road.Right.Terrain, 1, 1f) })
+    {
+        var q = side.QuadData;
+        side.Size = 40; q.Cols = 10; q.Rows = 4;
+        q.BrushMaterials = [new Material(Landcover.Default)];
+        q.Quads = Enumerable.Range(0, 40).Select(_ => new TerrainQuad()).ToList();
+        q.Offsets.Clear();
+        float[] at = from == 0 ? [0, 10, 20, 30, 40] : [5, 6, 7, 8, 15];
+        for (int i = 0; i <= 10; i++)
+            for (int j = from; j <= 4; j++)
+                q.Offsets.Add(new VertexData { X = (ushort)i, Y = (ushort)j, Data = new Vector3(10 * i, 0, sign * at[j]) });
+    }
+    Landcover.Apply(map, new Landcover.Index([
+        new LandcoverEntry { Osm = "w1", Kind = "farmyard", Outer = [[-5, -60], [33, -60], [33, 60], [-5, 60]] },
+        new LandcoverEntry { Osm = "w2", Kind = "farmyard", Outer = [[-5, 206.8], [105, 206.8], [105, 260], [-5, 260]] },
+    ]));
+    var L = t.Left.Terrain.QuadData;
+    Vector3 P(TerrainQuadData q, int i, int j) => q.Offsets.First(o => o.X == i && o.Y == j).Data;
+    for (int j = 0; j <= 4; j++) Check(MathF.Abs(P(L, 3, j).X - 33) < 0.1f && P(L, 0, j).X == 0 && P(L, 10, j).X == 100, $"Spalte 3 bei {P(L, 3, j)}");
+    Check(L.Quads[2 * 4].MainMaterial != 0 && L.Quads[3 * 4].MainMaterial == 0, "Grenze bei x = 33");
+    var R = road.Right.Terrain.QuadData;
+    Check(Enumerable.Range(0, 40).All(k => R.Quads[k].MainMaterial != 0), "Grasstreifen neben der Straße");
+    Check(R.Offsets.All(o => o.Y > 0) && road.Left.Terrain.QuadData.Quads.All(q => q.MainMaterial == 0), "Straße links bleibt Gras");
 }
 
 static void NodesStayOnLine()

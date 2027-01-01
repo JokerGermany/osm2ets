@@ -199,6 +199,7 @@ most 100 m away, parts below 50 m are left out.
   empty. Single trees by `genus`, `leaf_type` and `height`.
 - **Ground material** (`Landcover.cs`): grass everywhere, the matching material inside OSM areas; fields by `crop`, otherwise fixed
   by OSM id, furrows along the long side.
+  Terrain vertices are moved onto the outline of each area, and grass strips narrower than 3 m beside a road are closed.
 
 The look of materials, water colours and depths are assumptions and partly untested in the game.
 
