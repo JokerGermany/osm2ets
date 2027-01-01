@@ -75,6 +75,7 @@ STUB = 2.0               # kürzere Wegenden, die zwei Wege sich teilen, entfall
 JOIN = 4.0               # so nah liegen die Enden zweier Straßen, die ineinander übergehen (Spielmeter)
 SHOULDER = 1.0           # Bankett (Spielmeter)
 ZONE = 3.0               # so weit neben der anderen Fahrbahn gilt die volle lichte Höhe (Spielmeter)
+ONTO, LIFT = 1.0, 0.02   # so weit darf ein schräger Weg auf die Fahrbahn reichen, an der er endet; so viel liegt er dort über dem Bankett (Spielmeter)
 LANDING = 5.0            # so weit liegt eine Brücke, an die ein schmaler Weg stößt, am Ende auf dem Boden auf (Echtmeter)
 HELD = 25.0              # so weit vor einer Brücke drückt eine Straße daneben den Weg nicht hinab (Echtmeter)
 EMBANKMENT_SIDE = 12.0   # so weit neben ihr zeigt das Geländemodell ihren Damm (Echtmeter)
@@ -584,6 +585,28 @@ def _pieces(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
                 if np.hypot(*v) < JOIN and out @ r.dir[k] * sign > straight and abs(v[0] * out[1] - v[1] * out[0]) < aside:
                     return r.x[k], float(r.y[k])
         return None, None
+
+    def to_edge(r, on, a, b, here):
+        """Wo ein Weg auf der Fahrbahn der anderen Straße liegt: bis ihre Kante auch seine Ecken erreicht, die Mitte höchstens ``ONTO`` weit darüber."""
+        rim = 1.0 if isinstance(r, Area) else r.road["rim"]
+        on = np.array([r.on(x[a:b] + w * n[a:b], -rim)[0] for w in (-t.left, 0.0, t.right)])
+        runs = [(i, j) for i, j in _runs(on[1]) if (here > at[a + i] - 1).any() and (here < at[a + j - 1] + 1).any()]
+        if not runs:
+            return a, b
+        i, j = runs[0][0], runs[-1][1]
+        more = int(ONTO / max(step, 1e-9))
+        first = next((m for m in range(i, min(i + more, j - 1)) if on[:, m].all()), min(i + more, (i + j) // 2))
+        last = next((m for m in range(j - 1, max(j - 1 - more, i), -1) if on[:, m].all()), max(j - 1 - more, (i + j) // 2))
+        return a + (first + 1 if a > 0 else 0), a + last if b < len(x) else b
+
+    crossed = np.zeros(len(at), bool)
+    shared: set = set()                              # Knoten, die dieser Weg mit einer Straße teilt
+    if not t.drive:
+        for r in (built[k] for k in near):
+            if isinstance(r, Area):
+                crossed |= r.on(x)[0]
+            else:
+                shared |= set(r.refs)
     for k in near:
         r = built[k]
         wide, on = cover(r, t.rim, 0.3)
@@ -591,6 +614,8 @@ def _pieces(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
             continue
         tight = None
         joints = s[[int(ref) in r.refs for ref in refs]]
+        if not t.drive and isinstance(r, Area):
+            joints = s[[int(ref) in r.refs or int(ref) in shared and inside for ref, inside in zip(refs, r.on(p)[0])]]
         for a, b in _runs(wide):
             reach = r.half + t.half + 5
             here = joints[(joints > at[a] - reach) & (joints < at[b - 1] + reach)]
@@ -603,7 +628,11 @@ def _pieces(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
                     cut[a:b][at[a:b] < here[0]] = k
                 continue
             if len(here):
-                cut[a:b] = k
+                if t.drive:
+                    cut[a:b] = k
+                else:                               # Wege laufen über das Bankett bis an die Fahrbahn; in einer Kreuzung zählt deren Form, nicht die der Straßen
+                    a, b = to_edge(r, on, a, b, here)
+                    cut[a:b][~crossed[a:b] | isinstance(r, Area)] = k
                 continue
             other = np.concatenate([r.level[i[a:b][o[a:b]]] for o, i in on]) != 0
             if other.all() != off[a:b].all():
@@ -629,7 +658,7 @@ def _pieces(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
             own = refs[0 if i == 0 else -1] if i in (0, len(x) - 1) else -1
             crossing = by < 0 and any(int(own) in built[k].refs and _meets(way, built[k]) for k in near)
             if by >= 0:
-                y = float(built[by].y[built[by].tree.query(x[i])[1]])
+                y = float(built[by].y[built[by].tree.query(x[i])[1]]) + (0.0 if t.drive else LIFT)
             elif i in (0, len(x) - 1) and not crossing:                 # geht hier in eine andere über
                 far = [(*built[k].tree.query(x[i]), k) for k in near]
                 if far and min(far)[0] < 2:

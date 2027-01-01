@@ -91,4 +91,4 @@ into the junction, road or neighbouring junction, edge of the terrain), `rim`, `
   terrain and change exactly at the abutments or portals, 8 m beyond the ends in OSM. A helper line (`roads[]` with `ghost`) carries the rest: the writer builds the deck along it
   (`Decks.cs`, a concrete slab with kerbs, railings and abutments as wide as the road), the tube (`Tunnels.cs`), the pillars and the cut below. At a loose end the prefab reaches
   the end of the road and has an unconnected node there (`free`). Only where another carriageway overlaps the loose end does the most similar template remain.
-- Foot paths and cycle paths end beside the road, without a junction. A path bridge that goes on from the end of a road is built as a narrow road and joined to it.
+- Foot paths, cycle paths and trails run over the verge up to the asphalt and end there, without a junction. A path bridge that goes on from the end of a road is built as a narrow road and joined to it.

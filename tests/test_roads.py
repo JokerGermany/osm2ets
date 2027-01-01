@@ -253,6 +253,18 @@ def test_path_bridge_goes_on_from_the_road(tmp_path, profile):
         assert math.dist(p[::2], q[::2]) < 0.05 and abs(p[1] - q[1]) < 0.3          # auf ebenem Gelände steigt er steil zur Brücke, die Glättung gibt etwas nach
 
 
+def test_path_reaches_the_asphalt(tmp_path, profile):
+    """Ein Weg endet an der Fahrbahn, nicht schon am Bankett, auch schräg und an der Ecke einer Kreuzung."""
+    nodes = {1: pt(-200, 0), 2: pt(0, 0), 3: pt(200, 0), 4: pt(0, -200), 5: pt(-100, 0), 6: pt(-40, 90), 7: pt(60, 90), 8: pt(100, 0), 9: pt(100, 90)}
+    road, path = {"highway": "residential"}, {"highway": "path"}
+    m = _build(tmp_path, profile, nodes, [(1, [1, 5, 2, 8, 3], road), (2, [2, 4], road), (3, [5, 6], path), (4, [2, 7], path), (5, [8, 9], path)])
+    (x0, _, z0), (x1, _, z1) = (f([p for r in _by(m, 1) for p in r["line"]]) for f in (min, max))
+    for i in (3, 4, 5):
+        (r,) = _by(m, i)
+        gap, y = min((abs((x1 - x0) * (z - z0) - (z1 - z0) * (x - x0)) / math.hypot(x1 - x0, z1 - z0), y) for x, y, z in (r["line"][0], r["line"][-1]))
+        assert 1.1 < gap < 2.45 and y > 0                                      # Fahrbahn 2,4 m breit je Seite, höchstens gut 1 m darauf; knapp über dem Bankett
+
+
 def test_what_counts_as_closed():
     for tags, want in (({}, False), ({"motor_vehicle": "no"}, True), ({"vehicle": "no", "motor_vehicle": "yes"}, False), ({"access": "no"}, True), ({"access": "private"}, False),
                        ({"access": "no", "motor_vehicle": "destination"}, False), ({"vehicle": "agricultural;forestry"}, True), ({"vehicle": "destination;agricultural"}, False),
