@@ -337,6 +337,11 @@ def _terrain(rims: list, roads: list, local) -> dict:
     return {"terrain": local(np.array(points)), **({"gaps": gaps} if gaps else {})}
 
 
+def _both(a: tuple | None, b: tuple | None) -> tuple | None:
+    """Zwei Netze als eines."""
+    return a or b if a is None or b is None else (np.vstack([a[0], b[0]]), np.vstack([a[1], b[1] + len(a[0])]))
+
+
 def _junction(j: Junction, shape: Shape, traffic: Traffic, pieces: list, direct: dict, number: int, origin, around: _Around, names: set) -> dict:
     shape.verge(around.of(shape))
     centre = np.round(np.mean([m.p for m in shape.mouths], axis=0), 2)
@@ -365,7 +370,8 @@ def _junction(j: Junction, shape: Shape, traffic: Traffic, pieces: list, direct:
                       "direct": list(direct[number, z]) if (number, z) in direct else None, **({"free": True} if m.arm in j.open else {}), **_terrain(rim, [next((q.number for q in pieces if q.edge is edge and q.touches[s < 0]), None)
                                          for edge, s in ((shape.mouths[i].edge, shape.mouths[i].sign) for i in loose)], local)})
     meshes = {}
-    for name, mesh in {**shape.pavement(), **shape.edges(), "line": shape.lines(), "arrow": shape.arrows(), "crumble": shape.crumble(), "tracks": shape.tracks(traffic.ways())}.items():
+    shape.find_hatches(traffic.ways())
+    for name, mesh in {**shape.pavement(), **shape.edges(), "line": shape.lines(), "arrow": _both(shape.arrows(), shape.hatch()), "crumble": shape.crumble(), "tracks": shape.tracks(traffic.ways())}.items():
         if mesh is None or not len(mesh[1]) or j.span and name in ("verge", "earth_verge", "edge", "gravel_edge"):
             continue
         v, t = mesh

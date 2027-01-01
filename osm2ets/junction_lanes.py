@@ -286,16 +286,30 @@ class Traffic:
             if e.length < shortest:          # kurze Verbindungen schneidet der Bogen
                 continue
             side = (e.type.lanes if s > 0 else [-x for x in e.type.back]) or (0.0,)
-            res.append(Rail(e, *((e.s0, e.s1) if s > 0 else (e.s1, e.s0)), side[min(len(side) - 1, lo)]))
+            own = side[min(len(side) - 1, lo)]
+            res.append(Rail(e, *((e.s0, e.s1) if s > 0 else (e.s1, e.s0)), self._drift(e, s, own) or own))
         cut = self._cut(n)
         res.append(Rail(n.edge, *((n.edge.s0, n.edge.s0 + cut) if n.sign > 0 else (n.edge.s1, n.edge.s1 - cut)), self._lane(n, y, x, m, True)))
         return res
+
+    def _drift(self, e, s: int, own: float):
+        """Seitliche Lage einer Spur hinter einer Linksabbiegespur (junctions._straight_on); None, wenn die Straße dort keine hat."""
+        taper = next((t for b in self.shape.bands if b.edge is e for t in (b.taper.get((b.number, s)),) if t and len(t) > 3), None)
+        if taper is None:
+            return None
+
+        def side(at):
+            u = np.clip((np.abs(at - (e.s0 if s > 0 else e.s1)) - taper[2]) / taper[1], 0, 1)
+            return own + taper[3] * (1 - u * u * (3 - 2 * u))
+        return side
 
     def _lane(self, m: Mouth, own: float, other: float, n: Mouth, leaving: bool):
         """Seitliche Lage einer Spur auf einem Arm; verzieht sich dort die Breite, beginnt sie am Knoten auf der Spur davor."""
         taper = next(b.taper.get((b.number, b.sign)) for b in self.shape.bands if b.arm == m.arm)
         if taper is None:
             return own
+        if len(taper) > 3:
+            return self._drift(m.edge, m.sign, own) if leaving else own
         # Äste einer Gabelung beginnen am Knoten neben ihrem Stamm, schon auf dessen Spur: von dort aus zählen
         (p, d), q = m.edge.out(m.sign, 0.0), n.edge.out(n.sign, 0.0)[0]
         shift = (p[0, [0, 2]] - q[0, [0, 2]]) @ right_of(d[0, [0, 2]]) * (m.sign if m.edge.oneway else 1 if leaving else -1)

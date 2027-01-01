@@ -161,7 +161,7 @@ The same rules for all roads, without special cases:
   `blke27` (gravel) and `ger37` (earth and grass tracks, `grade5`). Two-way roads follow `lanes:forward` and
   `lanes:backward`: `ger25` (1+2), `ger24` (2+1) and `ger29` (2+2, also for `lanes=4`).
   Roads with more lanes than any template consist of our own junction prefabs, whatever their number. `turn:lanes` decides which lane leads
-  where and paints the arrows. On bridges they get a concrete deck of their own, in tunnels a tube, each as wide as the road.
+  where and paints the arrows. Behind left-turn lanes and in the gores of ramps there is hatching. On bridges they get a concrete deck of their own, in tunnels a tube, each as wide as the road.
 - **Foot and cycle paths**: paved ones 3 m wide (`un11_sw`), others as an earth trail 1.2 m wide (`look29`); not on the map or in the
   GPS. Across bridges they use the narrow road `ger4`, there is no superstructure for paths.
 - **Junctions**: one rule for all of them, see [docs/junctions.md](docs/junctions.md). Every junction becomes its own prefab, shaped by the roads that meet

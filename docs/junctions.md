@@ -35,6 +35,8 @@ The method and the first code for it (grouping, cutting, permitted movements, co
    traffic onto a motorway. Its edge line runs on past them.
    `turn:lanes` decides which lane leads where: each turn belongs to the exit closest to its direction, lanes that turn together stay in order. The tag counts
    at the junction where it ends, not at side roads before it. The junction then reaches 28 m further into that road and shows two rows of arrows.
+   Behind a lane that only turns left, the lane ahead runs straight on for up to 14 m and then returns over 32 m; the space beside the oncoming lane is hatched. The gore between
+   two one-way roads that part or join is hatched too, up to the tip of the grass. Hatching covers what no driving line needs; stripes 1 m wide every 3.5 m at 28°, as in the prefabs of the game.
 8. **Map and GPS.** Each arm is drawn to its OSM node, inner roads between the nodes, so a roundabout is a ring on the map too.
 
 ## In the map
@@ -81,7 +83,7 @@ into the junction, road or neighbouring junction, edge of the terrain), `rim`, `
 - Six arms with traffic per prefab. With more, the least important ones touch the surface but have no connection.
 - Four curves after and before each curve and at most 176 conflicts, as in the prefabs of the game. In large junctions some movements are therefore missing; every arm can
   still be entered and left.
-- No traffic lights, signs, stop lines or hatched areas yet. Kerbs and sidewalks are missing too, as on the roads.
+- No traffic lights, signs or stop lines yet. Hatching needs `turn:lanes` (behind a left-turn lane) or two one-way roads that part or join; there is none where a left-turn lane begins. Kerbs and sidewalks are missing too, as on the roads.
 - A junction on a bridge has no superstructure; a stream below it runs in a culvert.
 - Without `turn:lanes` the use of the lanes follows from their position. At most 12 lanes per direction. Four connections per lane, as above.
 - Where a road has more lanes than any template of the game, it consists of junction prefabs. On bridges and in tunnels (`osm2ets/spans.py`) they have neither verge nor

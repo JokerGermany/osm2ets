@@ -30,6 +30,9 @@ GROUND = 0.2             # erste Bildlage des Banketts: das Gras des Geländes, 
 SLIT = 0.8               # schmalere Schlitze zwischen zwei Banketten schließen sie selbst, dort passt kein Gelände hinein
 SMALL, TIP, MARGIN = 6.0, 0.4, 0.4     # kleinste Verkehrsinsel (m²), Halbmesser ihrer Spitzen, Abstand von der Randlinie einer Einbahnstraße (m)
 NEAR, CORNER = 3.0, 40.0  # so weit liegen Randlinien höchstens vom Rand; so lange Lücken zwischen ihnen schließt eine Linie um die Ecke (m)
+# Sperrflächen: halbe Breite der Fahrspur daneben, kleinste Fläche (m²), Streifen: Breite, Abstand von Mitte zu Mitte (m), Winkel zur Fahrtrichtung (Grad), gemessen
+# an „ger r2-1 no offset to r2 no offset x r2 t“; Keil nur zwischen Fahrbahnen, deren Richtung so wenig abweicht (Kosinus)
+LANE, LEAST, BAR, PERIOD, SLANT, WEDGE = 2.2, 10.0, 1.0, 3.5, 28.0, 0.85
 ARROWS = (4.5, 20.0)     # so weit vor der Kreuzung liegt die Mitte der Abbiegepfeile (m)
 DECAL, LIFT = 0.16, 0.01           # halbe Breite des ausgefransten Rands, so viel liegen er und die Linien über der Fahrbahn
 # Lage des Belags im Bild: (Abstand von der Mitte, u), dazwischen linear; längs Kacheln je Meter. Gemessen an den deutschen Modellen
@@ -225,7 +228,8 @@ class Shape:
         for i, ((k, s), cut) in enumerate(zip(j.arms, j.cuts)):
             e = edges[k]
             cut = min(cut, e.length)
-            hold = max(0.0, min(taper.get((k, s), (0, 0, 0.0))[2], cut - 1.0))
+            own = taper.get((k, s), (0, 0, 0.0))
+            hold = max(0.0, min(own[2], cut - 1.0)) if len(own) == 3 else 0.0
             if hold:                     # bis hinter die Einmündungen wie die wichtigste Straße
                 main = min((edges[a] for a, _ in j.arms), key=lambda f: f.number)
                 same = replace(e, number=main.number, name=main.name, type=main.type)
@@ -237,6 +241,7 @@ class Shape:
         self.bands.sort(key=lambda b: b.rank)
         self._outline(j)
         self._ragged(j)
+        self.hatches: list = []                              # Sperrflächen: (Fläche, Straße, Art), siehe hatch
         self.y = Heights(sorted(self.bands, key=lambda b: b.edge.number), self.mouths, self.polygon.bounds)
 
     # ---- Fläche ----------------------------------------------------------------------------------------------------------
@@ -445,6 +450,87 @@ class Shape:
                     # überall dieselbe weiße Stelle aus der Mitte einer Linie
                     verts += np.column_stack([q[:, 0], self.y(q) + LIFT, q[:, 1], 0.031 + 0.01 * x, 0.2 + 0.01 * y]).tolist()
                     tris += [[i, i + 1, i + 2] for i in range(o, o + len(q), 3)]
+        return (np.array(verts), np.array(tris, int)) if tris else None
+
+    def find_hatches(self, ways: list) -> None:
+        """Sperrflächen: was zwischen den Fahrspuren frei bleibt, hinter Linksabbiegespuren und im Keil zwischen zwei Fahrbahnen, die sich trennen oder
+        vereinen. ``ways``: alle Wege des Verkehrs."""
+        bands = [b for b in self.bands if b.edge.type.kind == "asphalt" and b.edge.type.lines]
+        if len(self.mouths) < 3 or not ways:
+            return
+        free = self.polygon.buffer(-0.5).difference(unary_union([LineString(w[:, [0, 2]]).buffer(LANE, quad_segs=4) for w, *_ in ways]))
+        rim = unary_union([LineString(r) for r in [*self.rims, *self.holes] if len(r) > 1])
+        for g in parts(free.buffer(-0.5).buffer(0.5, quad_segs=3)):
+            if g.area < LEAST or g.geom_type != "Polygon" or g.interiors:
+                continue
+            c = np.array(g.representative_point().coords)
+            behind = next((b for b in bands if any(k == b.number and len(t) > 3 for (k, _), t in b.taper.items()) and b.polygon.intersection(g).area > 0.7 * g.area), None)
+            if behind is not None:
+                _, side = behind.local(np.array(g.exterior.coords))
+                way = next(s for (k, s), t in behind.taper.items() if k == behind.number and len(t) > 3)
+                if (side * way).min() > -0.6:                # nur auf der Seite, auf der die Spur entfällt
+                    self.hatches.append((g, behind, way))
+                continue
+            near = sorted(bands, key=lambda b: float(shapely.distance(b.polygon, g.centroid)))[:2]
+            if len(near) < 2 or near[0].edge.street is near[1].edge.street or not all(b.edge.oneway for b in near):
+                continue
+            t = [b.d[b.tree.query(c)[1][0]][[0, 2]] for b in near]
+            if t[0] @ t[1] < WEDGE * np.hypot(*t[0]) * np.hypot(*t[1]):
+                continue
+            b = min(near, key=lambda b: b.rank)
+            g = self._to_nose(g, b, rim)
+            if g is not None and g.exterior.intersection(rim.buffer(0.8)).length < 0.35 * g.exterior.length:
+                self.hatches.append((g, b, 0))
+
+    @staticmethod
+    def _to_nose(g, b: Band, rim):
+        """Keil nur bis zur Spitze der Grasfläche, nicht weiter in die Seitenstreifen; None, wenn nichts bleibt."""
+        q = shapely.get_coordinates(shapely.segmentize(g.exterior, 0.5))
+        s = b.local(q)[0]
+        at = s[shapely.distance(rim, shapely.points(q)) < 1.3]
+        if not len(at):
+            return g
+        tip = s.min() if at.mean() > (s.min() + s.max()) / 2 else s.max()
+        nose = at[np.abs(at - tip).argmin()]
+        if abs(nose - tip) < 3:
+            return None
+        far = 12.0
+        t = np.linspace(min(tip, nose), max(tip, nose), max(2, int(abs(nose - tip)) + 1))
+        zone = Polygon(np.vstack([b.at(t, -b.edge.type.left - far), b.at(t, b.edge.type.right + far)[::-1]])).buffer(0)
+        return max((p for p in parts(g.intersection(zone).buffer(-0.5).buffer(0.5, quad_segs=3)) if p.geom_type == "Polygon" and p.area >= LEAST), key=lambda p: p.area, default=None)
+
+    def hatch(self) -> tuple | None:
+        """Schräge Streifen der Sperrflächen (Punkte [x, y, z, u, v], Dreiecke). Sie weisen in Fahrtrichtung zurück auf die Spur daneben, im Keil als Pfeilwinkel."""
+        verts, tris = [], []
+        for g, b, way in self.hatches:
+            s, x = b.local(np.array(g.exterior.coords))
+            run = 1 / np.tan(np.radians(SLANT))
+            wide, step = BAR / np.sin(np.radians(SLANT)), PERIOD / np.sin(np.radians(SLANT))
+            lo, hi = x.min() - 0.5, x.max() + 0.5
+            if way:                                          # Gegenverkehr links, eigene Spur rechts: eine Richtung genügt beiden
+                legs = [(lo, hi, 1.0)]
+            else:
+                middle = float(b.local(np.array(g.centroid.coords))[1][0])
+                legs = [(lo, middle, -1.0), (middle, hi, 1.0)]
+            first = s.min() - (hi - lo) * run - step
+            bars = []
+            for a, c, lean in legs:
+                t = np.linspace(0, 1, 8)
+                across_ = a + (c - a) * t
+                lag = (across_ - (a if lean > 0 else c)) * lean * run
+                for at in np.arange(np.floor(first / step) * step, s.max() + step, step):
+                    row = np.concatenate([at + lag, (at + lag + wide)[::-1]])
+                    if row.max() < b.s[0] - 20 or row.min() > b.s[-1] + 20:
+                        continue
+                    bars.append(Polygon(b.at(row, np.concatenate([across_, across_[::-1]]))).buffer(0))
+            for p in parts(unary_union(bars).intersection(g.buffer(-0.05))):
+                if p.geom_type != "Polygon" or p.area < 0.15:
+                    continue
+                t = shapely.get_coordinates(shapely.get_parts(shapely.constrained_delaunay_triangles(_gridded(p, 3.0)))).reshape(-1, 4, 2)[:, :3]
+                q = t.reshape(-1, 2)
+                o = len(verts)
+                verts += np.column_stack([q[:, 0], self.y(q) + LIFT, q[:, 1], np.full(len(q), 0.031), np.full(len(q), 0.2)]).tolist()
+                tris += [[i, i + 1, i + 2] for i in range(o, o + len(q), 3)]
         return (np.array(verts), np.array(tris, int)) if tris else None
 
     def _paved(self, p) -> Band:
@@ -668,6 +754,7 @@ class Shape:
         """Linien der Straßen in der Kreuzung (Punkte [x, y, z, u, v], Dreiecke). Die wichtigere Straße behält ihre: vor einer Mündung ist die
         Randlinie unterbrochen, neben einer Spur, die abzweigt oder dazukommt, breit gestrichelt. Die der anderen enden an ihr."""
         verts, tris, solids = [], [], []
+        closed = unary_union([g for g, *_ in self.hatches]).buffer(0.45) if self.hatches else None
 
         def draw(rows, along):
             """Strich zwischen zwei Punktreihen; ``along``: Meter längs."""
@@ -691,6 +778,11 @@ class Shape:
                 solid = dash == SOLID
                 # verzieht sich die Breite, wandern die Randlinien mit
                 x = np.full(n, x0) if not solid else right - (b.edge.type.right - x0) if x0 > 0 else -left + (b.edge.type.left + x0)
+                for (k, way), t in b.taper.items() if solid else ():       # hinter einer Linksabbiegespur stetig aus der Randlinie davor, 0,2 m neben dem Rand
+                    if k == b.number and len(t) > 3 and (x0 > 0) == (way > 0):
+                        full, now, size = (b.edge.type.right, right, t[0][way > 0]) if x0 > 0 else (b.edge.type.left, left, t[0][way < 0])
+                        if abs(size - full) > 0.01:
+                            x = x + np.sign(x0) * (full - abs(x0) - 0.2) * np.clip((now - full) / (size - full), 0, 1)
                 own = b.edge.type.right - x0                 # am Stamm mit Gegenverkehr so weit vom Rand wie dessen Linie
                 margin = own + (0.68 - own) * (b.edge.type.right - right) / max(b.edge.type.right - right.min(), 0.01) if b.number in facing and own < 0.68 else 0.15
                 if solid and b.edge.oneway and len(ends) > 2:       # an Gabelungen: die Spur bleibt, nur der Seitenstreifen wird schmaler
@@ -747,6 +839,8 @@ class Shape:
                                 continue
                             at = np.linspace(u, v, max(2, int(np.ceil((v - u) / 1.5)) + 1))
                             mid = np.interp(at, s, x)
+                            if closed is not None and closed.contains(Point(b.at(at, mid)[len(at) // 2])):       # dort läuft der Rand der Sperrfläche
+                                continue
                             draw([b.at(at, mid + w * width / 2) for w in (-1, 1)], at - u)
                             if solid and not on:
                                 solids.append((b.at(at, mid), width))
@@ -754,8 +848,13 @@ class Shape:
             n = np.gradient(mid, axis=0)
             n = right_of(n / np.maximum(np.hypot(*n.T), 1e-9)[:, None]) * width / 2
             draw([mid - n, mid + n], np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(mid, axis=0).T))]))
+        for g, *_ in self.hatches:
+            ring = shapely.get_coordinates(shapely.segmentize(g.buffer(-0.08).simplify(0.03).exterior, 1.5))
+            t = np.roll(ring[:-1], -1, axis=0) - np.roll(ring[:-1], 1, axis=0)
+            n = right_of(t / np.maximum(np.hypot(*t.T), 1e-9)[:, None]) * 0.08
+            n = np.vstack([n, n[:1]])
+            draw([ring - n, ring + n], np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(ring, axis=0).T))]))
         return (np.array(verts), np.array(tris, int)) if tris else None
-
 
     def _round(self, solids: list) -> list:
         """Randlinien laufen um Ecken und Inseln herum durch: Stücke [(Mitte, Breite)] entlang des Rands zwischen zwei durchgezogenen Linien, ihr Abstand

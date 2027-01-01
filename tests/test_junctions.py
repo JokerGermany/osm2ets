@@ -282,6 +282,36 @@ def test_road_without_template_is_all_junction():
         assert all(c["next"] or c["previous"] for c in j["curves"])
 
 
+def _hatched(j):
+    """Flächen der Pfeile und Sperrstreifen [(Mitte x, z)] und ihre Größe (m²)."""
+    v, t = mesh(j, "arrow")
+    p = (v[:, [0, 2]] + np.array(j["centre"])[[0, 2]])[t]
+    a, b = p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]
+    return p.mean(axis=1), np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]) / 2
+
+
+def test_hatching_behind_a_left_turn_lane():
+    """Hinter der Linksabbiegespur geht es geradeaus weiter, zwischen Gegenverkehr und Spur liegt eine Sperrfläche, über die niemand fährt."""
+    def turning(lanes):
+        s = street(1, [(-120, 0), (0, 0), (120, 0)], [1, 0, 2], "country")
+        s.road["turns"] = [[0.0, 120.0, (lanes, None)]]
+        main = Street(s.road, s.p, [(1, 0.0), (0, 120.0), (2, 240.0)], [[0.0, 120.0, "one_two"], [120.0, 240.0, "country"]])
+        _, js = connect_streets([main, street(3, [(0, 0), (0, -90)], [0, 3], "country")], {})
+        return max(js, key=lambda j: len(j["nodes"]))
+    j = turning((frozenset({"left"}), frozenset({"through"})))
+    at, area = _hatched(j)
+    behind = at[:, 0] > 2
+    assert area[behind].sum() > 12
+    assert at[behind, 1].min() > -0.1 and at[behind, 1].max() < 5 and at[behind, 0].max() < 50
+    c = np.array(j["centre"])[[0, 2]]
+    for q in j["curves"]:
+        p = curve(*(np.array(q[k]) for k in ("p0", "d0", "p1", "d1")))[0][:, [0, 2]] + c
+        assert shapely.distance(shapely.LineString(p), shapely.points(at[behind])).min() > 1.8
+    both = frozenset({"left", "through"})                                   # führt auch die linke Spur geradeaus, fehlt der Platz
+    at, _ = _hatched(turning((both, frozenset({"through"}))))
+    assert at[:, 0].max() < 2
+
+
 def test_overlapping_loose_ends_keep_the_template():
     """Gegenläufige Fahrbahnen, enger gezeichnet als breit: Die Kreuzung davor bleibt heil und hat alle vier Mündungen."""
     for gap, other, kinds in ((13.0, "oneway3", {"country", "two_lanes"}), (11.0, "two_lanes", {"country", "two_lanes"}), (18.0, "oneway3", {"country"})):

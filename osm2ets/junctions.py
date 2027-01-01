@@ -45,6 +45,7 @@ LONGEST = 1.35           # höchstens so weit vom Scheitel beginnt der Bogen (Vi
 SCALES = (1.0, 0.7, 0.45)              # Ecken im Ganzen, wenn der Platz bis zur nächsten Kreuzung nicht reicht
 ISLAND = 14.0            # kleinere Löcher in der Fläche werden geschlossen (m²)
 TAPER, LANE_TAPER = 6.0, 45.0          # Länge der Verziehung: je Meter Breite; für eine zusätzliche Fahrspur
+AFTER, SHIFT, SHORT = 14.0, 32.0, 24.0    # hinter einer Linksabbiegespur geradeaus; dann je Spur so lang verziehen; weniger Platz reicht dafür nicht (m)
 SHORT_TAPER, ONWARD = 8.0, 13.0        # kürzeste Verziehung hinter einer Einmündung; so viel bleibt bis zum nächsten Knoten (m)
 BEND = 30.0              # so viel Grad darf die Richtung wechseln, wo zwei gleiche Straßen ohne Kreuzung aneinander anschließen
 TIGHT = 0.6              # Radius am inneren Bankettrand (m), unter dem sich die Vorlage einer Straße in der Kurve überschlägt
@@ -319,6 +320,51 @@ def parts(g) -> list:
 
 
 def _taper(j: Junction, edges: list) -> dict:
+    return _own_taper(j, edges) | _straight_on(j, edges)
+
+
+def _straight_on(j: Junction, edges: list) -> dict:
+    """Hinter einer Linksabbiegespur läuft die Spur geradeaus erst gerade weiter und dann langsam nach links; dazwischen bleibt Platz für eine Sperrfläche.
+    Je Straßenende bis dorthin wie :func:`_own_taper`, dazu so weit rechts ihrer Lage beginnen die Spuren (m). Der Weg davor kann negativ sein."""
+    res: dict = {}
+    ends = [*j.arms, *((k, s) for k in j.inner for s in (1, -1))]
+    if len(j.arms) < 3:
+        return res
+    for k, s in j.arms:
+        e, turns = edges[k], turns_at(j, edges, (k, s))
+        if turns is None or e.oneway:
+            continue
+        left = next((i for i, t in enumerate(turns) if not t or t - {"left", "slight_left", "sharp_left", "reverse"}), len(turns))      # Spuren nur nach links
+        chain, room, at, here = [], 0.0, e.s0 if s > 0 else e.s1, e.a if s > 0 else e.b
+        while True:                                              # dieselbe Straße jenseits des Knotens, auch über innere Stücke
+            n = next(((m, r) for m, r in ends if r == -s and edges[m].street is e.street and (edges[m].a if r > 0 else edges[m].b) == here
+                      and abs((edges[m].s0 if r > 0 else edges[m].s1) - at) < 0.05), None)
+            if n is None or n in [c[0] for c in chain]:
+                break
+            f = edges[n[0]]
+            chain.append((n, room))
+            room += f.length
+            at, here = (f.s1, f.b) if n[1] > 0 else (f.s0, f.a)
+            if n in j.arms:
+                room -= ONWARD
+                break
+        if not chain or any(edges[m].name != edges[chain[0][0][0]].name for (m, _), _ in chain):
+            continue
+        f, r = edges[chain[0][0][0]], chain[0][0][1]
+        into, out = [-x for x in e.type.back] if s > 0 else list(e.type.lanes), list(f.type.lanes) if r > 0 else [-x for x in f.type.back]
+        extra = len(into) - len(out)
+        if f.type.kind != "asphalt" or not f.type.lines or not 0 < extra <= left or room < SHORT:
+            continue
+        other = e.sides(s)[::-1]
+        length = min(room, AFTER + SHIFT * extra)
+        hold = min(AFTER, length / 3)
+        for end, before in chain:
+            if before < length:
+                res[end] = (other, length - hold, hold - before, into[extra] - out[0])
+    return res
+
+
+def _own_taper(j: Junction, edges: list) -> dict:
     """Wo zwei Arme verschiedener Breite geradeaus ineinander übergehen: je Ende einer Straße (Kante, 1 oder −1) ihre Ränder am Knoten, vom Knoten aus
     gesehen, die Länge bis zur eigenen Breite und der Weg davor (:func:`_hold`)."""
     res: dict = {}
@@ -451,7 +497,7 @@ def widths(edge: Edge, number: int, sign: int, t: np.ndarray, taper: dict) -> tu
     res = [np.full(len(t), float(x)) for x in edge.sides(sign)]
     for end, way in ((sign, t), (-sign, edge.length - t)):
         if (number, end) in taper:
-            start, length, hold = taper[number, end]
+            start, length, hold = taper[number, end][:3]
             u = np.clip((way - hold) / length, 0, 1)
             for side, (at, own) in enumerate(zip(start, edge.sides(end))):
                 res[side if end == sign else 1 - side] += (at - own) * (1 - u * u * (3 - 2 * u))
