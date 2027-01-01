@@ -55,6 +55,7 @@ TILES |= {name: (tuple((x, 0.32 if i % 2 else 0.644) for i, x in enumerate([-TYP
           for (n, k), name in ONEWAY.items()}
 TILES |= {name: ((*((4.5 * i - 2.25 * n, 1.667 if i == n + k else 1.334 if (n + k - i) % 2 else 1.007) for i in range(n + k + 1)), (TYPES[name].right, 1.927)), 1 / 15)
           for (n, k), name in MOTORWAY.items() if name not in TILES}
+_MANY = set(BOTH.values())               # mehrspurige Straßen mit Gegenverkehr
 # Querschnitt der Schotterstraße mit Fahrspuren (Abstand von der Mitte, Höhe); in der Kreuzung läuft er auf RUTS Metern eben aus
 GRAVEL, RUTS = ((-2.4, 0.0), (-2.08, -0.1), (-0.6, -0.1), (0.0, -0.05), (0.6, -0.1), (2.08, -0.1), (2.4, 0.0)), 1.3
 
@@ -86,6 +87,12 @@ def across(side: np.ndarray, tiles: tuple) -> np.ndarray:
     return np.interp(lo + np.minimum(fold, 2 * (hi - lo) - fold), [x for x, _ in tiles], [v for _, v in tiles])
 
 
+def _margin(kind, right: bool) -> float | None:
+    """Abstand der Randlinie vom Rand der Fahrbahn."""
+    at = [x for x, _, dash in kind.lines if dash == SOLID and (x > 0) == right]
+    return None if not at else (kind.right if right else kind.left) - max(map(abs, at))
+
+
 @dataclass(eq=False)
 class Band:
     """Stück einer Straße in der Kreuzung: von s0 bis s1 auf ihrer Linie."""
@@ -114,6 +121,44 @@ class Band:
         if self.edge.oneway:
             return np.ones(len(self.s[k]))
         return np.where(np.asarray(side) < 0, self.left[k] / self.edge.type.left, self.right[k] / self.edge.type.right)
+
+    def before(self, s: np.ndarray) -> list:
+        """Querschnitte, aus denen die Straße hier kommt: (Typ, sein Anteil an den Stellen s)."""
+        res = []
+        for (k, way), t in self.taper.items():
+            if k == self.number and t.other and TYPES[t.other].lines:
+                share = t.left(np.abs(s - (self.edge.s0 if way > 0 else self.edge.s1)))
+                if share.max() > 0:
+                    res.append((TYPES[t.other], share))
+        return res
+
+    def _shift(self, s: np.ndarray) -> list:
+        """Wo Landstraße und mehrspurige Straße ineinander übergehen, liegt deren Bild um eine Spur versetzt: (Kacheln der breiteren, Weg nach links von 0 bis 1
+        Spur, Seite, auf der Spuren dazukommen)."""
+        res = []
+        for (k, way), t in self.taper.items():
+            pair = (self.edge.name, t.other)
+            if k != self.number or not t.other or sum(n in _MANY for n in pair) != 1 or "country" not in pair:
+                continue
+            share = t.left(np.abs(s - (self.edge.s0 if way > 0 else self.edge.s1)))
+            wide = pair[0] if pair[0] in _MANY else pair[1]
+            res.append((TILES[wide][0], share if wide == self.edge.name else 1 - share, 1 if TYPES[wide].right >= TYPES[wide].left else -1))
+        return res
+
+    def sliding(self, s: np.ndarray) -> list:
+        """Seitliche Lage der Knicke des wandernden Bilds an den Stellen s."""
+        return [x - way * WIDE * part for tiles, part, way in self._shift(s) if part.min() < 1 for x in np.arange(tiles[0][0] - WIDE, tiles[-1][0] + 1.5 * WIDE, WIDE)]
+
+    def slide(self, s: np.ndarray, side: np.ndarray, u: np.ndarray) -> np.ndarray:
+        """Bildlage quer zur Straße, wo sich die Spurzahl ändert: Das Bild der breiteren wandert mit der Spur, die weiterführt."""
+        for tiles, part, way in self._shift(s):
+            own = np.clip((part - 0.9) / 0.1, 0, 1)                    # am Ende das der Landstraße, das etwas breiter ist
+            if self.edge.name == "country":
+                end = u
+            else:
+                end = across(side, TILES["country"][0])
+            u = across(side + way * WIDE * part, tiles) * (1 - own) + end * own
+        return u
 
     def local(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Stelle auf der Linie der Straße und Abstand nach rechts."""
@@ -228,8 +273,8 @@ class Shape:
         for i, ((k, s), cut) in enumerate(zip(j.arms, j.cuts)):
             e = edges[k]
             cut = min(cut, e.length)
-            own = taper.get((k, s), (0, 0, 0.0))
-            hold = max(0.0, min(own[2], cut - 1.0)) if len(own) == 3 else 0.0
+            own = taper.get((k, s))
+            hold = max(0.0, min(own.hold, cut - 1.0)) if own and not own.drift else 0.0
             if hold:                     # bis hinter die Einmündungen wie die wichtigste Straße
                 main = min((edges[a] for a, _ in j.arms), key=lambda f: f.number)
                 same = replace(e, number=main.number, name=main.name, type=main.type)
@@ -464,10 +509,10 @@ class Shape:
             if g.area < LEAST or g.geom_type != "Polygon" or g.interiors:
                 continue
             c = np.array(g.representative_point().coords)
-            behind = next((b for b in bands if any(k == b.number and len(t) > 3 for (k, _), t in b.taper.items()) and b.polygon.intersection(g).area > 0.7 * g.area), None)
+            behind = next((b for b in bands if any(k == b.number and t.drift for (k, _), t in b.taper.items()) and b.polygon.intersection(g).area > 0.7 * g.area), None)
             if behind is not None:
                 _, side = behind.local(np.array(g.exterior.coords))
-                way = next(s for (k, s), t in behind.taper.items() if k == behind.number and len(t) > 3)
+                way = next(s for (k, s), t in behind.taper.items() if k == behind.number and t.drift)
                 if (side * way).min() > -0.6:                # nur auf der Seite, auf der die Spur entfällt
                     self.hatches.append((g, behind, way))
                 continue
@@ -603,6 +648,7 @@ class Shape:
             cuts = []
             tiles = TILES[b.edge.name][0]
             sides = [-b.left, b.right] + [x * b.stretch(x) for x, _ in tiles[1:-1]]
+            sides += [np.clip(x, -b.left, b.right) for x in b.sliding(b.s)]       # Knicke des Bilds, das zur Spur davor wandert
             for side in sides:
                 cuts.append(LineString(b.axis + b.n * side[:, None]).simplify(0.01))
             n = max(1, int(np.ceil((b.s1 - b.s0) / SECTION)))
@@ -660,6 +706,8 @@ class Shape:
                 s, side = b.local(q)
                 tiles, scale = TILES[b.edge.name]
                 u = (self._beyond if over else across)(side / b.stretch(side, b.tree.query(q)[1]), tiles)
+                if kind == "asphalt" and not over:
+                    u = b.slide(s, side, u)
                 y = self.y(q) + self.ruts(b, s, side) + (self.step(q) if kind == "asphalt" else 0)
                 ids = []
                 for x, h, a, v in zip(q, y, u, s * scale):
@@ -778,15 +826,19 @@ class Shape:
                 solid = dash == SOLID
                 # verzieht sich die Breite, wandern die Randlinien mit
                 x = np.full(n, x0) if not solid else right - (b.edge.type.right - x0) if x0 > 0 else -left + (b.edge.type.left + x0)
-                for (k, way), t in b.taper.items() if solid else ():       # hinter einer Linksabbiegespur stetig aus der Randlinie davor, 0,2 m neben dem Rand
-                    if k == b.number and len(t) > 3 and (x0 > 0) == (way > 0):
-                        full, now, size = (b.edge.type.right, right, t[0][way > 0]) if x0 > 0 else (b.edge.type.left, left, t[0][way < 0])
-                        if abs(size - full) > 0.01:
-                            x = x + np.sign(x0) * (full - abs(x0) - 0.2) * np.clip((now - full) / (size - full), 0, 1)
+                came = b.before(s)
+                if solid:                                    # wechselt die Spurzahl, geht auch ihr Abstand vom Rand stetig aus dem davor über
+                    for other, share in came:
+                        gap = _margin(other, x0 > 0)
+                        if gap is not None:
+                            x = x + np.sign(x0) * (_margin(b.edge.type, x0 > 0) - gap) * share
                 own = b.edge.type.right - x0                 # am Stamm mit Gegenverkehr so weit vom Rand wie dessen Linie
                 margin = own + (0.68 - own) * (b.edge.type.right - right) / max(b.edge.type.right - right.min(), 0.01) if b.number in facing and own < 0.68 else 0.15
+                kept = x
                 if solid and b.edge.oneway and len(ends) > 2:       # an Gabelungen: die Spur bleibt, nur der Seitenstreifen wird schmaler
                     x = np.where(right < b.edge.type.right, np.minimum(x0, right - margin), x) if x0 > 0 else np.where(left < b.edge.type.left, np.maximum(x0, -left), x)
+                    for _, share in came:                    # ein Ast beginnt an der Randlinie des Stamms
+                        x = x + (kept - x) * np.sqrt(share)
                 middle = solid and x0 < 0 and b.number in facing
                 q = b.at(s, x)
                 show = shapely.contains_xy(self.polygon.buffer(-0.05), q[:, 0], q[:, 1]) | (s == b.s0) | (s == b.s1)
@@ -844,7 +896,7 @@ class Shape:
                             draw([b.at(at, mid + w * width / 2) for w in (-1, 1)], at - u)
                             if solid and not on:
                                 solids.append((b.at(at, mid), width))
-        for mid, width in self._round(solids):
+        for mid, width in [*self._round(solids), *_joints(solids)]:
             n = np.gradient(mid, axis=0)
             n = right_of(n / np.maximum(np.hypot(*n.T), 1e-9)[:, None]) * width / 2
             draw([mid - n, mid + n], np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(mid, axis=0).T))]))
@@ -882,7 +934,7 @@ class Shape:
                 a, c, *rest = covered[0]
                 covered.append((a + line.length, c + line.length, *rest))
             for (_, a, near, _, w0), (c, _, far, _, w1) in [((p[0], p[1], p[3], 0, p[4]), q) for p, q in zip(covered, covered[1:])]:
-                if not 0.3 < c - a < CORNER or abs(far - near) > max(0.5, 0.25 * (c - a)):       # sonst ein Zacken
+                if not 0.3 < c - a < CORNER or abs(far - near) > max(0.5, 0.3 * (c - a)):       # sonst ein Zacken
                     continue
                 at = np.linspace(a, c, max(3, int(np.ceil((c - a) / 0.5)) + 1))
                 where = at % line.length if ring else at
@@ -901,6 +953,21 @@ class Shape:
                 if shapely.contains_xy(self.polygon, mid[:, 0], mid[:, 1]).all():
                     res.append((mid, (w0 + w1) / 2))
         return res
+
+
+def _joints(solids: list) -> list:
+    """Kurze Lücken zwischen zwei durchgezogenen Linien, die in derselben Flucht weitergehen: [(Mitte, Breite)]."""
+    ends = []
+    for q, width in solids:
+        for p, before in ((q[0], q[1]), (q[-1], q[-2])):
+            ends.append((p, (p - before) / max(np.hypot(*(p - before)), 1e-9), width))
+    res = []
+    for k, (p, d, w) in enumerate(ends):
+        for q, e, v in ends[:k]:
+            gap = q - p
+            if 0.02 < gap @ d < 1.5 and d @ e < -0.95 and abs(gap @ right_of(d[None])[0]) < 0.15:
+                res.append((np.linspace(p, q, 3), (w + v) / 2))
+    return res
 
 
 def _spans(mask: np.ndarray) -> list:

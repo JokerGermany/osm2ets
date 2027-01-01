@@ -282,6 +282,21 @@ def test_road_without_template_is_all_junction():
         assert all(c["next"] or c["previous"] for c in j["curves"])
 
 
+def test_edge_lines_run_on_where_lanes_end():
+    """Landstraße (Linie 0,68 m neben dem Rand) und drei Spuren (0,2 m): Die Randlinien gehen ohne Versatz ineinander über."""
+    for wide in ("one_two", "two_one", "two_two"):
+        s = street(1, [(-120, 0), (0, 0), (120, 0)], [1, 0, 2], "country")
+        main = Street(s.road, s.p, [(1, 0.0), (0, 120.0), (2, 240.0)], [[0.0, 120.0, wide], [120.0, 240.0, "country"]])
+        _, (j,) = connect_streets([main], {})
+        v, _ = mesh(j, "line")
+        x = v[:, [0, 2]] + np.array(j["centre"])[[0, 2]]
+        for side in (-1, 1):
+            q = x[side * x[:, 1] > 3]
+            assert max(np.ptp(q[np.abs(q[:, 0] - at) < 0.05][:, 1]) for at in q[:, 0]) < 0.35          # zwei Linien nebeneinander wären ein Versatz
+            at = np.sort(x[side * x[:, 1] > 3][:, 0])
+            assert np.diff(at).max() < 1.6
+
+
 def _hatched(j):
     """Flächen der Pfeile und Sperrstreifen [(Mitte x, z)] und ihre Größe (m²)."""
     v, t = mesh(j, "arrow")

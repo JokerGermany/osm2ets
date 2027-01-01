@@ -294,7 +294,7 @@ class Traffic:
 
     def _drift(self, e, s: int, own: float):
         """Seitliche Lage einer Spur hinter einer Linksabbiegespur (junctions._straight_on); None, wenn die Straße dort keine hat."""
-        taper = next((t for b in self.shape.bands if b.edge is e for t in (b.taper.get((b.number, s)),) if t and len(t) > 3), None)
+        taper = next((t for b in self.shape.bands if b.edge is e for t in (b.taper.get((b.number, s)),) if t and t.drift), None)
         if taper is None:
             return None
 
@@ -308,7 +308,7 @@ class Traffic:
         taper = next(b.taper.get((b.number, b.sign)) for b in self.shape.bands if b.arm == m.arm)
         if taper is None:
             return own
-        if len(taper) > 3:
+        if taper.drift:
             return self._drift(m.edge, m.sign, own) if leaving else own
         # Äste einer Gabelung beginnen am Knoten neben ihrem Stamm, schon auf dessen Spur: von dort aus zählen
         (p, d), q = m.edge.out(m.sign, 0.0), n.edge.out(n.sign, 0.0)[0]

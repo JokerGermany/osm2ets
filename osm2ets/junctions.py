@@ -20,6 +20,7 @@ import copy
 import logging
 import math
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import numpy as np
 import shapely
@@ -319,8 +320,33 @@ def parts(g) -> list:
     return [q for q in getattr(g, "geoms", [g]) if q.geom_type == "Polygon" and not q.is_empty]
 
 
+class Taper(NamedTuple):
+    """Verziehung am Ende einer Straße, vom Knoten aus gesehen."""
+    start: tuple             # Ränder am Knoten
+    length: float            # bis zur eigenen Breite
+    hold: float              # Weg davor; negativ: hat schon auf dem Stück davor begonnen
+    drift: float = 0.0       # so weit rechts ihrer Lage beginnen die Spuren geradeaus (_straight_on)
+    other: str = ""          # Typ derselben Straße vor dem Wechsel: Linien und Belag gehen aus seinen über
+
+    def left(self, t):
+        """Wie viel vom Querschnitt davor t Meter vom Knoten noch da ist (1 … 0)."""
+        u = np.clip((t - self.hold) / max(self.length, 0.01), 0, 1)
+        return 1 - u * u * (3 - 2 * u)
+
+
 def _taper(j: Junction, edges: list) -> dict:
-    return _own_taper(j, edges) | _straight_on(j, edges)
+    return {k: Taper(*t) for k, t in (_own_taper(j, edges) | _straight_on(j, edges)).items()}
+
+
+def _raised(e: Edge, sign: int, length: float) -> bool:
+    """Liegt die Straße auf den ersten Metern auf einer Brücke oder in einem Tunnel?"""
+    a, b = (e.s0, e.s0 + length) if sign > 0 else (e.s1 - length, e.s1)
+    return any(u < b - 1 and v > a + 1 for u, v in [*e.street.road.get("bridges", ()), *e.street.road.get("tunnels", ())])
+
+
+def _widens(thin: tuple, wide: tuple, length: float) -> bool:
+    """Gehört die Verziehung auf den breiteren Teil, weil der schmale auf einer Brücke oder in einem Tunnel liegt? Beide: (Kante, Ende)."""
+    return _raised(*thin, length) and not _raised(*wide, length) and wide[0].length > length + ONWARD and not wide[0].oneway and wide[0].type.kind == thin[0].type.kind
 
 
 def _straight_on(j: Junction, edges: list) -> dict:
@@ -360,7 +386,7 @@ def _straight_on(j: Junction, edges: list) -> dict:
         hold = min(AFTER, length / 3)
         for end, before in chain:
             if before < length:
-                res[end] = (other, length - hold, hold - before, into[extra] - out[0])
+                res[end] = (other, length - hold, hold - before, into[extra] - out[0], e.name)
     return res
 
 
@@ -390,10 +416,14 @@ def _own_taper(j: Junction, edges: list) -> dict:
         return res
     length = min(30.0, max(8.0, TAPER * gap))
     wide, thin = (a, b) if wide_a else (b, a)
+    (et, st), (ew, sw) = ((edges[j.arms[n][0]], j.arms[n][1]) for n in (thin, wide))
+    if _widens((et, st), (ew, sw), length):
+        res[j.arms[wide]] = et.sides(st)[::-1], length, 0.0, 0.0, et.name
+        return res
     hold = _hold(j, edges, wide, thin)
     if hold:
         length = max(SHORT_TAPER, min(length, edges[j.arms[thin][0]].length - ONWARD - hold))
-    res[j.arms[thin]] = ((wa[::-1] if wide_a else wb), length, hold)
+    res[j.arms[thin]] = (wa[::-1] if wide_a else wb), length, hold, 0.0, ew.name
     return res
 
 
@@ -412,7 +442,11 @@ def _steps(j: Junction, edges: list) -> dict:
                 own, other = e.sides(s), f.sides(r)[::-1]
                 gap = max(w - x for x, w in zip(own, other))
                 if gap > 0.5 and sum(other) > sum(own):
-                    res[k, s] = (other, min(30.0, max(8.0, TAPER * gap), 0.9 * e.length), 0.0)
+                    size = min(30.0, max(8.0, TAPER * gap))
+                    if _widens((e, s), (f, r), size):
+                        res[m, r] = own[::-1], size, 0.0, 0.0, e.name
+                    else:
+                        res[k, s] = other, min(size, 0.9 * e.length), 0.0, 0.0, f.name
     return res
 
 
@@ -465,7 +499,7 @@ def _fork(j: Junction, edges: list) -> dict:
             start[side] = right - at[q][0] if side else left + at[q][0]
             gap = abs(start[side] - own[side])
             if gap > 0.05:
-                res[i] = (tuple(start), min(40.0, max(15.0, 2 * TAPER * gap), f.length), 0.0)
+                res[i] = tuple(start), min(40.0, max(15.0, 2 * TAPER * gap), f.length), 0.0, 0.0, e.name
     return res
 
 
