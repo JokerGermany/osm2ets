@@ -326,9 +326,13 @@ def test_middle_lane_leads_to_both_ramps():
     trunk.road["highway"], left.road["highway"], right.road["highway"] = "motorway", "motorway_link", "motorway_link"
     _, (j,) = connect_streets([trunk, left, right], {})
     c = np.array(j["centre"])[[0, 2]]
-    v, _ = mesh(j, "line")
+    v, t = mesh(j, "line")
     x = v[:, [0, 2]] + c
+    white = shapely.union_all(shapely.polygons(x[t]))
     assert not ((x[:, 0] > -20) & (x[:, 0] < 40) & (x[:, 1] > 0.3) & (x[:, 1] < 4.2)).any()
+    p = right.at(np.arange(2.0, 47.0, 0.25))[0]                                # die breite Strichlinie zur rechten Spur läuft hinter dem Knoten weiter
+    on = shapely.contains_xy(white, p[:, 0], p[:, 2])
+    assert 0.45 < np.mean(on) < 0.65                                           # 4 m Strich, 3,5 m Lücke
     split = (x[:, 0] > 0) & (np.abs(x[:, 1] - 4.55) < 0.2)                     # rechter Rand des linken Asts
     assert x[split & (x[:, 0] > 60)][:, 0].min() < 110
     q = j["meshes"]["asphalt"]
@@ -338,6 +342,19 @@ def test_middle_lane_leads_to_both_ramps():
     for z in (-4.5, 0.0, 4.5, 9.0):
         near = at & (np.abs(x[:, 1] - z) < 0.01)
         assert near.any() and np.ptp(v[near][:, 3:5] % 1, axis=0).max() < 0.02
+
+
+def test_edge_lines_meet_behind_the_nose_of_a_fork():
+    """An der Spitze zwischen zwei Ästen laufen ihre Randlinien weiter, bis sie sich treffen; keine läuft quer um die Spitze."""
+    trunk = street(1, [(-200, 0), (0, 0)], [1, 0], "motorway2x", True)
+    left = street(2, [(0, 0), (260, 0)], [0, 2], "two_lanes", True)
+    right = street(3, [(0, 6.75), (60, 10), (260, 45)], [0, 4, 3], "ramp", True)
+    trunk.road["highway"], left.road["highway"], right.road["highway"] = "motorway", "motorway_link", "motorway_link"
+    _, (j,) = connect_streets([trunk, left, right], {})
+    v, t = mesh(j, "line")
+    x = v[:, [0, 2]] + np.array(j["centre"])[[0, 2]]
+    size = np.ptp(x[t], axis=1)                                                # alle Linien laufen längs, nur der Rand einer Sperrfläche hat ein kurzes Ende
+    assert (size[:, 1] < 0.95 + 0.35 * size[:, 0]).all()
 
 
 def _hatched(j):

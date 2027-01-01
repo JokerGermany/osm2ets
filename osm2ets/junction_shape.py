@@ -866,7 +866,8 @@ class Shape:
                     for other, share, _ in came:                 # erst wo die Spuren auseinander sind, liegt eine Linie zwischen ihnen
                         if b.edge.oneway and len(other.lanes) < len(b.edge.type.lanes):
                             show &= share < 0.5
-                broken, wide, beneath = np.zeros(n, bool), np.zeros(n, bool), np.zeros(n, bool)
+                broken, wide, beneath, past = (np.zeros(n, bool) for _ in range(4))
+                inner = bool(solid and b.fork and x0 * b.fork[0] < 0 and closed is None)       # Randlinie zum anderen Ast einer Gabelung hin, ohne Sperrfläche dazwischen
                 for o in order:
                     if o is b or o.edge.number == b.edge.number:
                         continue
@@ -886,6 +887,19 @@ class Shape:
                             node = next(b.edge.s0 if way > 0 else b.edge.s1 for (k, way), t in b.taper.items() if k == b.number and t.fork)
                             start = o.local(b.at(np.array([node]), x0))[1][0]
                             show &= ~(lanes & (np.abs(side - start) < LANE))
+                    if inner and o.fork and o.edge.oneway and along.any():     # läuft hinter der Spitze weiter, bis sie die des anderen Asts trifft
+                        rim = b.at(s, np.where(x0 > 0, right, -left) + np.sign(x0) * 0.12)
+                        behind = shapely.distance(o.polygon, shapely.points(rim)) < 1.0
+                        own = b.at(s, x0)                    # für beide Linien an derselben Stelle
+                        side = o.local(own)[1]
+                        crossed = (shapely.distance(o.polygon, shapely.points(own)) < 0.5) & ((side - (lo if o.fork[0] > 0 else hi)) * o.fork[0] > -0.3)      # so breit sind sie
+                        past |= behind
+                        beneath |= behind
+                        if o.edge.number < b.edge.number:
+                            show &= ~crossed
+                        else:
+                            wide |= crossed
+                        continue
                     if o.edge.number < b.edge.number:
                         show &= ~np.where(along, lanes, on)
                     elif solid:              # neben dieser Randlinie liegt eine Fahrspur der anderen Straße
@@ -908,18 +922,26 @@ class Shape:
                     if b.edge.number != order[0].edge.number:
                         show &= ~broken
                         broken[:] = False
-                for mask, pattern in ((show & ~broken & ~wide, dash), (show & broken, (1.0, 0.5)), (show & wide, (4.0, 3.5))):
+                styles = [(show & ~broken & ~wide, dash, width), (show & broken, (1.0, 0.5), width), (show & wide, (4.0, 3.5), width)]
+                if b.fork and not solid:                     # die Linie des Stamms läuft weiter, so breit wie dort, bis sich die Äste getrennt haben
+                    trunk = TYPES[next(t.other for (k, _), t in b.taper.items() if k == b.number and t.fork)]
+                    before = next(((w, p) for at, w, p in trunk.lines if p != SOLID and abs(at - x0 - b.fork[1]) < 0.5), None)
+                    if before and before != (width, dash):
+                        rim = shapely.points(b.at(s, (right + 0.12 if b.fork[0] < 0 else -left - 0.12)))
+                        joint = np.any([shapely.distance(o.polygon, rim) < 0.05 for o in order if o.fork and o.number != b.number] or [np.zeros(n, bool)], axis=0)
+                        styles = [(show & joint, before[1], before[0]), (show & ~joint, dash, width)]
+                for mask, pattern, width in styles:
                     for i, k in _spans(mask):
                         a, c = s[i], s[k]
                         if c - a < 0.3:
                             continue
                         on, off = pattern
                         phase = 0.0 if solid else b.phase                  # Striche zwischen den Spuren laufen an einer Gabelung durch
-                        if b.fork and not solid:
-                            a, c = b.s0 if a - b.s0 < 0.8 else a, b.s1 if b.s1 - c < 0.8 else c
+                        if not solid and any(o.fork for o in order):       # Stamm und Äste stoßen am Knoten lückenlos aneinander
+                            a, c = b.s0 if a - b.s0 < 1.5 else a, b.s1 if b.s1 - c < 1.5 else c
                         marks = [(a, c)] if not on else [(max(a, m), min(c, m + on)) for m in np.arange(np.floor((a + phase) / (on + off)) * (on + off) - phase, c, on + off)]
                         for u, v in marks:
-                            if v - u < 0.3:
+                            if v - u < (1.5 if solid and on == 4.0 else 0.3):
                                 continue
                             at = np.linspace(u, v, max(2, int(np.ceil((v - u) / 1.5)) + 1))
                             mid = np.interp(at, s, x)
@@ -927,7 +949,9 @@ class Shape:
                                 continue
                             draw([b.at(at, mid + w * width / 2) for w in (-1, 1)], at - u)
                             if solid and not on:
-                                solids.append((b.at(at, mid), width))
+                                own = np.interp(at, s, past) < 0.5         # hinter der Spitze liegt sie an keinem Rand
+                                if own.sum() > 1:
+                                    solids.append((b.at(at, mid)[own], width, inner))
         for mid, width in [*self._round(solids), *_joints(solids)]:
             n = np.gradient(mid, axis=0)
             n = right_of(n / np.maximum(np.hypot(*n.T), 1e-9)[:, None]) * width / 2
@@ -951,7 +975,7 @@ class Shape:
                 continue
             line = LineString(rim)
             covered = []
-            for q, width in solids:
+            for q, width, inner in solids:
                 far = shapely.distance(line, shapely.points(q))
                 if far.max() > NEAR:
                     continue
@@ -960,12 +984,14 @@ class Shape:
                     at = np.unwrap(at, period=line.length)
                 a, c = (0, -1) if at[0] < at[-1] else (-1, 0)
                 if abs(at[-1] - at[0]) > 0.3:
-                    covered.append((at[a], at[c], far[a], far[c], width))
+                    covered.append((at[a], at[c], far[a], far[c], width, inner))
             covered.sort()
             if ring and covered:
                 a, c, *rest = covered[0]
                 covered.append((a + line.length, c + line.length, *rest))
-            for (_, a, near, _, w0), (c, _, far, _, w1) in [((p[0], p[1], p[3], 0, p[4]), q) for p, q in zip(covered, covered[1:])]:
+            for (_, a, near, _, w0, i0), (c, _, far, _, w1, i1) in [((p[0], p[1], p[3], 0, *p[4:]), q) for p, q in zip(covered, covered[1:])]:
+                if i0 and i1:                                   # an der Spitze einer Gabelung treffen sich die Linien selbst
+                    continue
                 if not 0.3 < c - a < CORNER or abs(far - near) > max(0.5, 0.3 * (c - a)):       # sonst ein Zacken
                     continue
                 at = np.linspace(a, c, max(3, int(np.ceil((c - a) / 0.5)) + 1))
@@ -990,7 +1016,7 @@ class Shape:
 def _joints(solids: list) -> list:
     """Kurze Lücken zwischen zwei durchgezogenen Linien, die in derselben Flucht weitergehen: [(Mitte, Breite)]."""
     ends = []
-    for q, width in solids:
+    for q, width, _ in solids:
         for p, before in ((q[0], q[1]), (q[-1], q[-2])):
             ends.append((p, (p - before) / max(np.hypot(*(p - before)), 1e-9), width))
     res = []
