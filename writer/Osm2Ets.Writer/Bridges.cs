@@ -21,7 +21,7 @@ public static class Bridges
     static readonly Body FourLanes = new("dlc_it_5", "dlc_no_91", [-3.6f, 7.1f]);
     static readonly Body Country = new("dlc_it_10", "dlc_no_262", [0]), Narrow = new("dlc_balt_38", "dlc_no_262", [0], true);
     static readonly Body Ramp = new("dlc_it_7", "dlc_no_262", [-1.5f]), TwoLanesNarrow = new("dlc_it_9", "dlc_no_262", [0]);
-    static Body For(Roads.Look look) => look.Type switch { "ger13" => TwoLanes, "ger16" or "ger17" => ThreeLanes, "ger18" => FourLanes, "ger1" => Country, "ger2" or "ger2a" => Ramp, "ger9" => TwoLanesNarrow, _ => Narrow };
+    static Body For(Roads.Look look) => look.Type switch { "ger13" => TwoLanes, "ger16" or "ger17" => ThreeLanes, "ger18" => FourLanes, "ger1" or "ger24" or "ger25" or "ger29" => Country, "ger2" or "ger2a" => Ramp, "ger9" => TwoLanesNarrow, _ => Narrow };
 
     const string Railing = "mod_ger_3";
     /// <summary>Stütze für mehr als <see cref="TallFrom"/> m Höhe (reicht in der SCS-Karte bis 49 m hinab).</summary>

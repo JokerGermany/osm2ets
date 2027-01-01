@@ -33,7 +33,7 @@ import osmium
 from .bridges import BODY, GRADE, add_crossings, clearance, hits
 from .junctions import turn_rules
 from .network import connect_streets
-from .road_types import FOOTWAYS, TYPES, type_of
+from .road_types import BOTH, FOOTWAYS, MIRROR, TYPES, type_of
 from .sight import Sight, eyes_on
 from .street import SAMPLE, Area, Street, length as _length, right_of
 from .tunnels import EARTH, LONGEST, REACH as TUNNEL_REACH, cover, place_portals, way_at
@@ -97,6 +97,21 @@ def _extra(lanes, through: int, placement) -> int:
     return max(0, int(lanes) - through) if placement and str(lanes or "").isdigit() else 0
 
 
+def _count(v) -> int:
+    return int(v) if str(v or "").isdigit() else 0
+
+
+def split_lanes(t) -> tuple[int, int]:
+    """Spuren in und gegen die Richtung eines Wegs mit Gegenverkehr aus ``lanes``, ``lanes:forward`` und ``lanes:backward``; fehlt eine Angabe, ergibt sie
+    sich aus den anderen. Eine ungerade Zahl ohne Aufteilung sagt nicht, wohin die dritte Spur gehört: eine je Richtung."""
+    total, ahead, back = _count(t.get("lanes")), _count(t.get("lanes:forward")), _count(t.get("lanes:backward"))
+    total = max(0, total - _count(t.get("lanes:both_ways")))
+    if not ahead and not back:
+        ahead = back = total // 2 if total % 2 == 0 else 1
+    ahead, back = ahead or total - back, back or total - ahead
+    return max(1, ahead), max(1, back)
+
+
 class _Reader(osmium.SimpleHandler):
     def __init__(self, classes, skip):
         super().__init__()
@@ -126,15 +141,19 @@ class _Reader(osmium.SimpleHandler):
         ring = t.get("junction") in ("roundabout", "circular")
         oneway = hw in DIVIDED or ring or t.get("oneway") in ("yes", "true", "1", "-1")
         # ohne Angabe hat nur die Autobahn zwei Spuren je Richtung; mehr als zwei sind sonst Abbiegespuren
-        lanes = through_lanes(t.get("lanes"), t.get("placement")) if hw in DIVIDED or t.get("lanes") or t.get("placement") else 1
+        lanes = through_lanes(t.get("lanes") or t.get("lanes:forward"), t.get("placement")) if hw in DIVIDED or t.get("lanes") or t.get("lanes:forward") or t.get("placement") else 1
         extra = _extra(t.get("lanes"), lanes, t.get("placement")) if hw in DIVIDED else 0
         lanes = lanes if hw in DIVIDED else 2 if not oneway else 1 if ring else min(lanes, 2)
+        kind = type_of(hw, lanes, oneway, paved, ground)
+        wide = type_of(hw, lanes, oneway, paved, ground, extra)
+        if not oneway and paved and hw not in FOOTWAYS:             # mehr als zwei Spuren je Richtung hat keine Vorlage
+            wide = BOTH.get(tuple(min(n, 2) for n in split_lanes(t)), kind)
         if t.get("oneway") == "-1":
             pts.reverse()
             refs.reverse()
         self.ways.append({"id": w.id, "highway": hw, "ref": t.get("ref"), "refs": refs, "ll": pts,
                           "lanes": lanes, "extra": extra, "oneway": oneway, "ring": ring,
-                          "type": type_of(hw, lanes, oneway, paved, ground), "wide": type_of(hw, lanes, oneway, paved, ground, extra),
+                          "type": kind, "wide": wide,
                           "skip": any(t.get(k) in v for k, v in self.skip.get(hw, {}).items()),
                           "bridge": t.get("bridge") not in (None, "no"), "paved": paved, "ground": ground, "maxheight": t.get("maxheight"),
                           "tunnel": hw not in DIVIDED and t.get("tunnel") == "yes"})
@@ -385,10 +404,10 @@ def _level(seg: np.ndarray) -> np.ndarray:
 
 
 def _joined(chain: list) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Punkte, Abschnitte (Brücke, Zusatzspuren) und OSM-Knoten einer Kette von Wegen."""
+    """Punkte, Abschnitte (Brücke, Nummer des breiteren Typs oder 0, Tunnel) und OSM-Knoten einer Kette von Wegen."""
     p = np.vstack([w["p"] if k == 0 else w["p"][1:] for k, w in enumerate(chain)])
     refs = np.concatenate([w["refs"] if k == 0 else w["refs"][1:] for k, w in enumerate(chain)])
-    seg = np.vstack([np.tile([int(w["bridge"]), w["extra"], int(w["tunnel"])], (len(w["p"]) - 1, 1)) for w in chain])
+    seg = np.vstack([np.tile([int(w["bridge"]), list(TYPES).index(w["wide"]) + 1 if w["wide"] != w["type"] else 0, int(w["tunnel"])], (len(w["p"]) - 1, 1)) for w in chain])
     keep = np.append(True, np.hypot(*np.diff(p, axis=0).T) > 0.05)     # doppelte Punkte
     return p[keep], seg[keep[1:]], refs[keep]
 
@@ -402,6 +421,10 @@ def _parts(p: np.ndarray, seg: np.ndarray, refs: np.ndarray) -> list:
     at = sorted({0, *(np.flatnonzero((d[:-1] * d[1:]).sum(axis=1) < np.cos(np.radians(TURN))) + 1).tolist(),
                  *np.flatnonzero(times[first] > 1).tolist(), len(p) - 1})
     return [(p[a:b + 1], seg[a:b], refs[a:b + 1]) for a, b in zip(at, at[1:])]
+
+
+def _reversed(w: dict) -> dict:
+    return {**w, "refs": w["refs"][::-1], "p": w["p"][::-1], "wide": MIRROR.get(w["wide"], w["wide"])}
 
 
 def _straight_chains(ways: list) -> list:
@@ -440,12 +463,12 @@ def _straight_chains(ways: list) -> list:
         end, chain = 0 if (w["id"], 0) not in joint else 1, []
         while w["id"] not in done:
             done.add(w["id"])
-            chain.append(w if end == 0 else {**w, "refs": w["refs"][::-1], "p": w["p"][::-1]})
+            chain.append(w if end == 0 else _reversed(w))
             if (w["id"], 1 - end) not in joint:
                 break
             w, end = joint[w["id"], 1 - end]
         if chain[0]["oneway"] and end == 1:
-            chain = [{**w, "refs": w["refs"][::-1], "p": w["p"][::-1]} for w in reversed(chain)]
+            chain = [_reversed(w) for w in reversed(chain)]
         res.append(chain)
     return res
 
@@ -956,10 +979,11 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         key = w["ref"] or w["highway"]
         stats["max_offset_m"][key] = round(max(stats["max_offset_m"].get(key, 0.0), float(np.hypot(*(near - q)[i:j].T).max()) * sh), 2)
         # Zusatzspuren: Abschnitte mit dem breiteren Straßentyp
-        types, wide = [[0.0, float(_length(line)[-1]), w["type"]]], next((c["wide"] for c in chain if c["extra"]), None)
-        for a, b in _runs(seg[:, 1] > 0) if wide else ():
+        types = [[0.0, float(_length(line)[-1]), w["type"]]]
+        for a, b, wide in sorted((a, b, list(TYPES)[k - 1]) for k in np.unique(seg[:, 1]) if k for a, b in _runs(seg[:, 1] == k)):
             head = types.pop()
             types += [part for part in ([head[0], float(on[a]), w["type"]], [float(on[a]), float(on[b]), wide], [float(on[b]), head[1], w["type"]]) if part[1] - part[0] > 1]
+        road["half"] = max(TYPES[name].half for *_, name in types)
         built.append(Street(road, line, [*zip(refs[i:j], on[i:j])], types, closed=lap is not None))
         return built[-1]
 

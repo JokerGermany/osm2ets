@@ -239,6 +239,22 @@ def test_unpaved_track_joins_the_road():
         assert name in j["meshes"] and v[:, 2].min() + j["centre"][2] > 2.3
 
 
+@pytest.mark.parametrize("wide, lanes", [("one_two", 3), ("two_one", 3), ("two_two", 4)])
+def test_road_gets_more_lanes(wide, lanes):
+    """Zusätzliche Spuren entstehen außen, jede hat Anschluss, die Mitte bleibt."""
+    _, (j,) = connect_streets([street(1, [(-120, 0), (0, 0)], [1, 0], "country"), street(2, [(0, 0), (120, 0)], [0, 2], wide)], {})
+    assert len(j["nodes"]) == 2
+    for n in j["lanes"]:
+        assert len(n["in"]) + len(n["out"]) in (2, lanes)
+    for c in j["curves"]:
+        assert c["next"] or c["previous"]
+        assert np.array(c["d0"]) @ np.array(c["d1"]) > 0.5                 # niemand wendet
+    v, t = mesh(j, "asphalt")
+    x = v[:, [0, 2]] + np.array(j["centre"])[[0, 2]]
+    end = x[x[:, 0] > x[:, 0].max() - 0.05][:, 1]
+    assert np.allclose([-end.min(), end.max()], [TYPES[wide].left, TYPES[wide].right], atol=0.02)
+
+
 def test_two_way_road_splits_into_ramps():
     """Jede Rampe beginnt auf ihrer Spur; die Mittellinie teilt sich in ihre linken Randlinien, nichts kreuzt sich."""
     from shapely.geometry import LineString

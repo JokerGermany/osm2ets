@@ -20,6 +20,7 @@ from .junction_lanes import Traffic
 from .junction_map import map_points
 from .junction_shape import Shape
 from .junctions import MIN_ROAD, Edge, Junction, _edges, _links, find_junctions, parts
+from .road_types import MIRROR
 
 log = logging.getLogger(__name__)
 
@@ -90,6 +91,7 @@ class Piece:
         r = self.edge.street.entry(self.s0, self.s1)
         if self.flipped:
             length = self.s1 - self.s0
+            r["type"] = MIRROR.get(r["type"], r["type"])
             r["line"], r["points"] = r["line"][::-1], r["points"][::-1]
             r["bridges"] = [[round(length - b, 2), round(length - a, 2)] for a, b in reversed(r["bridges"])]
             r["tunnels"] = [{**t, "from": round(length - t["to"], 2), "to": round(length - t["from"], 2)} for t in reversed(r["tunnels"])]

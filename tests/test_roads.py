@@ -6,6 +6,7 @@ import numpy as np
 
 from osm2ets import roads
 from osm2ets.pipeline import build
+from osm2ets.road_types import BOTH, TYPES
 from osm2ets.roads import smooth_heights, smooth_line, through_lanes
 
 from .conftest import box, pt, write_osm
@@ -272,3 +273,26 @@ def test_ramps_start_on_their_side_of_the_centre_line():
     assert roads._lane_offsets([[trunk], [go], [come]]) == {(2, 0, True): 0.0, (2, 1, False): 2.25, (2, 2, True): 2.25}
     come["p"][0], go["p"][1] = (80, 20), (80, -20)          # über Kreuz: nicht anfassen
     assert roads._lane_offsets([[trunk], [go], [come]]) == {}
+
+
+def test_lanes_per_direction():
+    for tags, want in (({"lanes": "3", "lanes:forward": "2", "lanes:backward": "1"}, (2, 1)), ({"lanes": "3", "lanes:backward": "2"}, (1, 2)),
+                       ({"lanes:forward": "2"}, (2, 1)), ({"lanes": "4"}, (2, 2)), ({"lanes": "3"}, (1, 1)), ({"lanes": "2"}, (1, 1)), ({}, (1, 1)),
+                       ({"lanes": "4", "lanes:forward": "3"}, (3, 1)), ({"lanes": "3", "lanes:both_ways": "1"}, (1, 1)), ({"lanes": "1"}, (1, 1))):
+        assert roads.split_lanes(tags) == want, tags
+
+
+def test_lanes_turn_with_the_way():
+    """Läuft ein Weg gegen die Straße, tauschen seine Richtungen."""
+    def way(k, refs, p, wide):
+        return {"id": k, "refs": refs, "p": np.array(p, float), "highway": "tertiary", "ref": None, "oneway": False, "lanes": 2, "paved": True, "ground": False,
+                "type": "country", "wide": wide, "bridge": False, "tunnel": False}
+    (chain,) = roads._straight_chains([way(1, [1, 2], [(0, 0), (100, 0)], "country"), way(2, [3, 2], [(200, 0), (100, 0)], "one_two")])
+    assert [w["wide"] for w in chain] == (["country", "two_one"] if chain[0]["id"] == 1 else ["one_two", "country"])
+
+
+def test_extra_lane_lies_on_the_side_of_its_direction():
+    for (ahead, back), name in BOTH.items():
+        t = TYPES[name]
+        assert len(t.lanes) == ahead and len(t.back) == back and all(x > 0 for x in t.lanes) and all(x < 0 for x in t.back)
+        assert (t.right > t.left) == (ahead > back) and (t.right < t.left) == (ahead < back)

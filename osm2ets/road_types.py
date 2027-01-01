@@ -65,6 +65,14 @@ TYPES = {
                         variant="broken_de"),
     "two_lanes": RoadType("ger9", 4.75, 4.75, (-2.25, 2.25), corner=12, lines=((0.0, 0.15, LANE), (-4.55, 0.3, SOLID), (4.55, 0.3, SOLID)),
                           variant="default"),
+    # drei und vier Spuren mit Gegenverkehr, gemessen an den Knoten der Kreuzungen mit „1 plus 2“ und „2 no offset“: Die Linie der Vorlage liegt
+    # zwischen den Richtungen, zusätzliche Spuren kommen außen dazu
+    "one_two": RoadType("ger25", 4.75, 9.5, (2.25, 6.75), (-2.25,), corner=12, variant="default",
+                        lines=((0.0, 0.15, WARN), (4.75, 0.15, LANE), (-4.55, 0.3, SOLID), (9.3, 0.3, SOLID))),
+    "two_one": RoadType("ger24", 9.5, 4.75, (2.25,), (-2.25, -6.75), corner=12, variant="default",
+                        lines=((0.0, 0.15, WARN), (-4.75, 0.15, LANE), (-9.3, 0.3, SOLID), (4.55, 0.3, SOLID))),
+    "two_two": RoadType("ger29", 9.5, 9.5, (2.25, 6.75), (-2.25, -6.75), corner=12, variant="default",
+                        lines=((0.0, 0.15, WARN), (4.75, 0.15, LANE), (-4.75, 0.15, LANE), (-9.3, 0.3, SOLID), (9.3, 0.3, SOLID))),
     "narrow": RoadType("ger4", 2.4, 2.4, **_SINGLE, variant="no_lanes"),
     "gravel": RoadType("blke27", 2.4, 2.4, **_SINGLE, kind="gravel", corner=6, surface="1_blke", variant="no_lanes", shoulder="blke_sh_dirt"),
     "earth": RoadType("ger37", 2.4, 2.4, **_SINGLE, kind="earth", corner=6, variant="default", shoulder="ger_sh_dirt"),
@@ -73,6 +81,9 @@ TYPES = {
     "trail": RoadType("look29", 0.4, 0.4, (), kind="trail", surface="", shoulder="", rim=0.2, material="32", deck="narrow"),
 }
 TYPES["one_lane"] = RoadType(**{**TYPES["ramp"].__dict__, "template": "ger2a"})      # wie die Rampe, mit langsamerem Verkehr
+
+BOTH = {(2, 1): "one_two", (1, 2): "two_one", (2, 2): "two_two"}                  # nach Spuren in und gegen die Richtung des Wegs; die Vorlagen nennen zuerst die linken
+MIRROR = {"one_two": "two_one", "two_one": "one_two"}                             # dieselbe Straße in Gegenrichtung
 
 CLASSIFIED = ("trunk", "primary", "secondary", "tertiary")
 FOOTWAYS = ("pedestrian", "cycleway", "footway", "path", "bridleway", "steps")

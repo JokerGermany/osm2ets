@@ -158,7 +158,9 @@ The same rules for all roads, without special cases:
 
 - **Other roads**: at every node they continue in the straightest way of the same class, number and type. Templates `ger1` (classified
   roads), `ger2`/`ger2a` (ramps and one-way roads of these classes with one lane), `ger9` (with two), `ger4` (all smaller ones),
-  `blke27` (gravel) and `ger37` (earth and grass tracks, `grade5`). There are no turn lanes yet.
+  `blke27` (gravel) and `ger37` (earth and grass tracks, `grade5`). Two-way roads follow `lanes:forward` and
+  `lanes:backward`: `ger25` (1+2), `ger24` (2+1) and `ger29` (2+2, also for `lanes=4`); no template has more than two lanes per direction.
+  `turn:lanes` is not used yet.
 - **Foot and cycle paths**: paved ones 3 m wide (`un11_sw`), others as an earth trail 1.2 m wide (`look29`); not on the map or in the
   GPS. Across bridges they use the narrow road `ger4`, there is no superstructure for paths.
 - **Junctions**: one rule for all of them, see [docs/junctions.md](docs/junctions.md). Every junction becomes its own prefab, shaped by the roads that meet
