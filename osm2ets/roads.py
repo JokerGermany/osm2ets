@@ -75,6 +75,8 @@ STUB = 2.0               # kürzere Wegenden, die zwei Wege sich teilen, entfall
 JOIN = 4.0               # so nah liegen die Enden zweier Straßen, die ineinander übergehen (Spielmeter)
 SHOULDER = 1.0           # Bankett (Spielmeter)
 ZONE = 3.0               # so weit neben der anderen Fahrbahn gilt die volle lichte Höhe (Spielmeter)
+LANDING = 5.0            # so weit liegt eine Brücke, an die ein schmaler Weg stößt, am Ende auf dem Boden auf (Echtmeter)
+HELD = 25.0              # so weit vor einer Brücke drückt eine Straße daneben den Weg nicht hinab (Echtmeter)
 EMBANKMENT_SIDE = 12.0   # so weit neben ihr zeigt das Geländemodell ihren Damm (Echtmeter)
 OUTSIDE = 5.0            # so weit vor einem Portal hat das Geländemodell die Höhe des Wegs (Echtmeter)
 BRIDGE_REACH = 10.0      # so weit neben einer Brücke zählt das Gelände nicht als Fahrbahnhöhe (Widerlager; Echtmeter)
@@ -189,6 +191,21 @@ def _unstubbed(ways: list) -> list:
     return ways
 
 
+def _carried(ways: list) -> None:
+    """Brücken von Fuß- und Radwegen, die am Ende einer Straße beginnen und sie fortsetzen, werden wie der Überbau, den sie ohnehin bekommen, eine schmale
+    Straße: So gehen beide mit einem Prefab ineinander über, in Höhe, Breite und Belag."""
+    ends: dict = {}
+    for w in ways:
+        for ref in {w["refs"][0], w["refs"][-1]}:
+            ends.setdefault(ref, []).append(w)
+    inside = {r for w in ways for r in w["refs"][1:-1]}
+    for w in ways:
+        deck = TYPES[w["type"]].deck
+        if w["bridge"] and deck and any(len(ends[r]) == 2 and r not in inside and any(TYPES[v["type"]].drive for v in ends[r] if v is not w) for r in (w["refs"][0], w["refs"][-1])):
+            w["type"] = w["wide"] = deck
+            w["landings"] = [w["p"][k] for k, r in ((0, w["refs"][0]), (-1, w["refs"][-1])) if not any(TYPES[v["type"]].drive for v in ends[r] if v is not w)]
+
+
 def _chains(ways: list) -> list:
     """Wege zu durchgehenden Straßen verbinden: Ende = Anfang, dort kein anderer Weg, gleiche Klasse, Nummer und Spurzahl."""
     first, last = {}, {}
@@ -199,7 +216,7 @@ def _chains(ways: list) -> list:
     def follower(w):
         out, into = first.get(w["refs"][-1], []), last[w["refs"][-1]]
         same = len(out) == 1 and len(into) == 1 and out[0] is not w and \
-            all(out[0][k] == w[k] for k in ("highway", "ref", "lanes"))
+            all(out[0][k] == w[k] for k in ("highway", "ref", "lanes")) and TYPES[out[0]["type"]].drive == TYPES[w["type"]].drive
         return out[0] if same else None
 
     after = {w["id"]: follower(w) for w in ways}
@@ -549,12 +566,13 @@ def _pieces(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
         return np.any([o[0] for o in on], axis=0), on
 
     def joined(i, by):
-        """Ende einer anderen Straße (Ort, Höhe), das diese hier geradeaus fortsetzt: Beide schließen lückenlos aneinander an."""
+        """Ende einer anderen Straße (Ort, Höhe), das diese hier fortsetzt: Beide schließen lückenlos aneinander an. Wege dürfen dort auch abknicken."""
+        straight, aside = (0.8, 1.0) if t.drive else (0.2, 3.5)
         out = d[i] / max(np.hypot(*d[i]), 1e-9) * (1 if i > len(x) / 2 else -1)
         for r in ([built[by]] if by is not None else [built[k] for k in near]):
             for k, sign in ((0, 1), (-1, -1)) if isinstance(r, Street) else ():
                 v = r.x[k] - x[i]
-                if np.hypot(*v) < JOIN and out @ r.dir[k] * sign > 0.8 and abs(v[0] * out[1] - v[1] * out[0]) < 1.0:
+                if np.hypot(*v) < JOIN and out @ r.dir[k] * sign > straight and abs(v[0] * out[1] - v[1] * out[0]) < aside:
                     return r.x[k], float(r.y[k])
         return None, None
     for k in near:
@@ -865,10 +883,10 @@ def _apart(q: np.ndarray, line: np.ndarray) -> np.ndarray:
     return cKDTree(line).query(q)[0]
 
 
-def _beside(line: np.ndarray, h: np.ndarray, bridges: list, tunnels: list, half: float, others: list, built: list, profile) -> np.ndarray:
+def _beside(line: np.ndarray, h: np.ndarray, bridges: list, tunnels: list, half: float, others: list, built: list, profile, held=(False, False)) -> np.ndarray:
     """Dicht neben einer wichtigeren Straße ist kein Platz für eine Böschung: Der Höhenunterschied ist dort höchstens so groß
     wie der Abstand der Ränder (und ``STEP_BESIDE``), die Änderung läuft davor und dahinter mit ``GRADE`` aus. Vor einem Tunnel nicht:
-    Dort steht eine Stirnwand."""
+    Dort steht eine Stirnwand. ``held``: Am Anfang bzw. Ende schließt eine Brücke an, dort bleibt die Straße oben."""
     s, sh, sv = _length(line), profile.scale_h, profile.scale_v
     apart = np.zeros(len(line), bool)                  # in zwei Ebenen
     for a, b in bridges:
@@ -878,6 +896,9 @@ def _beside(line: np.ndarray, h: np.ndarray, bridges: list, tunnels: list, half:
     for p in (r.at(u)[0][0, [0, 2]] for r in built for t in r.road["tunnels"] for u in t):        # schließt an den Tunnel einer anderen an
         if min(np.hypot(*(line[0] - p)), np.hypot(*(line[-1] - p))) < JOIN:
             apart |= np.hypot(*(line - p).T) < EMBANKMENT_SIDE / sh
+    for end, at in zip(held, (0.0, s[-1])):
+        if end:
+            apart |= np.abs(s - at) < HELD / sh
     for far, zone, *_ in others:
         apart |= far <= zone + EMBANKMENT_SIDE / sh
     grade = GRADE * sh / sv
@@ -959,6 +980,8 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
     chains = _chains([w for w in ways if w["highway"] in DIVIDED])
     below = {w["id"] for w in _below([w for w in ways if w["skip"]], chains)}
     ways = [w for w in ways if not w["skip"] or w["id"] in below]
+    _carried(ways)
+    abutments = {int(r): w["id"] for w in ways if w["bridge"] for r in (w["refs"][0], w["refs"][-1])}
     rings, rest = _rings([w for w in ways if w["ring"]])
     others = _straight_chains([w for w in ways if w["highway"] not in DIVIDED and not w["ring"]] + rest)
     count = np.unique(np.concatenate([w["refs"] for w in ways] or [[0]]), return_counts=True)
@@ -977,6 +1000,11 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         s = _length(line)
         on = np.interp(at, np.arange(len(line)), s)
         bridges = [[float(on[a]), float(on[b])] for a, b in _runs(seg[:, 0])]
+        for x in [x for c in chain for x in c.get("landings", ())]:       # der schmale Weg stößt an festen Boden in der Breite der Brücke
+            for b in bridges:
+                if b[1] - b[0] > 4 * LANDING:
+                    b[0] += LANDING / sh * (np.hypot(*(line[0] - x)) < 1 and b[0] < 1)
+                    b[1] -= LANDING / sh * (np.hypot(*(line[-1] - x)) < 1 and b[1] > s[-1] - 1)
         road = {"chain": number, "osm": [c["id"] for c in chain], "highway": w["highway"], "ref": w["ref"], "type": w["type"], "lanes": w["lanes"],
                 "oneway": w["oneway"], "half": TYPES[w["type"]].half, "rim": TYPES[w["type"]].rim, "ways": chain, "bridges": bridges,
                 "tunnels": [[float(on[a]), float(on[b])] for a, b in _runs(seg[:, 2])]}
@@ -1064,11 +1092,14 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
                         continue
                     ends = tuple(e if np.hypot(*(q[k] - q0[k])) < 0.1 else None for k, e in zip((0, -1), y))
 
+                    own = {c["id"] for c in chain} | {w["id"]}
+
                     def height(line, bridges, road, refs, on):
                         others_ = [r for r in built[:done] if isinstance(r, Street)]
                         levels = _separated(line, bridges, road, half, others_, profile.scale_v)
                         h = road_heights(line, bridges, dem, grid, profile, wave_h, levels, _pins(line, refs, on, w, built[:done], ends), road["tunnels"])
-                        return _beside(line, h, bridges, road["tunnels"], half, levels, others_, profile)
+                        return _beside(line, h, bridges, road["tunnels"], half, levels, others_, profile,
+                                       [abutments.get(int(refs[k]), w["id"]) not in own for k in (0, -1)])
                     add(number, q, part, ids, wave, height)
     if streets is None:
         streets = list(built)

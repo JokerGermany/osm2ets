@@ -7,7 +7,7 @@ import numpy as np
 from osm2ets import roads
 from osm2ets.pipeline import build
 from osm2ets.road_types import BOTH, TYPES
-from osm2ets.roads import smooth_heights, smooth_line, through_lanes
+from osm2ets.roads import _beside, smooth_heights, smooth_line, through_lanes
 
 from .conftest import box, pt, write_osm
 
@@ -232,8 +232,35 @@ def test_paths_and_change_of_surface(tmp_path, profile):
                                           (3, [4, 5], {"highway": "path"}), (4, [6, 7], {"highway": "footway"})])
     (a,), (b,), (c,), (d,) = (_by(m, i) for i in (1, 2, 3, 4))
     assert [r["type"] for r in (a, b, c, d)] == ["earth", "narrow", "trail", "path"]
-    ends = [(p, q) for p in (a["line"][0], a["line"][-1]) for q in (b["line"][0], b["line"][-1])]
-    assert min(math.dist(p, q) for p, q in ends) < 0.05                       # der Belag wechselt ohne Lücke
+    j, = m["junctions"]                                                       # der Belag wechselt in einem Prefab mit Bruchkante
+    assert len(j["nodes"]) == 2 and all(n["road"] is not None for n in j["nodes"]) and {"asphalt", "earth", "crumble"} <= set(j["meshes"])
+
+
+def test_path_bridge_goes_on_from_the_road(tmp_path, profile):
+    """Ein Fußweg auf einer Brücke setzt den Schotterweg fort: ein Prefab verbindet beide. Der Trampelpfad dahinter schließt auch um die Ecke ohne Lücke an."""
+    nodes = {1: pt(-200, 0), 2: pt(-30, 0), 3: pt(30, 0), 4: pt(100, 70), 5: pt(200, 70), 6: pt(0, -200), 7: pt(0, 200)}
+    m = _build(tmp_path, profile, nodes, [(1, [1, 2], {"highway": "track", "tracktype": "grade3", "surface": "gravel"}),
+                                          (2, [2, 3], {"highway": "path", "surface": "concrete", "bridge": "yes", "layer": "1"}), (3, [3, 4], {"highway": "path"}),
+                                          (4, [4, 5], {"highway": "residential"}), (5, [6, 7], {"highway": "unclassified"})])
+    (track,), (bridge,), (trail,), (road,) = (_by(m, i) for i in (1, 2, 3, 4))
+    j, = m["junctions"]
+    assert (bridge["type"], trail["type"]) == ("narrow", "trail") and {n["road"] for n in j["nodes"]} == {m["roads"].index(track), m["roads"].index(bridge)}
+    (a, b), = bridge["bridges"]
+    assert 50 < b - a < 56                                                    # am Trampelpfad liegt sie 5 m auf festem Boden auf
+    for other in (bridge, road):
+        p, q = min(((p, q) for p in (trail["line"][0], trail["line"][-1]) for q in (other["line"][0], other["line"][-1])), key=lambda e: math.dist(*e))
+        assert math.dist(p[::2], q[::2]) < 0.05 and abs(p[1] - q[1]) < 0.3          # auf ebenem Gelände steigt er steil zur Brücke, die Glättung gibt etwas nach
+
+
+def test_road_stays_up_where_a_bridge_begins(profile):
+    """Neben einer Autobahn liegt ein Weg sonst höchstens so viel höher, wie Platz für eine Böschung ist."""
+    from tests.test_junctions import street
+    line, up = np.column_stack([np.arange(0, 205.0, 5), np.full(41, 13.0)]), np.full(41, 8.0)
+    main = street(1, [(-50, 0), (250, 0)], [1, 2], "motorway2", True)
+    main.road["tunnels"] = []
+    args = line, up, [], [], 2.4, [], [main], profile
+    free, held = _beside(*args), _beside(*args, (True, False))
+    assert free[0] < 2 and held[0] > free[0] + 1.5 and abs(held[-1] - free[-1]) < 0.01
 
 
 def test_skipped_ways(tmp_path, profile):

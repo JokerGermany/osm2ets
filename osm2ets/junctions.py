@@ -297,7 +297,7 @@ def _links(edges: list, bends: set) -> dict:
             continue
         (_, d), (_, g) = e.out(si, 1.0), f.out(sj, 1.0)
         straight = -float(d[0, [0, 2]] @ g[0, [0, 2]]) > math.cos(math.radians(BEND))
-        same = e.sides(si) == f.sides(-sj) and (e.type.centre * si, e.type.rim) == (f.type.centre * -sj, f.type.rim)
+        same = e.sides(si) == f.sides(-sj) and (e.type.centre * si, e.type.rim) == (f.type.centre * -sj, f.type.rim) and e.type.kind == f.type.kind      # anderer Belag: Übergang mit Bruchkante
         if straight and same and e.type.template and f.type.template:
             res[n] = arms
     return res

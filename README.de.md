@@ -162,7 +162,8 @@ Dieselben Regeln für alle Straßen, ohne Sonderfälle:
   Straßen mit mehr Spuren, als eine Vorlage hat, bestehen aus den eigenen Kreuzungs-Prefabs, egal wie viele es sind. `turn:lanes` bestimmt, welche
   Spur wohin führt, und malt die Pfeile. Hinter Linksabbiegespuren und im Keil an Aus- und Einfahrten liegen Sperrflächen. Auf Brücken bekommen sie einen eigenen Überbau aus Beton in ihrer Breite, in Tunneln eine ebenso breite Röhre.
 - **Fuß- und Radwege**: befestigt 3 m breit (`un11_sw`), sonst als 1,2 m breiter Erdpfad (`look29`); nicht auf Karte und Navi. Über
-  Brücken führt sie die schmale Straße `ger4`, für Wege gibt es keinen Überbau.
+  Brücken führt sie die schmale Straße `ger4`, für Wege gibt es keinen Überbau. Setzt eine solche Brücke eine Straße fort, sind beide verbunden.
+- **Wechsel des Belags**: Wo Asphalt, Schotter und Erde ineinander übergehen, liegt ein Prefab mit Bruchkante, auch mitten auf der Strecke.
 - **Kreuzungen**: eine Regel für alle, siehe [docs/junctions.md](docs/junctions.md) (englisch). Jede Kreuzung wird ein eigenes Prefab, geformt von den
   Straßen, die sich dort treffen; alle gehen ohne Knick daraus hervor. Das Verfahren und der erste Code stammen von [mattpadge](https://github.com/ffcro3)
   ([Commit](https://github.com/ffcro3/osm2ets/commit/e9a317a1abc7784142e494ff4cfb94a76f43b07a)). Fuß-, Rad- und Erdwege enden neben der Straße.

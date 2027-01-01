@@ -163,7 +163,8 @@ The same rules for all roads, without special cases:
   Roads with more lanes than any template consist of our own junction prefabs, whatever their number. `turn:lanes` decides which lane leads
   where and paints the arrows. Behind left-turn lanes and in the gores of ramps there is hatching. On bridges they get a concrete deck of their own, in tunnels a tube, each as wide as the road.
 - **Foot and cycle paths**: paved ones 3 m wide (`un11_sw`), others as an earth trail 1.2 m wide (`look29`); not on the map or in the
-  GPS. Across bridges they use the narrow road `ger4`, there is no superstructure for paths.
+  GPS. Across bridges they use the narrow road `ger4`, there is no superstructure for paths. Where such a bridge goes on from a road, both are joined.
+- **Change of surface**: where asphalt, gravel and earth meet there is a prefab with a broken edge, also between junctions.
 - **Junctions**: one rule for all of them, see [docs/junctions.md](docs/junctions.md). Every junction becomes its own prefab, shaped by the roads that meet
   there; they all continue from it without a kink. The method and the first code are by [mattpadge](https://github.com/ffcro3)
   ([commit](https://github.com/ffcro3/osm2ets/commit/e9a317a1abc7784142e494ff4cfb94a76f43b07a)). Foot paths and cycle paths end beside the road.
