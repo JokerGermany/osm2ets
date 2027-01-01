@@ -345,9 +345,14 @@ public static class Roads
         {
             // liegt die Stelle selbst schon auf einer Fläche (Bankett des nächsten Stücks), zählt deren Rand erst von dort an
             var start = Near(p, false).GroupBy(h => h.Road).ToDictionary(g => g.Key, g => MathF.Min(0, g.Min(h => h.Edge)));
+            // und läuft der Streifen erst an der Stirnseite einer Kreuzung entlang, die hier breiter ist als die Straße, von deren Ecke an
+            for (float t = 0.1f; t < 1.55f; t += 0.1f)
+                foreach (var h in Near(p + n * t, false))
+                    if (h.Road < 0 && h.Edge < 0.05f && start.TryGetValue(h.Road, out float s) && s > -t - 0.05f) start[h.Road] = -t;
             bool Free(float t) => Near(p + n * t, false).All(h => h.Beyond > 0 || h.Edge > 0.98f * t - 0.02f + start.GetValueOrDefault(h.Road));
-            if (Free(Side)) return Side;
-            float a = 0, b = Side;
+            float a = 0, b = 0;
+            while (b < Side) { b = MathF.Min(b + 0.5f, Side); if (!Free(b)) break; a = b; }
+            if (a >= Side) return Side;
             while (b - a > 0.02f) { float c = (a + b) / 2; if (Free(c)) a = c; else b = c; }
             return MathF.Min(Side, a + 0.05f);
         }

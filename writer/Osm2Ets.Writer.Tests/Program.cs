@@ -23,6 +23,7 @@ var tests = new List<(string Name, Action Body)>
     ("Brücken: Überbau und Geländer, kurze in einem Stück, lange nur an den Enden mit Widerlager", BridgeBodies),
     ("Brücken: Durchfahrt frei, Stützen in gleichen Feldern neben den unteren Wegen", BridgePassage),
     ("Straßen: Landstraße, schmale Straße und Feldweg; unter einer Brücke frei und mit beiden Banketten", RoadBelowBridge),
+    ("Straßen: Knoten bleiben nach vielen Durchläufen auf der Linie (TieredPGO muss aus sein)", NodesStayOnLine),
     ("Kreuzungen: Lage nach der Formel des Spiels, Knoten wie in der SCS-Karte, jede Straße hängt an ihrer Mündung", JunctionsInMap),
     ("Kreuzungen: Gelände am Rand auf Höhe der Fläche, nie darüber, ohne Lücke bis ins Raster", JunctionTerrain),
     ("Kreuzungen: Modell, Beschreibung und Definition im Mod, Material aus Modellen des Spiels", JunctionFiles),
@@ -537,6 +538,19 @@ static void RoadBelowBridge()
                 Check(g.At(p) is { } y && y < q[1] + 0.02, $"{type}: Gelände {g.At(p) - q[1]:0.00} m über der Fahrbahn bei {p}");
             }
     }
+}
+
+static void NodesStayOnLine()
+{
+    Check(AppContext.TryGetSwitch("System.Runtime.TieredPGO", out bool on) && !on, "TieredPGO ist an");
+    var input = Example(); var lines = input.Roads.Select(r => new Roads.Line(r, input.RoadTypes)).ToList();
+    for (int round = 0; round < 3000; round++)
+        foreach (var l in lines)
+            for (int k = 0; k <= 4; k++)
+            {
+                float at = l.Length * k / 4; var (p, _) = l.Node(at); var q = l.Sample(at).P;
+                if (Vector2.Distance(new(p.X, p.Z), new(q.X, q.Z)) > 5) throw new Exception($"Durchlauf {round}: Knoten bei {p} statt {q}");
+            }
 }
 
 static void JunctionsInMap()
