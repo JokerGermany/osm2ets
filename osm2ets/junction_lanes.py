@@ -286,7 +286,7 @@ class Traffic:
             return own
 
         def side(s):
-            u = np.clip(np.abs(s - (m.edge.s0 if m.sign > 0 else m.edge.s1)) / taper[1], 0, 1)
+            u = np.clip(np.abs(s - (m.edge.s0 if m.sign > 0 else m.edge.s1)) / (taper[1] + taper[2]), 0, 1)
             return other + (own - other) * u * u * (3 - 2 * u)
         return side
 

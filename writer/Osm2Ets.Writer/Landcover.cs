@@ -233,7 +233,7 @@ public static class Landcover
     static float Dir(Vector3 a, Vector3 b) => MathF.Atan2(b.Z - a.Z, b.X - a.X) * 180f / MathF.PI;
 
     /// <summary>Grasstreifen zwischen Fahrbahnrand und Fläche, die schmaler sind (m), bekommen den Boden der Fläche: So genau ist OSM nicht.</summary>
-    public const float Sliver = 3f;
+    public const float Sliver = 5f;
 
     /// <summary>
     /// Eckpunkte auf die Flächengrenzen rücken: Liegen die beiden Enden einer Rasterkante auf verschiedenem Boden, wandert das nähere

@@ -7,7 +7,7 @@ wichtigsten, an den Mündungen genau auf der Straße dahinter, dazwischen stetig
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import shapely
@@ -73,6 +73,13 @@ class Band:
         self.polygon = band(p, d, self.left, self.right)
         self.rank = (self.edge.type.kind != "asphalt", self.edge.number)
         self.tree = cKDTree(self.axis)
+
+    def stretch(self, side: float | np.ndarray, k=slice(None)) -> np.ndarray:
+        """So viel breiter als ihre Vorlage ist die Straße auf dieser Seite. Verzieht sie sich, geht das Bild des Belags mit; Einbahnstraßen
+        behalten ihre Spuren."""
+        if self.edge.oneway:
+            return np.ones(len(self.s[k]))
+        return np.where(np.asarray(side) < 0, self.left[k] / self.edge.type.left, self.right[k] / self.edge.type.right)
 
     def local(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Stelle auf der Linie der Straße und Abstand nach rechts."""
@@ -187,7 +194,12 @@ class Shape:
         for i, ((k, s), cut) in enumerate(zip(j.arms, j.cuts)):
             e = edges[k]
             cut = min(cut, e.length)
-            self.bands.append(Band(e, k, *((e.s0, e.s0 + cut) if s > 0 else (e.s1 - cut, e.s1)), taper, i, s))
+            hold = max(0.0, min(taper.get((k, s), (0, 0, 0.0))[2], cut - 1.0))
+            if hold:                     # bis hinter die Einmündungen wie die wichtigste Straße
+                main = min((edges[a] for a, _ in j.arms), key=lambda f: f.number)
+                same = replace(e, number=main.number, name=main.name, type=main.type)
+                self.bands.append(Band(same, k, *((e.s0, e.s0 + hold) if s > 0 else (e.s1 - hold, e.s1)), {}))
+            self.bands.append(Band(e, k, *((e.s0 + hold, e.s0 + cut) if s > 0 else (e.s1 - cut, e.s1 - hold)), taper, i, s))
             p, d = e.out(s, cut)
             self.mouths.append(Mouth(i, e, s, p[0], d[0] / np.linalg.norm(d[0]), *e.sides(s)))
         self.bands += [Band(edges[k], k, edges[k].s0, edges[k].s1, taper) for k in j.inner]
@@ -254,11 +266,11 @@ class Shape:
         inner = self.polygon.buffer(-0.05, join_style="mitre")
         ring = lines[0]
         # wo keine Straße liegt, braucht das Netz die Knicke des gespiegelten Bilds
-        beside = inner.difference(unary_union([band(b.p, b.d, -TILES[b.edge.name][0][0][0], TILES[b.edge.name][0][-1][0]) for b in self.bands]).buffer(0.02))
+        beside = inner.difference(unary_union([band(b.p, b.d, -TILES[b.edge.name][0][0][0] * b.stretch(-1), TILES[b.edge.name][0][-1][0] * b.stretch(1)) for b in self.bands]).buffer(0.02))
         for b in self.bands:
             cuts = []
             tiles = TILES[b.edge.name][0]
-            sides = [-b.left, b.right] + [np.full(len(b.s), x) for x, _ in tiles[1:-1]]
+            sides = [-b.left, b.right] + [x * b.stretch(x) for x, _ in tiles[1:-1]]
             for side in sides:
                 cuts.append(LineString(b.axis + b.n * side[:, None]).simplify(0.01))
             n = max(1, int(np.ceil((b.s1 - b.s0) / SECTION)))
@@ -270,8 +282,8 @@ class Shape:
                 a, c = sorted((end, b.s1 if b.sign > 0 else b.s0))
                 cuts += [LineString(b.at([a, c], x)) for x, _ in GRAVEL[1:-1]]
             lo, hi = tiles[0][0], tiles[-1][0]
-            folds = [LineString(b.axis + b.n * x).simplify(0.01) for x in [2 * hi - t for t, _ in tiles[:-1]] + [2 * lo - t for t, _ in tiles[1:]]]
-            folds += [LineString(b.axis + b.n * x).simplify(0.01) for x, w in ((lo, -b.left), (hi, b.right)) if np.abs(w - x).max() > 0.1]
+            folds = [LineString(b.axis + b.n * (x * b.stretch(x))[:, None]).simplify(0.01) for x in [2 * hi - t for t, _ in tiles[:-1]] + [2 * lo - t for t, _ in tiles[1:]]]
+            folds += [LineString(b.axis + b.n * x).simplify(0.01) for x, w in ((lo, -b.left), (hi, b.right)) if np.abs(w - x * b.stretch(x)).max() > 0.1]
             for g in [*shapely.get_parts(shapely.intersection(np.array(cuts), inner)), *shapely.get_parts(shapely.intersection(np.array(folds), beside))]:
                 if g.geom_type != "LineString" or g.length < 0.01:
                     continue
@@ -317,7 +329,7 @@ class Shape:
             for q, b in items:
                 s, side = b.local(q)
                 tiles, scale = TILES[b.edge.name]
-                u = across(side, tiles)
+                u = across(side / b.stretch(side, b.tree.query(q)[1]), tiles)
                 y = self.y(q) + self.ruts(b, s, side)
                 ids = []
                 for x, h, a, v in zip(q, y, u, s * scale):

@@ -312,3 +312,20 @@ def test_corner_does_not_stretch_the_asphalt():
     big = ground > 0.2
     flat = image[big] / ground[big] < 0.3 * want
     assert ground[big][flat].sum() < 0.03 * ground.sum()
+
+
+def test_main_road_keeps_its_width_past_the_side_road():
+    """Die Landstraße (nach Osten) geht nach Westen in eine schmale über; von Süden mündet eine andere Landstraße."""
+    roads, junctions, *_ = connect_streets(star([90, 180, 270], {1: "country", 2: "country"}), {})
+    check(roads, junctions)
+    j, = junctions
+    x0, z0 = j["centre"][0], j["centre"][2]
+    area = surface(j)
+    for x in (4.0, 0.0, -6.0):                     # an der ganzen Mündung vorbei so breit wie vorher
+        assert area.covers(shapely.Point(x - x0, -5.0 - z0))
+    assert not area.covers(shapely.Point(-28.0 - x0, -4.0 - z0))
+    v, t = mesh(j, "line")
+    marks = v[t][:, :, [0, 2]].mean(axis=1) + [x0, z0]
+    assert marks[np.abs(marks[:, 1]) < 4, 0].min() < -5          # ihre Linien enden nicht in der Mitte der Mündung
+    side = marks[(np.abs(marks[:, 0]) < 1) & (marks[:, 1] > 0.5)]
+    assert side[:, 1].min() > 4.0                                # die der einmündenden Straße an ihrem Rand

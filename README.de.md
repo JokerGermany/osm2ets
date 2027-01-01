@@ -202,7 +202,7 @@ geht es höchstens 100 m weiter, Stücke unter 50 m entfallen.
   lässt. Röhre, Stirnwände und Textur sind gerechnet, ein Modell je Tunnel.
 - **Bodenmaterial** (`Landcover.cs`): überall Gras, in OSM-Flächen das passende Material; Äcker nach `crop`, sonst fest nach der
   OSM-Kennung gestreut, Furchen entlang der Längsseite.
-  Eckpunkte des Geländes rücken auf den Umriss der Flächen; Grasstreifen unter 3 m neben Straßen werden geschlossen.
+  Eckpunkte des Geländes rücken auf den Umriss der Flächen; Grasstreifen unter 5 m neben Straßen werden geschlossen.
 
 Aussehen der Materialien, Wasserfarben und Tiefen sind Annahmen und teils nicht im Spiel geprüft.
 
