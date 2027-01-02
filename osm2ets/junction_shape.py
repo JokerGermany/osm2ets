@@ -1246,11 +1246,13 @@ class Shape:
 
     def _over(self, b: Band, s: np.ndarray) -> np.ndarray | float:
         """Liegen die Linksabbieger zweier Kreuzungen hintereinander (junctions._swaps), läuft die Linie zwischen den Richtungen schräg von der einen Seite
-        ihrer Spuren auf die andere: Versatz gegen ihre Lage auf dieser Straße."""
+        ihrer Spuren auf die andere: Versatz gegen ihre Lage auf dieser Straße. Liegt sie auf einer in der Mitte, rückt schon :meth:`Band.drawn_apart` sie hinüber."""
         if b.arm is None or not _swaps(self.junction, self.edges_):
             return 0.0
         (k, sign), (m, r) = self.junction.arms[b.arm], self.junction.arms[1 - b.arm]
         there = TYPES[self.edges_[m].name].divider * (1 if sign != r else -1)
+        if there * b.edge.type.divider > -0.01:
+            return 0.0
         size = min(SWAY, *self.junction.cuts)
         u = np.clip((size - np.abs(s - (b.edge.s0 if sign > 0 else b.edge.s1))) / (2 * size), 0, 1)
         return (there - b.edge.type.divider) * u * u * (3 - 2 * u)

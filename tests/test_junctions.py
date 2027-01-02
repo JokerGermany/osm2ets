@@ -414,6 +414,18 @@ def test_through_lanes_run_straight_where_left_turn_lanes_face_each_other():
     assert not any((np.abs(p[:, 0]).min() < 4) & (np.abs(p[:, 1]) < 3).all() & (np.ptp(p[:, 0]) > 8) for p in paths)      # niemand fährt geradeaus über den Linksabbieger gegenüber
 
 
+def test_centre_line_runs_through_where_left_turn_lanes_begin():
+    """Von drei auf vier Spuren: Die Grenze zwischen den Richtungen wandert, springt aber nicht."""
+    s = street(1, [(-150, 0), (0, 0), (150, 0)], [1, 0, 2], "country")
+    _, js = connect_streets([Street(s.road, s.p, [(1, 0.0), (0, 150.0), (2, 300.0)], [[0.0, 150.0, "two_one_m0"], [150.0, 300.0, "two_two_m1"]])], {})
+    j = min(js, key=lambda j: np.hypot(*j["centre"][::2]))
+    v, tris = mesh(j, "line")
+    g = shapely.union_all([shapely.Polygon(q).buffer(1e-3) for q in v[:, [0, 2]][tris] + np.array(j["centre"])[[0, 2]]])
+    at = [[q.centroid.y for q in getattr(g.intersection(shapely.LineString([(x, -3.6), (x, 1.2)])), "geoms", [g.intersection(shapely.LineString([(x, -3.6), (x, 1.2)]))]) if not q.is_empty]
+          for x in np.arange(-25, 20, 0.5)]
+    assert all(len(y) == 1 for y in at) and np.abs(np.diff([y[0] for y in at])).max() < 0.2
+
+
 def test_traffic_turns_round_on_a_loop():
     """Am Ende der Zufahrt liegt eine Schleife in einer Richtung: Der Verkehr fährt um sie herum, statt an ihr zu wenden."""
     loop = [(18 * math.sin(a), 22 + 18 * math.cos(a)) for a in np.linspace(0, 2 * math.pi, 40)]
