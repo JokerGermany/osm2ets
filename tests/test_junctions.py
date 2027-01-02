@@ -450,6 +450,19 @@ def test_traffic_lights_stop_every_way_into_the_junction():
             assert all(len(s) == 1 and s[0] % 2 == across for s in follow(first, []))
 
 
+def test_nobody_stops_between_the_carriageways_of_a_junction_with_lights():
+    """Zwei Richtungsfahrbahnen, beide Knoten mit Ampel; dazwischen beginnt ein Gehweg und teilt die querende Straße."""
+    roads = [street(1, [(120, -9), (0, -9), (-120, -9)], [1, 2, 3], "two_lanes", True), street(2, [(-120, 9), (0, 9), (120, 9)], [4, 5, 6], "two_lanes", True),
+             street(3, [(0, 100), (0, 9), (0, -9), (0, -100)], [7, 5, 2, 8], "country")]
+    roads[2].road["walks"], roads[2].road["bare"] = walks.spans([[10.0, 91.0, True, False]], [], roads[2].total)
+    for r in roads:
+        r.road["lights"] = {2, 5}
+    _, js = connect_streets(roads, {})
+    (j,) = [j for j in js if "lights" in j]
+    at = np.array([q["position"] for q in j["lights"]])[:, [0, 2]] + np.array(j["centre"])[[0, 2]]
+    assert len(at) == 4 and (np.abs(at).max(axis=1) > 9).all()
+
+
 def test_lights_at_stop_lines_belong_to_the_next_junction():
     from osm2ets.signals import signal_nodes
     ways = [{"type": "country", "refs": refs, "p": np.array(p, float)} for refs, p in (([1, 2, 3, 4], [(-90, 0), (-12, 0), (0, 0), (90, 0)]), ([3, 5], [(0, 0), (0, 80)]))]

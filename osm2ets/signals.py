@@ -16,7 +16,7 @@ import shapely
 from shapely.geometry import LineString, Point
 from shapely.ops import unary_union
 
-from .road_types import TYPES
+from .road_types import SOLID, TYPES
 
 REACH = 30.0                 # höchstens so weit vor ihrer Kreuzung ist eine Ampel in OSM eingetragen (m)
 ACROSS = 40.0                # zwei Ampelknoten, die nicht weiter auseinander liegen, gehören zusammen: Zwischen ihnen hält niemand noch einmal (m)
@@ -62,12 +62,20 @@ class Approach:
     @property
     def sides(self) -> tuple[float, float]:
         """Die Spuren, für die sie gilt, von der Mitte bis zum rechten Rand (Lage neben der Linie der Straße)."""
-        t, s = self.band.edge.type, self.s
+        t, s, b = self.band.edge.type, self.s, self.band
         lanes = t.lanes if self.way > 0 else t.back
         half = (abs(lanes[1] - lanes[0]) if len(lanes) > 1 else 2 * min(abs(lanes[0] - t.divider), 2.3) if t.back else 4.2) / 2
-        rim = float(np.interp(s, self.band.s, self.band.right if self.way > 0 else self.band.left)) * self.way
-        end = lanes[-1] + half * self.way
-        return lanes[0] - half * self.way, (min if self.way > 0 else max)(end, rim - 0.15 * self.way)
+        rim = float(np.interp(s, b.s, b.right if self.way > 0 else b.left))
+        end, start = lanes[-1] + half * self.way, lanes[0] - half * self.way
+        # wo die Straße breiter oder schmaler wird, liegen ihre Linien woanders: von der Mittellinie bis zur Randlinie
+        if t.back and t.lines:
+            start = t.divider + float(np.ravel(b.drawn_apart(t.divider, b.before(np.array([s]))))[0])
+        solid = max((x * self.way for x, _, dash in t.lines if dash == SOLID and x * self.way > 0), default=None)
+        if solid is not None:
+            line = rim - ((t.right if self.way > 0 else t.left) - solid) - 0.15
+            if abs(line - abs(end)) < 2.5:
+                return start, line * self.way
+        return start, (min if self.way > 0 else max)(end, (rim - 0.15) * self.way)
 
     @property
     def bar(self) -> LineString:
@@ -80,6 +88,21 @@ def approaches(shape) -> list[Approach]:
     lit = shape.junction.nodes & set().union(*(b.edge.street.road.get("lights") or () for b in shape.bands))
     if not lit:
         return []
+    # Zwischen zwei Ampelknoten kann die Straße unterteilt sein (Wechsel des Querschnitts, Anfang eines Gehwegs): Auch dort hält niemand
+    near = collections.defaultdict(list)
+    for b in shape.bands:
+        if b.arm is None and b.edge.length < ACROSS:
+            near[b.edge.a].append(b.edge.b)
+            near[b.edge.b].append(b.edge.a)
+    for n in [n for n in near if n < 0 and n not in lit]:
+        part, rest = set(), [n]
+        while rest:
+            k = rest.pop()
+            if k not in part and k not in lit:
+                part.add(k)
+                rest += near[k] if k < 0 else []
+        if all(k < 0 for k in part) and len({m for k in part for m in near[k]} & lit) > 1:
+            lit = lit | part
     res, group = [], {n: n for n in lit}
     inner = [b for b in shape.bands if b.arm is None and b.edge.a in lit and b.edge.b in lit and b.edge.length < ACROSS]
     for b in inner:
