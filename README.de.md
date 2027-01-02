@@ -163,6 +163,8 @@ Dieselben Regeln für alle Straßen, ohne Sonderfälle:
   die Linksabbieger beider Richtungen gegenüberliegen. Rechtsabbiegespuren kommen außen dazu und gehen in die Rampe über, wo es eine gibt. Auch an Einbahnstraßen kommt die Linksabbiegespur neben die durchgehenden. Ohne `turn:lanes` ist die Linie die Mitte der Fahrbahn.
   Straßen mit mehr Spuren, als eine Vorlage hat, bestehen aus den eigenen Kreuzungs-Prefabs, egal wie viele es sind. `turn:lanes` bestimmt, welche
   Spur wohin führt, und malt die Pfeile. Hinter Linksabbiegespuren, im Keil an Aus- und Einfahrten und wo sich eine Straße in zwei Rampen teilt, liegen Sperrflächen. Auf Brücken bekommen sie einen eigenen Überbau aus Beton in ihrer Breite, in Tunneln eine ebenso breite Röhre. Zwischen Spuren mit verschiedenen Pfeilen liegt eine durchgezogene Linie.
+- **Gehwege an der Straße** (`sidewalk=both|left|right|yes`, auch `sidewalk:left` usw.): Rinne, Bordstein und 3 m Pflaster wie `ger_sw_3m_a`, um die Ecken herum und
+  abgesenkt über Zufahrten. Solche Straßen bestehen ganz aus eigenen Prefabs. `separate` ist in OSM ein eigener Weg. Noch nicht auf Brücken, in Tunneln und an Kreisverkehren.
 - **Fuß- und Radwege**: befestigt 3 m breit (`un11_sw`), sonst als 1,2 m breiter Erdpfad (`look29`); nicht auf Karte und Navi. Über
   Brücken führt sie die schmale Straße `ger4`, für Wege gibt es keinen Überbau. Setzt eine solche Brücke eine Straße fort, sind beide verbunden.
 - **Gesperrte Straßen**: Wo OSM Kraftfahrzeuge ausschließt (`motorcar`, `motor_vehicle`, `vehicle` oder `access` mit `no`, `agricultural`, `forestry`; Fuß- und Radwege immer), fährt

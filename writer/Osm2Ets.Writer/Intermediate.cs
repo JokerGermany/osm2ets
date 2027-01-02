@@ -182,7 +182,7 @@ public sealed class JunctionEntry
     public List<JunctionNodeEntry> Nodes { get; set; } = [];
     /// <summary>Außenkante des Banketts um die ganze Kreuzung [x, y, z] in Spielkoordinaten, im Uhrzeigersinn.</summary>
     public List<double[]> Rim { get; set; } = [];
-    /// <summary>Netze: asphalt, gravel, earth, verge und earth_verge (Bankett), edge und gravel_edge (ausgefranster Rand), line (Linien), arrow (Abbiegepfeile), crumble (Bruchkante des Asphalts), tracks (Schmutzspuren).</summary>
+    /// <summary>Netze: asphalt, gravel, earth, verge und earth_verge (Bankett), edge und gravel_edge (ausgefranster Rand), line (Linien), arrow (Abbiegepfeile, Haltlinien), walk, kerb und gutter (Gehweg, Bordstein, Rinne), crumble (Bruchkante des Asphalts), tracks (Schmutzspuren).</summary>
     public Dictionary<string, MeshEntry> Meshes { get; set; } = [];
     public List<JunctionCurveEntry> Curves { get; set; } = [];
     public List<LightEntry> Lights { get; set; } = [];

@@ -275,7 +275,7 @@ class _Around:
     def of(self, shape: Shape) -> list:
         own = {id(b.edge.street) for b in shape.bands}
         level = float(np.mean([m.p[1] for m in shape.mouths]))
-        zone = shape.polygon.buffer(3.0)
+        zone = shape.polygon.buffer(7.0)
         res = []
         for i in self.tree.query(zone, predicate="intersects"):
             s = self.streets[i]
@@ -350,8 +350,8 @@ def _junction(j: Junction, shape: Shape, traffic: Traffic, pieces: list, direct:
     def local(v):
         return np.round(np.asarray(v) - centre, 3).tolist()
     outer = []                                   # Außenkante des Banketts je Rand, im Uhrzeigersinn
-    for (rim, out, _) in shape.verges[:len(shape.rims)]:
-        outer.append(np.column_stack([out[:, 0], shape.y(rim), out[:, 1]]))
+    for (_, out, _), y in zip(shape.verges[:len(shape.rims)], shape.verge_y):
+        outer.append(np.column_stack([out[:, 0], y, out[:, 1]]))
     at = {shape.order[k]: k for k in range(len(shape.order))}
     nodes, places, owner = [], [], {}            # owner: Rand → Knoten, zu dessen Gelände er gehört
     for z, m in enumerate(traffic.nodes):
@@ -372,8 +372,8 @@ def _junction(j: Junction, shape: Shape, traffic: Traffic, pieces: list, direct:
                                          for edge, s in ((shape.mouths[i].edge, shape.mouths[i].sign) for i in loose)], local)})
     meshes = {}
     shape.find_hatches(traffic.ways())
-    for name, mesh in {**shape.pavement(), **shape.edges(), "line": shape.lines(), "arrow": _both(_both(shape.arrows(), shape.hatch()), bars(shape, traffic.lights, LIFT)), "crumble": shape.crumble(), "tracks": shape.tracks(traffic.ways())}.items():
-        if mesh is None or not len(mesh[1]) or j.span and name in ("verge", "earth_verge", "edge", "gravel_edge"):
+    for name, mesh in {**shape.pavement(), **shape.edges(), **shape.pavements(), "line": shape.lines(), "arrow": _both(_both(shape.arrows(), shape.hatch()), bars(shape, traffic.lights, LIFT)), "crumble": shape.crumble(), "tracks": shape.tracks(traffic.ways())}.items():
+        if mesh is None or not len(mesh[1]) or j.span and name in ("verge", "earth_verge", "edge", "gravel_edge", "walk", "kerb", "gutter"):
             continue
         v, t = mesh
         v = np.column_stack([v[:, :3] - centre, v[:, 3:]])

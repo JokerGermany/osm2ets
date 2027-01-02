@@ -73,10 +73,16 @@ class Edge:
     rules: list = field(default_factory=list)
     swallowed: bool = False
     last: bool = False       # endet frei und besteht ganz aus Kreuzungen
+    bare: bool = False       # besteht aus Prefabs, obwohl es eine Vorlage gibt (walks.py)
 
     @property
     def length(self) -> float:
         return self.s1 - self.s0
+
+    @property
+    def template(self) -> str:
+        """Vorlage des Spiels, aus der sie besteht, leer: aus Prefabs."""
+        return "" if self.bare else self.type.template
 
     def out(self, sign: int, t) -> tuple[np.ndarray, np.ndarray]:
         """Lage und Richtung nach außen, t Meter vom Knoten a (``sign`` 1) bzw. b (−1)."""
@@ -217,8 +223,12 @@ def _edges(streets: list, rules: dict) -> tuple[list[Edge], set]:
         for a, b, _ in st.spans:                             # Brücken und Tunnel: eigene Prefabs
             n = int((b - a) // WHOLE) + 1
             stops += [(a + (b - a) * (i + 0.5) / n, next(free)) for i in range(n)]
-        for a, b, name in st.types:                          # ohne Vorlage: lange Abschnitte in Stücke
-            if not TYPES[name].template and not st.closed:
+        bare = [] if st.closed else st.road.get("bare") or []
+        for x in (x for ends in bare for x in ends):
+            if 3.0 < x < st.total - 3.0 and all(abs(x - s) > 3.0 for s, _ in stops):
+                stops.append((x, next(free)))
+        for a, b, name in [*st.types, *((a, b, None) for a, b in bare)]:             # ohne Vorlage: lange Abschnitte in Stücke
+            if (name is None or not TYPES[name].template) and not st.closed:
                 inside = sorted({a, b, *(s for s, _ in stops if a < s < b)})
                 stops += [(u + (v - u) * i / n, next(free)) for u, v in zip(inside, inside[1:]) for n in [int((v - u) // WHOLE) + 1] for i in range(1, n)]
         for s in _bends(st):
@@ -245,13 +255,14 @@ def _edges(streets: list, rules: dict) -> tuple[list[Edge], set]:
                 continue
             name = st.name_at(((s0 + s1) / 2) % (st.total + 1e-9))
             e = Edge(i, st, s0, s1, a, b, name, st.type_at(((s0 + s1) / 2) % (st.total + 1e-9)), st.road["oneway"])
+            e.bare = any(a - 3.0 <= s0 and s1 <= b + 3.0 for a, b in bare)
             e.after_a = next((r for s, r in known if s > s0 + 0.01), -1)
             e.before_b = next((r for s, r in reversed(known) if s < s1 - 0.01), -1)
             e.rules = rules.get((e.before_b, b), []) + ([] if e.oneway else rules.get((e.after_a, a), []))
             edges.append(e)
     # Straßen ohne Vorlage enden mit einem Prefab; steht an ihnen keine Kreuzung, zu der es gehören kann, bekommen sie dafür einen Knoten
     ends = collections.Counter(n for e in edges for n in (e.a, e.b))
-    for e in [e for e in edges if not e.type.template and min(ends[e.a], ends[e.b]) < 2]:
+    for e in [e for e in edges if not e.template and min(ends[e.a], ends[e.b]) < 2]:
         u, v = e.s0, e.s1
         border = [s for span in e.street.spans for s in span[:2] if u + 1 < s < v - 1]
         if border and ends[e.a] < 2 <= ends[e.b]:
@@ -268,10 +279,11 @@ def _edges(streets: list, rules: dict) -> tuple[list[Edge], set]:
             edges.append(f)
     ends = collections.Counter(n for e in edges for n in (e.a, e.b))
     for e in edges:
-        e.last = not e.type.template and min(ends[e.a], ends[e.b]) < 2 <= max(ends[e.a], ends[e.b])
+        e.last = not e.template and min(ends[e.a], ends[e.b]) < 2 <= max(ends[e.a], ends[e.b])
     # Ragt eine andere Fahrbahn in ein solches Ende, weil beide breiter sind, als OSM sie auseinander zeichnet, passt keine Mündung dorthin: die ähnlichste Vorlage
     for e in [e for e in edges if e.last and _crowded(e, 1 if ends[e.a] < 2 else -1, edges)]:
-        e.name, e.last = NEAREST[e.name], False
+        e.bare = e.last = False
+        e.name = e.name if e.type.template else NEAREST[e.name]
         e.type = TYPES[e.name]
     return edges, bends
 
@@ -311,7 +323,7 @@ def _links(edges: list, bends: set) -> dict:
         straight = -float(d[0, [0, 2]] @ g[0, [0, 2]]) > math.cos(math.radians(BEND))
         same = e.sides(si) == f.sides(-sj) and (e.type.centre * si, e.type.rim) == (f.type.centre * -sj, f.type.rim) and e.type.kind == f.type.kind \
             and bool(e.street.road.get("closed")) == bool(f.street.road.get("closed"))       # anderer Belag: Übergang mit Bruchkante; gesperrt: Der Verkehr endet davor
-        if straight and same and e.type.template and f.type.template:
+        if straight and same and e.template and f.template:
             res[n] = arms
     return res
 
@@ -838,7 +850,7 @@ def find_junctions(edges: list, links: dict) -> list[Junction]:
         j.cuts[i] += max(0.0, min(want, room, more - 2.0))
     for k, e in enumerate(edges):
         for s in (1, -1):
-            if not e.type.template and (k, s) in at and (k, -s) not in at:      # bis zum freien Ende
+            if not e.template and (k, s) in at and (k, -s) not in at:      # bis zum freien Ende
                 j, i = at[k, s]
                 j.cuts[i] = e.length
                 j.open.add(i)
@@ -850,7 +862,7 @@ def find_junctions(edges: list, links: dict) -> list[Junction]:
                 z, i, at_ = border
                 ja.cuts[ia] = min(max(at_, ja.stop[ia]), e.length - jb.stop[ib])
                 jb.cuts[ib] = e.length - ja.cuts[ia]
-            elif 0 <= rest < (MIN_ROAD if e.type.template else math.inf):      # zu kurz für eine Straße oder ohne Vorlage: beide Prefabs treffen sich in der Mitte
+            elif 0 <= rest < (MIN_ROAD if e.template else math.inf):      # zu kurz für eine Straße oder ohne Vorlage: beide Prefabs treffen sich in der Mitte
                 ja.cuts[ia] += rest / 2
                 jb.cuts[ib] = e.length - ja.cuts[ia]
     for j in js.values():

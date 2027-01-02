@@ -17,6 +17,7 @@ from scipy.spatial import cKDTree
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
+from . import walks
 from .junctions import ISLAND, OPENS, Edge, Junction, _taper, band, barred, _swaps, caps, line_margin, parts, split, turns_at, widths
 from .road_types import SIDEWAYS, BOTH, EXIT, GER, MANY, MOTORWAY, ONEWAY, SOLID, TYPES, WARN, WIDE
 from .street import right_of
@@ -802,12 +803,199 @@ class Shape:
         Straßen auf gleicher Höhe, an denen es schmaler wird."""
         edge = shapely.boundary(self.polygon)
         others = unary_union(around) if around else None
-        self.verges = []
+        self.verges, self.paving, self.stops = [], [], {}    # stops: Ende jedes Gehwegs an Bordstein und Außenkante
+        walked = any(b.edge.street.road.get("walks") for b in self.bands)
+        found = [self._walks_at(rim) if walked else None for rim in self.rims]
+        over = self._driveways(found) if walked else {}
+        rims = []
         for k, rim in enumerate(self.rims):
             ends = (self.mouths[self.order[k - 1]].across, -self.mouths[self.order[k]].across)
-            self.verges.append((rim, *_outward(rim, ends, edge, others)))
+            paved = self._paved_rim(*found[k], ends, edge, others, {key[1:]: v[0] for key, v in over.items() if key[0] == k}, k) if found[k] else (rim, self.y(rim), np.zeros(len(rim), bool))
+            rims.append((*paved, ends))
+        self._across(over)
+        if self.paving:
+            edge = unary_union([edge, *(LineString(r) for r, *_ in rims if len(r) > 1)])
+        self.verge_y, self.walked = [], []                   # je Rand: Höhe, und wo er hinter einem Gehweg liegt
+        for rim, y, on, ends in rims:
+            out, wide = _outward(rim, ends, edge, others)
+            if on.any():                                     # Knicke an den Kanten des Gehwegs: auf Gehrung, sonst liefe die Außenkante zurück
+                d = np.diff(rim, axis=0)
+                d /= np.maximum(np.hypot(*d.T), 1e-9)[:, None]
+                wide[1:-1] *= 1 / np.sqrt(np.maximum((1 + (d[1:] * d[:-1]).sum(axis=1)) / 2, 0.25))
+                out = rim + (out - rim) * (wide / np.maximum(np.hypot(*(out - rim).T), 1e-9))[:, None]
+            self.verges.append((rim, out, wide))
+            self.verge_y.append(y)
+            self.walked.append(on)
         for hole in self.holes:
             self.verges.append((hole, *_outward(hole, None, edge, others)))
+            self.verge_y.append(self.y(hole))
+            self.walked.append(np.zeros(len(hole), bool))
+
+    # ---- Gehwege ---------------------------------------------------------------------------------------------------------
+
+    def _walks_at(self, rim: np.ndarray) -> tuple | None:
+        """Punkte eines Rands, die Stücke davon mit Gehweg [erster, letzter] und je Punkt (Straße, Stelle, Seite)."""
+        if len(rim) < 2:
+            return None
+        q = shapely.get_coordinates(shapely.segmentize(LineString(rim), 1.0))
+        has, spot = np.zeros(len(q), int), [None] * len(q)   # 1 Gehweg, −1 keiner, 0 Ecke
+        for b in self.bands[::-1]:                           # die wichtigste zuletzt
+            if b.edge.type.kind != "asphalt":
+                continue
+            s, x = b.local(q)
+            side = np.where(x > 0, np.interp(s, b.s, b.right), np.interp(s, b.s, b.left))
+            on = (np.abs(np.abs(x) - side) < 0.15) & (s > b.s0 - 0.05) & (s < b.s1 + 0.05)
+            walk = walks.along(b.edge.street, s, x > 0)
+            has = np.where(on, np.where(walk, 1, -1), has)
+            for i in np.flatnonzero(on & walk):
+                spot[i] = b, float(s[i]), float(x[i])
+        known = np.flatnonzero(has)
+        for i, k in zip(known, known[1:]):                   # um eine Ecke nur, wo beide Straßen einen haben
+            has[i + 1:k] = 1 if has[i] == has[k] == 1 else -1
+        runs = [(i, k) for i, k in _spans(has == 1) if np.hypot(*np.diff(q[i:k + 1], axis=0).T).sum() > 1.5]
+        return (q, runs, spot) if runs else None
+
+    def _driveways(self, found: list) -> dict:
+        """Wo der Gehweg über die Mündung einer Zufahrt (ohne Fahrbahnmarkierung) abgesenkt weiterläuft: {(Rand, Stück, 0 Anfang oder 1 Ende): (Straße, Stelle,
+        Seite), Gegenstück}. Reststücke zwischen zwei Mündungen entfallen."""
+        def ends():
+            """Enden mitten auf einem Rand, die an einer Ecke liegen."""
+            for k, here in enumerate(found):
+                for z, (i, n) in enumerate(here[1] if here else ()):
+                    for end, at, rest in ((0, i, here[0][:i + 1][::-1]), (1, n, here[0][n:])):
+                        if here[2][at] and len(rest) > 1:
+                            yield (k, z, end), here[2][at], self._reach(rest, here[2][at]) is not None
+        pairs, all_ = {}, list(ends())
+        for key, (b, s, x), turns in all_:
+            near = [(abs(t - s), other, c, t, w, on) for other, (c, t, w), on in all_ if other[2] != key[2] and other[:2] != key[:2] and c.edge.street is b.edge.street and w * x > 0
+                    and (t - s) * x * (1 if key[2] else -1) < 0]
+            if near and min(near, key=lambda g: g[0])[0] < walks.MOUTH:
+                far, other, c, t, w, on = min(near, key=lambda g: g[0])
+                side = LineString(np.vstack([b.at(np.array([s]), x), b.at(np.array([(s + t) / 2]), (x + w) / 2 + np.sign(x) * 0.5), c.at(np.array([t]), w)]))
+                mouths = [g.edge.type for g in self.bands if g.edge.street is not b.edge.street and g.polygon.distance(side) < 0.5]
+                if far > 0.5 and turns and on and mouths and not any(g.lines for g in mouths):
+                    pairs[key] = (b, s, x), other
+        pairs = {k: v for k, v in pairs.items() if pairs.get(v[1], (None, None))[1] == k}
+        for k, here in enumerate(found):
+            if here:
+                q, runs, spot = here
+                keep = [z for z, (i, n) in enumerate(runs) if i == 0 or n == len(q) - 1 or (k, z, 0) in pairs or (k, z, 1) in pairs
+                        or np.hypot(*np.diff(q[i:n + 1], axis=0).T).sum() > walks.SHORTEST + walks.WIDTH]
+                moved = {z: n for n, z in enumerate(keep)}
+                found[k] = (q, [runs[z] for z in keep], spot) if keep else None
+                if len(keep) < len(runs):
+                    def new(key):
+                        return (k, moved[key[1]], key[2]) if key[0] == k else key
+                    pairs = {new(key): (v[0], new(v[1])) for key, v in pairs.items()}
+        return pairs
+
+    @staticmethod
+    def _reach(q: np.ndarray, spot: tuple) -> tuple | None:
+        """Wo ein Rand, der von der Straße ``spot`` abbiegt, die Außenkante ihres Gehwegs kreuzt: (Nummer des ersten Punkts dahinter, Kreuzungspunkt)."""
+        b, _, x = spot
+        far = b.local(q)[1] * np.sign(x) - abs(x)
+        out = np.flatnonzero(far >= walks.WIDTH)
+        if not len(out) or out[0] == 0:
+            return None
+        k = int(out[0])
+        u = (walks.WIDTH - far[k - 1]) / max(far[k] - far[k - 1], 1e-6)
+        return k, q[k - 1] + (q[k] - q[k - 1]) * u
+
+    def _paved_rim(self, q: np.ndarray, runs: list, spot: list, ends, edge, others, over: dict, number: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Rand samt Gehwegen (``self.paving``: Bordsteinkante, Außenkante, Höhe der Straße und des Gehwegs darüber, Lage längs): Punkte, Höhe und ob sie außen
+        an einem liegen. ``over``: (Stück, 0 Anfang oder 1 Ende), wo er über eine Zufahrt weiterläuft."""
+        y, out, height, walked, last = self.y(q), [], [], [], 0
+
+        def put(p, h, on):
+            out.append(np.atleast_2d(p)), height.append(np.atleast_1d(h)), walked.append(np.full(len(np.atleast_2d(p)), on))
+        for z, (i, k) in enumerate(runs):
+            kerb = q[i:k + 1]
+            m = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(kerb, axis=0).T))])
+            first, final = i == 0, k == len(q) - 1
+            a, b = over.get((z, 0)), over.get((z, 1))
+            d = np.array([kerb[1] - kerb[0], kerb[-1] - kerb[-2]])
+            n = np.column_stack([d[:, 1], -d[:, 0]]) / np.hypot(*d.T)[:, None]
+            rim, wide = _outward(kerb, (ends[0] if first else n[0], ends[1] if final else n[1]), edge, others, walks.WIDTH)
+            # ein freies Ende läuft schräg aus und senkt sich auf die Straße
+            free = np.minimum(np.where(first or a is not None, np.inf, m), np.where(final or b is not None, np.inf, m[-1] - m))
+            rim = kerb + (rim - kerb) * (np.minimum(wide, free + 0.02) / np.maximum(wide, 1e-6))[:, None]
+            up = walks.LEVEL + (walks.KERB - walks.LEVEL) * np.clip(free / walks.LOWER, 0, 1)
+            at, to = spot[i], spot[k]
+            turn = -1.0 if at and to and at[0].edge.street is to[0].edge.street and to[1] < at[1] else 1.0
+            self.stops[number, z, 0], self.stops[number, z, 1] = (kerb[0], rim[0]), (kerb[-1], rim[-1])
+            self.paving.append([kerb, rim, y[i:k + 1], up, (at[1] if at else 0.0) + turn * m])
+            if a:                                            # von der Seitenstraße an die Außenkante
+                j, p = self._reach(q[:i + 1][::-1], a)
+                before = [n for n in range(last, i - j + 1) if n == last or np.hypot(*(q[n] - p)) > 1.5]        # nichts dicht neben dem Knick
+                put(q[before], y[before], False)
+                put(p, self.y(p[None]), False)
+                put(p, self.y(p[None]) + walks.LEVEL, True)
+            elif i > last:
+                put(q[last:i], y[last:i], False)
+            put(rim, y[i:k + 1] + up, True)
+            last = k + 1
+            if b:
+                j, p = self._reach(q[k:], b)
+                put(p, self.y(p[None]) + walks.LEVEL, True)
+                put(p, self.y(p[None]), False)
+                last = next((n for n in range(k + j, len(q)) if np.hypot(*(q[n] - p)) > 1.5), len(q) - 1)
+        if last < len(q):
+            put(q[last:], y[last:], False)
+        out, height, walked = np.vstack(out), np.concatenate(height), np.concatenate(walked)
+        apart = np.append(True, np.hypot(*np.diff(out, axis=0).T) > 0.02)
+        if not apart[-1]:
+            apart[np.flatnonzero(apart)[-1]], apart[-1] = False, True
+        out, height, walked = out[apart], height[apart], walked[apart]
+        need = shapely.distance(shapely.multipoints(shapely.get_coordinates(shapely.simplify(LineString(out), 0.01))), shapely.points(out)) < 1e-6
+        need |= np.append(True, np.diff(walked.astype(int)) != 0) | np.append(np.diff(walked.astype(int)) != 0, True)
+        keep, far = np.zeros(len(out), bool), 0.0           # wie _thin: nur was die Form braucht, mindestens alle EDGE m
+        for i, step in enumerate(np.append(0.0, np.hypot(*np.diff(out, axis=0).T))):
+            far += step
+            if need[i] or far > EDGE - 1.0:
+                keep[i], far = True, 0.0
+        return out[keep], height[keep], walked[keep]
+
+    def _across(self, over: dict) -> None:
+        """Der abgesenkte Gehweg über die Zufahrten."""
+        for key, ((b, s, x), other) in over.items():
+            if key[2] == 0:
+                continue
+            _, t, z = over[other][0]
+            at, u = np.linspace(s, t, max(2, int(abs(t - s) / 0.5) + 1)), np.linspace(0, 1, max(2, int(abs(t - s) / 0.5) + 1))
+            line, way = b.edge.street.at(at)
+            right = right_of(way[:, [0, 2]] / np.maximum(np.hypot(*way[:, [0, 2]].T), 1e-9)[:, None])
+            kerb = line[:, [0, 2]] + right * (x + (z - x) * u)[:, None]
+            m = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(kerb, axis=0).T))])
+            up = walks.LEVEL + (walks.KERB - walks.LEVEL) * np.clip(1 - np.minimum(m, m[-1] - m) / walks.LOWER, 0, 1)
+            rim = kerb + right * np.sign(x) * walks.WIDTH
+            (kerb[0], rim[0]), (kerb[-1], rim[-1]) = self.stops[key], self.stops[other]
+            self.paving.append([kerb, rim, self.y(kerb), up, at, np.clip(np.minimum(m, m[-1] - m) / walks.LOWER, 0, 1)])
+
+    def pavements(self) -> dict:
+        """Netze der Gehwege: walk (Oberseite), kerb (Bordstein), je Punkte [x, y, z, u, v, Helligkeit], und gutter (Rinne, ohne Helligkeit)."""
+        res = {"walk": ([], []), "kerb": ([], []), "gutter": ([], [])}
+
+        def strip(name, rows):
+            verts, tris = res[name]
+            o, n, w = len(verts), len(rows[0]), len(rows)
+            verts += [list(v) for column in zip(*rows) for v in column]
+            tris += [t for i in range(n - 1) for j in range(w - 1) for a in (o + i * w + j,) for t in ([a, a + 1, a + w + 1], [a, a + w + 1, a + w])]
+        for kerb, rim, y, up, s, *over in self.paving:
+            d = rim - kerb
+            size = np.maximum(np.hypot(*d.T), 1e-6)
+            n, u = d / size[:, None], s / walks.TILE
+
+            def row(off, high, v, *shade):
+                p = kerb + n * np.broadcast_to(off, len(kerb))[:, None]
+                return np.column_stack([p[:, 0], y + high, p[:, 1], u, np.broadcast_to(v, len(kerb)), *(np.full(len(kerb), c) for c in shade)])
+            strip("kerb", [row(0.0, 0.0, 1.0, 64), row(0.0, up * 0.9, 0.994, 135), row(0.01, up, 0.993, 135), row(np.minimum(0.1, size), up, 0.987, 128)])
+            rows = [row(np.minimum(0.1, size), up, 0.987, 128), *(row(size * k / 4, up, 0.993 - walks.SPREAD * size * k / 4, 128) for k in (range(1, 5) if over else (4,)))]
+            for r in rows if over else ():                   # über der Fläche der Zufahrt, auch wo die ansteigt
+                r[:, 1] = np.maximum(r[:, 1], self.y(r[:, [0, 2]]) * over[0] + y * (1 - over[0]) + up)
+            strip("walk", rows)
+            g = [np.column_stack([p[:, 0], self.y(p) + LIFT, p[:, 1], np.full(len(p), a), s * 0.193]) for p, a in ((kerb, 0.008), (kerb - n * walks.GUTTER, 0.619))]
+            strip("gutter", g)
+        return {k: (np.array(v), np.array(f, int)) for k, (v, f) in res.items() if f}
 
     def kind_at(self, q: np.ndarray) -> np.ndarray:
         """Belag, der dort an den Rand grenzt."""
@@ -834,8 +1022,8 @@ class Shape:
         self.verge_rims = {"verge": [], "earth_verge": []}
         for k, (rim, out, wide) in enumerate(self.verges):
             s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(rim, axis=0).T))])
-            y, kind = self.y(rim), self.kind_at(rim)
-            asphalt = kind == "asphalt"
+            y, kind = self.verge_y[k], self.kind_at(rim)
+            asphalt = (kind == "asphalt") & ~self.walked[k]
             n = (out - rim) / np.maximum(wide, 1e-6)[:, None]
             inner = np.column_stack([rim[:, 0], y, rim[:, 1], GROUND * rim, np.full(len(s), 1 - BLEND), BLEND * s,
                                      np.where(asphalt, 255, 0)])
@@ -1153,7 +1341,7 @@ def _gridded(g, cell: float = 6.0):
     return shapely.segmentize(g, cell)
 
 
-def _outward(rim: np.ndarray, ends, edge, others) -> tuple[np.ndarray, np.ndarray]:
+def _outward(rim: np.ndarray, ends, edge, others, size: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
     """Außenkante des Banketts: Punkte und Breite. ``ends``: Richtungen an den beiden Mündungen (None: geschlossener Rand). Gegenüberliegende
     Ränder teilen sich den Platz; bliebe zwischen ihnen nur ein Schlitz, werden beide Bankette so breit, dass sie sich treffen."""
     d = np.diff(rim, axis=0)
@@ -1166,15 +1354,15 @@ def _outward(rim: np.ndarray, ends, edge, others) -> tuple[np.ndarray, np.ndarra
     n = np.column_stack([m[:, 1], -m[:, 0]])                # Ränder laufen so, dass die Fahrbahn rechts liegt
     if ends is not None:
         n[0], n[-1] = ends
-    rays = shapely.linestrings(np.stack([rim + n * 0.03, rim + n * (2 + SLIT)], 1))
-    wide = np.ones(len(rim))
-    for obstacle, most in ((edge, 1 + SLIT / 2), (others, 1.0)):
+    rays = shapely.linestrings(np.stack([rim + n * 0.03, rim + n * (2 * size + SLIT)], 1))
+    wide = np.full(len(rim), size)
+    for obstacle, most in ((edge, size + (SLIT / 2 if size == 1 else 0)), (others, size)):
         if obstacle is None:
             continue
         hit = shapely.intersection(obstacle, rays)
         ok = ~shapely.is_empty(hit)
         half = np.minimum(shapely.distance(hit[ok], shapely.points(rim[ok])) / 2, most)
-        wide[ok] = np.where(wide[ok] < 1, np.minimum(wide[ok], half), half)
+        wide[ok] = np.where(wide[ok] < size, np.minimum(wide[ok], half), half)
     wide = np.maximum(wide, 0.02)
     step = np.hypot(*np.diff(rim, axis=0).T)
     for i in range(1, len(rim)):                            # Breite ändert sich nicht schneller als der Weg

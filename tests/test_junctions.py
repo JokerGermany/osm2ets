@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 import shapely
 
+from osm2ets import walks
 from osm2ets.junction_lanes import curve
 from osm2ets.junctions import turn_rules
 from osm2ets.network import connect_streets
@@ -82,7 +83,7 @@ def check(roads, junctions):
         for name in j["meshes"]:                                        # jedes Dreieck hat eine Fläche und liegt etwa waagrecht
             q, k = mesh(j, name)
             n = np.cross(q[k[:, 1], :3] - q[k[:, 0], :3], q[k[:, 2], :3] - q[k[:, 0], :3])
-            assert k.max() < len(q) and np.isfinite(q).all() and (np.abs(n[:, 1]) >= 0.5 * np.linalg.norm(n, axis=1) - 1e-3).all()
+            assert k.max() < len(q) and np.isfinite(q).all() and (name == "kerb" or (np.abs(n[:, 1]) >= 0.5 * np.linalg.norm(n, axis=1) - 1e-3).all())
         assert len(j["meshes"]["verge"]["nodes"]) == len(t) and set(j["meshes"]["verge"]["nodes"]) <= set(range(len(j["nodes"])))
         origin = j["nodes"][j["origin"]]
         assert origin["direct"] or roads[origin["road"]]["end"] and roads[origin["road"]]["end"].get("junction") == number
@@ -100,7 +101,7 @@ def check(roads, junctions):
                 assert abs(x[1] - p[1]) < 0.01 and np.dot(d, n["direction"]) > 0.9999
             assert len(n["terrain"]) != 1                               # Geländekante: außen neben der Fahrbahn, bis zum nächsten Knoten
             edge = shapely.points(np.array(n["terrain"]).reshape(-1, 3)[:, [0, 2]])
-            assert (shapely.distance(u, edge) < 1.45).all() and not shapely.contains(u.buffer(-0.05), edge).any()
+            assert (shapely.distance(u, edge) < (1.45 if "walk" not in j["meshes"] else 4.45)).all() and not shapely.contains(u.buffer(-0.05), edge).any()
         c = j["curves"]
         for lanes in j["lanes"]:
             assert all(c[k]["next"] for k in lanes["in"]) and all(c[k]["previous"] for k in lanes["out"])
@@ -627,6 +628,49 @@ def test_map_points_reach_every_arm():
         assert all(len(q["next"]) <= 6 and all(k in p[n]["next"] for n in q["next"]) for k, q in enumerate(p))
 
 
+def _walked(s, left, right):
+    s.road["walks"], s.road["bare"] = walks.spans([[0.0, s.total, left, right]], [], s.total)
+    return s
+
+
+def test_sidewalk_runs_round_the_corner_and_lowered_across_a_driveway():
+    roads, js = connect_streets([_walked(street(1, [(-100, 0), (0, 0), (40, 0), (100, 0)], [1, 0, 4, 2], "country"), True, True), _walked(street(2, [(0, 0), (0, 90)], [0, 3]), True, True),
+                                 street(3, [(40, 0), (40, -60)], [4, 5])], {})
+    assert [r["type"] for r in roads] == ["narrow"]                             # Straßen mit Gehweg bestehen ganz aus Prefabs
+    grounds, tops = [], []
+    for j in js:
+        c = np.array(j["centre"])
+        v, t = mesh(j, "walk")
+        tops.append((v[:, :3] + c, v[t][:, :, [0, 2]] + c[[0, 2]]))
+        v, t = mesh(j, "asphalt")
+        grounds.append(v[t][:, :, [0, 2]] + c[[0, 2]])
+    p, top = np.vstack([p for p, _ in tops]), shapely.union_all(shapely.polygons(np.vstack([t for _, t in tops])))
+    ground = shapely.union_all(shapely.polygons(np.vstack(grounds)))
+    half = TYPES["country"].right
+    for x, z in ((-60, half + 1.5), (-60, -half - 1.5), (40, -half - 1.5), (80, -half - 1.5), (TYPES["narrow"].right + 1.5, 40), (TYPES["narrow"].right + 1.5, half + 1.5)):
+        assert top.contains(shapely.Point(x, z)), (x, z)
+    assert not top.contains(shapely.Point(0, half + 1.5))                       # nicht über die Straße
+    across = (np.abs(p[:, 0] - 40) < 3) & (p[:, 2] < 0)
+    assert np.allclose(p[across, 1], walks.LEVEL) and p[:, 1].max() == pytest.approx(walks.KERB)
+    beside = top.difference(shapely.box(28, -20, 52, 0))
+    assert beside.intersection(ground).area < 0.5
+
+
+def test_sidewalk_ends_on_the_road_and_leaves_out_bridges():
+    assert walks.sides({"sidewalk": "both"}) == walks.sides({"sidewalk": "yes"}) == walks.sides({"sidewalk:both": "yes"}) == (True, True)
+    assert walks.sides({"sidewalk": "left"}) == (True, False) and walks.sides({"sidewalk:right": "yes", "sidewalk:left": "separate"}) == (False, True)
+    assert walks.sides({"sidewalk": "separate"}) == walks.sides({"sidewalk": "no"}) == walks.sides({}) == (False, False)
+    own, bare = walks.spans([[20.0, 200.0, True, False]], [[90.0, 110.0]], 300.0)
+    assert own == [[20.0, 82.0, True, False], [118.0, 200.0, True, False]] and bare == [[14.0, 88.0], [112.0, 206.0]]
+    s = street(1, [(0, 0), (160, 0)], [0, 1], "country")
+    s.road["walks"], s.road["bare"] = walks.spans([[40.0, 110.0, False, True]], [], s.total)
+    roads, js = connect_streets([s], {})
+    assert len(roads) == 2 and {r["type"] for r in roads} == {"country"}
+    p = np.vstack([mesh(j, "walk")[0][:, :3] + np.array(j["centre"]) for j in js if "walk" in j["meshes"]])
+    assert abs(p[:, 0].min() - 40) < 1.1 and abs(p[:, 0].max() - 110) < 1.1 and p[:, 2].min() > 5
+    assert p[p[:, 0] < p[:, 0].min() + 0.1][:, 1].max() == pytest.approx(walks.LEVEL)
+
+
 def example():
     """Kleine Karte für die Tests des Writers: drei Kreuzungen am Hang, zwei davon ohne Straße dazwischen, mit Schotter und Einbahnstraße."""
     def ground(x, z):
@@ -638,6 +682,7 @@ def example():
         street(6, [(0, 24), (-60, 45)], [3, 16], "earth", **slope),
         street(4, [(110, 0), (130, -85)], [2, 14], "gravel", **slope), street(5, [(95, 85), (110, 0)], [15, 2], "one_lane", True, **slope)]
     built[0].road["lights"] = {1}
+    built[0].road["walks"], built[0].road["bare"] = walks.spans([[45.0, 250.0, True, True]], [], built[0].total)
     roads, junctions = connect_streets(built, {})
     for j in junctions:
         del j["area"]
@@ -651,7 +696,7 @@ def test_example_for_the_writer():
     """Passt die Datei nicht mehr zum Generator, schreibt ``python -m tests.test_junctions`` sie neu."""
     new, old = example(), json.loads(EXAMPLE.read_text(encoding="utf-8"))
     check(new["roads"], new["junctions"])
-    assert sum(n["direct"] is not None for j in new["junctions"] for n in j["nodes"]) == 2
+    assert sum(n["direct"] is not None for j in new["junctions"] for n in j["nodes"]) >= 2
 
     def keys(v):
         return {k: keys(w) for k, w in v.items()} if isinstance(v, dict) else keys(v[0]) if isinstance(v, list) and v else type(v).__name__

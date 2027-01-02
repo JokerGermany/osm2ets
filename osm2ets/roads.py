@@ -32,6 +32,7 @@ import numpy as np
 import osmium
 import shapely
 
+from . import walks
 from .bridges import BODY, GRADE, add_crossings, clearance, hits
 from .junctions import turn_rules
 from .network import connect_streets
@@ -202,7 +203,7 @@ class _Reader(osmium.SimpleHandler):
             refs.reverse()
         self.ways.append({"id": w.id, "highway": hw, "ref": t.get("ref"), "refs": refs, "ll": pts,
                           "lanes": lanes, "extra": extra, "oneway": oneway, "ring": ring,
-                          "type": kind, "wide": wide, "turns": turns, "closed": closed(t),
+                          "type": kind, "wide": wide, "turns": turns, "closed": closed(t), "walks": walks.sides(t)[::-1 if t.get("oneway") == "-1" else 1] if hw not in DIVIDED and hw not in FOOTWAYS else (False, False),
                           "skip": any(t.get(k) in v for k, v in self.skip.get(hw, {}).items()),
                           "bridge": t.get("bridge") not in (None, "no"), "paved": paved, "ground": ground, "maxheight": t.get("maxheight"),
                           "tunnel": hw not in DIVIDED and t.get("tunnel") == "yes"})
@@ -587,7 +588,7 @@ def _parts(p: np.ndarray, seg: np.ndarray, refs: np.ndarray) -> list:
 
 
 def _reversed(w: dict) -> dict:
-    return {**w, "refs": w["refs"][::-1], "p": w["p"][::-1], "wide": MIRROR.get(w["wide"], w["wide"]), "turns": w.get("turns", (None, None))[::-1]}
+    return {**w, "refs": w["refs"][::-1], "p": w["p"][::-1], "wide": MIRROR.get(w["wide"], w["wide"]), "turns": w.get("turns", (None, None))[::-1], "walks": w.get("walks", (False, False))[::-1]}
 
 
 def _straight_chains(ways: list) -> list:
@@ -1394,6 +1395,10 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         road["points"], road["on"] = q[i:j], on[i:j]
         key = w["ref"] or w["highway"]
         stats["max_offset_m"][key] = round(max(stats["max_offset_m"].get(key, 0.0), float(np.hypot(*(near - q)[i:j].T).max()) * sh), 2)
+        if not lap and TYPES[w["type"]].kind == "asphalt" and any(any(c.get("walks", ())) for c in chain):
+            total = float(_length(line)[-1])
+            own = [[float(on[a]), float(on[b]), *chain[k - 1]["walks"]] for k in np.unique(seg[:, 3]) if k for a, b in _runs(seg[:, 3] == k) if any(chain[k - 1]["walks"])]
+            road["walks"], road["bare"] = walks.spans(sorted(own), [*bridges, *road["tunnels"]], total)
         # Zusatzspuren: Abschnitte mit dem breiteren Straßentyp
         types = [[0.0, float(_length(line)[-1]), w["type"]]]
         for a, b, wide in sorted((a, b, list(TYPES)[k - 1]) for k in np.unique(seg[:, 1]) if k for a, b in _runs(seg[:, 1] == k)):

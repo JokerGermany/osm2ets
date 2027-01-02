@@ -777,9 +777,9 @@ static void JunctionsInMap()
             }
         }
     }
-    Check(sites.Count == 3 && map.MapItems.Values.OfType<Prefab>().Count() == 3, $"{sites.Count} Kreuzungen");
+    Check(sites.Count == 6 && map.MapItems.Values.OfType<Prefab>().Count() == 6, $"{sites.Count} Kreuzungen");
     Nodes(map, "gebaut");
-    Check(map.Nodes.Values.Count(n => n is { ForwardItem: Prefab, BackwardItem: Prefab }) == 1, "zwei Kreuzungen hängen nicht direkt aneinander");
+    Check(map.Nodes.Values.Count(n => n is { ForwardItem: Prefab, BackwardItem: Prefab }) == input.Junctions.Sum(j => j.Nodes.Count(n => n.Direct is not null)) / 2, "zwei Kreuzungen hängen nicht direkt aneinander");
     Check(map.Nodes.Values.Count(n => n.ForwardItem is Prefab && n.BackwardItem is Road || n.ForwardItem is Road && n.BackwardItem is Prefab) == input.Roads.Sum(r => (r.Start is null ? 0 : 1) + (r.End is null ? 0 : 1)), "Straße ohne Anschluss");
     Kdop.Apply(map);
     foreach (var s in sites)
@@ -879,7 +879,7 @@ static void JunctionFiles()
     {
         Directory.CreateDirectory(dir); File.WriteAllText(Path.Combine(dir, "alt.pmd"), "");
         Junctions.Write(root, sites, m);
-        Check(Directory.GetFiles(dir).Length == 9 && !File.Exists(Path.Combine(dir, "alt.pmd")), "Dateien");
+        Check(Directory.GetFiles(dir).Length == 3 * sites.Count && !File.Exists(Path.Combine(dir, "alt.pmd")), "Dateien");
         var def = File.ReadAllText(Path.Combine(root, "def", "world", "prefab.osm2ets.sii"));
         foreach (var s in sites)
         {
@@ -905,14 +905,15 @@ static void JunctionFiles()
             Check(d.Nodes.Zip(e.Nodes).All(n => n.First.TerrainPoints[0].Count == n.Second.Terrain.Count), "Geländekante");
         }
         Check(sites.Sum(s => s.Entry.Lights.Count) > 2 && File.ReadAllText(Path.Combine(root, Signals.ProfileFile)).Contains("tr_sem_prof.o2_2ph") && File.Exists(Path.Combine(root, Signals.ModelFile)), "Profil der Ampeln");
+        Check(sites.Any(s => s.Entry.Meshes.ContainsKey("walk") && Junctions.Model(s, m).Count(p => p.Material == m.Walk) > 1 && Junctions.Model(s, m).Any(p => p.Material == m.Gutter)), "Gehweg");
         // Die Materialien des Spiels stehen in den Modellen der Straßenvorlagen; fehlt eins, gelten die eingebauten
         byte[] Template(params string[] names)
         {
             var pmd = ModelFile.Pmd([.. names.Select(n => new ModelFile.Piece(ModelFile.Visible, n, 1))]);
             BitConverter.TryWriteBytes(pmd.AsSpan(64), ((Token)"ger_1").Value); return pmd;
         }
-        byte[] Game(string p) => p.Contains("field_t_sh") ? Template("net", "x", "soil") : p.Contains("minim_dirt") ? Template("net", "mud") : p.Contains("shoulder") ? Template("net", "edge", "verge") : p.Contains("ger_road") ? Template("line", "asphalt") : Template("0", "1", "2", "3", "gravel", "fringe");
-        Check(Materials.Find(Game) == new Materials("asphalt", "line", "verge", "edge", "gravel", "fringe", "net", "mud", "soil", "3"), "Materialien des Spiels");
+        byte[] Game(string p) => p.Contains("sidewalk") ? Template("walk", "gutter") : p.Contains("field_t_sh") ? Template("net", "x", "soil") : p.Contains("minim_dirt") ? Template("net", "mud") : p.Contains("shoulder") ? Template("net", "edge", "verge") : p.Contains("ger_road") ? Template("line", "asphalt") : Template("0", "1", "2", "3", "gravel", "fringe");
+        Check(Materials.Find(Game) == new Materials("asphalt", "line", "verge", "edge", "gravel", "fringe", "net", "mud", "soil", "3", "walk", "gutter"), "Materialien des Spiels");
         Check(Materials.Find(p => p.Contains("shoulder") ? null : Game(p)) is null && Materials.Find(_ => Template("nur", "zwei")) is null, "fehlendes Modell nicht bemerkt");
         Junctions.Write(root, [], m);
         Check(!Directory.Exists(dir) && !File.Exists(Path.Combine(root, "def", "world", "prefab.osm2ets.sii")) && !File.Exists(Path.Combine(root, Signals.ProfileFile)), "Dateien eines früheren Laufs");
