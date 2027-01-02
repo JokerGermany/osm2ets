@@ -501,6 +501,22 @@ def test_two_way_road_splits_into_ramps():
     assert ((x[:, 0] > 2) & (x[:, 0] < 20) & (np.abs(x[:, 1]) < 1.5)).any()          # die geteilte Mittellinie
 
 
+def test_hatching_where_a_road_splits_into_ramps():
+    """Kommt hinter der Rampe erst eine Spur für Linksabbieger dazu, liegt davor zwischen beiden Richtungen eine Sperrfläche; kein Weg führt hindurch."""
+    from shapely.geometry import LineString, MultiPoint
+    arc = [(x, 4.75 + 0.0025 * x * x) for x in range(0, 125, 5)]
+    ramps = [street(2, arc, [0, *range(100, 123), 3], "ramp", True), street(3, [(x, -z) for x, z in arc[::-1]], [4, *range(200, 223), 0], "ramp", True)]
+    _, js = connect_streets([street(1, [(-150, 0), (0, 0)], [1, 0], "3_one_m-1"), *ramps], {})
+    j = max(js, key=lambda j: len(j["nodes"]))
+    c = np.array(j["centre"])[[0, 2]]
+    assert len(j["nodes"]) == 3
+    v, t = mesh(j, "arrow")
+    bars = MultiPoint(v[:, [0, 2]] + c).convex_hull
+    assert bars.area > 20 and bars.bounds[2] - bars.bounds[0] > 8
+    for q in j["curves"]:
+        assert LineString(curve(*(np.array(q[k]) for k in ("p0", "d0", "p1", "d1")))[0][:, [0, 2]] + c).distance(bars) > 1
+
+
 def test_exit_leaves_the_right_lane():
     out = [(0, 2.25), (60, 4), (120, 12), (180, 30), (240, 60)]         # beginnt auf der rechten Spur
     roads = [street(1, [(-300, 0), (0, 0), (400, 0)], [1, 0, 2], "motorway2", True), street(2, out, [0, 3], "ramp", True)]

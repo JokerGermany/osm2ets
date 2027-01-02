@@ -17,7 +17,7 @@ from scipy.spatial import cKDTree
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
-from .junctions import ISLAND, Edge, Junction, _taper, band, barred, caps, line_margin, parts, turns_at, widths
+from .junctions import ISLAND, OPENS, Edge, Junction, _taper, band, barred, caps, line_margin, parts, split, turns_at, widths
 from .road_types import BOTH, EXIT, MANY, MOTORWAY, ONEWAY, SOLID, TYPES, WARN, WIDE
 from .street import right_of
 from .turn_lanes import arrow
@@ -562,9 +562,11 @@ class Shape:
         bands = [b for b in self.bands if b.edge.type.kind == "asphalt" and b.edge.type.lines]
         if len(self.mouths) < 3 or not ways:
             return
-        free = self.polygon.buffer(-0.5).difference(unary_union([LineString(w[:, [0, 2]]).buffer(LANE, quad_segs=4) for w, *_ in ways]))
         rim = unary_union([LineString(r) for r in [*self.rims, *self.holes] if len(r) > 1])
-        for g in parts(free.buffer(-0.5).buffer(0.5, quad_segs=3)):
+        trunk = next((b for b in bands if not b.edge.oneway), None) if split(self.junction, self.edges_) else None
+        lane, tip = (1.75, 0.68) if trunk else (LANE, 0.5)        # im Keil bis an die Randlinien der Äste, von da an, wo sie breiter wird als die Mittellinie
+        free = self.polygon.buffer(-0.5).difference(unary_union([LineString(w[:, [0, 2]]).buffer(lane, quad_segs=4) for w, *_ in ways]))
+        for g in parts(free.buffer(-tip).buffer(tip, quad_segs=3)):
             if g.area < LEAST or g.geom_type != "Polygon" or g.interiors:
                 continue
             c = np.array(g.representative_point().coords)
@@ -574,6 +576,12 @@ class Shape:
                 room = max(abs(TYPES[t.other].divider) for (k, _), t in behind.taper.items() if k == behind.number and t.drift)
                 if np.abs(side).max() < room + 0.6:          # nur zwischen den beiden Richtungen
                     self.hatches.append((g, behind, True))
+                continue
+            if trunk:                                        # Keil vor der Insel, wo sich eine Straße mit Gegenverkehr teilt
+                if max(float(shapely.distance(b.polygon, g)) for b in bands if b.edge.oneway) < 2.5:
+                    h = self._to_nose(g, trunk, rim)
+                    if h is not None and h.exterior.intersection(rim.buffer(0.8)).length < 0.35 * h.exterior.length:
+                        self.hatches.append((h, trunk, True))
                 continue
             near = sorted(bands, key=lambda b: float(shapely.distance(b.polygon, g.centroid)))[:2]
             if len(near) < 2 or near[0].edge.street is near[1].edge.street or not all(b.edge.oneway for b in near):
@@ -864,7 +872,7 @@ class Shape:
         """Linien der Straßen in der Kreuzung (Punkte [x, y, z, u, v], Dreiecke). Die wichtigere Straße behält ihre: vor einer Mündung ist die
         Randlinie unterbrochen, neben einer Spur, die abzweigt oder dazukommt, breit gestrichelt. Die der anderen enden an ihr."""
         verts, tris, solids = [], [], []
-        closed = unary_union([g for g, *_ in self.hatches]).buffer(0.45) if self.hatches else None
+        closed = unary_union([g for g, *_ in self.hatches]).buffer(0.1 if split(self.junction, self.edges_) else 0.45) if self.hatches else None
         gores = {id(b): closed is not None and closed.intersects(b.polygon) for b in self.bands}          # liegt neben dieser Straße eine Sperrfläche?
 
         def draw(rows, along):
@@ -881,6 +889,7 @@ class Shape:
         ends = [(k, b.edge, s) for b in self.bands if b.arm is not None for k, s in [(b.number, b.sign)]]
         facing = {k for k, e, s in ends if e.oneway and len(ends) == 3 and sum(f.oneway for _, f, _ in ends) == 2 and sum(r for _, f, r in ends if f.oneway) == 0} \
             if len(self.junction.nodes) == 1 else set()
+        part = split(self.junction, self.edges_)
         for b in order:
             n = max(2, int((b.s1 - b.s0) / 0.5) + 1)
             s = np.linspace(b.s0, b.s1, n)
@@ -910,6 +919,9 @@ class Shape:
                     show &= right - (b.edge.type.right - max(l[0] for l in b.edge.type.lines)) - x > 2.0
                     if b.edge.type.back and not centre:          # ebenso neben der Mittellinie, wo die Spur daneben erst entsteht
                         show &= np.abs(x - b.edge.type.divider - b.drawn_apart(b.edge.type.divider, came)) > 2.0
+                        if part and part[1]:                     # hinter einer Rampe entstehen ihre Spuren erst
+                            k = round(abs(x0 - b.edge.type.divider) / WIDE)
+                            show &= np.abs(s - (b.edge.s0 if b.sign > 0 else b.edge.s1)) > OPENS * (0.65 if k <= part[1] else 0.3)
                     for other, share, _ in came:                 # erst wo die Spuren auseinander sind, liegt eine Linie zwischen ihnen
                         if b.edge.oneway and len(other.lanes) < len(b.edge.type.lanes):
                             show &= share < 0.5
@@ -983,6 +995,8 @@ class Shape:
                     opened = self._crossed(q, s)
                     show &= closed is None or ~shapely.contains_xy(closed, q[:, 0], q[:, 1])
                     styles = [(show & ~opened, SOLID, width), (show & opened, WARN, width)]
+                if middle and closed is not None:            # neben der Sperrfläche ist deren Rand die Linie
+                    styles = [(m & ~shapely.contains_xy(closed, q[:, 0], q[:, 1]), p, w) for m, p, w in styles]
                 trunk = next((TYPES[t.other] for (k, _), t in b.taper.items() if k == b.number and t.fork and t.other), None)
                 if trunk and b.fork[3] is None and not solid:       # die Linie des Stamms läuft weiter, so breit wie dort, bis sich die Äste getrennt haben
                     before = next(((w, p) for at, w, p in trunk.lines if p != SOLID and abs(at - x0 - b.fork[1]) < 0.5), None)
@@ -1013,6 +1027,8 @@ class Shape:
                                 if own.sum() > 1:
                                     solids.append((b.at(at, mid)[own], width, inner * (1 + b.edge.oneway)))
         for mid, width in [*self._round(solids), *_joints(solids)]:
+            if closed is not None and closed.contains(Point(mid[len(mid) // 2])):        # dort läuft der Rand der Sperrfläche
+                continue
             n = np.gradient(mid, axis=0)
             n = right_of(n / np.maximum(np.hypot(*n.T), 1e-9)[:, None]) * width / 2
             draw([mid - n, mid + n], np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(mid, axis=0).T))]))

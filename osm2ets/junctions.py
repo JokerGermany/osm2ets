@@ -28,7 +28,7 @@ import shapely
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
-from .road_types import MANY, MIRROR, NEAREST, SOLID, TYPES, RoadType
+from .road_types import MANY, MIRROR, NEAREST, SOLID, TYPES, WIDE, RoadType
 from .spans import clear_of
 from .street import Street, right_of
 from .turn_lanes import left_only, right_only
@@ -40,6 +40,7 @@ MIN_ROAD = 5.0           # kürzeste Straße zwischen zwei Kreuzungen (Spielmete
 CLEAR, APART = 1.0, 0.2  # so weit liegen die Querschnitte an den Mündungen samt Bankett auseinander, und die Fahrbahnen beider Richtungen
 WHOLE = 90.0             # so lang sind Straßen ohne Vorlage höchstens zwischen zwei Kreuzungen, aus denen sie bestehen (m)
 APPROACH = 28.0          # so weit reichen Kreuzungen in Straßen mit Abbiegespuren hinein, damit deren Pfeile Platz haben (m)
+OPENS = 26.0             # so lang verzieht sich hinter einer Rampe die Spur für Linksabbieger zur Mitte; davor liegt eine Sperrfläche (m)
 OPENING = 14.0           # so weit beiderseits des Knotens, an dem eine Spur entsteht, ohne dass die Fahrbahn breiter wird (m)
 STAYS = 4                # so viele Meter muss ein Querschnitt frei bleiben
 REACH, SIDE_BY_SIDE = 70.0, 260.0      # so weit wird ein Arm untersucht; Richtungsfahrbahnen und Rampen laufen lange nebeneinander
@@ -587,6 +588,18 @@ def _outer_lane(arms: list) -> dict:
             m: (tuple(beside), min(30.0, max(8.0, TAPER * other)) if other > 0.05 else 0.1, 0.0, (), e.name if other > 0.05 else "", ((-1 if side else 1) * q, 0.0, 0.0, None))}
 
 
+def split(j: Junction, edges: list) -> tuple | None:
+    """Teilt sich hier nur eine Straße mit Gegenverkehr in zwei Einbahnstraßen? (Ende der Straße, Zahl ihrer Linksabbiegespuren, die hinter der
+    ankommenden Einbahnstraße erst entstehen)."""
+    if len(j.arms) != 3 or len(j.nodes) != 1 or sum(edges[k].oneway for k, _ in j.arms) != 2 or sum(s for k, s in j.arms if edges[k].oneway) != 0:
+        return None
+    (k, s), = ((k, s) for k, s in j.arms if not edges[k].oneway)
+    (m, _), = ((m, r) for m, r in j.arms if edges[m].oneway and r < 0)
+    t = edges[k].type
+    lanes, left = (t.lanes, -t.divider) if s > 0 else (t.back, t.divider)
+    return (k, s), max(0, min(round(2 * left / WIDE), len(lanes) - len(edges[m].type.lanes)))
+
+
 def _facing(arms: list) -> dict:
     """Teilt sich eine Straße mit Gegenverkehr in zwei Einbahnstraßen (roads._lane_offsets), wird jede vom Rand des Stamms und von der Mittellinie
     aus auf ihre Breite weiter."""
@@ -812,6 +825,9 @@ def find_junctions(edges: list, links: dict) -> list[Junction]:
     for (k, s), (j, i) in at.items():
         e = edges[k]
         want = APPROACH if turns_at(j, edges, (k, s)) is not None else OPENING - j.cuts[i] if _swaps(j, edges) else 0.0
+        part = split(j, edges)
+        if part and part[1] and part[0] == (k, s):
+            want = max(want, OPENS + 4.0 - j.cuts[i])
         if want <= 0:
             continue
         other = at.get((k, -s))

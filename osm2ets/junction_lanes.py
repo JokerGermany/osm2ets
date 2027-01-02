@@ -21,7 +21,7 @@ from scipy.spatial import cKDTree
 from shapely.geometry import LineString
 
 from .junction_shape import Mouth, Shape
-from .junctions import MAX_NODES, barred, ends_at, lane_ramp, turns_at, turns_on
+from .junctions import MAX_NODES, OPENS, barred, ends_at, lane_ramp, split, turns_at, turns_on
 from .street import right_of
 from .turn_lanes import exits, lane_pairs, leads
 
@@ -325,11 +325,14 @@ class Traffic:
     def _lane(self, m: Mouth, own: float, other: float, n: Mouth, leaving: bool):
         """Seitliche Lage einer Spur auf einem Arm; verzieht sich dort die Breite, beginnt sie am Knoten auf der Spur davor."""
         taper = next(b.taper.get((b.number, b.sign)) for b in self.shape.bands if b.arm == m.arm)
-        if taper is None or taper.length < 1:
+        part = split(self.shape.junction, self.shape.edges_)
+        opens = bool(part and part[1] and leaving and part[0] == self.shape.junction.arms[m.arm])
+        if (taper is None or taper.length < 1) and not opens:
             return own
-        if taper.drift:
+        if taper and taper.drift:
             return self._drift(m.edge, m.sign if leaving else -m.sign, own)
-        if abs(angle(-m.out, n.out)) > ASTRAY:                              # wer abbiegt, kommt auf seiner Spur
+        out = [x.edge.out(x.sign, 0.0)[1][0, [0, 2]] if part else x.out for x in (m, n)]         # hinter einer Aufteilung kann eine Kurve folgen
+        if abs(angle(-out[0], out[1])) > ASTRAY:                            # wer abbiegt, kommt auf seiner Spur
             return own
         # Äste einer Gabelung beginnen am Knoten neben ihrem Stamm, schon auf dessen Spur: von dort aus zählen
         (p, d), q = m.edge.out(m.sign, 0.0), n.edge.out(n.sign, 0.0)[0]
@@ -337,9 +340,13 @@ class Traffic:
         if abs(shift) > 8:
             return own
         other -= shift
+        if part and part[1] and not leaving and m.edge.oneway and other < own - 1:       # erst hinter dem Knoten
+            return own
+        if opens and own > other - 1:            # nur wer nach links hinüber muss
+            return own
 
         def side(s):
-            u = np.clip(np.abs(s - (m.edge.s0 if m.sign > 0 else m.edge.s1)) / (taper[1] + taper[2]), 0, 1)
+            u = np.clip(np.abs(s - (m.edge.s0 if m.sign > 0 else m.edge.s1)) / (OPENS if opens else taper[1] + taper[2]), 0, 1)
             return other + (own - other) * u * u * (3 - 2 * u)
         return side
 
