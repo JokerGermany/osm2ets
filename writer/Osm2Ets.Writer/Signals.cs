@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 using System.Globalization;
+using System.Reflection;
 using System.Text;
 using TruckLib;
+using TruckLib.ScsMap;
 
 namespace Osm2Ets.Writer;
 
@@ -17,6 +19,24 @@ public static class Signals
     /// <summary>Je Nummer der Ampel: Modell, Art und Beginn ihrer Grünphase. Gerade: die wichtigere Straße, ungerade: die querende; ab 2 mit Ausleger.</summary>
     static readonly (string Model, string Type, double Start)[] Lights =
         [("o2_single", "traffic_light_major", 0), ("o2_single", "traffic_light_minor", 21), ("o2_city", "traffic_light_major", 0), ("o2_city", "traffic_light_minor", 21)];
+
+    /// <summary>Flag „Ampeln“ eines Prefabs in der Karte: Ohne es stellt das Spiel trotz Profil keine auf; der Editor setzt es, sobald man eins wählt. TruckLib 0.5.1 hat
+    /// dafür keine Eigenschaft, darum über das interne Feld.</summary>
+    const int Flag = 19;
+    const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+    static readonly PropertyInfo Box = typeof(MapItem).GetProperty("Kdop", Any) ?? throw new InvalidOperationException("TruckLib: MapItem.Kdop nicht gefunden");
+    static readonly FieldInfo Flags = Box.PropertyType.GetField("Flags", Any) ?? throw new InvalidOperationException("TruckLib: KdopItem.Flags nicht gefunden");
+
+    /// <summary>Schaltet die Ampeln eines Prefabs ein.</summary>
+    public static void SwitchOn(Prefab pf)
+    {
+        pf.SemaphoreProfile = Profile;
+        var box = Box.GetValue(pf)!; var flags = (FlagField)Flags.GetValue(box)!;
+        flags[Flag] = true;
+        Flags.SetValue(box, flags);
+    }
+
+    internal static bool On(Prefab pf) => ((FlagField)Flags.GetValue(Box.GetValue(pf))!)[Flag] && pf.SemaphoreProfile == Profile;
 
     public static void Write(string modRoot, bool any)
     {

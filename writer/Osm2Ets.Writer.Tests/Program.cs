@@ -785,7 +785,13 @@ static void JunctionsInMap()
     foreach (var s in sites)
         Check(Kdop.Get(s.Placed!) is { } k && s.Entry.Rim.All(p => p[0] > k.Minimums[0] && p[0] < k.Maximums[0] && p[2] > k.Minimums[2] && p[2] < k.Maximums[2]), $"{s.Unit}: Begrenzungskörper zu klein");
     var dir = Directory.CreateTempSubdirectory("osm2ets-kreuzungen").FullName;
-    try { map.Save(dir, "test", true); Nodes(Map.Open(Path.Combine(dir, "test.mbd")), "geladen"); }
+    try
+    {
+        int lit = sites.Count(s => s.Entry.Lights.Count > 0);
+        map.Save(dir, "test", true); var loaded = Map.Open(Path.Combine(dir, "test.mbd"));
+        Nodes(loaded, "geladen");
+        Check(lit == 1 && loaded.MapItems.Values.OfType<Prefab>().Count(Signals.On) == lit, "Ampeln nach dem Laden nicht eingeschaltet");
+    }
     finally { Directory.Delete(dir, true); Kdop.Reset(); }
 }
 

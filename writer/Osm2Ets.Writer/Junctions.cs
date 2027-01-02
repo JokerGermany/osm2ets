@@ -73,7 +73,7 @@ public static class Junctions
             string name = s.Entry.Name;
             ModelFile.Save(Path.Combine(dir, name), Model(s, materials));
             Descriptor(s).Save(Path.Combine(dir, name + ".ppd"));
-            sii.Append($"prefab_model : prefab.{s.Unit}\n{{\n\tname: \"osm2ets {name}\"\n\tmodel_desc: \"/{Folder}/{name}.pmd\"\n\tprefab_desc: \"/{Folder}/{name}.ppd\"\n\tcategory: \"osm2ets\"\n{(s.Entry.Lights.Count > 0 ? "\tuse_semaphores: true\n" : "")}}}\n\n");
+            sii.Append($"prefab_model : prefab.{s.Unit}\n{{\n\tname: \"osm2ets {name}\"\n\tmodel_desc: \"/{Folder}/{name}.pmd\"\n\tprefab_desc: \"/{Folder}/{name}.ppd\"\n\tcategory: \"osm2ets\"\n{(s.Entry.Lights.Count > 0 ? $"\tuse_semaphores: true\n\tsemaphore_profile[]: {Signals.Profile}\n" : "")}}}\n\n");
         }
         File.WriteAllText(def, sii.Append("}\n").ToString(), new UTF8Encoding(false));
     }
@@ -220,7 +220,7 @@ public static class Junctions
             var pf = Prefab.Add(map, s.At, s.Unit, Descriptor(s), new TruckLib.Models.Model(), s.Turn);
             (pf.Look, pf.Variant, pf.ViewDistance) = ("default", "default", 1400);
             if (s.Entry.Closed) pf.AiVehicles = false;
-            if (s.Entry.Lights.Count > 0) pf.SemaphoreProfile = Signals.Profile;
+            if (s.Entry.Lights.Count > 0) Signals.SwitchOn(pf);
             if (s.Entry.Origin != 0) pf.ChangeOrigin((ushort)s.Entry.Origin);
             for (int i = 0; i < s.Entry.Nodes.Count; i++)
             {
