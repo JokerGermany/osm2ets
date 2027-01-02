@@ -33,6 +33,7 @@ NEAR, CORNER = 3.0, 40.0  # so weit liegen Randlinien höchstens vom Rand; so la
 # Sperrflächen: halbe Breite der Fahrspur daneben, kleinste Fläche (m²), Streifen: Breite, Abstand von Mitte zu Mitte (m), Winkel zur Fahrtrichtung (Grad), gemessen
 # an „ger r2-1 no offset to r2 no offset x r2 t“; Keil nur zwischen Fahrbahnen, deren Richtung so wenig abweicht (Kosinus)
 LANE, LEAST, BAR, PERIOD, SLANT, WEDGE = 2.2, 10.0, 1.0, 3.5, 28.0, 0.85
+GORE = 5.0               # so breit ist die Fahrbahn an der Spitze zwischen den Ästen einer Gabelung höchstens (m)
 PARTED = 1.0             # so weit neben der breiten Strichlinie einer Gabelung beginnt die Leitlinie des anderen Asts (m)
 ARROWS = (4.5, 20.0)     # so weit vor der Kreuzung liegt die Mitte der Abbiegepfeile (m)
 DECAL, LIFT = 0.16, 0.01           # halbe Breite des ausgefransten Rands, so viel liegen er und die Linien über der Fahrbahn
@@ -112,11 +113,13 @@ class Band:
         # Kacheln des Belags, seine Lage längs; ein Ast der Autobahn behält deren Bild bis an die Mündung, dort wechselt es quer über die ganze Fahrbahn
         (self.tiles, self.scale), self.phase = TILES[self.edge.name], 0.0
         self.slides = bool(self._shift(self.s[:1]))
-        self.fork = next((t.fork for (k, _), t in self.taper.items() if k == self.number and t.fork), None)
+        self.forks = [t.fork for (k, _), t in self.taper.items() if k == self.number and t.fork]
+        self.fork = self.forks[0] if self.forks else None
+        self.beside: list = []               # Gabelungen auf dem Stück davor
         if self.fork and self.arm is not None:
             _, off, self.phase, _ = self.fork
             trunk = next(t.other for (k, _), t in self.taper.items() if k == self.number and t.fork)
-            if TILES[trunk][1] != self.scale and self.edge.type.kind == TYPES[trunk].kind:
+            if trunk and TILES[trunk][1] != self.scale and self.edge.type.kind == TYPES[trunk].kind:
                 self.tiles, self.scale = tuple((x - off, u) for x, u in TILES[trunk][0]), TILES[trunk][1]
 
     def stretch(self, side: float | np.ndarray, k=slice(None)) -> np.ndarray:
@@ -157,7 +160,7 @@ class Band:
         own = self.edge.name
         for (k, way), t in self.taper.items():
             other = t.other
-            if k != self.number or own == other or not {own, other} & MANY or not {own, other} <= MANY | {"country"}:
+            if k != self.number or t.fork or own == other or not {own, other} & MANY or not {own, other} <= MANY | {"country"}:
                 continue
             share = t.left(np.abs(s - (self.edge.s0 if way > 0 else self.edge.s1)))
             wide = own if own in MANY else other
@@ -324,10 +327,22 @@ class Shape:
             self.mouths.append(Mouth(i, e, s, p[0], d[0] / np.linalg.norm(d[0]), *e.sides(s)))
         self.bands += [Band(edges[k], k, edges[k].s0, edges[k].s1, taper) for k in j.inner]
         self.bands.sort(key=lambda b: b.rank)
+        self._beside_ramps()
         self._outline(j)
         self._ragged(j)
         self.hatches: list = []                              # Sperrflächen: (Fläche, Straße, Art), siehe hatch
         self.y = Heights(sorted(self.bands, key=lambda b: b.edge.number), self.mouths, self.polygon.bounds)
+
+    def _beside_ramps(self) -> None:
+        """Neben einer Rampe, die eine Spur fortsetzt (junctions._outer_lane), läuft auch das nächste Stück der Straße her."""
+        for b in [b for b in self.bands if b.forks and not b.edge.oneway]:
+            for (k, way), t in b.taper.items():
+                if k == b.number and t.fork:
+                    for c in self.bands:
+                        if c.edge.street is b.edge.street and c is not b and (c.edge.s0 > b.edge.s1 - 0.05 if way > 0 else c.edge.s1 < b.edge.s0 + 0.05):
+                            c.beside.append(t.fork)
+        for b in self.bands:
+            b.forks += b.beside
 
     # ---- Fläche ----------------------------------------------------------------------------------------------------------
 
@@ -846,6 +861,7 @@ class Shape:
         Randlinie unterbrochen, neben einer Spur, die abzweigt oder dazukommt, breit gestrichelt. Die der anderen enden an ihr."""
         verts, tris, solids = [], [], []
         closed = unary_union([g for g, *_ in self.hatches]).buffer(0.45) if self.hatches else None
+        gores = {id(b): closed is not None and closed.intersects(b.polygon) for b in self.bands}          # liegt neben dieser Straße eine Sperrfläche?
 
         def draw(rows, along):
             """Strich zwischen zwei Punktreihen; ``along``: Meter längs."""
@@ -891,7 +907,7 @@ class Shape:
                         if b.edge.oneway and len(other.lanes) < len(b.edge.type.lanes):
                             show &= share < 0.5
                 broken, wide, beneath, past = (np.zeros(n, bool) for _ in range(4))
-                inner = bool(solid and b.fork and x0 * b.fork[0] < 0 and closed is None)       # Randlinie zum anderen Ast einer Gabelung hin, ohne Sperrfläche dazwischen
+                inner = bool(solid and any(x0 * f[0] < 0 for f in b.forks) and not gores[id(b)])      # Randlinie zum anderen Ast einer Gabelung hin, ohne Sperrfläche dazwischen
                 for o in order:
                     if o is b or o.edge.number == b.edge.number:
                         continue
@@ -908,7 +924,7 @@ class Shape:
                         # die breite Strichlinie neben der Ausfahrspur läuft geradeaus weiter, am Rand des linken Asts
                         leads = b.fork[0] < 0 if any(d == EXIT for t in b.taper.values() if t.fork for *_, d in TYPES[t.other].lines) else b.edge.number < o.edge.number
                         if not solid:
-                            if not leads and closed is None:     # die Leitlinie des anderen Asts beginnt, wo sie sich von ihr löst
+                            if not leads and not gores[id(b)]:   # die Leitlinie des anderen Asts beginnt, wo sie sich von ihr löst
                                 show &= ~(np.abs(side - (lo if o.fork[0] > 0 else hi)) < PARTED)
                             continue
                         if x0 * b.fork[0] < 0 and not inner:
@@ -917,12 +933,13 @@ class Shape:
                             show &= ~(lanes & (np.abs(side - start) < LANE))
                     else:
                         leads = b.edge.number < o.edge.number
-                    if inner and o.fork and o.edge.oneway and along.any():     # läuft hinter der Spitze weiter, bis sie die des anderen Asts trifft
+                    if inner and o.forks and along.any():    # läuft hinter der Spitze weiter, bis sie die des anderen Asts trifft
                         rim = b.at(s, np.where(x0 > 0, right, -left) + np.sign(x0) * 0.12)
-                        behind = shapely.distance(o.polygon, shapely.points(rim)) < 1.0
+                        behind = shapely.distance(o.polygon, shapely.points(rim)) < np.where(shapely.contains_xy(self.polygon, *rim.T), GORE, 1.0)
                         own = b.at(s, x0)                    # für beide Linien an derselben Stelle
                         side = o.local(own)[1]
-                        crossed = (shapely.distance(o.polygon, shapely.points(own)) < 0.5) & ((side - (lo if o.fork[0] > 0 else hi)) * o.fork[0] > -0.3)      # so breit sind sie
+                        out = 1 if np.median(side) < 0 else -1          # hier liegt der äußere Rand des anderen
+                        crossed = (shapely.distance(o.polygon, shapely.points(own)) < 0.5) & ((side - (lo if out > 0 else hi)) * out > -0.4)      # so breit sind sie
                         past |= behind
                         beneath |= behind
                         if not leads:
@@ -953,8 +970,8 @@ class Shape:
                         show &= ~broken
                         broken[:] = False
                 styles = [(show & ~broken & ~wide, dash, width), (show & broken, (1.0, 0.5), width), (show & wide, (4.0, 3.5), width)]
-                if b.fork and b.fork[3] is None and not solid:       # die Linie des Stamms läuft weiter, so breit wie dort, bis sich die Äste getrennt haben
-                    trunk = TYPES[next(t.other for (k, _), t in b.taper.items() if k == b.number and t.fork)]
+                trunk = next((TYPES[t.other] for (k, _), t in b.taper.items() if k == b.number and t.fork and t.other), None)
+                if trunk and b.fork[3] is None and not solid:       # die Linie des Stamms läuft weiter, so breit wie dort, bis sich die Äste getrennt haben
                     before = next(((w, p) for at, w, p in trunk.lines if p != SOLID and abs(at - x0 - b.fork[1]) < 0.5), None)
                     if before and before != (width, dash):
                         rim = shapely.points(b.at(s, (right + 0.12 if b.fork[0] < 0 else -left - 0.12)))
@@ -966,7 +983,7 @@ class Shape:
                         if c - a < 0.3:
                             continue
                         on, off = pattern
-                        phase = 0.0 if solid and not (inner and b.fork[3] is not None) else b.phase                  # Striche zwischen den Spuren laufen an einer Gabelung durch
+                        phase = 0.0 if solid and not (inner and b.fork and b.fork[3] is not None) else b.phase                  # Striche zwischen den Spuren laufen an einer Gabelung durch
                         if not solid and any(o.fork for o in order):       # Stamm und Äste stoßen am Knoten lückenlos aneinander
                             a, c = b.s0 if a - b.s0 < 1.5 else a, b.s1 if b.s1 - c < 1.5 else c
                         marks = [(a, c)] if not on else [(max(a, m), min(c, m + on)) for m in np.arange(np.floor((a + phase) / (on + off)) * (on + off) - phase, c, on + off)]
@@ -981,7 +998,7 @@ class Shape:
                             if solid and not on:
                                 own = np.interp(at, s, past) < 0.5         # hinter der Spitze liegt sie an keinem Rand
                                 if own.sum() > 1:
-                                    solids.append((b.at(at, mid)[own], width, inner))
+                                    solids.append((b.at(at, mid)[own], width, inner * (1 + b.edge.oneway)))
         for mid, width in [*self._round(solids), *_joints(solids)]:
             n = np.gradient(mid, axis=0)
             n = right_of(n / np.maximum(np.hypot(*n.T), 1e-9)[:, None]) * width / 2
@@ -1020,7 +1037,7 @@ class Shape:
                 a, c, *rest = covered[0]
                 covered.append((a + line.length, c + line.length, *rest))
             for (_, a, near, _, w0, i0), (c, _, far, _, w1, i1) in [((p[0], p[1], p[3], 0, *p[4:]), q) for p, q in zip(covered, covered[1:])]:
-                if i0 and i1:                                   # an der Spitze einer Gabelung treffen sich die Linien selbst
+                if i0 * i1 > 1:                                 # an der Spitze einer Gabelung treffen sich die Linien selbst
                     continue
                 if not 0.3 < c - a < CORNER or abs(far - near) > max(0.5, 0.3 * (c - a)):       # sonst ein Zacken
                     continue

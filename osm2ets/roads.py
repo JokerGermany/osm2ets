@@ -891,8 +891,9 @@ def _pins(line: np.ndarray, refs: np.ndarray, on: np.ndarray, way: dict, built: 
 def _lane_offsets(chains: list) -> dict:
     """Wo sich eine Einbahnstraße teilt oder zwei sich vereinen, verteilen sich die Spuren des Stamms auf die Äste: der linke Ast bekommt
     die linken Spuren, der rechte die rechten, fehlt eine, teilen sie sich die mittlere. Rückgabe: je Knoten und Kette (Nummer in
-    ``chains``, kommt an?) die Lage ihrer Mitte rechts der Mitte des Stamms (m). Teilt sich eine Straße mit Gegenverkehr in zwei Einbahnstraßen,
-    beginnt jede mit ihrer linken Spur auf der des Stamms, ihre linke Randlinie setzt dessen Mittellinie fort."""
+    ``chains``, kommt an?) die Lage ihrer Mitte rechts der Mitte des Stamms, in ihrer Fahrtrichtung (m). Teilt sich eine Straße mit Gegenverkehr in zwei
+    Einbahnstraßen, beginnt jede mit ihrer linken Spur auf der des Stamms, ihre linke Randlinie setzt dessen Mittellinie fort. Hat eine Straße mit
+    Gegenverkehr hinter einer Rampe rechts um deren Spuren mehr oder weniger, sind es ihre: Die Rampe setzt sie fort."""
     at: dict = {}
     for c, chain in enumerate(chains):
         for w in chain:
@@ -927,6 +928,25 @@ def _lane_offsets(chains: list) -> dict:
                 lanes, left = (wide.lanes, -2 * wide.divider / WIDE) if into != trunk[1] else ([-x for x in wide.back], 2 * wide.divider / WIDE)
                 res[ref, c, into] = lanes[max(0, min(round(left), len(lanes) - len(t.lanes)))] - t.lanes[0]
             res[ref, trunk[0], trunk[1]] = 0.0
+            continue
+        if len(arms) == 3 and len(both) == 2:
+            ramp, = (a for a in arms if a[2]["oneway"])
+            into, own, near = ramp[1], TYPES[ramp[2]["wide"]], np.cos(np.radians(FORK))
+
+            def unit(v):
+                return v / max(np.hypot(*v), 1e-9)
+
+            def lanes(a, toward):                # Spuren des Arms zum Knoten hin oder von ihm weg, rechts in Fahrtrichtung
+                t = TYPES[a[2]["wide"]]
+                return t.lanes if a[1] == toward else [-x for x in t.back]
+            for wide, thin in (both, both[::-1]):
+                # die Rampe läuft rechts neben dem schmaleren Teil her
+                many, few = lanes(wide, not into), lanes(thin, into)
+                out, v, through = unit(away(ramp)), unit(away(thin)), unit(-away(wide))
+                if len(many) == len(few) + len(own.lanes) and out @ v > near and v @ through > near and out @ right_of(v) * (-1 if into else 1) > 0 \
+                        and TYPES[wide[2]["wide"]].lines:
+                    res[ref, ramp[0], into] = float(np.mean(many[len(few):]) - np.mean(own.lanes))
+                    res[ref, wide[0], wide[1]] = res[ref, thin[0], thin[1]] = 0.0
             continue
         if len(arms) < 3 or both:
             continue
@@ -965,12 +985,13 @@ def _on_lane(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, chain: int, offse
         if key not in offsets:
             continue
         r, theirs = next(((r, v) for r in built for (ref, c, into), v in offsets.items() if ref == key[0] and c == r.road["chain"] and ref in r.refs), (None, 0))
-        facing = r is not None and not r.road["oneway"]          # Stamm mit Gegenverkehr
         if r is None:
             continue
-        rel = offsets[key] - theirs
+        rel, node = offsets[key] - theirs, r.refs[key[0]][0]
+        facing = not r.road["oneway"] and not 1 < node < r.total - 1         # Stamm mit Gegenverkehr, der hier endet
         if end == -1:
             p, seg, refs = p[::-1], seg[::-1], refs[::-1]
+        way = 1 if (p[1] - p[0]) @ r.at(node)[1][0, [0, 2]] * (-1 if end == -1 else 1) > 0 else -1       # fährt man dort in Richtung ihrer Linie?
         s = _length(p)
         inner = np.arange(5.0, min(s[-1] - 2, 200.0), 5.0)
         inner = inner[np.abs(inner[:, None] - s).min(axis=1) > 1.0] if len(inner) else inner
@@ -983,9 +1004,9 @@ def _on_lane(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, chain: int, offse
         side, along, k = r.aside(q, 60.0)
         beside = (k >= 0) & (along < 2 * SAMPLE)
         if beside[1:4].all() and not facing:
-            outside = np.flatnonzero(~beside | (side * np.sign(rel) >= abs(rel)) if rel else ~beside | (np.abs(side) > 1.0))
+            outside = np.flatnonzero(~beside | (side * np.sign(rel) * way >= abs(rel)) if rel else ~beside | (np.abs(side) > 1.0))
             last = int(outside[outside > 0][0]) if (outside > 0).any() else len(q) - 1
-            q[:last] = r.x[k[:last]] + right_of(r.dir[k[:last]]) * rel
+            q[:last] = r.x[k[:last]] + right_of(r.dir[k[:last]]) * rel * way
         else:
             d = np.gradient(q, axis=0) * (-1 if end == -1 else 1)
             q = q + right_of(d) * (rel * np.clip(1 - at / LANE_FADE, 0, 1))[:, None]

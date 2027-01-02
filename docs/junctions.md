@@ -35,11 +35,13 @@ The method and the first code for it (grouping, cutting, permitted movements, co
    beside the exit lane run straight on along the left branch up to the nose, the lane line of the right branch starts where it parts from them, and the asphalt keeps the picture of the motorway up to the
    ends of the prefab.
    Behind the nose of a fork the two edge lines run on until they meet, unless there is a hatched area.
+   Where a two-way road has a lane more before or behind a slip road, that lane belongs to the slip road: it goes on exactly from it, edge line
+   included, and only its traffic uses it.
    Service roads that meet a motorway (emergency and maintenance access) join its surface, but without driving lines: only slip roads carry
    traffic onto a motorway. Its edge line runs on past them.
    Roads closed to motor vehicles join the surface in the same way, without driving lines.
    `turn:lanes` decides which lane leads where: each turn belongs to the exit closest to its direction, lanes that turn together stay in order. The tag counts
-   at the junction where it ends, not at side roads before it. The junction then reaches 28 m further into that road and shows two rows of arrows.
+   at the junction where it ends, not at side roads before it. On the roads inside a junction, too, each path keeps to a lane that leads its way. The junction then reaches 28 m further into that road and shows two rows of arrows.
    Left-turn lanes lie in the middle of the road, on the OSM line; the through lanes beside them keep their line across the junction.
    Behind a lane that only turns left, both directions run straight for up to 14 m and then close up over 32 m; the space between them is hatched. The gore between
    two one-way roads that part or join is hatched too, up to the tip of the grass. Hatching covers what no driving line needs; stripes 1 m wide every 3.5 m at 28°, as in the prefabs of the game.

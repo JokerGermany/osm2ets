@@ -30,6 +30,11 @@ def right_only(lanes: tuple | None) -> int:
     return next((i for i, t in enumerate((lanes or ())[::-1]) if not t or t - RIGHTWARDS), len(lanes or ()))
 
 
+def leads(lane, angle: float) -> bool:
+    """Führt eine Spur in diese Richtung?"""
+    return any(w * angle > 0 if abs(angle) > AHEAD else abs(w) <= AHEAD for w in (0 if t.startswith("merge") else ANGLES.get(t, 0) for t in lane or {"through"}))
+
+
 def exits(lanes: tuple, angles: dict) -> dict:
     """Spuren je Ausfahrt: {Ausfahrt: [Nummern der Spuren]}. ``angles``: erlaubte Ausfahrten mit ihrem Winkel. Eine Spur ohne Angabe führt geradeaus;
     merge_to_* kündigt nur ihr Ende an."""

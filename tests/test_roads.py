@@ -3,6 +3,7 @@
 import math
 
 import numpy as np
+import pytest
 
 from osm2ets import roads
 from osm2ets.pipeline import build
@@ -419,6 +420,43 @@ def test_ramps_start_on_their_side_of_the_centre_line():
     assert roads._lane_offsets([[trunk], [go], [come]]) == {(2, 0, True): 0.0, (2, 1, False): 2.25, (2, 2, True): 2.25}
     come["p"][0], go["p"][1] = (80, 20), (80, -20)          # über Kreuz: nicht anfassen
     assert roads._lane_offsets([[trunk], [go], [come]]) == {}
+
+
+def test_ramp_goes_on_from_the_outer_lane():
+    """Hat die Straße neben einer Rampe eine Spur mehr als hinter ihr, ist es deren: Die Rampe setzt sie fort, hinein wie hinaus, in beiden Richtungen."""
+    def way(refs, p, wide, oneway=False):
+        return {"refs": refs, "p": np.array(p, float), "type": "ramp" if oneway else "country", "wide": wide, "oneway": oneway}
+    west, east = [(-100, 0), (0, 0)], [(0, 0), (100, 0)]
+    come, go = way([4, 2], [(-80, 20), (0, 0)], "ramp", True), way([2, 4], [(0, 0), (80, 20)], "ramp", True)
+    back = way([2, 4], [(0, 0), (-80, -20)], "ramp", True)
+    for a, b, ramp, at in ((way([1, 2], west, "country"), way([2, 3], east, "one_two_m0"), come, 6.75), (way([1, 2], west, "one_two_m0"), way([2, 3], east, "country"), go, 6.75),
+                           (way([1, 2], west, "two_one"), way([2, 3], east, "3_one_m-1"), back, 9.5)):
+        found = roads._lane_offsets([[a, b], [ramp]])
+        assert found[2, 1, ramp["refs"][-1] == 2] == at and found[2, 0, True] == found[2, 0, False] == 0
+    assert roads._lane_offsets([[way([1, 2], west, "country"), way([2, 3], east, "country")], [come]]) == {}        # ohne zusätzliche Spur
+    left = way([4, 2], [(-80, -20), (0, 0)], "ramp", True)
+    assert roads._lane_offsets([[way([1, 2], west, "country"), way([2, 3], east, "one_two_m0")], [left]]) == {}
+
+
+def test_ramp_becomes_the_added_lane(tmp_path, profile):
+    """Eine Auffahrt führt auf die Spur, die hinter ihr dazukommt: Ihre Fahrlinie und ihr äußerer Rand laufen ohne Versatz weiter."""
+    nodes = {1: pt(-400, 0), 2: pt(0, 0), 3: pt(400, 0), 4: pt(-60, -25), 5: pt(-160, -120)}
+    m = _build(tmp_path, profile, nodes, [(1, [1, 2], {"highway": "primary"}), (2, [2, 3], {"highway": "primary", "lanes": "3", "lanes:forward": "2", "turn:lanes:forward": "none|merge_to_left"}),
+                                          (3, [5, 4, 2], {"highway": "motorway_link", "oneway": "yes"})])
+    j = next(j for j in m["junctions"] if 2 in j["osm"])
+    c = np.array(j["centre"])
+    at = np.array([n["position"] for n in j["nodes"]]) + c
+    into, out = int(at[:, 2].argmax()), int(at[:, 0].argmax())
+    lane = [j["lanes"][into]["in"][0]]
+    while j["curves"][lane[-1]]["next"]:
+        lane.append(j["curves"][lane[-1]]["next"][0])
+    assert lane[-1] == j["lanes"][out]["out"][1]                                  # die äußere Spur, und nur sie
+    p = np.array([j["curves"][k]["p1"] for k in lane]) + c
+    assert all(abs(z - 6.75) < 0.25 for x, _, z in p if x > -10)
+    q = j["meshes"]["asphalt"]
+    v = np.array(q["vertices"]).reshape(-1, q["stride"])[:, :3] + c
+    edge = [v[np.abs(v[:, 0] - x) < 2.5][:, 2].max() for x in range(-20, 5, 4)]
+    assert edge[-1] == pytest.approx(9.5, abs=0.15) and min(edge) > 9.3 and (np.diff(edge) < 0.1).all()         # keine Kerbe zwischen Rampe und Spur
 
 
 def test_lanes_per_direction():

@@ -21,9 +21,9 @@ from scipy.spatial import cKDTree
 from shapely.geometry import LineString
 
 from .junction_shape import Mouth, Shape
-from .junctions import MAX_NODES, barred, turns_at
+from .junctions import MAX_NODES, barred, ends_at, lane_ramp, turns_at, turns_on
 from .street import right_of
-from .turn_lanes import exits, lane_pairs
+from .turn_lanes import exits, lane_pairs, leads
 
 STRAIGHT = 35.0                     # bis zu diesem Winkel (Grad) geht es geradeaus
 STUB = 1.0                          # gemeinsames Stück aller Wege an einem Knoten (m)
@@ -188,7 +188,7 @@ def _path(rails: list, radius: float) -> list:
                 cuts.append((x - ta, y + tb))
                 continue
         gap = float(np.hypot(*(a.at(a.length)[0] - b.at(0.0)[0])))
-        need = max(2.0, 5.0 * gap)
+        need = max(2.0, 5.0 * gap, min(8.0, 40.0 * gap))         # auch ein kleiner Versatz ohne Ruck
         cuts.append((a.length - min(need / 2, room_a), min(need / 2, room_b)))
     pieces = []
     for k, r in enumerate(rails):
@@ -285,15 +285,31 @@ class Traffic:
         x, y = lanes_of(m)[0][li], lanes_of(n)[1][lo]
         cut = self._cut(m)
         res.append(Rail(m.edge, *((m.edge.s0 + cut, m.edge.s0) if m.sign > 0 else (m.edge.s1 - cut, m.edge.s1)), self._lane(m, x, y, n, False)))
-        for e, s in way:
+        for z, (e, s) in enumerate(way):
             if e.length < shortest:          # kurze Verbindungen schneidet der Bogen
                 continue
-            side = (e.type.lanes if s > 0 else [-x for x in e.type.back]) or (0.0,)
-            own = side[min(len(side) - 1, lo)]
+            own = self._inner_lane(e, s, [*way[z + 1:], (n.edge, n.sign)], lo)
             res.append(Rail(e, *((e.s0, e.s1) if s > 0 else (e.s1, e.s0)), self._drift(e, s, own) or own))
         cut = self._cut(n)
         res.append(Rail(n.edge, *((n.edge.s0, n.edge.s0 + cut) if n.sign > 0 else (n.edge.s1, n.edge.s1 - cut)), self._lane(n, y, x, m, True)))
         return res
+
+    @staticmethod
+    def _inner_lane(e, s: int, rest: list, lo: int) -> float:
+        """Spur, auf der ein Weg eine innere Straße entlangläuft: dieselbe Nummer wie auf dem letzten Arm oder die nächste, die in seine Richtung führt
+        (``turn:lanes``). ``rest``: die Straßen danach [(Straße, Richtung)]."""
+        side = (e.type.lanes if s > 0 else [-x for x in e.type.back]) or (0.0,)
+        k, lanes = min(len(side) - 1, lo), turns_on(e, s)
+        if lanes and len(lanes) == len(side):
+            last = e, s
+            for f, r in rest:
+                if f.street is e.street and turns_on(f, r, False) == lanes:          # die Angabe gilt erst weiter vorn
+                    last = f, r
+                    continue
+                turn = angle(-last[0].out(-last[1], 0.0)[1][0, [0, 2]], f.out(r, 0.0)[1][0, [0, 2]])
+                k = min((i for i, lane in enumerate(lanes) if leads(lane, turn)), key=lambda i: abs(i - k), default=k)
+                break
+        return side[k]
 
     def _drift(self, e, s: int, own: float):
         """Seitliche Lage einer Spur in Richtung ``s``, die von einer Linksabbiegespur wegführt oder zu ihr hin (junctions._straight_on); None, wenn dort
@@ -309,7 +325,7 @@ class Traffic:
     def _lane(self, m: Mouth, own: float, other: float, n: Mouth, leaving: bool):
         """Seitliche Lage einer Spur auf einem Arm; verzieht sich dort die Breite, beginnt sie am Knoten auf der Spur davor."""
         taper = next(b.taper.get((b.number, b.sign)) for b in self.shape.bands if b.arm == m.arm)
-        if taper is None:
+        if taper is None or taper.length < 1:
             return own
         if taper.drift:
             return self._drift(m.edge, m.sign if leaving else -m.sign, own)
@@ -421,9 +437,31 @@ class Traffic:
         n = right_of(d if np.hypot(*d) > 0.1 else db[0, [0, 2]])
         return np.array([[float((pb[0, [0, 2]] - pa[0, [0, 2]]) @ n) + y - x for y in lanes_of(b)[1]] for x in lanes_of(a)[0]])
 
+    def _ramps(self) -> dict:
+        """Arme, deren äußere Spuren eine Rampe fortsetzt (junctions.lane_ramp): {(Arm, kommt die Rampe dort an?): (sie, der schmalere Teil der Straße, übrige Spuren)}."""
+        j, edges, res = self.shape.junction, self.shape.edges_, {}
+        for found in map(lane_ramp, ends_at(j, edges).values()):
+            if found:
+                (_, f, r), (wide, *_), (_, g, _), _ = found
+                z = next((z for z, m in enumerate(self.nodes) if j.arms[m.arm] == wide), None)
+                if z is not None:
+                    res[z, r < 0] = f, g, len(self.lanes[z]["out" if r < 0 else "in"]) - len(f.type.lanes)
+        return res
+
+    def _parted(self, i: int, o: int, way: list, pairs: set, ramps: dict) -> set:
+        """Verbindungen zweier Arme, bei denen auf den äußeren Spuren nur fährt, wer über deren Rampe kommt oder geht."""
+        for z, near, k in ((o, way[-1][0] if way else self.nodes[i].edge, 1), (i, way[0][0] if way else self.nodes[o].edge, 0)):
+            ramp, thin, rest = ramps.get((z, k == 1), (None, None, 0))
+            if near is ramp and ramp:
+                pairs = {(a, max(b, rest)) if k else (max(a, rest), b) for a, b in pairs}
+            elif near is thin and thin:
+                pairs = {(a, min(b, rest - 1)) if k else (min(a, rest - 1), b) for a, b in pairs}
+        return pairs
+
     def _connect(self) -> None:
         ways, n = Ways(self.shape), range(len(self.nodes))
         path = {(i, o): ways.find(self.nodes[i], self.nodes[o]) for i in n for o in n if self.lanes[i]["in"] and self.lanes[o]["out"]}
+        ramps = self._ramps()
         banned = {io for io, q in path.items() if q is None and ways.ruled and ways.find(self.nodes[io[0]], self.nodes[io[1]], False) is not None}
         turn = {(i, o): angle(-self.nodes[i].out, self.nodes[o].out) for i in n for o in n}
         todo, done = [], set()
@@ -438,7 +476,7 @@ class Traffic:
                 if to and len(served) == len(into):
                     for o, li in to.items():
                         far = np.abs(self._aside(i, o)) if not path[i, o] else np.abs(np.subtract.outer(np.linspace(0, 1, len(into)), np.linspace(0, 1, len(self.lanes[o]["out"])))) * 4.5
-                        todo += [(abs(turn[i, o]), i, a, o, b) for a, b in lane_pairs(li, turn[i, o], far, SECOND_LANE)]
+                        todo += [(abs(turn[i, o]), i, a, o, b) for a, b in self._parted(i, o, path[i, o], lane_pairs(li, turn[i, o], far, SECOND_LANE), ramps)]
                     continue
             for g, o in go:
                 out = range(len(self.lanes[o]["out"]))
@@ -448,7 +486,7 @@ class Traffic:
                     pairs = {(li, lo) for li, lo in pairs if far[li, lo] < (NEXT_LANE if ahead > 1 or len(into) == len(out) else SECOND_LANE)} or {min(pairs, key=lambda q: far[q])}
                 else:                        # rechts ab von der rechten Spur auf die rechte, links von der linken auf die linke
                     pairs = {(len(into) - 1, len(out) - 1) if g > 0 else (0, 0)}
-                todo += [(abs(g), i, li, o, lo) for li, lo in pairs]
+                todo += [(abs(g), i, li, o, lo) for li, lo in self._parted(i, o, path[i, o], pairs, ramps)]
 
         def room(i, li, o, lo):
             return len(self.curves[self.lanes[i]["in"][li]]["next"]) < MAX_LINKS and len(self.curves[self.lanes[o]["out"][lo]]["previous"]) < MAX_LINKS

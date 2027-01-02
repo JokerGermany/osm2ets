@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import collections
 import copy
+import itertools
 import logging
 import math
 from dataclasses import dataclass, field
@@ -112,6 +113,12 @@ class Junction:
 
     def __repr__(self):
         return f"Junction({sorted(self.nodes)}, {len(self.arms)} Arme)"
+
+
+def turns_on(e: Edge, s: int, end: bool = True) -> tuple | None:
+    """Richtungen der Spuren einer Straße in Richtung ``s``, an ihrem Ende oder am Anfang (``turn:lanes``)."""
+    here = e.s1 - 1.0 if (s > 0) == end else e.s0 + 1.0
+    return next((t[s < 0] for a, b, t in e.street.road.get("turns") or () if a - 0.5 <= here <= b + 0.5 and t[s < 0]), None)
 
 
 def turns_at(j: Junction, edges: list, arm: tuple) -> tuple | None:
@@ -395,7 +402,7 @@ def _straight_on(j: Junction, edges: list) -> dict:
         if f.type.kind != "asphalt" or not f.type.lines or not 0 < extra <= left < len(turns) or right_only(turns[left:left + 1]) or room < SHORT:
             continue
         drift = into[extra] - out[0], abs(e.type.divider) - abs(f.type.divider)
-        if drift[0] < 0.5:                                       # gegenüber liegen die Linksabbieger der anderen Richtung
+        if min(drift) < 0.5:                                     # gegenüber liegen die Linksabbieger der anderen Richtung, oder sie gehen hier noch weiter
             continue
         other = e.sides(s)[::-1]
         length = min(room, AFTER + SHIFT * extra)
@@ -499,11 +506,12 @@ def _hold(j: Junction, edges: list, wide: int, thin: int) -> float:
 def _fork(j: Junction, edges: list) -> dict:
     """Wo sich eine Einbahnstraße teilt oder zwei sich vereinen, läuft der äußere Rand der beiden Äste stetig aus dem des Stamms."""
     res: dict = {}
-    ends = [*j.arms, *((k, s) for k in j.inner for s in (1, -1))]
-    for n in j.nodes:
-        arms = [((k, s), edges[k], s) for k, s in ends if (edges[k].a if s > 0 else edges[k].b) == n]
+    for arms in ends_at(j, edges).values():
         if len(arms) == 3 and sum(e.oneway for _, e, _ in arms) == 2:
             res |= _facing(arms)
+            continue
+        if len(arms) == 3 and sum(e.oneway for _, e, _ in arms) == 1:
+            res |= _outer_lane(arms)
             continue
         if len(arms) != 3 or not all(e.oneway for _, e, _ in arms):
             continue
@@ -532,6 +540,51 @@ def _fork(j: Junction, edges: list) -> dict:
                 fork = (1 if side else -1) * r, at[q][0] * r, (e.s0 if s > 0 else e.s1) - (f.s0 if r > 0 else f.s1), branches[1 - q][0][0] if both else None
                 res[i] = tuple(start), min(40.0, max(15.0, 2 * TAPER * gap), f.length), 0.0, (), e.name, fork
     return res
+
+
+def lane_ramp(arms: list) -> tuple | None:
+    """Setzt eine Rampe die rechten Spuren einer Straße mit Gegenverkehr fort (roads._lane_offsets)? ``arms``: [((Kante, Ende), Straße, Ende)] an einem Knoten.
+    Rückgabe: (Rampe, breiterer Teil der Straße, schmalerer, Lage der Rampe rechts von deren Linie, vom breiteren Teil aus gesehen)."""
+    if len(arms) != 3 or sum(e.oneway for _, e, _ in arms) != 1:
+        return None
+    ramp, = (a for a in arms if a[1].oneway)
+    _, f, r = ramp
+    for wide, thin in itertools.permutations([a for a in arms if a is not ramp]):
+        (_, e, s), (_, g, q) = wide, thin
+        many, few = (x.type.lanes if (w < 0) == (r > 0) else x.type.back for x, w in ((e, s), (g, -q)))
+        if e.street is not g.street or s == q or len(many) != len(few) + len(f.type.lanes):
+            continue
+        p, d = e.out(s, 0.0)
+        at = float((f.out(r, 0.0)[0][0, [0, 2]] - p[0, [0, 2]]) @ right_of(-d[0, [0, 2]]))
+        if abs(abs(at) - abs(np.mean(many[len(few):])) + np.mean(f.type.lanes)) < 0.3:
+            return ramp, wide, thin, at
+    return None
+
+
+def ends_at(j: Junction, edges: list) -> dict:
+    """Straßenenden an jedem Knoten einer Kreuzung: {Knoten: [((Kante, Ende), Straße, Ende)]}."""
+    res = collections.defaultdict(list)
+    for k, s in [*j.arms, *((k, s) for k in j.inner for s in (1, -1))]:
+        res[edges[k].a if s > 0 else edges[k].b].append(((k, s), edges[k], s))
+    return res
+
+
+def _outer_lane(arms: list) -> dict:
+    """Der äußere Rand einer solchen Rampe (:func:`lane_ramp`) läuft stetig aus dem der Straße heraus, und deren schmalerer Teil behält daneben seinen."""
+    found = lane_ramp(arms)
+    if found is None:
+        return {}
+    (i, f, r), (_, e, s), (m, g, q), at = found
+    side = 1 if r > 0 else 0                                   # sie liegt rechts in ihrer Fahrtrichtung: führt sie weg, auch vom breiteren Teil aus gesehen
+    rims, start = e.sides(-s), list(f.sides(r))
+    start[side] = rims[side] - at * (1 if side else -1)
+    gap = abs(start[side] - f.sides(r)[side])
+    phase = (e.s0 if s > 0 else e.s1) - (f.s0 if r > 0 else f.s1)
+    beside = list(g.sides(q))
+    other = abs(beside[1 - side] - rims[1 - side])             # auf der anderen Seite kann auch eine Spur enden
+    beside[1 - side] = rims[1 - side]
+    return {i: (tuple(start), min(40.0, max(15.0, 2 * TAPER * gap), f.length), 0.0, (), _seen(e, (s < 0) == (r > 0)), ((1 if side else -1) * r, at * r, phase, None)),
+            m: (tuple(beside), min(30.0, max(8.0, TAPER * other)) if other > 0.05 else 0.1, 0.0, (), e.name if other > 0.05 else "", ((-1 if side else 1) * q, 0.0, 0.0, None))}
 
 
 def _facing(arms: list) -> dict:
@@ -681,8 +734,7 @@ def _shape(j: Junction, edges: list, scale: float, reach: float) -> list:
 
 def _measure(j: Junction, edges: list, ends: dict) -> None:
     """Arme so lang wie nötig; reicht der Platz bis zur nächsten Kreuzung nicht, mit kleineren Ecken. ``ends``: Kreuzung am anderen Ende?"""
-    side = [edges[k].oneway for k, _ in j.arms]
-    reach = SIDE_BY_SIDE if sum(side) > 1 else REACH
+    reach = SIDE_BY_SIDE if sum(edges[k].oneway for k, _ in j.arms) > 1 or any(t.fork for t in _taper(j, edges).values()) else REACH
     for j.scale in SCALES:
         j.cuts = _shape(j, edges, j.scale, reach)
         if all(c <= edges[k].length / 2 if ends.get((k, -s)) else c <= edges[k].length - 3 for c, (k, s) in zip(j.cuts, j.arms)):
