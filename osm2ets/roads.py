@@ -181,7 +181,7 @@ class _Reader(osmium.SimpleHandler):
         lanes = through_lanes(t.get("lanes") or t.get("lanes:forward"), t.get("placement")) if hw in DIVIDED or t.get("lanes") or t.get("lanes:forward") or t.get("placement") else 1
         extra = _extra(t.get("lanes"), lanes, t.get("placement")) if oneway and not ring else 0
         count = lanes
-        lanes = min(lanes, 3) if hw in DIVIDED else 2 if not oneway else 1 if ring else min(lanes, 2)
+        lanes = min(lanes, 3) if hw in DIVIDED else 2 if not oneway else min(lanes, MOST if ring else 2)
         # Straßen verbinden sich nach ihrem Grundtyp, an Abschnitten mit mehr Spuren gilt der breitere
         kind = type_of(hw, lanes, oneway, paved, ground)
         wide = type_of(hw, count if oneway and not ring else lanes, oneway, paved, ground, extra)
@@ -1264,6 +1264,13 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
     _carried(ways)
     abutments = {int(r): w["id"] for w in ways if w["bridge"] for r in (w["refs"][0], w["refs"][-1])}
     rings, rest = _rings([w for w in ways if w["ring"]])
+    for ring in rings:                                       # überall gleich breit, nach der Zahl der Spuren auf dem größten Teil
+        sizes = collections.Counter()
+        for w in ring:
+            sizes[w["lanes"]] += float(_length(w["p"])[-1])
+        most = next(w for w in ring if w["lanes"] == sizes.most_common(1)[0][0])
+        for w in ring:
+            w.update({k: most[k] for k in ("lanes", "type", "wide")})
     others = _straight_chains([w for w in ways if w["highway"] not in DIVIDED and not w["ring"]] + rest)
     count = np.unique(np.concatenate([w["refs"] for w in ways] or [[0]]), return_counts=True)
     joints = set(count[0][count[1] > 1].tolist())

@@ -489,3 +489,15 @@ def test_through_lanes_keep_their_line():
         ahead, back = (len(v.split("|")) if v else 1 for v in tags)
         assert roads.middle_lanes(ahead, back, turns) == (ahead - back if want is None else want), tags
     assert roads.middle_lanes(3, 1, (None, None)) == 2                          # ohne Angabe: Mitte der Fahrbahn
+
+
+def test_roundabout_takes_its_lanes_from_osm(tmp_path):
+    from osm2ets.roads import _Reader
+    nodes = "".join(f'<node id="{i}" lat="{50 + 0.0003 * np.cos(i * np.pi / 4)}" lon="{11 + 0.0004 * np.sin(i * np.pi / 4)}"/>' for i in range(8))
+    f = tmp_path / "ring.osm"
+    f.write_text(f'<osm version="0.6">{nodes}<way id="1">{"".join(f"""<nd ref="{i % 8}"/>""" for i in range(8, -1, -1))}<tag k="highway" v="primary"/>'
+                 '<tag k="junction" v="roundabout"/><tag k="lanes" v="2"/></way></osm>')
+    rd = _Reader({"primary"}, {})
+    rd.apply_file(str(f), locations=True)
+    (w,) = rd.ways
+    assert w["ring"] and w["oneway"] and w["lanes"] == 2 and w["type"] == w["wide"] == "two_lanes"
