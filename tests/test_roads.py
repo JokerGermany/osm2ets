@@ -491,6 +491,29 @@ def test_through_lanes_keep_their_line():
     assert roads.middle_lanes(3, 1, (None, None)) == 2                          # ohne Angabe: Mitte der Fahrbahn
 
 
+def test_roundabout_with_sidewalk(tmp_path, profile):
+    """Nur außen um den Kreisverkehr und um die Ecken in die Straßen: ganz aus Prefabs, der Gehweg ohne Lücke zwischen zwei Mündungen."""
+    nodes = {k: pt(20 * np.cos(a), 20 * np.sin(a)) for k, a in enumerate(np.linspace(0, 2 * np.pi, 16, endpoint=False))}
+    nodes |= {20: pt(300, 0), 21: pt(-300, 0), 22: pt(0, 300)}
+    tags = {"highway": "secondary", "sidewalk": "both"}
+    m = _build(tmp_path, profile, nodes, [(1, [*range(16), 0], {"highway": "secondary", "junction": "roundabout", "sidewalk": "both"}),
+                                          (2, [0, 20], tags), (3, [8, 21], tags), (4, [4, 22], tags)])
+    assert all("walk" in j["meshes"] for j in m["junctions"] if np.hypot(*np.array(j["centre"])[[0, 2]]) < 40) and not [r for r in m["roads"] if 1 in r["osm"]]
+    at = []
+    for j in m["junctions"]:
+        if "walk" in j["meshes"]:
+            q = j["meshes"]["walk"]
+            v = np.array(q["vertices"]).reshape(-1, q["stride"])[:, [0, 2]] + np.array(j["centre"])[[0, 2]]
+            at += v[np.array(q["triangles"]).reshape(-1, 3)].mean(axis=1).tolist()
+    at = np.array(at)
+    r, g = np.hypot(*at.T), np.degrees(np.arctan2(at[:, 1], at[:, 0])) % 360
+    assert r.min() > 22                                                       # nichts auf der Insel
+    for way in range(0, 360, 5):
+        near = np.abs((g - way + 180) % 360 - 180) < 3
+        mouth = min(abs((way - a + 180) % 360 - 180) for a in (0, 180, 270)) < 8
+        assert near[r < 34].sum() == 0 if mouth else near.any(), way
+
+
 def test_roundabout_takes_its_lanes_from_osm(tmp_path):
     from osm2ets.roads import _Reader
     nodes = "".join(f'<node id="{i}" lat="{50 + 0.0003 * np.cos(i * np.pi / 4)}" lon="{11 + 0.0004 * np.sin(i * np.pi / 4)}"/>' for i in range(8))

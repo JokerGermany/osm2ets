@@ -39,7 +39,7 @@ from .network import connect_streets
 from .road_types import SIDEWAYS, BOTH, FOOTWAYS, MIRROR, MOST, TYPES, WIDE, type_of
 from .signals import signal_nodes
 from .sight import Sight, eyes_on
-from .spans import plan
+from .spans import NODE as CROSSED, plan
 from .street import SAMPLE, Area, Curve, Street, length as _length, right_of
 from .tunnels import EARTH, LONGEST, REACH as TUNNEL_REACH, cover, place_portals, way_at
 from .turn_lanes import left_only, right_only
@@ -1407,19 +1407,25 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         road["points"], road["on"] = q[i:j], on[i:j]
         key = w["ref"] or w["highway"]
         stats["max_offset_m"][key] = round(max(stats["max_offset_m"].get(key, 0.0), float(np.hypot(*(near - q)[i:j].T).max()) * sh), 2)
-        if not lap and TYPES[w["type"]].kind == "asphalt" and any(any(c.get("walks", ())) for c in chain):
+        over = []                                                # Brücken und Tunnel mit Gehweg
+        if TYPES[w["type"]].kind == "asphalt" and any(any(c.get("walks", ())) for c in chain):
             total = float(_length(line)[-1])
             own = [[float(on[a]), float(on[b]), *chain[k - 1]["walks"]] for k in np.unique(seg[:, 3]) if k for a, b in _runs(seg[:, 3] == k) if any(chain[k - 1]["walks"])]
-            road["walks"], road["bare"] = walks.spans(sorted(own), [*bridges, *road["tunnels"]], total)
+            if lap:                                            # nur außen: Auf der Insel geht niemand, auch wenn beide Seiten eingetragen sind
+                road["walks"] = [[max(a, 0.0), min(b, total), False, True] for a, b, _, outside in own if outside and a < total - 0.1 and b > 0.1]
+            else:
+                taken = [*bridges, *road["tunnels"]]
+                over = walks.carried(own, taken, [float(x) for ref, x in zip(refs, on) if arms[int(ref)] > 2], CROSSED)
+                road["walks"], road["bare"] = walks.spans(walks.through(own, over, total), [x for x in taken if x not in over], total)
         # Zusatzspuren: Abschnitte mit dem breiteren Straßentyp
         types = [[0.0, float(_length(line)[-1]), w["type"]]]
         for a, b, wide in sorted((a, b, list(TYPES)[k - 1]) for k in np.unique(seg[:, 1]) if k for a, b in _runs(seg[:, 1] == k)):
             head = types.pop()
             types += [part for part in ([head[0], float(on[a]), w["type"]], [float(on[a]), float(on[b]), wide], [float(on[b]), head[1], w["type"]]) if part[1] - part[0] > 1]
-        types, road["spans"] = (types, []) if lap else plan(types, bridges, road["tunnels"])
+        types, road["spans"] = (types, []) if lap else plan(types, bridges, road["tunnels"], over)
         road["turns"] = []                                       # Abbiegespuren: [von, bis, (in Richtung, dagegen)]
         for k, c in enumerate(chain):
-            for a, b in _runs(seg[:, 3] == k + 1) if any(c.get("turns", ())) else ():
+            for a, b in _runs(seg[:, 3] == k + 1) if any(c.get("turns", ())) and not lap else ():
                 last = road["turns"][-1] if road["turns"] else None
                 if last and last[2] == c["turns"] and abs(last[1] - on[a]) < 0.5:
                     last[1] = float(on[b])
@@ -1454,7 +1460,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
             continue                                   # vom Kartenrand angeschnitten
         # drei Runden, die mittlere hat keinen Anfang
         q, n = np.vstack([p[:-1], p[:-1], p]), len(p) - 1
-        add(number, q, np.vstack([seg * 0] * 3), np.concatenate([refs[:-1], refs[:-1], refs]), WAVES["else"][0],
+        add(number, q, np.vstack([seg * [0, 0, 0, 1]] * 3), np.concatenate([refs[:-1], refs[:-1], refs]), WAVES["else"][0],
             lambda line, bridges, road, *_: road_heights(line, bridges, dem, grid, profile, WAVES["else"][1]), (n, 2 * n))
     out, junctions, streets = [], [], None
     for number, chain in enumerate(others, len(chains) + len(rings)):

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Brücken und Tunnel von Straßen, für deren Spurzahl das Spiel keine Vorlage hat.
+"""Brücken und Tunnel von Straßen, für deren Spurzahl das Spiel keine Vorlage hat oder auf denen ein Gehweg liegt (walks.py).
 
 Die Fahrbahn besteht dort wie neben der Brücke aus Prefabs (junctions.py), aber aus eigenen: Sie enden genau an den Widerlagern bzw. Portalen und haben weder
 Bankett noch Gelände. Überbau und Röhre baut der Writer als Modelle entlang einer Hilfslinie (``roads[]`` mit ``ghost``), die nicht als Straße in
@@ -18,6 +18,8 @@ _FAMILIES = [({**BOTH, (1, 1, 0): "country"}, ("country", "narrow")), ({**ONEWAY
 
 def widest(names) -> str | None:
     """Typ, der alle Spuren der genannten hat; None, wenn sie nicht zusammenpassen."""
+    if len(names) == 1:
+        return next(iter(names))
     for family, plain in _FAMILIES:
         size = {name: n for n, name in family.items()} | {"narrow": (1, 1, 0), "one_lane": (1, 0)}
         if all(n in size and (n in plain or n in family.values()) for n in names):
@@ -26,12 +28,14 @@ def widest(names) -> str | None:
     return None
 
 
-def plan(types: list, bridges: list, tunnels: list) -> tuple[list, list]:
-    """Straßentypen entlang einer Straße und Abschnitte [von, bis, "bridge" | "tunnel"] ohne Vorlage. Eine Brücke ist von einem Ende zum anderen gleich breit."""
+def plan(types: list, bridges: list, tunnels: list, walked: list = ()) -> tuple[list, list]:
+    """Straßentypen entlang einer Straße und Abschnitte [von, bis, "bridge" | "tunnel"] ohne Vorlage
+    oder mit Gehweg (``walked``: diese Brücken und Tunnel). Eine Brücke ist von einem Ende zum anderen gleich breit."""
     total, found = types[-1][1], []
     for a, b, kind in sorted([*((a, b, "bridge") for a, b in bridges), *((a, b, "tunnel") for a, b in tunnels)]):
+        walk = [a, b] in walked
         a, b = max(0.0, a - MORE), min(total, b + MORE)
-        if all(TYPES[n].template for u, v, n in types if u < b and v > a):
+        if not walk and all(TYPES[n].template for u, v, n in types if u < b and v > a):
             continue
         if found and a - found[-1][1] < 2 * LAND and kind == found[-1][2]:
             found[-1][1] = b

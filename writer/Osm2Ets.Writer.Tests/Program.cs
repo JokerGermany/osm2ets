@@ -34,6 +34,7 @@ var tests = new List<(string Name, Action Body)>
     ("Kreuzungen: Lage nach der Formel des Spiels, Knoten wie in der SCS-Karte, jede Straße hängt an ihrer Mündung", JunctionsInMap),
     ("Kreuzungen: Gelände am Rand auf Höhe der Fläche, nie darüber, ohne Lücke bis ins Raster", JunctionTerrain),
     ("Brücken und Tunnel aus Prefabs: Überbau, Röhre und freies Ende; Gelände weder im Überbau noch in der Röhre", SpansOfPrefabs),
+    ("Brücken und Tunnel mit Gehweg: Überbau und Röhre um ihn breiter", WiderForSidewalks),
     ("Kreuzungen: Modell, Beschreibung und Definition im Mod, Material aus Modellen des Spiels", JunctionFiles),
     ("Wald: Waldwände an Rändern und Lichtungen, innen leer", ForestWalls),
     ("Baumreihe: Bögen an der Reihe, am Wasser unterbrochen", TreeRowAsCurve),
@@ -128,10 +129,10 @@ static void RejectsOtherFormats()
     try
     {
         string? Error(string json) { File.WriteAllText(path, json); try { IntermediateFile.Load(path); return null; } catch (InvalidDataException ex) { return ex.Message; } }
-        Check(Error("""{"format":"osm2ets/intermediate","version":10,"roads":[]}""")?.Contains("Formatversion 10") == true, "Fassung 10 angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":11}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
-        Check(Error("""{"format":"x","version":11}""")?.Contains("Format") == true, "fremdes Format angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":11,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
+        Check(Error("""{"format":"osm2ets/intermediate","version":11,"roads":[]}""")?.Contains("Formatversion 11") == true, "Fassung 11 angenommen");
+        Check(Error("""{"format":"osm2ets/intermediate","version":12}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
+        Check(Error("""{"format":"x","version":12}""")?.Contains("Format") == true, "fremdes Format angenommen");
+        Check(Error("""{"format":"osm2ets/intermediate","version":12,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
     }
     finally { File.Delete(path); }
 }
@@ -884,6 +885,17 @@ static void SpansOfPrefabs()
     Check(free.Count == 1 && free[0].Placed!.Nodes[0] is { IsRed: true, BackwardItem: null } n && n.ForwardItem == free[0].Placed, "freies Ende");
     foreach (float x in new[] { -161f, -162.5f, -165, -59, -57.5f, -55 })
         for (float z = -9; z <= 13; z++) Check(g.At(new(x, z)) is { } y && MathF.Abs(y - 10) < 0.25f, $"Gelände vor dem freien Ende bei {x}, {z}: {g.At(new(x, z))}");
+}
+
+static void WiderForSidewalks()
+{
+    var path = Path.Combine(AppContext.BaseDirectory, "bruecken.json"); var input = IntermediateFile.Load(path);
+    foreach (var r in input.Roads.Where(r => r.Ghost)) r.Beside = [0, 3];
+    var (plain, wide) = (MapWriter.Build(IntermediateFile.Load(path)).Result, MapWriter.Build(input).Result);
+    float Width(MapWriter.WriteResult w) { var z = w.Decks.SelectMany(s => s.Pieces.SelectMany(p => p.Vertices).Select(v => v.Position.Z + s.At.Z)).ToList(); return z.Max() - z.Min(); }
+    Check(MathF.Abs(Width(wide) - Width(plain) - 3) < 0.05f, $"Überbau {Width(plain)} → {Width(wide)} m");
+    var (a, b) = (plain.Tunnels[0].Tube, wide.Tunnels[0].Tube);
+    Check(MathF.Abs(b.WallRight - a.WallRight - 3) < 0.01f && b.WallLeft == a.WallLeft, "Breite der Röhre");
 }
 
 static void JunctionFiles()

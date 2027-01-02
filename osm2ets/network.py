@@ -16,6 +16,7 @@ from shapely.errors import GEOSException
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
+from . import walks
 from .junction_lanes import Traffic
 from .junction_map import map_points
 from .junction_shape import LIFT, Shape
@@ -79,7 +80,10 @@ def _ghosts(junctions: list, edges: list) -> list:
         size = float(np.hypot(*np.diff(np.array(r["line"])[:, [0, 2]], axis=0).T).sum())
         ends = street.at(np.array([a, min(b, street.total - 1e-6)]))[1]
         r["start"], r["end"] = ({"direction": [round(float(v), 5) for v in d / np.linalg.norm(d)]} for d in ends)
-        r.update(ghost=True, points=[], bridges=[[0.0, round(size, 2)]] if kind == "bridge" else [], tunnels=[street._tunnel(a, 0.0, round(size, 2))] if kind == "tunnel" else [])
+        at = np.linspace(a, b, max(2, int(b - a)))
+        beside = [walks.WIDTH * bool(walks.along(street, at, np.full(len(at), right)).any()) for right in (False, True)]
+        r["half"] += max(beside)
+        r.update(ghost=True, beside=beside, points=[], bridges=[[0.0, round(size, 2)]] if kind == "bridge" else [], tunnels=[street._tunnel(a, 0.0, round(size, 2))] if kind == "tunnel" else [])
         res.append(r)
     return res
 
@@ -373,7 +377,7 @@ def _junction(j: Junction, shape: Shape, traffic: Traffic, pieces: list, direct:
     meshes = {}
     shape.find_hatches(traffic.ways())
     for name, mesh in {**shape.pavement(), **shape.edges(), **shape.pavements(), "line": shape.lines(), "arrow": _both(_both(shape.arrows(), shape.hatch()), bars(shape, traffic.lights, LIFT)), "crumble": shape.crumble(), "tracks": shape.tracks(traffic.ways())}.items():
-        if mesh is None or not len(mesh[1]) or j.span and name in ("verge", "earth_verge", "edge", "gravel_edge", "walk", "kerb", "gutter"):
+        if mesh is None or not len(mesh[1]) or j.span and name in ("verge", "earth_verge", "edge", "gravel_edge"):
             continue
         v, t = mesh
         v = np.column_stack([v[:, :3] - centre, v[:, 3:]])

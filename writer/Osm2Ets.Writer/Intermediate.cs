@@ -7,7 +7,7 @@ namespace Osm2Ets.Writer;
 public sealed class IntermediateFile
 {
     public const string ExpectedFormat = "osm2ets/intermediate";
-    public const int ExpectedVersion = 11;
+    public const int ExpectedVersion = 12;
 
     public string Format { get; set; } = "";
     public int Version { get; set; }
@@ -154,6 +154,8 @@ public sealed class RoadEntry
     public bool Closed { get; set; }
     /// <summary>Hilfslinie einer Brücke oder eines Tunnels, deren Fahrbahn aus Prefabs besteht (osm2ets/spans.py): kommt nicht als Straße in die Karte.</summary>
     public bool Ghost { get; set; }
+    /// <summary>So viel breiter als die Fahrbahn sind Überbau und Röhre einer Hilfslinie links und rechts (m), für Gehwege.</summary>
+    public double[]? Beside { get; set; }
 }
 
 /// <summary>Teil einer Baustelle (osm2ets/works.py): Absperrung quer über die Straße oder Maschine, Material.</summary>

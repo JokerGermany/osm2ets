@@ -57,7 +57,7 @@ def _lack(road: dict, at: float, outward: int, line: np.ndarray, s: np.ndarray, 
     p = np.array([np.interp(at, s, line[:, k]) for k in range(3)])
     d = np.array([np.interp(at + 1, s, line[:, k]) - np.interp(at - 1, s, line[:, k]) for k in (0, 2)])
     t = TYPES[road["type"]]
-    half = max(t.left, t.right) + t.rim
+    half = max(t.left, t.right) + t.rim + max(road.get("beside") or (0.0,))
     side = np.arange(-WINGS, WINGS + 0.5, 1.0)
     x = p[[0, 2]] + right_of(d) * side[:, None]
     bank = p[1] + np.maximum(0.0, np.abs(side) - half - FLAT) / SLOPE + 0.3      # Gelände neben der Straße vor dem Portal

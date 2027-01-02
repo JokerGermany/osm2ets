@@ -63,6 +63,7 @@ public static class Roads
         {
             Entry = e;
             Look = Look.Of(types, e.Type);
+            if (e.Beside is { } wider) Look = Look with { Left = Look.Left + (float)wider[0], Right = Look.Right + (float)wider[1] };
             Deck = types[e.Type].Deck is { Length: > 0 } deck ? Look.Of(types, deck) : Look;
             p = [.. e.Line.Select(q => new Vector3((float)q[0], (float)q[1], (float)q[2]))];
             int n = p.Length;

@@ -36,7 +36,7 @@ def test_projector_roundtrip():
 def test_landscape_only(tmp_path, profile):
     profile.roads["enabled"] = False
     m = build(str(_land(tmp_path)), profile)
-    assert m["version"] == 11 and m["roads"] == [] and m["junctions"] == [] and "country" in m["road_types"]
+    assert m["version"] == 12 and m["roads"] == [] and m["junctions"] == [] and "country" in m["road_types"]
     assert not {"buildings", "companies", "lod"} & set(m)
     assert [e["osm"] for e in m["landcover"]] == ["w201"] and [e["osm"] for e in m["water"]] == ["w202"]
     assert m["forests"][0]["leaf"] == "needleleaved" and m["trees"][0]["height"] == 12

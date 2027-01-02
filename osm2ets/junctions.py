@@ -255,7 +255,7 @@ def _edges(streets: list, rules: dict) -> tuple[list[Edge], set]:
                 continue
             name = st.name_at(((s0 + s1) / 2) % (st.total + 1e-9))
             e = Edge(i, st, s0, s1, a, b, name, st.type_at(((s0 + s1) / 2) % (st.total + 1e-9)), st.road["oneway"])
-            e.bare = any(a - 3.0 <= s0 and s1 <= b + 3.0 for a, b in bare)
+            e.bare = st.closed and bool(st.road.get("walks")) or any(a - 3.0 <= s0 and s1 <= b + 3.0 for a, b in bare)
             e.after_a = next((r for s, r in known if s > s0 + 0.01), -1)
             e.before_b = next((r for s, r in reversed(known) if s < s1 - 0.01), -1)
             e.rules = rules.get((e.before_b, b), []) + ([] if e.oneway else rules.get((e.after_a, a), []))

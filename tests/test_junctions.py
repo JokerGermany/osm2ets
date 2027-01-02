@@ -694,6 +694,27 @@ def _walked(s, left, right):
     return s
 
 
+def test_sidewalk_runs_over_bridges_and_through_tunnels():
+    """Mit Gehweg bestehen Brücke und Tunnel aus Prefabs, auch wo es eine Vorlage gibt; Überbau und Röhre werden um ihn breiter."""
+    for art in ("bridges", "tunnels"):
+        s = street(1, [(-200, 0), (200, 0)], [1, 2], "country")
+        s.road["tunnels"] = []
+        s.road[art] = [[180.0, 220.0]]
+        s.road["ways"] = [{"id": 1, "p": np.array([[-200.0, 0.0], [200.0, 0.0]]), "highway": "primary", "maxheight": None}]
+        own = [[100.0, 300.0, False, True]]
+        over = walks.carried(own, s.road[art], [], 15.0)
+        assert over == [[180.0, 220.0]] and not walks.carried(own, s.road[art], [230.0], 15.0) and not walks.carried([[100.0, 190.0, True, True]], s.road[art], [], 15.0)
+        s.road["walks"], s.road["bare"] = walks.spans(walks.through(own, over, 400.0), [], 400.0)
+        types, s.road["spans"] = plan([[0.0, 400.0, "country"]], s.road["bridges"], s.road["tunnels"], over)
+        assert types == [[0.0, 400.0, "country"]] and plan(types, s.road["bridges"], s.road["tunnels"])[1] == []
+        roads, js = connect_streets([Street(s.road, s.p, [(1, 0.0), (2, 400.0)], types)], {})
+        ghost, = (r for r in roads if r.get("ghost"))
+        assert ghost["beside"] == [0.0, 3.0] and ghost["half"] == TYPES["country"].half + 3 and ghost[art] and ghost["type"] == "country"
+        walked = shapely.union_all([shapely.box(v[:, 0].min(), -1, v[:, 0].max(), 1) for j in js if "walk" in j["meshes"] for v in [mesh(j, "walk")[0] + [*j["centre"], 0, 0, 0]]])
+        assert walked.buffer(0.02).contains(shapely.box(-99, -0.5, 99, 0.5))                 # ohne Lücke vom einen Ende zum anderen
+        assert any(j.get("span") and "walk" in j["meshes"] and "verge" not in j["meshes"] for j in js)
+
+
 def test_sidewalk_runs_round_the_corner_and_lowered_across_a_driveway():
     roads, js = connect_streets([_walked(street(1, [(-100, 0), (0, 0), (40, 0), (100, 0)], [1, 0, 4, 2], "country"), True, True), _walked(street(2, [(0, 0), (0, 90)], [0, 3]), True, True),
                                  street(3, [(40, 0), (40, -60)], [4, 5])], {})
