@@ -30,6 +30,7 @@ var tests = new List<(string Name, Action Body)>
     ("Straßen: Knoten bleiben nach vielen Durchläufen auf der Linie (TieredPGO muss aus sein)", NodesStayOnLine),
     ("Trampelpfade: der weiche Rand bleibt auch an Einmündungen so breit und liegt unter dem anderen Weg", SoftEdges),
     ("Gesperrte Straßen: kein KI-Verkehr, das Navi meidet sie", ClosedRoads),
+    ("Baustellen: Absperrung mit unsichtbarer Wand, Maschinen in Richtung der Straße", ConstructionSites),
     ("Kreuzungen: Lage nach der Formel des Spiels, Knoten wie in der SCS-Karte, jede Straße hängt an ihrer Mündung", JunctionsInMap),
     ("Kreuzungen: Gelände am Rand auf Höhe der Fläche, nie darüber, ohne Lücke bis ins Raster", JunctionTerrain),
     ("Brücken und Tunnel aus Prefabs: Überbau, Röhre und freies Ende; Gelände weder im Überbau noch in der Röhre", SpansOfPrefabs),
@@ -127,12 +128,26 @@ static void RejectsOtherFormats()
     try
     {
         string? Error(string json) { File.WriteAllText(path, json); try { IntermediateFile.Load(path); return null; } catch (InvalidDataException ex) { return ex.Message; } }
-        Check(Error("""{"format":"osm2ets/intermediate","version":9,"roads":[]}""")?.Contains("Formatversion 9") == true, "Fassung 9 angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":10}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
-        Check(Error("""{"format":"x","version":10}""")?.Contains("Format") == true, "fremdes Format angenommen");
-        Check(Error("""{"format":"osm2ets/intermediate","version":10,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
+        Check(Error("""{"format":"osm2ets/intermediate","version":10,"roads":[]}""")?.Contains("Formatversion 10") == true, "Fassung 10 angenommen");
+        Check(Error("""{"format":"osm2ets/intermediate","version":11}""")?.Contains("terrain_grid") == true, "ohne Gelände angenommen");
+        Check(Error("""{"format":"x","version":11}""")?.Contains("Format") == true, "fremdes Format angenommen");
+        Check(Error("""{"format":"osm2ets/intermediate","version":11,"terrain_grid":{"origin":[0,0],"cell":10,"nx":2,"nz":2,"heights":[1,2,3,4]}}""") is null, "gültige Datei abgelehnt");
     }
     finally { File.Delete(path); }
+}
+
+static void ConstructionSites()
+{
+    var input = Land();
+    input.Works.Add(new WorksEntry { Osm = 1, Kind = "barrier", Line = [[0, 1, -3], [0, 1, 3]] });
+    input.Works.Add(new WorksEntry { Osm = 1, Kind = "digger", Position = [20, 1, 0], Direction = [1, 0, 0] });
+    var (map, _) = MapWriter.Build(input);
+    var walls = map.MapItems.Values.OfType<Buildings>().ToList();
+    Check(walls.Select(w => w.Name.ToString()).Order().SequenceEqual(["scheme133", "scheme29"]) && walls.All(w => w.Collision && w.Node.Position == new Vector3(0, 1, -3)), "Absperrung");
+    var digger = map.MapItems.Values.OfType<Model>().Single(m => m.Name.ToString() == "scene_49");
+    Check(Vector3.Distance(Vector3.Transform(-Vector3.UnitZ, digger.Node.Rotation), Vector3.UnitX) < 0.01f, "Richtung");
+    input.Works[1].Kind = "x";
+    try { MapWriter.Build(input); Check(false, "unbekannte Ausstattung angenommen"); } catch (InvalidDataException) { }
 }
 
 static void SaveAndReopen()

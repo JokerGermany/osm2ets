@@ -28,7 +28,7 @@ from .waterways import waterway_entries
 log = logging.getLogger(__name__)
 
 FORMAT_NAME = "osm2ets/intermediate"
-FORMAT_VERSION = 10
+FORMAT_VERSION = 11
 GRID_CELL_M = 10.0
 MAX_GRID_POINTS = 20_000_000     # etwa 45 × 45 km; darüber fehlt fast immer --bbox
 
@@ -79,7 +79,7 @@ def build(input_path: str, profile: Profile, bbox=None, dem_path=None) -> dict:
     dem = open_dem(dem_path, projector, (x0 * s, -z1 * s, x1 * s, -z0 * s), blend_m=profile.dem_blend_m)
     terrain_grid = build_grid(bounds, dem, profile, cell=GRID_CELL_M)
     greenery, forest_stats = forest_entries(input_path, profile, projector, bounds)
-    roads, junctions, road_stats = road_entries(input_path, profile, projector, bounds, dem, terrain_grid, greenery["forests"])
+    roads, junctions, works, road_stats = road_entries(input_path, profile, projector, bounds, dem, terrain_grid, greenery["forests"])
     landcover, landcover_stats = landcover_entries(input_path, profile, projector, bounds)
     water, water_stats = water_entries(input_path, profile, projector, bounds)
     waterways, waterway_stats = waterway_entries(input_path, profile, projector, water, bounds)
@@ -109,6 +109,7 @@ def build(input_path: str, profile: Profile, bbox=None, dem_path=None) -> dict:
         "road_types": table({r["type"] for r in roads}),
         "roads": roads,
         "junctions": junctions,
+        "works": works,
         "forests": greenery["forests"],
         "trees": greenery["trees"],
         "tree_rows": greenery["tree_rows"],

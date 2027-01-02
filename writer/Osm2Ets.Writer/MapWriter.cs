@@ -38,6 +38,11 @@ public static class MapWriter
                   (ro.Items > 0 ? $"; höchstens {ro.Aside:0.00} m neben den OSM-Punkten, engster Radius {ro.Radius:0} m" : ""));
         infos.Add($"Kreuzungen: {sites.Count} eigene Prefabs mit {sites.Sum(s => s.Entry.Nodes.Count)} Mündungen und {sites.Sum(s => s.Entry.Curves.Count)} Fahrlinien" +
                   Kinds(sites.GroupBy(s => s.Entry.Nodes.Count).ToDictionary(g => $"{g.Key} Arme", g => (float)g.Count())));
+        if (input.Works.Count > 0)
+        {
+            var (barriers, objects) = Works.Emit(map, input.Works);
+            infos.Add($"Baustellen: {barriers} Absperrungen, {objects} Maschinen und Materialstapel");
+        }
         float Visible(float x, float z) => roads.Ground(x, z, grid.RawAt(x, z));
         roads.Tunnels.Measure(Visible);
         grid.Post = (x, z, h) => roads.Fill(x, z, h) - roads.Tunnels.Under(new(x, z));

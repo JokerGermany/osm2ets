@@ -32,7 +32,7 @@ import numpy as np
 import osmium
 import shapely
 
-from . import walks
+from . import walks, works
 from .bridges import BODY, GRADE, add_crossings, clearance, hits
 from .junctions import turn_rules
 from .network import connect_streets
@@ -170,7 +170,11 @@ class _Reader(osmium.SimpleHandler):
 
     def way(self, w):
         t = w.tags
-        hw = t.get("highway")
+        hw, building = t.get("highway"), t.get("highway") == "construction"
+        if building:                                     # Baustelle: eine gesperrte Straße ihrer künftigen Klasse
+            hw = works.planned(t)
+            if hw in FOOTWAYS:
+                return
         if hw not in self.classes or len(w.nodes) < 2 or t.get("area") == "yes" \
                 or (hw not in DIVIDED and t.get("tunnel") not in (None, "no", "yes")):
             return
@@ -198,12 +202,15 @@ class _Reader(osmium.SimpleHandler):
         if not oneway and paved and hw not in FOOTWAYS:
             ahead, back = (min(n, MOST) for n in split_lanes(t))
             wide = BOTH.get((ahead, back, middle_lanes(ahead, back, turns)), kind)
+        if building:
+            turns, kind, oneway = (None, None), "gravel", False          # noch ohne Decke und Markierung
+            wide = kind
         if t.get("oneway") == "-1":
             pts.reverse()
             refs.reverse()
         self.ways.append({"id": w.id, "highway": hw, "ref": t.get("ref"), "refs": refs, "ll": pts,
                           "lanes": lanes, "extra": extra, "oneway": oneway, "ring": ring,
-                          "type": kind, "wide": wide, "turns": turns, "closed": closed(t), "walks": walks.sides(t)[::-1 if t.get("oneway") == "-1" else 1] if hw not in DIVIDED and hw not in FOOTWAYS else (False, False),
+                          "type": kind, "wide": wide, "turns": turns, "closed": building or closed(t), "works": building, "walks": (False, False) if building else walks.sides(t)[::-1 if t.get("oneway") == "-1" else 1] if hw not in DIVIDED and hw not in FOOTWAYS else (False, False),
                           "skip": any(t.get(k) in v for k, v in self.skip.get(hw, {}).items()),
                           "bridge": t.get("bridge") not in (None, "no"), "paved": paved, "ground": ground, "maxheight": t.get("maxheight"),
                           "tunnel": hw not in DIVIDED and t.get("tunnel") == "yes"})
@@ -1303,12 +1310,12 @@ def _separated(line: np.ndarray, bridges: list, road: dict, half: float, built: 
     return res
 
 
-def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=None, forests=()) -> tuple[list, list, dict]:
-    """Straßen, Kreuzungen (``roads[]``, ``junctions[]``) und Zahlen für den Bericht."""
+def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=None, forests=()) -> tuple[list, list, list, dict]:
+    """Straßen, Kreuzungen, Baustellen (``roads[]``, ``junctions[]``, ``works[]``) und Zahlen für den Bericht."""
     cfg = getattr(profile, "roads", None) or {}
     stats = {"ways": 0, "roads": 0, "km": {}, "bridges": 0, "tunnels": 0, "crossings": 0, "max_offset_m": {}, "junctions": {}}
     if not cfg.get("enabled"):
-        return [], [], stats
+        return [], [], [], stats
     sh = profile.scale_h
     core = LEVELS[cfg["level"]]
     rd = _Reader(set(LEVELS["L5"]), cfg.get("skip") or {})
@@ -1321,7 +1328,8 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         w["p"] = np.column_stack([xy[:, 0], -xy[:, 1]])
         if (w["p"].max(axis=0) >= (x0, z0)).all() and (w["p"].min(axis=0) <= (x1, z1)).all():
             ways.append(w)
-    ways = _passable(_unstubbed(ways), dem, grid, profile)
+    shut = [w for w in ways if w["works"]]                   # Baustellen zuletzt: Keine andere Straße richtet sich nach ihnen
+    ways = _passable(_unstubbed([w for w in ways if not w["works"]]), dem, grid, profile)
     chains = _chains([w for w in ways if w["highway"] in DIVIDED])
     below = {w["id"] for w in _below([w for w in ways if w["skip"]], chains)}
     ways = [w for w in ways if not w["skip"] or w["id"] in below]
@@ -1345,7 +1353,11 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
     every = chains + rings + others
     passing = _mouths(ways, every, sh)
     offsets = _lane_offsets(every)
+    shut = _straight_chains(shut)
+    others += shut
+    every += shut
     built: list = []
+    sites: list = []
 
     def add(number, q, seg, refs, wave, height, lap=None, square=(), moves=(), mouths={}) -> Street:
         """Straße entlang der OSM-Punkte q bauen; ``square``: Trifft sie am Anfang, am Ende auf eine Fahrbahn? ``moves``: Darf sich das Ende bewegen? ``mouths``: Knoten an
@@ -1381,7 +1393,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
                 if b[1] - b[0] > 4 * LANDING:
                     b[0] += LANDING / sh * (np.hypot(*(line[0] - x)) < 1 and b[0] < 1)
                     b[1] -= LANDING / sh * (np.hypot(*(line[-1] - x)) < 1 and b[1] > s[-1] - 1)
-        road = {"chain": number, "osm": [c["id"] for c in chain], "highway": w["highway"], "ref": w["ref"], "type": w["type"], "lanes": w["lanes"], "closed": w["closed"],
+        road = {"chain": number, "osm": [c["id"] for c in chain], "highway": w["highway"], "ref": w["ref"], "type": w["type"], "lanes": w["lanes"], "closed": w["closed"], "works": w["works"],
                 "oneway": w["oneway"], "half": TYPES[w["type"]].half, "lights": lights & {int(r) for r in refs}, "mouths": set(mouths), "flush": flush, "rim": TYPES[w["type"]].rim, "ways": chain, "bridges": bridges,
                 "tunnels": [[float(on[a]), float(on[b])] for a, b in _runs(seg[:, 2])]}
         h = height(line, bridges, road, refs, on)
@@ -1447,7 +1459,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
     out, junctions, streets = [], [], None
     for number, chain in enumerate(others, len(chains) + len(rings)):
         w = chain[0]
-        if streets is None and not TYPES[w["type"]].drive:
+        if streets is None and (w["works"] or not TYPES[w["type"]].drive):
             streets = list(built)
             out, junctions = connect_streets(streets, turn_rules(ways, rd.restrictions))
             areas = [(j.pop("area"), j) for j in junctions]
@@ -1459,7 +1471,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
             p, seg, refs = _aligned(p, seg, refs, chain, {ref for r in built if isinstance(r, Street) for ref in r.refs})
         half = TYPES[w["type"]].half
         ends_on: set = set()
-        if TYPES[w["type"]].drive and len(p) > 1:
+        if TYPES[w["type"]].drive and len(p) > 1 and not w["works"]:
             ends_on = _onto_path(p, seg, refs, passing)
         parts = _parts(p, seg, refs) if len(p) > 1 else []
         if sight and w["highway"] not in core:
@@ -1490,6 +1502,8 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
                         return h if TYPES[w["type"]].drive else _under(line, h, refs, on, others_)
                     square = () if TYPES[w["type"]].drive else [s and e is not None for s, e in zip(onto, ends)]
                     add(number, q, part, ids, wave, height, mouths={k: passing[k] for k in ends_on & {int(ids[0]), int(ids[-1])}}, square=square, moves=[s or ids[k] not in joints for s, k in zip(square, (0, -1))])
+                    if w["works"]:
+                        sites.append(built.pop())
     if streets is None:
         streets = list(built)
         out, junctions = connect_streets(streets, turn_rules(ways, rd.restrictions))
@@ -1498,6 +1512,8 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
             del j["area"]
     paths = [r.entry(0.0, r.total) for r in built[known:]]
     _smooth_joints(paths)
+    closures, equipment = works.build(sites, built)
+    paths += closures
     out = sorted(out + paths, key=lambda r: bool(r.get("ghost")))        # der Writer erwartet die Hilfslinien am Ende
     stats["ways"] = len({i for r in out for i in r["osm"]})
     for r in out:
@@ -1515,4 +1531,4 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
     for r in out:
         del r["half"], r["ways"]
     log.info("Straßen: %d (%s), %d Kreuzungen", len(out), ", ".join(f"{k} {v} km" for k, v in stats["km"].items()), len(junctions))
-    return out, junctions, stats
+    return out, junctions, equipment, stats

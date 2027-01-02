@@ -7,7 +7,7 @@ namespace Osm2Ets.Writer;
 public sealed class IntermediateFile
 {
     public const string ExpectedFormat = "osm2ets/intermediate";
-    public const int ExpectedVersion = 10;
+    public const int ExpectedVersion = 11;
 
     public string Format { get; set; } = "";
     public int Version { get; set; }
@@ -21,6 +21,8 @@ public sealed class IntermediateFile
     public List<ForestEntry> Forests { get; set; } = [];
     public List<TreeRowEntry> TreeRows { get; set; } = [];
     public List<TreeEntry> Trees { get; set; } = [];
+    /// <summary>Absperrungen und Ausstattung der Baustellen.</summary>
+    public List<WorksEntry> Works { get; set; } = [];
     /// <summary>Bodenbedeckung fürs Geländematerial (Gras, Wiese, Acker, Heide, Gebüsch, offener Boden).</summary>
     public List<LandcoverEntry> Landcover { get; set; } = [];
     /// <summary>Wasserflächen (Teiche, Becken, Seen, Schwimm- und Kneippbecken, Flussflächen).</summary>
@@ -152,6 +154,18 @@ public sealed class RoadEntry
     public bool Closed { get; set; }
     /// <summary>Hilfslinie einer Brücke oder eines Tunnels, deren Fahrbahn aus Prefabs besteht (osm2ets/spans.py): kommt nicht als Straße in die Karte.</summary>
     public bool Ghost { get; set; }
+}
+
+/// <summary>Teil einer Baustelle (osm2ets/works.py): Absperrung quer über die Straße oder Maschine, Material.</summary>
+public sealed class WorksEntry
+{
+    public long Osm { get; set; }
+    /// <summary>„barrier“ oder ein Eintrag aus <see cref="Osm2Ets.Writer.Works.Models"/>.</summary>
+    public string Kind { get; set; } = "";
+    /// <summary>Absperrung: linkes und rechtes Ende [x, y, z].</summary>
+    public double[][] Line { get; set; } = [];
+    public double[] Position { get; set; } = [];
+    public double[] Direction { get; set; } = [];
 }
 
 /// <summary>Tunnel von <see cref="From"/> bis <see cref="To"/> (Meter entlang <see cref="RoadEntry.Line"/>, dort stehen die Portale).</summary>

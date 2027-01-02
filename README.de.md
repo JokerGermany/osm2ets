@@ -169,6 +169,8 @@ Dieselben Regeln für alle Straßen, ohne Sonderfälle:
   Brücken führt sie die schmale Straße `ger4`, für Wege gibt es keinen Überbau. Setzt eine solche Brücke eine Straße fort, sind beide verbunden.
 - **Gesperrte Straßen**: Wo OSM Kraftfahrzeuge ausschließt (`motorcar`, `motor_vehicle`, `vehicle` oder `access` mit `no`, `agricultural`, `forestry`; Fuß- und Radwege immer), fährt
   kein KI-Verkehr, das Navi meidet die Straße, und an Kreuzungen führt keine Fahrlinie hinein. `private` zählt nicht dazu.
+- **Baustellen** (`highway=construction`): ein Schotterstreifen ohne Verkehr und Navi, der kurz vor jeder anderen Straße endet. Quer vor jedem Ende stehen rot-weiße Betonwände
+  und die unsichtbare Wand des Spiels, dahinter Maschinen und Material. Die anderen Straßen behalten Form und Markierung, als gäbe es die Baustelle nicht.
 - **Wechsel des Belags**: Wo Asphalt, Schotter und Erde ineinander übergehen, liegt ein Prefab mit Bruchkante, auch mitten auf der Strecke.
 - **Kreuzungen**: eine Regel für alle, siehe [docs/junctions.md](docs/junctions.md) (englisch). Jede Kreuzung wird ein eigenes Prefab, geformt von den
   Straßen, die sich dort treffen; alle gehen ohne Knick daraus hervor. Das Verfahren und der erste Code stammen von [mattpadge](https://github.com/ffcro3)
