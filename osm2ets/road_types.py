@@ -83,12 +83,13 @@ def _both(ahead: int, back: int, middle: int, template: str = "") -> RoadType:
     """Mehr als zwei Spuren mit Gegenverkehr, gemessen an den Knoten der Kreuzungen mit „1 plus 2“ und „2 no offset“: Die Linie der Vorlage liegt
     zwischen den Richtungen. Ohne Vorlage liegen die Spuren in der Mitte ihres Streifens. ``middle``: So viele Spuren (Linksabbieger) liegen zwischen den
     durchgehenden beider Richtungen, die der Gegenrichtung zählen negativ. Ihre Mitte liegt auf der OSM-Linie, die durchgehenden bleiben daneben in ihrer
-    Flucht, auch wo ihnen hinter einer Kreuzung die Linksabbieger der anderen Richtung gegenüberliegen."""
+    Flucht, auch wo ihnen hinter einer Kreuzung die Linksabbieger der anderen Richtung gegenüberliegen. Zwischen den Richtungen liegt wie auf der Vorlage
+    eine durchgezogene Linie."""
     shift = WIDE * middle / 2                # so weit links der OSM-Linie liegt die Grenze zwischen den Richtungen
 
     def centres(n):
         return tuple(4.5 * i + 2.25 if template else WIDE * (i + 0.5) for i in range(n))
-    lines = ((0.0, 0.15, WARN), *((WIDE * i, 0.15, LANE) for i in range(1, ahead)), *((-WIDE * i, 0.15, LANE) for i in range(1, back)),
+    lines = ((0.0, 0.15, SOLID), *((WIDE * i, 0.15, LANE) for i in range(1, ahead)), *((-WIDE * i, 0.15, LANE) for i in range(1, back)),
              (0.2 - WIDE * back, 0.3, SOLID), (WIDE * ahead - 0.2, 0.3, SOLID))
     return RoadType(template, WIDE * back + shift, WIDE * ahead - shift, tuple(x - shift for x in centres(ahead)), tuple(-x - shift for x in centres(back)),
                     centre=shift if template else 0.0, corner=12, variant="default", lines=tuple((x - shift, w, d) for x, w, d in lines), divider=-shift)

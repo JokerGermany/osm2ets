@@ -607,7 +607,7 @@ def _facing(arms: list) -> dict:
         side = 1 if r > 0 else 0
         gap = start[side] - (e.sides(s)[0 if r > 0 else 1] - divider * r - at)
         start[side], start[1 - side] = start[side] - gap, min(start[1 - side], at)
-        res[i] = (tuple(start), min(40.0, max(15.0, 2 * TAPER * abs(gap)), f.length), 0.0)
+        res[i] = (tuple(start), min(40.0, max(15.0, 2 * TAPER * abs(gap)), f.length), 0.0, (), _seen(e, (s < 0) == (r > 0)))
     return res
 
 

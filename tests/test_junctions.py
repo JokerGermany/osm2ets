@@ -409,6 +409,18 @@ def test_through_lanes_run_straight_where_left_turn_lanes_face_each_other():
     assert not any((np.abs(p[:, 0]).min() < 4) & (np.abs(p[:, 1]) < 3).all() & (np.ptp(p[:, 0]) > 8) for p in paths)      # niemand fährt geradeaus über den Linksabbieger gegenüber
 
 
+def test_solid_line_between_the_directions_opens_for_turning_traffic():
+    j, c, paths = _turn_lanes_back_to_back(street(2, [(0, 0), (0, -120)], [0, 3], "country"))
+    v, t = mesh(j, "line")
+    white = shapely.union_all(shapely.polygons((v[:, [0, 2]] + c)[t]))
+    for side, x in ((-2.375, np.arange(-40.0, -22.0, 0.25)), (2.375, np.arange(22.0, 40.0, 0.25))):       # vor den Linksabbiegern beider Richtungen
+        assert shapely.contains_xy(white, x, np.full(len(x), side)).all()
+        x = np.linspace(0, np.sign(x[0]) * 9, 60)
+        assert 0.2 < shapely.contains_xy(white, x, np.full(len(x), side)).mean() < 0.9
+    crossing = [p for p in paths for side in (-2.375, 2.375) if (p[:, 1].min() < side - 0.1) and (p[:, 1].max() > side + 0.1)]
+    assert crossing
+
+
 def test_new_lanes_in_the_middle_have_room_to_open():
     j, c, paths = _turn_lanes_back_to_back()
     at = np.array([n["position"] for n in j["nodes"]])

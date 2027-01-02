@@ -18,7 +18,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 from .junctions import ISLAND, Edge, Junction, _taper, band, barred, caps, line_margin, parts, turns_at, widths
-from .road_types import BOTH, EXIT, MANY, MOTORWAY, ONEWAY, SOLID, TYPES, WIDE
+from .road_types import BOTH, EXIT, MANY, MOTORWAY, ONEWAY, SOLID, TYPES, WARN, WIDE
 from .street import right_of
 from .turn_lanes import arrow
 
@@ -34,6 +34,7 @@ NEAR, CORNER = 3.0, 40.0  # so weit liegen Randlinien höchstens vom Rand; so la
 # an „ger r2-1 no offset to r2 no offset x r2 t“; Keil nur zwischen Fahrbahnen, deren Richtung so wenig abweicht (Kosinus)
 LANE, LEAST, BAR, PERIOD, SLANT, WEDGE = 2.2, 10.0, 1.0, 3.5, 28.0, 0.85
 GORE = 5.0               # so breit ist die Fahrbahn an der Spitze zwischen den Ästen einer Gabelung höchstens (m)
+OPEN = 4.0               # so weit beiderseits der Abbieger ist die Linie zwischen den Richtungen unterbrochen (m)
 PARTED = 1.0             # so weit neben der breiten Strichlinie einer Gabelung beginnt die Leitlinie des anderen Asts (m)
 ARROWS = (4.5, 20.0)     # so weit vor der Kreuzung liegt die Mitte der Abbiegepfeile (m)
 DECAL, LIFT = 0.16, 0.01           # halbe Breite des ausgefransten Rands, so viel liegen er und die Linien über der Fahrbahn
@@ -130,13 +131,14 @@ class Band:
         return np.where(np.asarray(side) < 0, self.left[k] / self.edge.type.left, self.right[k] / self.edge.type.right)
 
     def before(self, s: np.ndarray) -> list:
-        """Querschnitte, aus denen die Straße hier kommt: (Typ, sein Anteil an den Stellen s, Seite, die er betrifft, 0 für beide)."""
+        """Querschnitte, aus denen die Straße hier kommt: (Typ, sein Anteil an den Stellen s, Seite, die er betrifft, 0 für beide): an einer Gabelung nur die
+        äußere, an einer Einbahnstraße neben dem Gegenverkehr die rechte."""
         res = []
         for (k, way), t in self.taper.items():
             if k == self.number and t.other and TYPES[t.other].lines:
                 share = t.left(np.abs(s - (self.edge.s0 if way > 0 else self.edge.s1)))
                 if share.max() > 0:
-                    res.append((TYPES[t.other], share, t.fork[0] if t.fork else 0))
+                    res.append((TYPES[t.other], share, t.fork[0] if t.fork else int(self.edge.oneway and bool(TYPES[t.other].back))))
         return res
 
     def drawn_apart(self, x: float, came: list) -> np.ndarray | float:
@@ -331,6 +333,7 @@ class Shape:
         self._outline(j)
         self._ragged(j)
         self.hatches: list = []                              # Sperrflächen: (Fläche, Straße, Art), siehe hatch
+        self.paths = LineString()                            # alle Wege des Verkehrs (find_hatches)
         self.y = Heights(sorted(self.bands, key=lambda b: b.edge.number), self.mouths, self.polygon.bounds)
 
     def _beside_ramps(self) -> None:
@@ -555,6 +558,7 @@ class Shape:
     def find_hatches(self, ways: list) -> None:
         """Sperrflächen: was zwischen den Fahrspuren frei bleibt, hinter Linksabbiegespuren und im Keil zwischen zwei Fahrbahnen, die sich trennen oder
         vereinen. ``ways``: alle Wege des Verkehrs."""
+        self.paths = shapely.union_all([LineString(w[:, [0, 2]]) for w, *_ in ways]) if ways else LineString()
         bands = [b for b in self.bands if b.edge.type.kind == "asphalt" and b.edge.type.lines]
         if len(self.mouths) < 3 or not ways:
             return
@@ -882,7 +886,8 @@ class Shape:
             s = np.linspace(b.s0, b.s1, n)
             left, right = np.interp(s, b.s, b.left), np.interp(s, b.s, b.right)
             for x0, width, dash in b.edge.type.lines:
-                solid = dash == SOLID
+                centre = bool(b.edge.type.back) and abs(x0 - b.edge.type.divider) < 0.01         # trennt die beiden Richtungen
+                solid = dash == SOLID and not centre
                 # verzieht sich die Breite, wandern die Randlinien mit
                 came = b.before(s)
                 x = np.full(n, x0) + b.drawn_apart(x0, came) if not solid else right - (b.edge.type.right - x0) if x0 > 0 else -left + (b.edge.type.left + x0)
@@ -896,13 +901,15 @@ class Shape:
                 kept = x
                 if solid and b.edge.oneway and len(ends) > 2:       # an Gabelungen: die Spur bleibt, nur der Seitenstreifen wird schmaler
                     x = np.where(right < b.edge.type.right, np.minimum(x0, right - margin), x) if x0 > 0 else np.where(left < b.edge.type.left, np.maximum(x0, -left), x)
-                    for _, share, _ in came:                 # ein Ast beginnt an der Randlinie des Stamms
-                        x = x + (kept - x) * np.sqrt(share)
+                    for _, share, side in came:              # ein Ast beginnt an der Randlinie des Stamms
+                        x = x + (kept - x) * np.sqrt(share) * (x0 * side >= 0)
                 middle = solid and x0 < 0 and b.number in facing
                 q = b.at(s, x)
                 show = shapely.contains_xy(self.polygon.buffer(-0.05), q[:, 0], q[:, 1]) | (s == b.s0) | (s == b.s1)
                 if not solid:
                     show &= right - (b.edge.type.right - max(l[0] for l in b.edge.type.lines)) - x > 2.0
+                    if b.edge.type.back and not centre:          # ebenso neben der Mittellinie, wo die Spur daneben erst entsteht
+                        show &= np.abs(x - b.edge.type.divider - b.drawn_apart(b.edge.type.divider, came)) > 2.0
                     for other, share, _ in came:                 # erst wo die Spuren auseinander sind, liegt eine Linie zwischen ihnen
                         if b.edge.oneway and len(other.lanes) < len(b.edge.type.lanes):
                             show &= share < 0.5
@@ -918,6 +925,8 @@ class Shape:
                     on = shapely.contains_xy(o.polygon, q[:, 0], q[:, 1])
                     if middle and o.number in facing:        # die Mittellinie teilt sich in die linken Ränder der beiden Äste
                         continue
+                    if solid and o.number in facing and not b.edge.oneway:       # der Rand des Stamms endet, wo er in die Spur des Asts liefe
+                        show &= ~(on & (side < o.right[o.tree.query(q)[1]] - 0.35))
                     lo, hi = (min(l[0] for l in o.edge.type.lines), max(l[0] for l in o.edge.type.lines)) if o.edge.type.lines else (-o.edge.type.left, o.edge.type.right)
                     lanes = on & (side > lo - 0.35) & (side < hi + 0.35)
                     if b.fork and b.fork[3] == o.number:     # eine Spur führt auf beide Äste: Ihre Ränder laufen durch, in ihr liegt keine Linie
@@ -970,6 +979,10 @@ class Shape:
                         show &= ~broken
                         broken[:] = False
                 styles = [(show & ~broken & ~wide, dash, width), (show & broken, (1.0, 0.5), width), (show & wide, (4.0, 3.5), width)]
+                if centre and dash == SOLID:                 # unterbrochen, wo jemand über sie abbiegt
+                    opened = self._crossed(q, s)
+                    show &= closed is None or ~shapely.contains_xy(closed, q[:, 0], q[:, 1])
+                    styles = [(show & ~opened, SOLID, width), (show & opened, WARN, width)]
                 trunk = next((TYPES[t.other] for (k, _), t in b.taper.items() if k == b.number and t.fork and t.other), None)
                 if trunk and b.fork[3] is None and not solid:       # die Linie des Stamms läuft weiter, so breit wie dort, bis sich die Äste getrennt haben
                     before = next(((w, p) for at, w, p in trunk.lines if p != SOLID and abs(at - x0 - b.fork[1]) < 0.5), None)
@@ -1010,6 +1023,17 @@ class Shape:
             n = np.vstack([n, n[:1]])
             draw([ring - n, ring + n], np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(ring, axis=0).T))]))
         return (np.array(verts), np.array(tris, int)) if tris else None
+
+    def _crossed(self, q: np.ndarray, s: np.ndarray) -> np.ndarray:
+        """Wo ein Weg des Verkehrs die Linie q (Stellen s) kreuzt, und ein Stück davor und dahinter."""
+        line, res = LineString(q), np.zeros(len(s), bool)
+        at = s[0] + line.project(shapely.points(shapely.get_coordinates(shapely.intersection(line, self.paths)))) * (s[-1] - s[0]) / max(line.length, 1e-9)
+        for a in np.unique(at.round(1)):
+            res |= np.abs(s - a) < OPEN
+        for i, k in _spans(~res):                            # kein kurzes Stück dazwischen
+            if i > 0 and k < len(s) - 1 and s[k] - s[i] < 1.5 * OPEN:
+                res[i:k + 1] = True
+        return res
 
     def _round(self, solids: list) -> list:
         """Randlinien laufen um Ecken und Inseln herum durch: Stücke [(Mitte, Breite)] entlang des Rands zwischen zwei durchgezogenen Linien, ihr Abstand
