@@ -16,7 +16,7 @@ public static class Works
     /// <summary>Kürzel, Variante und Aussehen (def/world/model*.sii).</summary>
     public static readonly Dictionary<string, (string Unit, string Variant, string Look)> Models = new()
     {
-        ["digger"] = ("scene_49", "default", "default"), ["roller"] = ("576", "default", "default"), ["dumper"] = ("1159", "default", "default"),
+        ["digger"] = ("scene_49", "default", "default"), ["roller"] = ("576", "default", "default"), ["silo"] = ("de_1e001", "clean", "default"),
         ["loader"] = ("1214", "default", "default"), ["cabin"] = ("shr_29003", "cont_20", "white"), ["pipes"] = ("de_1a005", "var1", "default"),
         ["steel"] = ("2t00w", "kari_2", "default"), ["planks"] = ("ar_41000", "var2", "clean"),
     };

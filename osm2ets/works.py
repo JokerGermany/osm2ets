@@ -16,7 +16,7 @@ SHORT = 12.0                  # kürzere Stücke zwischen zwei Straßen entfalle
 EVERY, FIRST = 30.0, 14.0     # Abstand der Maschinen und des Materials, mindestens so weit von den Absperrungen (m)
 JOINT = 6.0                   # so nah an einem gemeinsamen Knoten dürfen sich zwei Baustellen berühren (m)
 OVER = 3.0                    # liegt eine andere Straße so viel höher oder tiefer, kreuzt sie nicht (m)
-STAND = ("digger", "pipes", "roller", "cabin", "dumper", "steel", "loader", "planks")
+STAND = ("digger", "pipes", "roller", "cabin", "silo", "steel", "loader", "planks")
 
 
 def planned(t) -> str | None:
