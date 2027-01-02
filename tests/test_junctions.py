@@ -330,11 +330,12 @@ def test_middle_lane_leads_to_both_ramps():
     x = v[:, [0, 2]] + c
     white = shapely.union_all(shapely.polygons(x[t]))
     assert not ((x[:, 0] > -20) & (x[:, 0] < 40) & (x[:, 1] > 0.3) & (x[:, 1] < 4.2)).any()
-    p = right.at(np.arange(2.0, 47.0, 0.25))[0]                                # die breite Strichlinie zur rechten Spur läuft hinter dem Knoten weiter
-    on = shapely.contains_xy(white, p[:, 0], p[:, 2])
-    assert 0.45 < np.mean(on) < 0.65                                           # 4 m Strich, 3,5 m Lücke
-    split = (x[:, 0] > 0) & (np.abs(x[:, 1] - 4.55) < 0.2)                     # rechter Rand des linken Asts
-    assert x[split & (x[:, 0] > 60)][:, 0].min() < 110
+    at = np.arange(0.0, 75.0, 0.25)                                            # die breite Strichlinie läuft am Knoten vorbei geradeaus weiter
+    on = shapely.contains_xy(white, at, np.full(len(at), 4.5))
+    assert 0.45 < on.mean() < 0.65 and max(np.diff(at[on])) < 4.2              # 4 m Strich, 3,5 m Lücke
+    p = right.at(np.arange(2.0, 200.0, 0.25))[0]                               # die Leitlinie des rechten Asts beginnt, wo er eine eigene linke Spur bekommt
+    on = shapely.contains_xy(white, p[:, 0], p[:, 2]) & (p[:, 2] > 5.0)
+    assert 6.5 < p[on][0, 2] < 9.5
     q = j["meshes"]["asphalt"]
     v = np.array(q["vertices"]).reshape(-1, q["stride"])
     x = v[:, [0, 2]] + c

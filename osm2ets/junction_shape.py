@@ -18,7 +18,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 from .junctions import ISLAND, Edge, Junction, _taper, band, barred, caps, line_margin, parts, turns_at, widths
-from .road_types import BOTH, MOTORWAY, ONEWAY, SOLID, TYPES, WIDE
+from .road_types import BOTH, EXIT, MOTORWAY, ONEWAY, SOLID, TYPES, WIDE
 from .street import right_of
 from .turn_lanes import arrow
 
@@ -881,12 +881,18 @@ class Shape:
                     lo, hi = (min(l[0] for l in o.edge.type.lines), max(l[0] for l in o.edge.type.lines)) if o.edge.type.lines else (-o.edge.type.left, o.edge.type.right)
                     lanes = on & (side > lo - 0.35) & (side < hi + 0.35)
                     if b.fork and b.fork[3] == o.number:     # eine Spur führt auf beide Äste: Ihre Ränder laufen durch, in ihr liegt keine Linie
+                        # die breite Strichlinie neben der Ausfahrspur läuft geradeaus weiter, am Rand des linken Asts
+                        leads = b.fork[0] < 0 if any(d == EXIT for t in b.taper.values() if t.fork for *_, d in TYPES[t.other].lines) else b.edge.number < o.edge.number
                         if not solid:
+                            if not leads and closed is None:     # die Leitlinie des anderen Asts beginnt, wo neben ihr Platz ist
+                                show &= ~(np.abs(side - (lo if o.fork[0] > 0 else hi)) < LANE)
                             continue
-                        if x0 * b.fork[0] < 0:
+                        if x0 * b.fork[0] < 0 and not inner:
                             node = next(b.edge.s0 if way > 0 else b.edge.s1 for (k, way), t in b.taper.items() if k == b.number and t.fork)
                             start = o.local(b.at(np.array([node]), x0))[1][0]
                             show &= ~(lanes & (np.abs(side - start) < LANE))
+                    else:
+                        leads = b.edge.number < o.edge.number
                     if inner and o.fork and o.edge.oneway and along.any():     # läuft hinter der Spitze weiter, bis sie die des anderen Asts trifft
                         rim = b.at(s, np.where(x0 > 0, right, -left) + np.sign(x0) * 0.12)
                         behind = shapely.distance(o.polygon, shapely.points(rim)) < 1.0
@@ -895,7 +901,7 @@ class Shape:
                         crossed = (shapely.distance(o.polygon, shapely.points(own)) < 0.5) & ((side - (lo if o.fork[0] > 0 else hi)) * o.fork[0] > -0.3)      # so breit sind sie
                         past |= behind
                         beneath |= behind
-                        if o.edge.number < b.edge.number:
+                        if not leads:
                             show &= ~crossed
                         else:
                             wide |= crossed
@@ -923,7 +929,7 @@ class Shape:
                         show &= ~broken
                         broken[:] = False
                 styles = [(show & ~broken & ~wide, dash, width), (show & broken, (1.0, 0.5), width), (show & wide, (4.0, 3.5), width)]
-                if b.fork and not solid:                     # die Linie des Stamms läuft weiter, so breit wie dort, bis sich die Äste getrennt haben
+                if b.fork and b.fork[3] is None and not solid:       # die Linie des Stamms läuft weiter, so breit wie dort, bis sich die Äste getrennt haben
                     trunk = TYPES[next(t.other for (k, _), t in b.taper.items() if k == b.number and t.fork)]
                     before = next(((w, p) for at, w, p in trunk.lines if p != SOLID and abs(at - x0 - b.fork[1]) < 0.5), None)
                     if before and before != (width, dash):
@@ -936,7 +942,7 @@ class Shape:
                         if c - a < 0.3:
                             continue
                         on, off = pattern
-                        phase = 0.0 if solid else b.phase                  # Striche zwischen den Spuren laufen an einer Gabelung durch
+                        phase = 0.0 if solid and not (inner and b.fork[3] is not None) else b.phase                  # Striche zwischen den Spuren laufen an einer Gabelung durch
                         if not solid and any(o.fork for o in order):       # Stamm und Äste stoßen am Knoten lückenlos aneinander
                             a, c = b.s0 if a - b.s0 < 1.5 else a, b.s1 if b.s1 - c < 1.5 else c
                         marks = [(a, c)] if not on else [(max(a, m), min(c, m + on)) for m in np.arange(np.floor((a + phase) / (on + off)) * (on + off) - phase, c, on + off)]
