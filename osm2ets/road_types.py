@@ -95,12 +95,13 @@ def _both(ahead: int, back: int, middle: int, template: str = "") -> RoadType:
                     centre=shift if template else 0.0, corner=12, variant="default", lines=tuple((x - shift, w, d) for x, w, d in lines), divider=-shift)
 
 
-def _oneway(through: int, extra: int) -> RoadType:
-    """Einbahnstraße wie „two_lanes“ mit beliebig vielen Spuren, ``extra`` davon rechts neben den durchgehenden."""
+def _oneway(through: int, extra: int, shift: float = 0.0) -> RoadType:
+    """Einbahnstraße wie „two_lanes“ mit beliebig vielen Spuren, ``extra`` davon rechts neben den durchgehenden. ``shift``: Alles liegt so weit links der Linie."""
     left, n = 2.25 * through + 0.25, through + extra
     right = left + 4.5 * extra
-    return RoadType("", left, right, tuple(4.5 * i - 2.25 * (through - 1) for i in range(n)), corner=12, variant="default",
-                    lines=(*((4.5 * i - 2.25 * through, 0.15, LANE) for i in range(1, n)), (0.2 - left, 0.3, SOLID), (right - 0.2, 0.3, SOLID)))
+    lines = (*((4.5 * i - 2.25 * through, 0.15, LANE) for i in range(1, n)), (0.2 - left, 0.3, SOLID), (right - 0.2, 0.3, SOLID))
+    return RoadType("", left + shift, right - shift, tuple(4.5 * i - 2.25 * (through - 1) - shift for i in range(n)), corner=12, variant="default",
+                    lines=tuple((x - shift, w, d) for x, w, d in lines))
 
 
 # nach Spuren in und gegen die Richtung des Wegs und denen in der Mitte (_both); die Namen nennen wie die Vorlagen zuerst die linken. Ohne Zusatz liegt
@@ -116,12 +117,15 @@ TYPES.update({name: _both(*n, _TEMPLATES[n[:2]]) for n, name in GER.items()})
 MANY = frozenset([*BOTH.values(), *GER.values()])
 ONEWAY = {(n, k): f"oneway{n}" + (f"x{k}" if k else "") for n in range(1, MOST + 1) for k in range(5) if n > 2 or k}
 TYPES.update({name: _oneway(*n) for n, name in ONEWAY.items()})
+# mit Abbiegespuren (roads._aligned): nach Spuren und halben Spurbreiten, um die ihre Mitte links der Linie liegt
+SIDEWAYS = {(n, k): f"oneway{n}_{'l' if k > 0 else 'r'}{abs(k)}" for n in range(3, MOST + 1) for k in range(2 - n, n - 1) if k}
+TYPES.update({name: _oneway(n, 0, 2.25 * k) for (n, k), name in SIDEWAYS.items()})
 # durchgehende Spuren und Ein- oder Ausfädelspuren rechts davon
 MOTORWAY = {(n, k): f"motorway{n}" + ("" if not k else "x" if k == 1 else f"x{k}") for n in range(2, MOST + 1) for k in range(5)}
 TYPES.update({name: _motorway(*n, "", 0.0) for n, name in MOTORWAY.items() if name not in TYPES})
 MIRROR = {name: names[b, a, -m] for names in (BOTH, GER) for (a, b, m), name in names.items()}                 # dieselbe Straße in Gegenrichtung
 # Ohne Vorlage bestehen Straßen ganz aus Kreuzungen (junctions.py), auf Brücken und in Tunneln siehe spans.py. Bleibt doch ein Stück übrig: die ähnlichste mit Vorlage
-NEAREST = {**{name: GER[min(a, 2), min(b, 2), min(max(m, 1 - min(b, 2)), min(a, 2) - 1)] for (a, b, m), name in BOTH.items()}, **{name: "two_lanes" for name in ONEWAY.values()},
+NEAREST = {**{name: GER[min(a, 2), min(b, 2), min(max(m, 1 - min(b, 2)), min(a, 2) - 1)] for (a, b, m), name in BOTH.items()}, **{name: "two_lanes" for name in (*ONEWAY.values(), *SIDEWAYS.values())},
            **{name: MOTORWAY[min(n, 3), min(k, 1)] for (n, k), name in MOTORWAY.items()}}
 
 CLASSIFIED = ("trunk", "primary", "secondary", "tertiary")

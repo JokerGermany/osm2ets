@@ -501,6 +501,8 @@ def test_roundabout_takes_its_lanes_from_osm(tmp_path):
     rd.apply_file(str(f), locations=True)
     (w,) = rd.ways
     assert w["ring"] and w["oneway"] and w["lanes"] == 2 and w["type"] == w["wide"] == "two_lanes"
+
+
 def test_guides_of_bridges_come_after_all_roads(tmp_path, profile):
     """Der Überbau einer dreispurigen Brücke entsteht entlang einer Hilfslinie; der Writer erwartet sie hinter allen Straßen und Wegen."""
     nodes = {1: pt(-300, 0), 2: pt(-30, 0), 3: pt(30, 0), 4: pt(300, 0), 5: pt(-200, 100), 6: pt(200, 100), 7: pt(0, -200), 8: pt(0, 200)}
@@ -509,3 +511,18 @@ def test_guides_of_bridges_come_after_all_roads(tmp_path, profile):
                                           (5, [7, 8], {"highway": "tertiary"})])
     ghosts = [bool(r.get("ghost")) for r in m["roads"]]
     assert any(ghosts) and ghosts == sorted(ghosts) and m["roads"][ghosts.index(True) - 1]["type"] == "path"
+
+
+def test_through_lanes_of_a_one_way_road_run_straight_past_a_left_turn_lane(tmp_path, profile):
+    nodes = {1: pt(-300, 0), 2: pt(0, 0), 3: pt(300, 0), 4: pt(0, -150)}
+    one = {"highway": "secondary", "oneway": "yes"}
+    m = _build(tmp_path, profile, nodes, [(1, [1, 2], {**one, "lanes": "3", "turn:lanes": "left|through|through;right"}), (2, [2, 3], {**one, "lanes": "2"}),
+                                          (3, [2, 4], {"highway": "tertiary"})])
+    j = next(j for j in m["junctions"] if 2 in j["osm"])
+    at = np.array([n["position"] for n in j["nodes"]])
+    into, out = int(at[:, 0].argmin()), int(at[:, 0].argmax())
+    assert [len(j["lanes"][k][w]) for k, w in ((into, "in"), (out, "out"))] == [3, 2]
+    ahead = (at[out] - at[into]) / np.linalg.norm(at[out] - at[into])
+    for first, last in zip(j["lanes"][into]["in"][1:], j["lanes"][out]["out"]):        # die mittlere führt auf die linke, die rechte auf die rechte
+        v = np.array(j["curves"][last]["p1"]) - np.array(j["curves"][first]["p0"])
+        assert abs(v[0] * ahead[2] - v[2] * ahead[0]) < 1.3

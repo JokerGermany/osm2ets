@@ -35,7 +35,7 @@ import shapely
 from .bridges import BODY, GRADE, add_crossings, clearance, hits
 from .junctions import turn_rules
 from .network import connect_streets
-from .road_types import BOTH, FOOTWAYS, MIRROR, MOST, TYPES, WIDE, type_of
+from .road_types import SIDEWAYS, BOTH, FOOTWAYS, MIRROR, MOST, TYPES, WIDE, type_of
 from .sight import Sight, eyes_on
 from .spans import plan
 from .street import SAMPLE, Area, Curve, Street, length as _length, right_of
@@ -67,6 +67,8 @@ MIN_ROAD = 10.0          # kürzere Reste einer Straße entfallen (Spielmeter)
 # teilen (Spielmeter)
 PARALLEL, SPLIT = 45.0, 200.0
 FORK = 45.0              # so viel Grad weichen die Äste einer Gabelung höchstens von ihrem Stamm ab
+SPREAD_APART = 9.0         # die Gegenfahrbahn derselben Straße weiter: Vor Kreuzungen brauchen deren Abbiegespuren Platz
+STEEP = 1 / 8              # und vor einem gemeinsamen Knoten schräger
 SPREAD, SLANT = 5.0, 1 / 15    # so weit rückt eine Straße höchstens von einer anderen ab, die ihr zu nahe liegt (Spielmeter), und so schräg
 LANE_FADE = 40.0         # auf so vielen Metern wechselt eine Straße seitlich auf die Spur, an die sie anschließt (Spielmeter)
 # so weit weicht die Linie zwischen zwei OSM-Punkten höchstens von deren Verbindung ab: Anteil der Welle oder des
@@ -467,6 +469,62 @@ def _joined(chain: list) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     seg = np.vstack([np.tile([int(w["bridge"]), list(TYPES).index(w["wide"]) + 1 if w["wide"] != w["type"] else 0, int(w["tunnel"]), k + 1], (len(w["p"]) - 1, 1)) for k, w in enumerate(chain)])
     keep = np.append(True, np.hypot(*np.diff(p, axis=0).T) > 0.05)     # doppelte Punkte
     return p[keep], seg[keep[1:]], refs[keep]
+
+
+def _aligned(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, chain: list, taken: set) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Hat eine Einbahnstraße vor einer Kreuzung Linksabbiegespuren (``turn:lanes``), liegen ihre durchgehenden Spuren in der Flucht derer davor und dahinter: Die
+    Linie läuft in deren Mitte und dafür neben der aus OSM; davor und dahinter kehrt sie auf ``LANE_FADE`` m zu ihr zurück. An Straßen, die schon gebaut sind
+    (``taken``: OSM-Knoten), auf Brücken und in Tunneln bleibt alles in der Mitte."""
+    if not chain[0]["oneway"] or chain[0]["highway"] in DIVIDED:
+        return p, seg, refs
+    s, runs = _length(p), []
+    for k, w in enumerate(chain, 1):
+        on = np.flatnonzero(seg[:, 3] == k)
+        if len(on):
+            n, turns = len(TYPES[w["wide"]].lanes), w["turns"][0]
+            if runs and runs[-1][2] == n and runs[-1][3] == turns:
+                runs[-1][1] = on[-1] + 1
+            else:
+                runs.append([on[0], on[-1] + 1, n, turns])
+    found = []
+    for i, (a, b, n, turns) in enumerate(runs):
+        if not turns or len(turns) != n:
+            continue
+        left, right = left_only(turns), right_only(turns)
+        if left <= right or (n, left - right) not in SIDEWAYS or n - left - right not in {runs[j][2] for j in (i - 1, i + 1) if 0 <= j < len(runs)}:
+            continue
+        near = (s > s[a] - LANE_FADE) & (s < s[b] + LANE_FADE)
+        if taken & set(refs[near].tolist()) or seg[near[1:] & near[:-1]][:, [0, 2]].any() or found and found[-1][2] != left - right and s[a] - found[-1][1] < 15:
+            continue
+        found.append((s[a], s[b], left - right))
+        seg = seg.copy()
+        seg[a:b, 1] = list(TYPES).index(SIDEWAYS[n, left - right]) + 1
+    if not found:
+        return p, seg, refs
+
+    def side(at):
+        """Versatz nach rechts: auf den Abschnitten fest, dazwischen sanft von einem zum nächsten."""
+        knots = []
+        for (_, b, k), (c, _, m) in zip([(0, -np.inf, 0), *found], [*found, (np.inf, 0, 0)]):
+            if c - b > 2 * LANE_FADE:
+                knots += [(b, k), (b + LANE_FADE, 0), (c - LANE_FADE, 0), (c, m)]
+            else:
+                knots += [(b, k), (c, m)]
+        knots = [(x, v) for x, v in knots if np.isfinite(x)]
+        res = np.full(len(at), 2.25 * knots[0][1])
+        for (x, v), (y, w) in zip(knots, knots[1:]):
+            u = np.clip((at - x) / max(y - x, 1e-6), 0, 1)
+            res += 2.25 * (w - v) * u * u * (3 - 2 * u)
+        return res
+    more = np.arange(5.0, s[-1] - 2, 5.0)                         # Zwischenpunkte, damit die Linie dem Versatz folgt
+    more = more[np.abs(more[:, None] - s).min(axis=1) > 1.0] if len(more) else more
+    order = np.argsort(np.concatenate([s, more]), kind="stable")
+    at = np.concatenate([s, more])[order]
+    q = np.column_stack([np.interp(at, s, p[:, k]) for k in (0, 1)])
+    d = np.gradient(q, axis=0)
+    d /= np.maximum(np.hypot(*d.T), 1e-9)[:, None]
+    seg = seg[np.clip(np.searchsorted(s, (at[1:] + at[:-1]) / 2) - 1, 0, len(seg) - 1)]
+    return q + right_of(d) * side(at)[:, None], seg, np.concatenate([refs, -10**9 - 1000 * int(refs[0]) - np.arange(len(more))])[order]       # eigene Nummern: Keine andere Straße teilt diese Punkte
 
 
 def _mouths(ways: list, chains: list, scale: float) -> dict:
@@ -1029,7 +1087,7 @@ def _spread(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
             continue
         joints = s[[int(ref) in r.refs for ref in refs]]
         fixed += list(joints)
-        side, along, k = r.aside(x, r.half + t.half + 1)
+        side, along, k = r.aside(x, max(r.half, float(r.left.max()), float(r.right.max())) + t.half + 1)
         close, k = (k >= 0) & (along < SAMPLE), np.maximum(k, 0)
         same = (d * r.dir[k]).sum(axis=1)
         right = (side > 0) == (same < 0)                           # die andere liegt rechts
@@ -1039,7 +1097,7 @@ def _spread(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
             reach = r.half + t.half + 5
             here = joints[(joints > at[a] - reach) & (joints < at[b - 1] + reach)]
             # hinter einer Gabelung liegen sie in deren Fläche nebeneinander
-            if len(here) and (way["highway"].endswith("_link") or max(at[b - 1] - here[-1], here[0] - at[a]) <= PARALLEL) or lack[a:b].max() > SPREAD:
+            if len(here) and (way["highway"].endswith("_link") or max(at[b - 1] - here[-1], here[0] - at[a]) <= PARALLEL) or lack[a:b].max() > (SPREAD_APART if way["oneway"] and r.road["oneway"] and same[a] < 0 else SPREAD):
                 continue
             for z, away in enumerate((~right, right)):
                 push[z, a:b] = np.maximum(push[z, a:b], np.where(away, lack, 0)[a:b])
@@ -1048,7 +1106,7 @@ def _spread(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
     lead = SLANT * at
     push = np.maximum(np.maximum.accumulate(push + lead, axis=1) - lead, np.maximum.accumulate((push - lead)[:, ::-1], axis=1)[:, ::-1] + lead)
     if fixed:
-        push = np.minimum(push, SLANT * np.abs(at[:, None] - np.array(fixed)).min(axis=1))
+        push = np.minimum(push, (STEEP if way["oneway"] else SLANT) * np.abs(at[:, None] - np.array(fixed)).min(axis=1))
     net = push[0] - push[1]
     more = np.arange(STEP, s[-1] - 1, STEP)
     more = more[(np.abs(np.interp(more, at, net)) > 0.02) & (np.abs(more[:, None] - s).min(axis=1) > 1.0)]
@@ -1386,6 +1444,8 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
             known = len(built)
         wave, wave_h = WAVES.get(w["highway"], WAVES["else"])
         p, seg, refs = _joined(chain)
+        if TYPES[w["type"]].drive and len(p) > 1:
+            p, seg, refs = _aligned(p, seg, refs, chain, {ref for r in built if isinstance(r, Street) for ref in r.refs})
         half = TYPES[w["type"]].half
         ends_on: set = set()
         if TYPES[w["type"]].drive and len(p) > 1:

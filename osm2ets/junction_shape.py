@@ -18,7 +18,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 from .junctions import ISLAND, OPENS, Edge, Junction, _taper, band, barred, _swaps, caps, line_margin, parts, split, turns_at, widths
-from .road_types import BOTH, EXIT, GER, MANY, MOTORWAY, ONEWAY, SOLID, TYPES, WARN, WIDE
+from .road_types import SIDEWAYS, BOTH, EXIT, GER, MANY, MOTORWAY, ONEWAY, SOLID, TYPES, WARN, WIDE
 from .street import right_of
 from .turn_lanes import arrow
 
@@ -57,6 +57,7 @@ TILES |= {name: (tuple((WIDE * (i - m / 2), 0.32 if i % 2 else 0.644) for i in r
 # dieselben Bilder für jede Spurzahl: Fahrstreifen abwechselnd gespiegelt, an der Autobahn rechts der letzte und der Seitenstreifen
 TILES |= {name: (tuple((x, 0.32 if i % 2 else 0.644) for i, x in enumerate([-TYPES[name].left, *(4.5 * i - 2.25 * n for i in range(1, n + k)), TYPES[name].right])), 1 / 18)
           for (n, k), name in ONEWAY.items()}
+TILES |= {name: (tuple((x - 2.25 * k, u) for x, u in TILES[ONEWAY[n, 0]][0]), 1 / 18) for (n, k), name in SIDEWAYS.items()}
 TILES |= {name: ((*((4.5 * i - 2.25 * n, 1.667 if i == n + k else 1.334 if (n + k - i) % 2 else 1.007) for i in range(n + k + 1)), (TYPES[name].right, 1.927)), 1 / 15)
           for (n, k), name in MOTORWAY.items() if name not in TILES}
 _ONE = {"ramp", "one_lane"}             # eine Spur mit Seitenstreifen rechts
