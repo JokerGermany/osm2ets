@@ -1147,6 +1147,23 @@ def _under(line: np.ndarray, h: np.ndarray, refs: np.ndarray, on: np.ndarray, bu
     return h
 
 
+def _smooth_joints(paths: list) -> None:
+    """Zwei Wege, die Ende an Ende liegen, bekommen dort dieselbe Richtung; sonst klafft an der Außenseite des Knicks ein Keil."""
+    at: dict = {}
+    for r in paths:
+        line = np.array(r["line"])
+        for end, p, q in (("start", line[0], line[1]), ("end", line[-1], line[-2])):
+            if r[end] is None:
+                at.setdefault((r["type"], *np.round(p[[0, 2]], 1)), []).append((r, end, (p - q) / max(np.linalg.norm(p - q), 1e-9)))
+    for ends in at.values():
+        if len(ends) == 2 and ends[0][0] is not ends[1][0]:
+            (_, _, d), (_, _, e) = ends
+            if d @ e < 0:                                    # beide zeigen auf den gemeinsamen Punkt, Knicke bis 90°
+                way = (d - e) / np.linalg.norm(d - e)
+                for (r, end, _), sign in zip(ends, (1, -1)):
+                    r[end] = {"direction": [round(float(v), 5) for v in way * sign * (1 if end == "end" else -1)]}
+
+
 def _in(spans: list, at: float) -> bool:
     return any(a - 1 <= at <= b + 1 for a, b in spans)
 
@@ -1363,7 +1380,9 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         known = len(built)
         for j in junctions:
             del j["area"]
-    out += [r.entry(0.0, r.total) for r in built[known:]]
+    paths = [r.entry(0.0, r.total) for r in built[known:]]
+    _smooth_joints(paths)
+    out += paths
     stats["ways"] = len({i for r in out for i in r["osm"]})
     for r in out:
         if r.get("ghost"):

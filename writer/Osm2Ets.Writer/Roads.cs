@@ -274,6 +274,7 @@ public static class Roads
             for (int road = 0; road < Lines.Count; road++)
             {
                 var (line, nodes, shoulder) = Lines[road];
+                if (Soft(road)) continue;                                      // Vorlagen alter Bauart haben ihren Rand fest
                 for (int i = 0; i < shoulder.Length; i++)
                 {
                     var a = line.Node(nodes[i]); var b = line.Node(nodes[i + 1]);
@@ -496,11 +497,15 @@ public static class Roads
             return MathF.Max(y - drop, MathF.Min(Tunnels.Roof(new(x, z)), y - 0.03f));
         }
 
+        /// <summary>Hat diese Straße statt eines Banketts einen weichen Rand? Bei Vorlagen alter Bauart (Trampelpfade) läuft ihr Belag in der ersten Reihe des
+        /// Geländestreifens ins Gras aus.</summary>
+        internal bool Soft(int road) => road >= 0 && road < Lines.Count && Lines[road].Line.Look.Material != "";
+
         /// <summary>Höhe eines Punkts im Geländestreifen der Straße <paramref name="own"/>, <paramref name="from"/> m neben ihrem Rand;
         /// die vorige Reihe liegt bei <paramref name="last"/> auf der Höhe <paramref name="y"/>. Erreicht der Streifen eine fremde Fahrbahn,
         /// läuft er in gerader Linie auf deren Rand zu und bleibt darunter (<paramref name="under"/>; <paramref name="top"/>: Höhe der eigenen Fahrbahn). Wo zwei Streifen
         /// übereinander liegen, etwas unter dem der vorher genannten Straße.</summary>
-        internal float SideHeight(int own, float top, float x, float z, float h, float from, float last, float y, ref bool under)
+        internal float SideHeight(int own, float top, float x, float z, float h, float from, float last, float y, ref bool under, bool soft = false)
         {
             var near = Near(new(x, z), false);
             float ground = Surface(near, x, z, h), drop = from >= Side - 0.01f ? 0.1f : 0;      // Außenrand unter das flächige Gelände
@@ -514,6 +519,9 @@ public static class Roads
                     ground = MathF.Min(ground, n.Y - 0.5f);
                     continue;
                 }
+                // zwei Wege, die sich treffen: Der weiche Rand läuft knapp unter dem anderen durch
+                if (soft && n.Edge < 1 && n.Road > own && Soft(n.Road) && MathF.Abs(top - n.Y) < 0.5f) { ground = MathF.Min(ground, n.Y - 0.06f); if (n.Edge < 0.1f) continue; }
+                if (soft && n.Edge < 0.1f && n.Road < own && Soft(n.Road) && MathF.Abs(top - n.Y) < 0.5f) { ground = MathF.Min(ground, n.Y - 0.03f); continue; }
                 if (n.Edge < 0.1f)
                 {
                     float low = n.Y - 0.03f - 0.1f * MathF.Max(0, y - n.Y), gap = from + n.Edge - last;      // Rand der fremden Fahrbahn ab der vorigen Reihe
@@ -759,11 +767,13 @@ public static class Roads
     /// Platz gestaucht (<see cref="Shares"/>), abgelegt ab <paramref name="origin"/>.</summary>
     internal static void Column(TerrainQuadData q, Index index, int own, int i, Vector3 p, Vector2 n, float share, List<float> rows, Vector3 origin, Func<float, float, float> raw)
     {
-        float y = p.Y; bool under = false;
+        float y = p.Y, size = rows[^1]; bool under = false, soft = index.Soft(own);
+        // ein weicher Rand behält seine Breite, nur die Reihen dahinter werden gestaucht
+        float At(int j) => !soft || j == 0 ? rows[j] * share : rows[1] + (rows[j] - rows[1]) * MathF.Max(0.2f, size * share - rows[1]) / (size - rows[1]);
         for (int j = 1; j < rows.Count; j++)
         {
-            float d = rows[j] * share, x = p.X + n.X * d, z = p.Z + n.Y * d, h = raw(x, z);
-            y = index.SideHeight(own, p.Y, x, z, float.IsNaN(h) ? p.Y : h, d, rows[j - 1] * share, y, ref under);
+            float d = At(j), x = p.X + n.X * d, z = p.Z + n.Y * d, h = raw(x, z);
+            y = index.SideHeight(own, p.Y, x, z, float.IsNaN(h) ? p.Y : h, d, At(j - 1), y, ref under, soft);
             q.Offsets.Add(new VertexData { X = (ushort)i, Y = (ushort)j, Data = new Vector3(x - origin.X, y - origin.Y, z - origin.Z) });
         }
     }

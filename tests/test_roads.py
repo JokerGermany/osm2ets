@@ -295,6 +295,17 @@ def test_paths_join_each_other(tmp_path, profile):
             assert -0.05 < far.min() - TYPES[main["type"]].left < 0.35 and abs(x[far.argmin(), 1] - e[1]) < 0.06
 
 
+def test_path_ends_share_their_direction():
+    """Zwei Wegstücke mit Knick dazwischen treffen sich in derselben Richtung."""
+    a = {"type": "trail", "line": [[0, 0, 0], [10, 0, 0]], "start": None, "end": None}
+    for line, end, sign in (([[10, 0, 0], [20, 0, 10]], "start", 1), ([[20, 0, 10], [10, 0, 0]], "end", -1)):
+        one, b = dict(a), {"type": "trail", "line": line, "start": None, "end": None}
+        roads._smooth_joints([one, b])
+        d, e = np.array(one["end"]["direction"]), np.array(b[end]["direction"])
+        assert np.allclose(d, e * sign, atol=1e-4) and np.allclose(d, [math.cos(math.pi / 8), 0, math.sin(math.pi / 8)], atol=1e-3)
+        assert one["start"] is None
+
+
 def test_path_runs_on_where_a_road_ends_at_it(tmp_path, profile):
     """Endet eine Straße an einem Weg, läuft er ohne Lücke durch; sie schwenkt ein, endet rechtwinklig an seinem Rand und liegt knapp über ihm.
     Kommt noch eine Straße dazu, gilt das nicht."""

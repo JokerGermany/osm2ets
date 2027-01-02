@@ -28,6 +28,7 @@ var tests = new List<(string Name, Action Body)>
     ("Geländematerial: Eckpunkte auf dem Umriss, kein Grasstreifen neben der Straße", LandcoverEdges),
     ("Straßen: geteilt, wo der Boden daneben wechselt", DivideAtGround),
     ("Straßen: Knoten bleiben nach vielen Durchläufen auf der Linie (TieredPGO muss aus sein)", NodesStayOnLine),
+    ("Trampelpfade: der weiche Rand bleibt auch an Einmündungen so breit und liegt unter dem anderen Weg", SoftEdges),
     ("Gesperrte Straßen: kein KI-Verkehr, das Navi meidet sie", ClosedRoads),
     ("Kreuzungen: Lage nach der Formel des Spiels, Knoten wie in der SCS-Karte, jede Straße hängt an ihrer Mündung", JunctionsInMap),
     ("Kreuzungen: Gelände am Rand auf Höhe der Fläche, nie darüber, ohne Lücke bis ins Raster", JunctionTerrain),
@@ -715,6 +716,27 @@ static void NodesStayOnLine()
                 float at = l.Length * k / 4; var (p, _) = l.Node(at); var q = l.Sample(at).P;
                 if (Vector2.Distance(new(p.X, p.Z), new(q.X, q.Z)) > 5) throw new Exception($"Durchlauf {round}: Knoten bei {p} statt {q}");
             }
+}
+
+static void SoftEdges()
+{
+    var input = Land((_, _) => 5); var look = input.RoadTypes["trail"]; float edge = (float)(look.Left + look.Rim);
+    RoadEntry Trail(Func<int, double[]> at, int n) => new() { Osm = [1], Highway = "path", Type = "trail", Line = [.. Enumerable.Range(0, n).Select(at)] };
+    var (main, side) = (Trail(k => [100 + 5 * k, 5, 0], 13), Trail(k => [130, 5.02, look.Right + 5 * k], 9));
+    side.Start = new() { Direction = [0, 0, 1] };
+    input.Roads = [main, side];
+    var (map, _) = MapWriter.Build(input); int seen = 0;
+    foreach (var r in map.MapItems.Values.OfType<Road>())
+        foreach (var q in new[] { r.Left.Terrain.QuadData, r.Right.Terrain.QuadData })
+            foreach (var v in q.Offsets.Where(v => v.Y == 1))
+            {
+                var p = r.Node.Position + v.Data; bool across = MathF.Abs(r.Node.Position.Z) < 0.01f && MathF.Abs(r.ForwardNode.Position.Z) < 0.01f;
+                float d = across ? MathF.Abs(p.Z) : MathF.Abs(p.X - 130);
+                Check(MathF.Abs(d - edge - 1) < 0.02f, $"Rand {d - edge:0.00} m breit bei ({p.X:0.0}, {p.Z:0.0})");
+                Check(p.Y < 5.021f, $"über dem Weg bei ({p.X:0.0}, {p.Z:0.0})");
+                seen++;
+            }
+    Check(seen > 20, $"{seen} Punkte");
 }
 
 static void ClosedRoads()
