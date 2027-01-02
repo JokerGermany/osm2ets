@@ -443,6 +443,9 @@ def test_inner_lane_follows_the_arrows():
     assert Traffic._inner_lane(here, 1, [(across, 1)], 1) == a
     assert Traffic._inner_lane(here, 1, [(behind, 1)], 0) == b
     assert Traffic._inner_lane(here, 1, [(behind, 1), (across, 1)], 0, on) == b
+    main.road["turns"].append([40.0, 62.0, ((left, frozenset({"right"})), None)])          # dort gilt schon die nächste Angabe
+    assert Traffic._inner_lane(here, 1, [(behind, 1), (across, 1)], 1, left) == a and Traffic._inner_lane(here, 1, [(behind, 1), (across, 1)], 0) == b
+    main.road["turns"].pop()
     assert Traffic._inner_lane(here, 1, [(behind, 1)], 0, left) == b       # kein Weg nach links: auf die Spur, die weiterführt
 
 

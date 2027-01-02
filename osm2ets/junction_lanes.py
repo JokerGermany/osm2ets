@@ -304,22 +304,23 @@ class Traffic:
     @staticmethod
     def _inner_lane(e, s: int, rest: list, lo: int, arrow=None) -> float:
         """Spur, auf der ein Weg eine innere Straße entlangläuft: dieselbe Nummer wie auf dem letzten Arm oder die nächste, die in seine Richtung führt
-        (``turn:lanes``). ``rest``: die Straßen danach [(Straße, Richtung)], ``arrow``: die Pfeile der Spur, auf der er auf dieser Straße ankommt; führen sie
-        geradeaus, bleibt er unter ihnen, auch wenn er hinter der Kreuzung abbiegt."""
+        (``turn:lanes``). ``rest``: die Straßen danach [(Straße, Richtung)], ``arrow``: die Pfeile der Spur, auf der er auf dieser Straße ankommt; er bleibt
+        unter ihnen, wenn sie geradeaus führen, auch wenn er hinter der Kreuzung abbiegt, oder dorthin, wo er die Straße verlässt."""
         side = (e.type.lanes if s > 0 else [-x for x in e.type.back]) or (0.0,)
         k, lanes = min(len(side) - 1, lo), turns_on(e, s)
         if lanes and len(lanes) == len(side):
-            here, turn = (e, s), 0.0
+            here, turn, leaves = (e, s), None, 0.0
             for f, r in rest:                # bis der Weg die Straße verlässt (:func:`_departure`) oder dort schon die nächste Angabe gilt
                 ahead = -here[0].out(-here[1], 0.0)[1][0, [0, 2]]
                 g = angle(ahead, f.out(r, min(AWAY, f.length))[1][0, [0, 2]])
                 if f.street is not e.street and abs(g) > ONWARD:
-                    turn = g
+                    leaves, turn = g, g if turn is None else turn
                     break
                 if f.street is e.street and turns_on(f, r, False) not in (None, lanes):
-                    break
+                    turn = 0.0 if turn is None else turn
                 here = f, r
-            same = [i for i, lane in enumerate(lanes) if lane and lane & arrow] if arrow and leads(arrow, 0.0) else []
+            turn = turn or 0.0
+            same = [i for i, lane in enumerate(lanes) if lane and lane & arrow] if arrow and (leads(arrow, 0.0) or leads(arrow, leaves)) else []
             k = min([i for i in same or range(len(lanes)) if leads(lanes[i], turn)] or same, key=lambda i: abs(i - k), default=k)
         return side[k]
 
