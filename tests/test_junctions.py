@@ -463,6 +463,22 @@ def test_nobody_stops_between_the_carriageways_of_a_junction_with_lights():
     assert len(at) == 4 and (np.abs(at).max(axis=1) > 9).all()
 
 
+def test_left_turn_lane_leads_to_the_road_on_the_left():
+    """Die Zufahrt rechts dreht hinter der Kreuzung nach links; für den Pfeil zählt, wohin man abbiegt."""
+    main = street(1, [(0, 150), (0, 0)], [1, 0], "one_two")
+    main.road["turns"] = [[0.0, 150.0, ((frozenset({"left"}), frozenset({"through", "right"})), None)]]
+    loop = [(0, 0), (20, 0), (34, -6), (40, -20), (36, -34), (22, -40), (8, -44)]
+    _, js = connect_streets([main, street(2, [(0, 0), (-150, 0)], [0, 3], "country"), street(3, [(0, 0), (0, 0.1 - 20), (-30, -150)], [0, 9, 4], "country"), street(4, loop, [0, 5, 6, 7, 8, 10, 11])], {})
+    j = min(js, key=lambda j: np.hypot(*j["centre"][::2]))
+    c = np.array(j["centre"])
+    at = [np.array(n["position"]) + c for n in j["nodes"]]
+    start = max(range(len(at)), key=lambda k: at[k][2])
+    k = j["lanes"][start]["in"][0]
+    while j["curves"][k]["next"]:
+        (k,) = j["curves"][k]["next"]
+    assert (np.array(j["curves"][k]["p1"]) + c)[0] < -5
+
+
 def test_lights_at_stop_lines_belong_to_the_next_junction():
     from osm2ets.signals import signal_nodes
     ways = [{"type": "country", "refs": refs, "p": np.array(p, float)} for refs, p in (([1, 2, 3, 4], [(-90, 0), (-12, 0), (0, 0), (90, 0)]), ([3, 5], [(0, 0), (0, 80)]))]
