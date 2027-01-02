@@ -455,9 +455,10 @@ class Traffic:
             if hit.is_empty:
                 continue
             at = line.project(hit if hit.geom_type == "Point" else hit.centroid)
+            spot = np.array(line.interpolate(at).coords[0])
             if at < 0.8 or line.length - at < 0.8:          # dort beginnt schon eine Kurve
                 k += at >= 0.8
-                return full, (k, light.number) if k < len(full) - 1 else None
+                return full, (k, light.light(spot)) if k < len(full) - 1 else None
             fine = np.linspace(0, 1, 101)
             p = hermite(a[0], a[1], b[0], b[1], size, fine)
             i = int(np.clip(np.searchsorted(np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(p[:, [0, 2]], axis=0).T))]), at), 1, 99))
@@ -471,7 +472,7 @@ class Traffic:
                 z = min((z for z in range(1, len(full) - 1) if z != k), key=change)
                 del full[z]
                 k -= z < k
-            return full, (k, light.number)
+            return full, (k, light.light(spot))
         return full, None
 
     def _halfway(self, a, b):

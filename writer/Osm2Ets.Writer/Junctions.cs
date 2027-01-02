@@ -180,7 +180,7 @@ public static class Junctions
             d.NavCurves.Add(c);
         }
         foreach (var q in e.Lights)
-            d.Semaphores.Add(new TruckLib.Models.Ppd.Semaphore { Profile = Signals.Profile, Type = SemaphoreType.UseProfile, SemaphoreId = (uint)q.Id, Position = s.Local(V(q.Position)),
+            d.Semaphores.Add(new TruckLib.Models.Ppd.Semaphore { Profile = Signals.Profile(e), Type = SemaphoreType.UseProfile, SemaphoreId = (uint)q.Id, Position = s.Local(V(q.Position)),
                                              Rotation = MathEx.GetNodeRotation(s.Aligned(V(q.Direction))), Intervals = new(15, 2, 23, 2) });
         foreach (var q in e.NavNodes)
         {
@@ -221,7 +221,7 @@ public static class Junctions
             var pf = Prefab.Add(map, s.At, s.Unit, Descriptor(s), new TruckLib.Models.Model(), s.Turn);
             (pf.Look, pf.Variant, pf.ViewDistance) = ("default", "default", 1400);
             if (s.Entry.Closed) pf.AiVehicles = false;
-            if (s.Entry.Lights.Count > 0) Signals.SwitchOn(pf);
+            if (s.Entry.Lights.Count > 0) Signals.SwitchOn(pf, Signals.Profile(s.Entry));
             if (s.Entry.Origin != 0) pf.ChangeOrigin((ushort)s.Entry.Origin);
             for (int i = 0; i < s.Entry.Nodes.Count; i++)
             {

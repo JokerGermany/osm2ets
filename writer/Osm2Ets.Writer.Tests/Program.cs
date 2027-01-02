@@ -34,6 +34,7 @@ var tests = new List<(string Name, Action Body)>
     ("Kreuzungen: Lage nach der Formel des Spiels, Knoten wie in der SCS-Karte, jede Straße hängt an ihrer Mündung", JunctionsInMap),
     ("Kreuzungen: Gelände am Rand auf Höhe der Fläche, nie darüber, ohne Lücke bis ins Raster", JunctionTerrain),
     ("Brücken und Tunnel aus Prefabs: Überbau, Röhre und freies Ende; Gelände weder im Überbau noch in der Röhre", SpansOfPrefabs),
+    ("Ampeln: keine zwei Phasen zugleich grün, Linksabbieger für sich", LightPhases),
     ("Brücken und Tunnel mit Gehweg: Überbau und Röhre um ihn breiter", WiderForSidewalks),
     ("Kreuzungen: Modell, Beschreibung und Definition im Mod, Material aus Modellen des Spiels", JunctionFiles),
     ("Wald: Waldwände an Rändern und Lichtungen, innen leer", ForestWalls),
@@ -885,6 +886,25 @@ static void SpansOfPrefabs()
     Check(free.Count == 1 && free[0].Placed!.Nodes[0] is { IsRed: true, BackwardItem: null } n && n.ForwardItem == free[0].Placed, "freies Ende");
     foreach (float x in new[] { -161f, -162.5f, -165, -59, -57.5f, -55 })
         for (float z = -9; z <= 13; z++) Check(g.At(new(x, z)) is { } y && MathF.Abs(y - 10) < 0.25f, $"Gelände vor dem freien Ende bei {x}, {z}: {g.At(new(x, z))}");
+}
+
+static void LightPhases()
+{
+    for (int p = 0; p < 4; p++)
+    {
+        var (cycle, ahead, left) = Signals.Plan(p);
+        var green = new List<(int From, int To)> { (ahead[0], ahead[0] + 15), (ahead[1], ahead[1] + 15) };
+        if ((p & 1) != 0) green.Add((left[0], left[0] + 10));
+        if ((p & 2) != 0) green.Add((left[1], left[1] + 10));
+        green.Sort();
+        for (int i = 0; i < green.Count; i++)
+            Check((i + 1 < green.Count ? green[i + 1].From : green[0].From + cycle) - green[i].To >= 6, $"Profil {p}: zu wenig Abstand nach {green[i]}");
+    }
+    JunctionEntry Lit(params int[] ids) => new() { Lights = [.. ids.Select(i => new LightEntry { Id = i })] };
+    Check(Signals.Profile(Lit(0, 1)) == "o2_2ph" && Signals.Profile(Lit(4, 6, 1)) == "o2_ml" && Signals.Profile(Lit(5, 7, 0)) == "o2_cl" && Signals.Profile(Lit(4, 5)) == "o2_mcl", "Profil");
+    var text = Signals.ProfileText();
+    // „cycle“ läuft vor: 39 s nach Beginn des Umlaufs grün heißt 60 − 39 = 21
+    Check(text.Split("tr_sem_prof.").Length == 5 && text.Contains("interval[4]: (10.0, 2.0, 46.0, 2.0)") && text.Contains("cycle[6]: 21.0") && text.Contains("cycle[4]: 39.0"), "Profiltext");
 }
 
 static void WiderForSidewalks()

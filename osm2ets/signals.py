@@ -2,8 +2,9 @@
 """Ampeln an Kreuzungen: wo wer hält, wer zusammen grün hat und wo die Masten stehen.
 
 Gemessen an den deutschen Kreuzungen des Spiels: Der Mast steht an der Haltlinie, rund 3,7 m rechts der Mitte der rechten Spur und damit knapp neben der
-Fahrbahn; jede Kurve, die an der Haltlinie beginnt, trägt die Nummer der Ampel. Die Nummer wählt im Profil (Writer, Signals.cs) Modell und Phase. Es gibt zwei
-Phasen wie an den meisten Kreuzungen des Spiels: die wichtigere Straße und die, die sie kreuzen. Wer links abbiegt, wartet den Gegenverkehr ab.
+Fahrbahn; jede Kurve, die an der Haltlinie beginnt, trägt die Nummer der Ampel. Die Nummer wählt im Profil (Writer, Signals.cs) Modell und Phase. Es gibt
+mindestens zwei Phasen: die wichtigere Straße und die, die sie kreuzen. Hat eine Zufahrt eine eigene Spur nur für Linksabbieger und kommt ihr Verkehr entgegen, bekommt
+diese Spur eine eigene Ampel mit Pfeil und eine eigene Phase, in der der Gegenverkehr hält. Sonst wartet, wer links abbiegt, den Gegenverkehr ab.
 """
 from __future__ import annotations
 
@@ -16,11 +17,15 @@ import shapely
 from shapely.geometry import LineString, Point
 from shapely.ops import unary_union
 
+from .junctions import turns_on
 from .road_types import SOLID, TYPES
+from .turn_lanes import left_only
 
 REACH = 30.0                 # höchstens so weit vor ihrer Kreuzung ist eine Ampel in OSM eingetragen (m)
 ACROSS = 40.0                # zwei Ampelknoten, die nicht weiter auseinander liegen, gehören zusammen: Zwischen ihnen hält niemand noch einmal (m)
 BACK, MOST = 6.0, 45.0       # so weit vor der querenden Fahrbahn liegt die Haltlinie, höchstens so weit vor dem Knoten (m)
+LEFT, AHEAD = 4, 6           # Nummern der Ampeln für Linksabbieger und für die übrigen Spuren daneben; +1 an der querenden Straße
+BEHIND = 1.0                 # so weit dahinter steht der Mast für die Linksabbieger (m)
 WIDE, POLE = 0.5, 0.7        # Breite der Haltlinie; so weit neben der Fahrbahn steht der Mast (m)
 
 
@@ -57,7 +62,8 @@ class Approach:
     band: object
     way: int
     s: float
-    number: int = 0                      # der Ampel: Phase, + 2 mit Ausleger über mehreren Spuren
+    number: int = 0                      # der Ampel: Phase, + 2 mit Ausleger über mehreren Spuren; AHEAD …, wenn die Linksabbieger eine eigene haben
+    left: int = 0                        # so viele Spuren links haben eine eigene Ampel
 
     @property
     def sides(self) -> tuple[float, float]:
@@ -76,6 +82,13 @@ class Approach:
             if abs(line - abs(end)) < 2.5:
                 return start, line * self.way
         return start, (min if self.way > 0 else max)(end, (rim - 0.15) * self.way)
+
+    def light(self, p: np.ndarray) -> int:
+        """Nummer der Ampel für die Spur an der Stelle p [x, z]."""
+        if not self.left:
+            return self.number
+        lanes = np.array(self.band.edge.type.lanes if self.way > 0 else self.band.edge.type.back)
+        return self.number - AHEAD + LEFT if np.abs(lanes - self.band.local(np.asarray(p)[None])[1][0]).argmin() < self.left else self.number
 
     @property
     def bar(self) -> LineString:
@@ -136,7 +149,26 @@ def approaches(shape) -> list[Approach]:
         for a, d in g:
             lanes = a.band.edge.type.lanes if a.way > 0 else a.band.edge.type.back
             a.number = int(abs(axis @ d) < 0.7 * np.hypot(*axis) * np.hypot(*d)) + 2 * (len(lanes) > 1)
+            own = turns_on(a.band.edge, a.way)
+            d = d / np.hypot(*d)
+            if own and len(own) == len(lanes) and 0 < left_only(own) < len(lanes) and any(d @ e < -0.7 * np.hypot(*e) for b, e in g if b is not a) \
+                    and _turns_left(shape, lit, a, d):
+                a.left, a.number = left_only(own), a.number % 2 + AHEAD
     return res
+
+
+def _turns_left(shape, lit: set, a: Approach, d: np.ndarray) -> bool:
+    """Führt an der Kreuzung eine andere Straße nach links weiter? ``d``: Richtung der Zufahrt."""
+    for b in shape.bands:
+        e = b.edge
+        if e.street is a.band.edge.street or not e.type.drive or e.a in lit and e.b in lit:      # auch keine Verbindung zwischen zwei Fahrbahnen
+            continue
+        for node, way in ((e.a, 1), (e.b, -1)):
+            if node in lit and (e.type.lanes if way > 0 else e.type.back):
+                out = e.out(way, min(20.0, e.length))[1][0, [0, 2]]
+                if (d[0] * out[1] - d[1] * out[0]) < -0.5 * np.hypot(*out):
+                    return True
+    return False
 
 
 def poles(shape, found: list[Approach]) -> list[dict]:
@@ -155,7 +187,11 @@ def poles(shape, found: list[Approach]) -> list[dict]:
         q = b.at(np.array([a.s - 0.5 * a.way, a.s + 0.5 * a.way]), 0.0)
         y = shape.y(q)
         d = np.array([q[1, 0] - q[0, 0], 0.0, q[1, 1] - q[0, 1]])
-        res.append({"id": a.number, "position": [float(p[0]), float(shape.y(edge)[0]), float(p[1])], "direction": (d / np.linalg.norm(d)).round(5).tolist()})
+        d = d / np.linalg.norm(d)
+        res.append({"id": a.number, "position": [float(p[0]), float(shape.y(edge)[0]), float(p[1])], "direction": d.round(5).tolist()})
+        if a.left:
+            at = np.array([p[0], float(shape.y(edge)[0]), p[1]]) + d * BEHIND
+            res.append({"id": a.number - AHEAD + LEFT, "position": at.tolist(), "direction": d.round(5).tolist()})
     return res
 
 

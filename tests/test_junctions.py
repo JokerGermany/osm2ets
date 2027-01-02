@@ -499,6 +499,26 @@ def test_traffic_lights_stop_every_way_into_the_junction():
             assert all(len(s) == 1 and s[0] % 2 == across for s in follow(first, []))
 
 
+def test_left_turners_get_their_own_phase_where_traffic_comes_towards_them():
+    left, on = (frozenset({k}) for k in ("left", "through"))
+    for facing, ids in ((True, [0, 1, 1, 4, 6]), (False, [1, 1, 2])):       # kommt niemand entgegen, biegt man ohne sie ab
+        main = street(1, [(-120, 0), (0, 0)] + [(120, 0)] * facing, [1, 0] + [2] * facing, "one_two")
+        main.road["turns"] = [[0.0, 120.0, ((left, on), None)]]
+        roads = [main, street(2, [(0, -100), (0, 0), (0, 100)], [3, 0, 4], "country")]
+        for r in roads:
+            r.road["lights"] = {0}
+        _, js = connect_streets(roads, {})
+        j = min(js, key=lambda j: np.hypot(*j["centre"][::2]))
+        assert sorted(q["id"] for q in j["lights"]) == ids
+        if facing:
+            a, b = (next(q for q in j["lights"] if q["id"] == k) for k in (4, 6))
+            assert np.hypot(*(np.array(a["position"]) - b["position"])[[0, 2]]) == pytest.approx(1.0, abs=0.01) and a["direction"] == b["direction"]
+            for q in j["curves"]:
+                if q.get("light") in (4, 6):                                # die linke Spur hält an ihrer Ampel, die andere an der daneben
+                    assert (q["p0"][2] + j["centre"][2] < 2) == (q["light"] == 4)
+            assert {4, 6} <= {q.get("light") for q in j["curves"]}
+
+
 def test_nobody_stops_between_the_carriageways_of_a_junction_with_lights():
     """Zwei Richtungsfahrbahnen, beide Knoten mit Ampel; dazwischen beginnt ein Gehweg und teilt die querende Straße."""
     roads = [street(1, [(120, -9), (0, -9), (-120, -9)], [1, 2, 3], "two_lanes", True), street(2, [(-120, 9), (0, 9), (120, 9)], [4, 5, 6], "two_lanes", True),
