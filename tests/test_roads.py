@@ -491,6 +491,21 @@ def test_through_lanes_keep_their_line():
     assert roads.middle_lanes(3, 1, (None, None)) == 2                          # ohne Angabe: Mitte der Fahrbahn
 
 
+def test_connecting_piece_takes_its_lanes_from_its_neighbours(tmp_path, profile):
+    """Drei Spuren kommen an, zwei und eine gehen weiter: Das Stück dazwischen ohne Angabe hat drei und gehört zur selben Straße."""
+    nodes = {1: pt(-300, 0), 2: pt(0, 0), 3: pt(20, 12), 4: pt(300, 12), 5: pt(200, 150)}
+    tags = {"highway": "primary", "oneway": "yes"}
+    told = {**tags, "ref": "B 2"}
+    ways = [(1, [1, 2], {**told, "lanes": "3"}), (2, [2, 3], tags), (3, [3, 4], {**told, "lanes": "2"}), (4, [3, 5], {**tags, "highway": "primary_link", "lanes": "1"})]
+    m = _build(tmp_path, profile, nodes, ways)
+    assert all(1 in r["osm"] for r in m["roads"] if 2 in r["osm"]) and not any(r["type"] == "one_lane" and 4 not in r["osm"] for r in m["roads"])
+    for j in m["junctions"]:                                                    # jede Spur hinein geht weiter, keine wird eine
+        ins, outs = (sum(len(l[k]) for l in j["lanes"]) for k in ("in", "out"))
+        assert ins == outs == 3
+    untold = _build(tmp_path, profile, nodes, [w if w[0] != 3 else (3, [3, 4], told) for w in ways])
+    assert any(r["type"] == "one_lane" and 4 not in r["osm"] for r in untold["roads"])
+
+
 def test_roundabout_with_sidewalk(tmp_path, profile):
     """Nur außen um den Kreisverkehr und um die Ecken in die Straßen: ganz aus Prefabs, der Gehweg ohne Lücke zwischen zwei Mündungen."""
     nodes = {k: pt(20 * np.cos(a), 20 * np.sin(a)) for k, a in enumerate(np.linspace(0, 2 * np.pi, 16, endpoint=False))}

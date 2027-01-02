@@ -209,11 +209,32 @@ class _Reader(osmium.SimpleHandler):
             pts.reverse()
             refs.reverse()
         self.ways.append({"id": w.id, "highway": hw, "ref": t.get("ref"), "refs": refs, "ll": pts,
-                          "lanes": lanes, "extra": extra, "oneway": oneway, "ring": ring,
+                          "lanes": lanes, "count": count, "told": bool(t.get("lanes") or t.get("lanes:forward") or t.get("turn:lanes")), "extra": extra, "oneway": oneway, "ring": ring,
                           "type": kind, "wide": wide, "turns": turns, "closed": building or closed(t), "works": building, "walks": (False, False) if building else walks.sides(t)[::-1 if t.get("oneway") == "-1" else 1] if hw not in DIVIDED and hw not in FOOTWAYS else (False, False),
                           "skip": any(t.get(k) in v for k, v in self.skip.get(hw, {}).items()),
                           "bridge": t.get("bridge") not in (None, "no"), "paved": paved, "ground": ground, "maxheight": t.get("maxheight"),
                           "tunnel": hw not in DIVIDED and t.get("tunnel") == "yes"})
+
+
+def _untold_lanes(ways: list) -> None:
+    """Einbahnstraße ohne Spurzahl, in die genau eine andere übergeht und die selbst nur in Einbahnstraßen übergeht (Verbindungsstück, Umleitung): Sie hat so viele Spuren,
+    wie ankommen und weitergehen."""
+    at = collections.defaultdict(list)
+    for w in ways:
+        if TYPES[w["type"]].drive:
+            for ref in set(w["refs"]):
+                at[ref].append(w)
+    for w in ways:
+        if w["told"] or not w["oneway"] or w["ring"] or w["highway"] in DIVIDED or not w["paved"]:
+            continue
+        before, after = ([o for o in at[w["refs"][k]] if o is not w] for k in (0, -1))
+        if len(before) == 1 and after and all(o["oneway"] and not o["ring"] for o in before + after) and before[0]["refs"][-1] == w["refs"][0] \
+                and all(o["refs"][0] == w["refs"][-1] for o in after) and before[0]["told"] and all(o["told"] for o in after):
+            count = min(before[0]["count"], sum(o["count"] for o in after))
+            if count > w["count"] and before[0]["highway"] not in DIVIDED:
+                w.update(count=count, lanes=min(count, 2), type=type_of(w["highway"], min(count, 2), True), wide=type_of(w["highway"], count, True))
+                if before[0]["highway"] == w["highway"] and not w["ref"]:        # dieselbe Straße: Ihre Linie läuft in einem Zug durch
+                    w["ref"] = before[0]["ref"]
 
 
 def _unstubbed(ways: list) -> list:
@@ -1329,6 +1350,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         if (w["p"].max(axis=0) >= (x0, z0)).all() and (w["p"].min(axis=0) <= (x1, z1)).all():
             ways.append(w)
     shut = [w for w in ways if w["works"]]                   # Baustellen zuletzt: Keine andere Straße richtet sich nach ihnen
+    _untold_lanes([w for w in ways if not w["works"]])
     ways = _passable(_unstubbed([w for w in ways if not w["works"]]), dem, grid, profile)
     chains = _chains([w for w in ways if w["highway"] in DIVIDED])
     below = {w["id"] for w in _below([w for w in ways if w["skip"]], chains)}
