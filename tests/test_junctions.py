@@ -423,6 +423,39 @@ def test_traffic_turns_round_on_a_loop():
 
 
 
+def test_traffic_lights_stop_every_way_into_the_junction():
+    """Je Zufahrt ein Mast rechts neben der Fahrbahn; jeder Weg trägt genau einmal die Nummer seiner Ampel, querende Straßen haben verschiedene Phasen."""
+    roads = [street(1, [(-120, 0), (0, 0), (120, 0)], [1, 0, 2], "one_two"), street(2, [(0, -100), (0, 0), (0, 100)], [3, 0, 4], "country")]
+    for r in roads:
+        r.road["lights"] = {0}
+    _, js = connect_streets(roads, {})
+    j = min(js, key=lambda j: np.hypot(*j["centre"][::2]))
+    assert all("lights" not in k for k in js if k is not j)
+    c = np.array(j["centre"])[[0, 2]]
+    v, t = mesh(j, "asphalt")
+    ground = shapely.union_all(shapely.polygons((v[:, [0, 2]] + c)[t]))
+    assert sorted(q["id"] for q in j["lights"]) == [0, 1, 1, 2]
+    for q in j["lights"]:
+        p, d = np.array(q["position"])[[0, 2]] + c, np.array(q["direction"])[[0, 2]]
+        assert p @ d < -8 and abs(d[0]) == pytest.approx(1 - q["id"] % 2, abs=0.01) and np.array([-d[1], d[0]]) @ p > 2       # davor, rechts, mit Blick zur Kreuzung
+        assert 0.3 < shapely.distance(ground, shapely.Point(p)) < 2
+    for k, lanes in enumerate(j["lanes"]):
+        for first in lanes["in"]:
+            def follow(n, seen):
+                q = j["curves"][n]
+                seen = seen + [q["light"]] if "light" in q else seen
+                return [s for m in q["next"] for s in follow(m, seen)] if q["next"] else [seen]
+            across = abs(j["nodes"][k]["direction"][2]) > 0.9
+            assert all(len(s) == 1 and s[0] % 2 == across for s in follow(first, []))
+
+
+def test_lights_at_stop_lines_belong_to_the_next_junction():
+    from osm2ets.signals import signal_nodes
+    ways = [{"type": "country", "refs": refs, "p": np.array(p, float)} for refs, p in (([1, 2, 3, 4], [(-90, 0), (-12, 0), (0, 0), (90, 0)]), ([3, 5], [(0, 0), (0, 80)]))]
+    assert signal_nodes(ways, {3: True}, 1) == signal_nodes(ways, {2: False}, 1) == {3}
+    assert signal_nodes(ways, {1: False, 77: False}, 1) == signal_nodes(ways, {2: True}, 1) == set()           # zu weit weg, nur ein Überweg
+
+
 def test_solid_line_between_the_directions_opens_for_turning_traffic():
     j, c, paths = _turn_lanes_back_to_back(street(2, [(0, 0), (0, -120)], [0, 3], "country"))
     v, t = mesh(j, "line")
@@ -599,11 +632,13 @@ def example():
     def ground(x, z):
         return 10 + 0.04 * x - 0.02 * z
     slope = {"height": lambda p: ground(p[:, 0], p[:, 1])}
-    roads, junctions = connect_streets([
+    built = [
         street(1, [(-95, 0), (0, 0), (110, 0), (195, 0)], [10, 1, 2, 11], "country", **slope),
         street(2, [(0, 0), (0, 24), (0, 90)], [1, 3, 12], **slope), street(3, [(0, 24), (60, 50)], [3, 13], **slope),
         street(6, [(0, 24), (-60, 45)], [3, 16], "earth", **slope),
-        street(4, [(110, 0), (130, -85)], [2, 14], "gravel", **slope), street(5, [(95, 85), (110, 0)], [15, 2], "one_lane", True, **slope)], {})
+        street(4, [(110, 0), (130, -85)], [2, 14], "gravel", **slope), street(5, [(95, 85), (110, 0)], [15, 2], "one_lane", True, **slope)]
+    built[0].road["lights"] = {1}
+    roads, junctions = connect_streets(built, {})
     for j in junctions:
         del j["area"]
     x, z = np.meshgrid(np.arange(-160, 270, 10.0), np.arange(-160, 170, 10.0))

@@ -36,6 +36,7 @@ from .bridges import BODY, GRADE, add_crossings, clearance, hits
 from .junctions import turn_rules
 from .network import connect_streets
 from .road_types import SIDEWAYS, BOTH, FOOTWAYS, MIRROR, MOST, TYPES, WIDE, type_of
+from .signals import signal_nodes
 from .sight import Sight, eyes_on
 from .spans import plan
 from .street import SAMPLE, Area, Curve, Street, length as _length, right_of
@@ -155,7 +156,11 @@ class _Reader(osmium.SimpleHandler):
     def __init__(self, classes, skip):
         super().__init__()
         self.classes, self.skip = classes, skip
-        self.ways, self.restrictions = [], []
+        self.ways, self.restrictions, self.signals = [], [], {}
+
+    def node(self, n):
+        if n.tags.get("highway") == "traffic_signals":
+            self.signals[n.id] = "crossing" in n.tags
 
     def relation(self, r):
         if r.tags.get("type") == "restriction":
@@ -1330,6 +1335,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         for w in ring:
             w.update({k: most[k] for k in ("lanes", "type", "wide")})
     others = _straight_chains([w for w in ways if w["highway"] not in DIVIDED and not w["ring"]] + rest)
+    lights = signal_nodes(ways, rd.signals, sh)
     count = np.unique(np.concatenate([w["refs"] for w in ways] or [[0]]), return_counts=True)
     joints = set(count[0][count[1] > 1].tolist())
     arms = collections.Counter(int(r) for w in ways if TYPES[w["type"]].drive for k in (slice(1, None), slice(None, -1)) for r in w["refs"][k])
@@ -1375,7 +1381,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
                     b[0] += LANDING / sh * (np.hypot(*(line[0] - x)) < 1 and b[0] < 1)
                     b[1] -= LANDING / sh * (np.hypot(*(line[-1] - x)) < 1 and b[1] > s[-1] - 1)
         road = {"chain": number, "osm": [c["id"] for c in chain], "highway": w["highway"], "ref": w["ref"], "type": w["type"], "lanes": w["lanes"], "closed": w["closed"],
-                "oneway": w["oneway"], "half": TYPES[w["type"]].half, "mouths": set(mouths), "flush": flush, "rim": TYPES[w["type"]].rim, "ways": chain, "bridges": bridges,
+                "oneway": w["oneway"], "half": TYPES[w["type"]].half, "lights": lights & {int(r) for r in refs}, "mouths": set(mouths), "flush": flush, "rim": TYPES[w["type"]].rim, "ways": chain, "bridges": bridges,
                 "tunnels": [[float(on[a]), float(on[b])] for a, b in _runs(seg[:, 2])]}
         h = height(line, bridges, road, refs, on)
         near = np.column_stack([np.interp(at, np.arange(len(line)), line[:, k]) for k in (0, 1)])

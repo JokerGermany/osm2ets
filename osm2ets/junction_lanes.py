@@ -22,6 +22,7 @@ from shapely.geometry import LineString
 
 from .junction_shape import Mouth, Shape
 from .junctions import MAX_NODES, OPENS, barred, ends_at, lane_ramp, split, turns_at, turns_on
+from .signals import approaches
 from .street import right_of
 from .turn_lanes import exits, lane_pairs, leads
 
@@ -223,6 +224,7 @@ class Traffic:
             on = [(abs(angle(-m.out, self.nodes[i].out)), k) for k, m in enumerate(self.nodes) if k != i]
             if on and min(on)[0] < STRAIGHT:
                 self.main.add(min(on)[1])
+        self.lights = approaches(shape)
         self._stubs()
         self._connect()
         self._navigation()
@@ -414,15 +416,51 @@ class Traffic:
         off, full = best
         if off > ASIDE and not needed:
             return False
+        full, held = self._held(full, [(m.edge, -m.sign), *way])
         straight = abs(turn) < STRAIGHT
         main = (i in self.main) + (o in self.main)
         priority = 12 if main == 2 else (11 if turn > 0 else 10) if i in self.main else 6 if straight else 5 if turn > 0 else 4
         ids = [self._add(*a, *b, leads=[1 << o, 1 << lo, 1 << i, 1 << li], nav_node=o, priority=priority,
                          blinker=NO_BLINKER if straight and main != 1 else RIGHT if turn > 0 else LEFT) for a, b in zip(full, full[1:])]
+        if held:
+            self.curves[ids[held[0]]]["light"] = held[1]
         ce, cs = self.lanes[i]["in"][li], self.lanes[o]["out"][lo]
         self._chain(ce, *ids, cs)
         self.links.append((ce, i, li, o, lo, [*ids, cs]))
         return True
+
+    def _held(self, full: list, way: list) -> tuple[list, tuple | None]:
+        """Teilt den Weg an der ersten Haltlinie, über die er führt: Die Kurve dahinter trägt die Nummer der Ampel. Rückgabe: Stützstellen, (Nummer dieser Kurve,
+        Nummer der Ampel)."""
+        light = next((a for e, s in way for a in self.lights if a.band.edge is e and a.way == s), None)
+        if light is None:
+            return full, None
+        bar = light.bar
+        for k, (a, b) in enumerate(zip(full, full[1:])):
+            c, size = curve(*a, *b)
+            line = LineString(c[:, [0, 2]])
+            hit = line.intersection(bar)
+            if hit.is_empty:
+                continue
+            at = line.project(hit if hit.geom_type == "Point" else hit.centroid)
+            if at < 0.8 or line.length - at < 0.8:          # dort beginnt schon eine Kurve
+                k += at >= 0.8
+                return full, (k, light.number) if k < len(full) - 1 else None
+            fine = np.linspace(0, 1, 101)
+            p = hermite(a[0], a[1], b[0], b[1], size, fine)
+            i = int(np.clip(np.searchsorted(np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(p[:, [0, 2]], axis=0).T))]), at), 1, 99))
+            d = p[i + 1] - p[i - 1]
+            full = [*full[:k + 1], self._lift(p[i, [0, 2]], d[[0, 2]] / np.hypot(*d[[0, 2]])), *full[k + 1:]]
+            k += 1
+            while len(full) - 1 > MAX_PARTS:
+                def change(z):
+                    old = LineString(np.vstack([curve(*full[z - 1], *full[z])[0], curve(*full[z], *full[z + 1])[0]])[:, [0, 2]])
+                    return shapely.distance(old, shapely.points(curve(*full[z - 1], *full[z + 1])[0][:, [0, 2]])).max()
+                z = min((z for z in range(1, len(full) - 1) if z != k), key=change)
+                del full[z]
+                k -= z < k
+            return full, (k, light.number)
+        return full, None
 
     def _halfway(self, a, b):
         """Mitte eines Bogens von mehr als 100°."""
@@ -601,7 +639,8 @@ class Traffic:
         def r(v):
             return [round(float(x), 4) for x in v]
         return {"curves": [{"p0": r(c["p0"]), "d0": r(c["d0"]), "p1": r(c["p1"]), "d1": r(c["d1"]), "length": round(c["length"], 4), "next": c["next"],
-                            "previous": c["previous"], "leads": c["leads"], "nav_node": c["nav_node"], "blinker": c["blinker"], "priority": c["priority"]} for c in self.curves],
+                            "previous": c["previous"], "leads": c["leads"], "nav_node": c["nav_node"], "blinker": c["blinker"], "priority": c["priority"],
+                            **({"light": c["light"]} if "light" in c else {})} for c in self.curves],
                 "lanes": self.lanes, "nav_nodes": self.nav, "conflicts": [[int(c), round(float(s), 3), round(float(r_), 2), int(f)] for c, s, r_, f in self.conflicts]}
 
 

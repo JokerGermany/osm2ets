@@ -64,6 +64,7 @@ public static class Junctions
         var dir = Path.Combine(modRoot, Path.Combine(Folder.Split('/'))); var def = Path.Combine(modRoot, Path.Combine(DefFile.Split('/')));
         if (Directory.Exists(dir)) Directory.Delete(dir, true);
         if (File.Exists(def)) File.Delete(def);
+        Signals.Write(modRoot, sites.Any(s => s.Entry.Lights.Count > 0));
         if (sites.Count == 0) return;
         Directory.CreateDirectory(dir); Directory.CreateDirectory(Path.GetDirectoryName(def)!);
         var sii = new StringBuilder("SiiNunit\n{\n# Kreuzungen, erzeugt von osm2ets\n");
@@ -72,7 +73,7 @@ public static class Junctions
             string name = s.Entry.Name;
             ModelFile.Save(Path.Combine(dir, name), Model(s, materials));
             Descriptor(s).Save(Path.Combine(dir, name + ".ppd"));
-            sii.Append($"prefab_model : prefab.{s.Unit}\n{{\n\tname: \"osm2ets {name}\"\n\tmodel_desc: \"/{Folder}/{name}.pmd\"\n\tprefab_desc: \"/{Folder}/{name}.ppd\"\n\tcategory: \"osm2ets\"\n}}\n\n");
+            sii.Append($"prefab_model : prefab.{s.Unit}\n{{\n\tname: \"osm2ets {name}\"\n\tmodel_desc: \"/{Folder}/{name}.pmd\"\n\tprefab_desc: \"/{Folder}/{name}.ppd\"\n\tcategory: \"osm2ets\"\n{(s.Entry.Lights.Count > 0 ? "\tuse_semaphores: true\n" : "")}}}\n\n");
         }
         File.WriteAllText(def, sii.Append("}\n").ToString(), new UTF8Encoding(false));
     }
@@ -170,13 +171,16 @@ public static class Junctions
             {
                 Name = "c" + d.NavCurves.Count, StartPosition = s.Local(V(q.P0)), EndPosition = s.Local(V(q.P1)),
                 StartRotation = MathEx.GetNodeRotation(s.Aligned(V(q.D0))), EndRotation = MathEx.GetNodeRotation(s.Aligned(V(q.D1))), Length = (float)q.Length,
-                LeadsToNodes = ((byte)q.Leads[0], (byte)q.Leads[1], (byte)q.Leads[2], (byte)q.Leads[3]), SemaphoreId = -1, NavNodeIndex = (uint)q.NavNode,
+                LeadsToNodes = ((byte)q.Leads[0], (byte)q.Leads[1], (byte)q.Leads[2], (byte)q.Leads[3]), SemaphoreId = q.Light ?? -1, NavNodeIndex = (uint)q.NavNode,
                 AllowedVehicles = AllowedVehicles.AllVehicles, Blinker = (TruckLib.Models.Ppd.BlinkerType)q.Blinker, PriorityModifier = (Nibble)q.Priority,
             };
             foreach (int k in q.Next) c.NextLines.Add(k);
             foreach (int k in q.Previous) c.PreviousLines.Add(k);
             d.NavCurves.Add(c);
         }
+        foreach (var q in e.Lights)
+            d.Semaphores.Add(new TruckLib.Models.Ppd.Semaphore { Profile = Signals.Profile, Type = SemaphoreType.UseProfile, SemaphoreId = (uint)q.Id, Position = s.Local(V(q.Position)),
+                                             Rotation = MathEx.GetNodeRotation(s.Aligned(V(q.Direction))), Intervals = new(15, 2, 23, 2) });
         foreach (var q in e.NavNodes)
         {
             var c = new NavNode { Type = q.Type == "physical" ? NavNodeType.PhysicalNode : NavNodeType.AiNode, Index = (ushort)q.Index };
@@ -216,6 +220,7 @@ public static class Junctions
             var pf = Prefab.Add(map, s.At, s.Unit, Descriptor(s), new TruckLib.Models.Model(), s.Turn);
             (pf.Look, pf.Variant, pf.ViewDistance) = ("default", "default", 1400);
             if (s.Entry.Closed) pf.AiVehicles = false;
+            if (s.Entry.Lights.Count > 0) pf.SemaphoreProfile = Signals.Profile;
             if (s.Entry.Origin != 0) pf.ChangeOrigin((ushort)s.Entry.Origin);
             for (int i = 0; i < s.Entry.Nodes.Count; i++)
             {

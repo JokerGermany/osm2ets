@@ -92,7 +92,8 @@ into the junction, road or neighbouring junction, edge of the terrain), `rim`, `
 - Six arms with traffic per prefab. With more, the least important ones touch the surface but have no connection.
 - Four curves after and before each curve and at most 176 conflicts, as in the prefabs of the game. In large junctions some movements are therefore missing; every arm can
   still be entered and left.
-- No traffic lights, signs or stop lines yet. Hatching needs `turn:lanes` (behind a left-turn lane) or two one-way roads that part or join; there is none where a left-turn lane begins. Kerbs and sidewalks are missing too, as on the roads.
+- No signs yet, and stop lines only at traffic lights. Traffic lights have two phases, the main road and the roads that cross it; whoever turns left waits for the oncoming
+  traffic. They need `highway=traffic_signals` at the junction or up to 30 m in front of it; lights for pedestrians only are left out. Hatching needs `turn:lanes` (behind a left-turn lane) or two one-way roads that part or join; there is none where a left-turn lane begins. Kerbs and sidewalks are missing too, as on the roads.
 - A junction on a bridge has no superstructure; a stream below it runs in a culvert.
 - Without `turn:lanes` the use of the lanes follows from their position. At most 12 lanes per direction. Four connections per lane, as above.
 - Where a road has more lanes than any template of the game, it consists of junction prefabs. On bridges and in tunnels (`osm2ets/spans.py`) they have neither verge nor

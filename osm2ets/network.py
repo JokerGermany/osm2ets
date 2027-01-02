@@ -18,9 +18,10 @@ from shapely.ops import unary_union
 
 from .junction_lanes import Traffic
 from .junction_map import map_points
-from .junction_shape import Shape
+from .junction_shape import LIFT, Shape
 from .junctions import MIN_ROAD, Edge, Junction, _edges, _links, find_junctions, parts
 from .road_types import MIRROR, NEAREST, TYPES
+from .signals import bars, poles
 
 log = logging.getLogger(__name__)
 
@@ -371,7 +372,7 @@ def _junction(j: Junction, shape: Shape, traffic: Traffic, pieces: list, direct:
                                          for edge, s in ((shape.mouths[i].edge, shape.mouths[i].sign) for i in loose)], local)})
     meshes = {}
     shape.find_hatches(traffic.ways())
-    for name, mesh in {**shape.pavement(), **shape.edges(), "line": shape.lines(), "arrow": _both(shape.arrows(), shape.hatch()), "crumble": shape.crumble(), "tracks": shape.tracks(traffic.ways())}.items():
+    for name, mesh in {**shape.pavement(), **shape.edges(), "line": shape.lines(), "arrow": _both(_both(shape.arrows(), shape.hatch()), bars(shape, traffic.lights, LIFT)), "crumble": shape.crumble(), "tracks": shape.tracks(traffic.ways())}.items():
         if mesh is None or not len(mesh[1]) or j.span and name in ("verge", "earth_verge", "edge", "gravel_edge"):
             continue
         v, t = mesh
@@ -388,6 +389,7 @@ def _junction(j: Junction, shape: Shape, traffic: Traffic, pieces: list, direct:
     lanes = traffic.entry()
     for c in lanes["curves"]:
         c["p0"], c["p1"] = (local(c[k]) for k in ("p0", "p1"))
+    lights = [{**q, "position": local(q["position"])} for q in poles(shape, traffic.lights)]
     points = [{**q, "position": local(q["position"])} for q in map_points(shape, traffic.nodes, places)]
     if j.span:                                   # auf Brücken und in Tunneln schließt kein Gelände an
         for n in nodes:
@@ -395,4 +397,4 @@ def _junction(j: Junction, shape: Shape, traffic: Traffic, pieces: list, direct:
             n.pop("gaps", None)
     area = unary_union([shape.polygon, *parts(Polygon(ring[:, [0, 2]]).buffer(0))])
     return {"name": _name(j.nodes, names), "osm": sorted(int(n) for n in j.nodes if n >= 0), "centre": centre.tolist(), "origin": origin, "closed": all(bool(edges_[k].street.road.get("closed")) for edges_ in (shape.edges_,) for k, _ in j.arms), "nodes": nodes,
-            "rim": np.round(ring, 3).tolist(), "meshes": meshes, **lanes, "map_points": points, "area": area, **({"span": j.span[2]} if j.span else {})}
+            "rim": np.round(ring, 3).tolist(), "meshes": meshes, **lanes, "map_points": points, "area": area, **({"lights": lights} if lights else {}), **({"span": j.span[2]} if j.span else {})}

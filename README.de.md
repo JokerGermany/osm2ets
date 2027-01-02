@@ -16,7 +16,7 @@ flowchart LR
 
 ## Stand (Januar 2027) – bitte zuerst lesen
 
-**Neuanfang: Dieser Stand erzeugt die Landschaft und die Straßen der Stufe L1 (Autobahnen) mit ihren Kreuzungen.** Ampeln, Schilder, Depots,
+**Neuanfang: Dieser Stand erzeugt die Landschaft und die Straßen der Stufe L1 (Autobahnen) mit ihren Kreuzungen und Ampeln.** Schilder, Depots,
 Gebäude und Gleise fehlen noch und werden Schritt für Schritt neu aufgebaut. Der frühere Generator liegt im Branch `old`.
 
 | Teil | aus OSM bzw. Höhenmodell |

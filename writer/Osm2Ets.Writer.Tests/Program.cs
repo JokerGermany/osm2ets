@@ -893,8 +893,12 @@ static void JunctionFiles()
             Check(d.Nodes.Count == e.Nodes.Count && d.Nodes[e.Origin].Position == Vector3.Zero && d.Nodes[e.Origin].Direction == -Vector3.UnitZ, "Ursprung");
             Check(d.NavCurves.Count == e.Curves.Count && d.NavCurves.Select((c, i) => (c, i)).All(c => c.c.NextLines.All(k => d.NavCurves[k].PreviousLines.Contains(c.i) && Vector3.Distance(d.NavCurves[k].StartPosition, c.c.EndPosition) < 0.01f)), "Fahrlinien");
             Check(d.NavNodes.Count == e.NavNodes.Count && d.Intersections.Count == e.Conflicts.Count && d.MapPoints.Count == e.MapPoints.Count, "Navigation");
+            Check(d.NavCurves.Zip(e.Curves).All(c => c.First.SemaphoreId == (c.Second.Light ?? -1)) && d.Semaphores.Count == e.Lights.Count && def.Contains($"{s.Entry.Name}.ppd\"\n\tcategory: \"osm2ets\"\n\tuse_semaphores: true") == e.Lights.Count > 0
+                  && d.Semaphores.Zip(e.Lights).All(q => q.First.SemaphoreId == q.Second.Id && Vector3.Distance(s.At + Vector3.Transform(q.First.Position, s.Turn), s.World(new((float)q.Second.Position[0], (float)q.Second.Position[1], (float)q.Second.Position[2]))) < 0.01f
+                  && Vector3.Distance(Vector3.Transform(Vector3.Transform(-Vector3.UnitZ, q.First.Rotation), s.Turn), new((float)q.Second.Direction[0], (float)q.Second.Direction[1], (float)q.Second.Direction[2])) < 0.05f), "Ampeln");
             Check(d.Nodes.Zip(e.Nodes).All(n => n.First.TerrainPoints[0].Count == n.Second.Terrain.Count), "Geländekante");
         }
+        Check(sites.Sum(s => s.Entry.Lights.Count) > 2 && File.ReadAllText(Path.Combine(root, Signals.ProfileFile)).Contains("tr_sem_prof.o2_2ph") && File.Exists(Path.Combine(root, Signals.ModelFile)), "Profil der Ampeln");
         // Die Materialien des Spiels stehen in den Modellen der Straßenvorlagen; fehlt eins, gelten die eingebauten
         byte[] Template(params string[] names)
         {
@@ -905,7 +909,7 @@ static void JunctionFiles()
         Check(Materials.Find(Game) == new Materials("asphalt", "line", "verge", "edge", "gravel", "fringe", "net", "mud", "soil", "3"), "Materialien des Spiels");
         Check(Materials.Find(p => p.Contains("shoulder") ? null : Game(p)) is null && Materials.Find(_ => Template("nur", "zwei")) is null, "fehlendes Modell nicht bemerkt");
         Junctions.Write(root, [], m);
-        Check(!Directory.Exists(dir) && !File.Exists(Path.Combine(root, "def", "world", "prefab.osm2ets.sii")), "Dateien eines früheren Laufs");
+        Check(!Directory.Exists(dir) && !File.Exists(Path.Combine(root, "def", "world", "prefab.osm2ets.sii")) && !File.Exists(Path.Combine(root, Signals.ProfileFile)), "Dateien eines früheren Laufs");
     }
     finally { Directory.Delete(root, true); }
 }

@@ -185,6 +185,7 @@ public sealed class JunctionEntry
     /// <summary>Netze: asphalt, gravel, earth, verge und earth_verge (Bankett), edge und gravel_edge (ausgefranster Rand), line (Linien), arrow (Abbiegepfeile), crumble (Bruchkante des Asphalts), tracks (Schmutzspuren).</summary>
     public Dictionary<string, MeshEntry> Meshes { get; set; } = [];
     public List<JunctionCurveEntry> Curves { get; set; } = [];
+    public List<LightEntry> Lights { get; set; } = [];
     /// <summary>Je Knoten die Kurven der Spuren hinein und hinaus, von links nach rechts.</summary>
     public List<JunctionLanesEntry> Lanes { get; set; } = [];
     public List<NavNodeEntry> NavNodes { get; set; } = [];
@@ -230,6 +231,14 @@ public sealed class MeshEntry
     public int[]? Nodes { get; set; }
 }
 
+/// <summary>Mast einer Ampel: Nummer (Signals.cs), Ort und Richtung der Fahrt dort.</summary>
+public sealed class LightEntry
+{
+    public int Id { get; set; }
+    public double[] Position { get; set; } = [0, 0, 0];
+    public double[] Direction { get; set; } = [0, 0, 1];
+}
+
 /// <summary>Fahrlinie: Hermite-Kurve mit Tangenten von der Länge der Kurve.</summary>
 public sealed class JunctionCurveEntry
 {
@@ -245,6 +254,8 @@ public sealed class JunctionCurveEntry
     public int NavNode { get; set; }
     public int Blinker { get; set; }
     public int Priority { get; set; }
+    /// <summary>Nummer der Ampel, an deren Haltlinie sie beginnt.</summary>
+    public int? Light { get; set; }
 }
 
 public sealed class JunctionLanesEntry

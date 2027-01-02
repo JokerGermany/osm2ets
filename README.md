@@ -17,7 +17,7 @@ flowchart LR
 ## Status (January 2027) – please read first
 
 **Fresh start: this version generates the landscape and the roads of level L1 (motorways) with their junctions.**
-Traffic lights, signs, depots, buildings and railway tracks are still missing and are being rebuilt step by step. The previous generator is in the branch
+Signs, depots, buildings and railway tracks are still missing and are being rebuilt step by step. The previous generator is in the branch
 `old`.
 
 | Part | from OSM or the elevation model |
