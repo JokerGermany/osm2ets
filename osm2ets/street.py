@@ -99,6 +99,11 @@ class Street(Curve):
         laps = (0.0, self.total) if self.closed else (0.0,)
         bridges, tunnels = ([[max(u + lap, a) - a, min(v + lap, b) - a] for lap in laps for u, v in self.road.get(k, ())] for k in ("bridges", "tunnels"))
         points = [q for lap in laps for q, s in zip(self.road["points"], self.road["on"]) if a - 0.01 <= s + lap <= b + 0.01]
+        # bündig an der Kante einer anderen Straße (roads._square): kein freies Ende, das Gelände bleibt darunter
+        flush = self.road.get("flush") or (False, False)
+        ends = [{"direction": [round(float(v), 5) for v in d / np.linalg.norm(d)]} if on else None
+                for on, d in zip((flush[0] and a <= 0 and not self.closed, flush[1] and b >= self.total and not self.closed), self.at([a, b])[1])]
+        start, end = start or ends[0], end or ends[1]
         return {**{k: self.road[k] for k in ("osm", "highway", "ref", "lanes", "oneway", "half", "ways")}, "closed": bool(self.road.get("closed")), "type": self.name_at(((a + b) / 2) % (self.total + 1e-9)),
                 "line": [[round(float(v), 3) for v in q] for q in p], "bridges": [[round(float(u), 2), round(float(v), 2)] for u, v in bridges if v - u > 0.05],
                 "tunnels": [self._tunnel(a, round(float(u), 2), round(float(v), 2)) for u, v in tunnels if v - u > 0.05],

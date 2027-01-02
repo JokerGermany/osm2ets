@@ -79,7 +79,8 @@ MEETS = 0.45             # so steil trifft eine Straße mindestens auf einen Weg
 ZONE = 3.0               # so weit neben der anderen Fahrbahn gilt die volle lichte Höhe (Spielmeter)
 LIFT = 0.02              # so viel liegt ein Weg an der Fahrbahn, an der er endet, über dem Bankett (Spielmeter)
 ALONG, ASIDE = 8.0, 1.2  # liegt ein Weg länger mit einer Kante auf der Fahrbahn, endet er schon an ihrem Bankett; so weit rückt er von ihr ab, damit sein Bankett nicht auf ihr liegt
-UNDER, FADE = 7.0, 25.0  # so weit beiderseits des Endes einer Straße liegt ein durchlaufender Weg knapp unter ihr, auf so vielen Metern kehrt er auf seine Höhe zurück
+UNDER, FADE = 3.5, 25.0  # so weit beiderseits des Endes einer Straße liegt ein durchlaufender Weg knapp unter ihr, auf so vielen Metern kehrt er auf seine Höhe zurück
+LEVEL = 1.8              # so weit neben einer Straße hält das Gelände deren Höhe (Writer: Flat), ein Weg, der dort endet, ebenso
 SWING = (6.0, 8.0, 11.0, 15.0)   # auf so viel Metern schwenkt er davor ein, bis er rechtwinklig auf ihre Kante trifft
 LANDING = 5.0            # so weit liegt eine Brücke, an die ein schmaler Weg stößt, am Ende auf dem Boden auf (Echtmeter)
 HELD = 25.0              # so weit vor einer Brücke drückt eine Straße daneben den Weg nicht hinab (Echtmeter)
@@ -590,11 +591,16 @@ def _meets(w: dict, r) -> bool:
     return not isinstance(r, Area) and TYPES[w["type"]].drive and TYPES[r.road["type"]].drive
 
 
+def _paths(w: dict, r) -> bool:
+    """Sind beide Wege, auf denen niemand fährt? Dann endet der später gebaute an der Kante des anderen."""
+    return isinstance(r, Street) and not TYPES[w["type"]].drive and not TYPES[r.road["type"]].drive
+
+
 def _snapped(p: np.ndarray, refs: np.ndarray, way: dict, built: list) -> np.ndarray:
     """Gemeinsame Knoten auf die glatte Linie der schon gebauten Straße legen."""
     p = p.copy()
     for i, ref in enumerate(refs):
-        r = next((r for r in built if int(ref) in r.refs and _meets(way, r)), None)
+        r = next((r for r in built if int(ref) in r.refs and (_meets(way, r) or _paths(way, r))), None)
         if r is not None:
             p[i] = r.at(r.refs[int(ref)][0])[0][0, [0, 2]]
     return p
@@ -771,7 +777,7 @@ def _paved(built: list, line: np.ndarray):
     """Abfrage, ob Punkte nahe der Linie auf einer Fahrbahn liegen; in einer Kreuzung zählt deren Form, nicht die der Straßen."""
     near = [r for r in built if r.touches(line, 3.0)]
     areas = [(r, r.polygon.buffer(-SHOULDER)) for r in near if isinstance(r, Area)]
-    streets = [r for r in near if isinstance(r, Street) and TYPES[r.road["type"]].drive]
+    streets = [r for r in near if isinstance(r, Street)]
 
     def on(q: np.ndarray) -> np.ndarray:
         res, inside = np.zeros(len(q), bool), np.zeros(len(q), bool)
@@ -1133,8 +1139,11 @@ def _under(line: np.ndarray, h: np.ndarray, refs: np.ndarray, on: np.ndarray, bu
             d = r.x[k] - r.x[n]
             d = d / max(np.hypot(*d), 1e-9)
             plane = r.y[k] + (r.y[k] - r.y[n]) / max(np.hypot(*(r.x[k] - r.x[n])), 1e-9) * np.clip((line - r.x[k]) @ d, -UNDER, UNDER) - LIFT
-            u = np.clip((np.abs(s - at) - UNDER) / FADE, 0, 1)
-            h = h + (plane - h) * (1 - u * u * (3 - 2 * u))
+            fade = np.clip(np.where(s < at, at, s[-1] - at) - UNDER, 1.0, FADE)         # an seinen Enden schließt er an etwas anderes an
+            u = np.clip((np.abs(s - at) - UNDER) / np.where(fade < FADE, np.maximum(fade - LEVEL, 1.0), FADE), 0, 1)
+            part = 1 - np.where(fade < FADE, u, u * u * (3 - 2 * u))                     # auf kurzer Strecke gleichmäßig steigend
+            ends = np.where(s < at, h[0], h[-1])
+            h = np.where(fade < FADE, plane * part + ends * (1 - part), h + (plane - h) * part)
     return h
 
 
@@ -1221,6 +1230,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
         line, at = smooth_line(q, wave / sh)
         if square and not seg[:, [0, 2]].any():
             line = _beside_road(line, TYPES[w["type"]], [r for r in reversed(built) if r.touches(line, 5.0)], moves)
+        flush = [False, False]
         for k in (0, -1):
             under = int(refs[k]) in mouths                    # eine Straße an einem Weg, der an ihrem Ende durchläuft
             if (under or square and square[k]) and not seg[k, 0] and not seg[k, 2]:           # rechtwinklig an die Kante, an der sie endet
@@ -1231,6 +1241,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
                 else:
                     new = _square(old, _paved(built, np.vstack([old[-3:], old[-1] + [[4, 4], [-4, -4]]])), TYPES[w["type"]])
                 if new is not old:
+                    flush[k] = True
                     on_ = np.interp(at, np.arange(len(line)), way)
                     line = new[::-1] if k == 0 else new
                     grown = _length(line)
@@ -1246,7 +1257,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
                     b[0] += LANDING / sh * (np.hypot(*(line[0] - x)) < 1 and b[0] < 1)
                     b[1] -= LANDING / sh * (np.hypot(*(line[-1] - x)) < 1 and b[1] > s[-1] - 1)
         road = {"chain": number, "osm": [c["id"] for c in chain], "highway": w["highway"], "ref": w["ref"], "type": w["type"], "lanes": w["lanes"], "closed": w["closed"],
-                "oneway": w["oneway"], "half": TYPES[w["type"]].half, "mouths": set(mouths), "rim": TYPES[w["type"]].rim, "ways": chain, "bridges": bridges,
+                "oneway": w["oneway"], "half": TYPES[w["type"]].half, "mouths": set(mouths), "flush": flush, "rim": TYPES[w["type"]].rim, "ways": chain, "bridges": bridges,
                 "tunnels": [[float(on[a]), float(on[b])] for a, b in _runs(seg[:, 2])]}
         h = height(line, bridges, road, refs, on)
         near = np.column_stack([np.interp(at, np.arange(len(line)), line[:, k]) for k in (0, 1)])

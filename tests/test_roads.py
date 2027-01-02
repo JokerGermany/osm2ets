@@ -278,6 +278,23 @@ def test_path_ends_flush_with_the_asphalt(tmp_path, profile):
         assert every.min() > 2.35 and end.max() < 2.6                          # Fahrbahn 2,4 m breit je Seite
 
 
+def test_paths_join_each_other(tmp_path, profile):
+    """Mündet ein Weg in einen anderen, endet er an dessen Kante, auch schräg und wenn dieser dort einen Knick hat, auf gleicher Höhe."""
+    from shapely import LineString, Point
+    nodes = {1: pt(-150, 0), 2: pt(0, 0), 3: pt(120, 60), 4: pt(40, -140), 5: pt(-80, 0), 6: pt(-140, 110)}
+    for first, second in (("asphalt", "asphalt"), ("asphalt", "ground"), ("ground", "ground")):
+        m = _build(tmp_path, profile, nodes, [(1, [1, 5, 2, 3], {"highway": "cycleway", "surface": first}), (2, [2, 4], {"highway": "path", "surface": second}), (3, [5, 6], {"highway": "path", "surface": second})])
+        (main,) = _by(m, 1)
+        c = Curve(np.array(main["line"]))
+        x = c.at(np.arange(0, c.total, 0.1))[0]
+        for i in (2, 3):
+            (r,) = _by(m, i)
+            e = min((r["line"][0], r["line"][-1]), key=lambda q: LineString(x[:, [0, 2]]).distance(Point(q[0], q[2])))
+            far = np.hypot(*(x - e)[:, [0, 2]].T)
+            assert (r["start"] is None) != (r["end"] is None)                  # am anderen Ende ist er frei
+            assert -0.05 < far.min() - TYPES[main["type"]].left < 0.35 and abs(x[far.argmin(), 1] - e[1]) < 0.06
+
+
 def test_path_runs_on_where_a_road_ends_at_it(tmp_path, profile):
     """Endet eine Straße an einem Weg, läuft er ohne Lücke durch; sie schwenkt ein, endet rechtwinklig an seinem Rand und liegt knapp über ihm.
     Kommt noch eine Straße dazu, gilt das nicht."""
