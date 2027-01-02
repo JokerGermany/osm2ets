@@ -32,7 +32,7 @@ The method and the first code for it (grouping, cutting, permitted movements, co
    `type=restriction` relations (`no_*`, `only_*`, via node or via ways) are followed along the inner roads. No lane is left without a connection,
    since a dead lane stops the traffic behind it.
    Where a middle lane leads to both branches of a fork, no line lies in it until it has split, the wide dashes
-   beside the exit lane run straight on along the left branch up to the nose, the lane line of the right branch starts where it has room, and the asphalt keeps the picture of the motorway up to the
+   beside the exit lane run straight on along the left branch up to the nose, the lane line of the right branch starts where it parts from them, and the asphalt keeps the picture of the motorway up to the
    ends of the prefab.
    Behind the nose of a fork the two edge lines run on until they meet, unless there is a hatched area.
    Service roads that meet a motorway (emergency and maintenance access) join its surface, but without driving lines: only slip roads carry

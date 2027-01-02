@@ -33,6 +33,7 @@ NEAR, CORNER = 3.0, 40.0  # so weit liegen Randlinien höchstens vom Rand; so la
 # Sperrflächen: halbe Breite der Fahrspur daneben, kleinste Fläche (m²), Streifen: Breite, Abstand von Mitte zu Mitte (m), Winkel zur Fahrtrichtung (Grad), gemessen
 # an „ger r2-1 no offset to r2 no offset x r2 t“; Keil nur zwischen Fahrbahnen, deren Richtung so wenig abweicht (Kosinus)
 LANE, LEAST, BAR, PERIOD, SLANT, WEDGE = 2.2, 10.0, 1.0, 3.5, 28.0, 0.85
+PARTED = 1.0             # so weit neben der breiten Strichlinie einer Gabelung beginnt die Leitlinie des anderen Asts (m)
 ARROWS = (4.5, 20.0)     # so weit vor der Kreuzung liegt die Mitte der Abbiegepfeile (m)
 DECAL, LIFT = 0.16, 0.01           # halbe Breite des ausgefransten Rands, so viel liegen er und die Linien über der Fahrbahn
 # Lage des Belags im Bild: (Abstand von der Mitte, u), dazwischen linear; längs Kacheln je Meter. Gemessen an den deutschen Modellen
@@ -884,8 +885,8 @@ class Shape:
                         # die breite Strichlinie neben der Ausfahrspur läuft geradeaus weiter, am Rand des linken Asts
                         leads = b.fork[0] < 0 if any(d == EXIT for t in b.taper.values() if t.fork for *_, d in TYPES[t.other].lines) else b.edge.number < o.edge.number
                         if not solid:
-                            if not leads and closed is None:     # die Leitlinie des anderen Asts beginnt, wo neben ihr Platz ist
-                                show &= ~(np.abs(side - (lo if o.fork[0] > 0 else hi)) < LANE)
+                            if not leads and closed is None:     # die Leitlinie des anderen Asts beginnt, wo sie sich von ihr löst
+                                show &= ~(np.abs(side - (lo if o.fork[0] > 0 else hi)) < PARTED)
                             continue
                         if x0 * b.fork[0] < 0 and not inner:
                             node = next(b.edge.s0 if way > 0 else b.edge.s1 for (k, way), t in b.taper.items() if k == b.number and t.fork)

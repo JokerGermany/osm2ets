@@ -333,9 +333,9 @@ def test_middle_lane_leads_to_both_ramps():
     at = np.arange(0.0, 75.0, 0.25)                                            # die breite Strichlinie läuft am Knoten vorbei geradeaus weiter
     on = shapely.contains_xy(white, at, np.full(len(at), 4.5))
     assert 0.45 < on.mean() < 0.65 and max(np.diff(at[on])) < 4.2              # 4 m Strich, 3,5 m Lücke
-    p = right.at(np.arange(2.0, 200.0, 0.25))[0]                               # die Leitlinie des rechten Asts beginnt, wo er eine eigene linke Spur bekommt
+    p = right.at(np.arange(2.0, 200.0, 0.25))[0]                               # die Leitlinie des rechten Asts beginnt, wo sie sich von ihr löst
     on = shapely.contains_xy(white, p[:, 0], p[:, 2]) & (p[:, 2] > 5.0)
-    assert 6.5 < p[on][0, 2] < 9.5
+    assert 5.3 < p[on][0, 2] < 6.8
     q = j["meshes"]["asphalt"]
     v = np.array(q["vertices"]).reshape(-1, q["stride"])
     x = v[:, [0, 2]] + c
