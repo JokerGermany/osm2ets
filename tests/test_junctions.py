@@ -449,6 +449,20 @@ def test_inner_lane_follows_the_arrows():
     assert Traffic._inner_lane(here, 1, [(behind, 1)], 0, left) == b       # kein Weg nach links: auf die Spur, die weiterführt
 
 
+def test_arrows_belong_to_the_first_way_off():
+    """Hinter der Kreuzung geht es noch einmal nach links: Dorthin fährt man erst geradeaus, die Linksabbiegespur gehört der ersten Straße."""
+    left, on = (frozenset({k}) for k in ("left", "through"))
+    main = street(1, [(-150, 0), (0, 0)], [1, 0], "one_two")
+    main.road["turns"] = [[0.0, 150.0, ((left, on), None)]]
+    _, js = connect_streets([main, street(2, [(0, 0), (22, 0), (150, 0)], [0, 5, 2], "country"), street(3, [(0, 0), (40, -60), (40, -150)], [0, 6, 3], "country"),
+                             street(4, [(22, 0), (22, 120)], [5, 4], "narrow"), street(7, [(0, 0), (0, 120)], [0, 8], "narrow"), street(9, [(22, 0), (24, -18), (70, -18)], [5, 9, 10], "narrow")], {})
+    j = max(js, key=lambda j: len(j["nodes"]))
+    at = [(np.array(n["position"]) + j["centre"])[[0, 2]] for n in j["nodes"]]
+    west, north, second = min(range(len(at)), key=lambda k: at[k][0]), min(range(len(at)), key=lambda k: at[k][1]), min(range(len(at)), key=lambda k: np.hypot(*(at[k] - [50, -18])))
+    lane = {o: {bool(p[0, 2] + j["centre"][2] < 2) for i, k, p in paths(j) if (i, k) == (west, o)} for o in (north, second)}
+    assert len({west, north, second}) == 3 and lane == {north: {True}, second: {False}}
+
+
 def test_traffic_turns_round_on_a_loop():
     """Am Ende der Zufahrt liegt eine Schleife in einer Richtung: Der Verkehr fährt um sie herum, statt an ihr zu wenden."""
     loop = [(18 * math.sin(a), 22 + 18 * math.cos(a)) for a in np.linspace(0, 2 * math.pi, 40)]

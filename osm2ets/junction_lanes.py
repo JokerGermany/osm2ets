@@ -36,6 +36,7 @@ OFF, STEEP = 0.05, 0.04             # größte Abweichung einer Kurve von der Sp
 ASIDE = 0.3                         # so weit neben der Fahrbahn (m) lässt eine Verbindung sich verschmerzen
 MAX_CONFLICTS = 176                 # mehr Kreuzungspunkte hat kein Prefab des Spiels
 AWAY, ONWARD = 8.0, 20.0            # so weit hinter dem Knoten zählt die Richtung, in die man abbiegt (m); bis zu diesem Winkel geht es auf der Straße weiter (Grad)
+LATER = 10.0                 # so viel weiter hinten liegt ein zweiter Abzweig mindestens (m)
 NO_BLINKER, RIGHT, LEFT = 0, 2, 4   # Werte wie in der .ppd
 
 
@@ -515,17 +516,17 @@ class Traffic:
         return pairs
 
     def _departure(self, i: int, o: int, way: list) -> tuple:
-        """Wo ein Weg die Straße verlässt, auf der er ankommt: (Winkel dort, Straße, auf die er abbiegt). Ihre Richtung am anderen Ende der Kreuzung sagt nichts
+        """Wo ein Weg die Straße verlässt, auf der er ankommt: (Winkel dort, Straße, auf die er abbiegt, Weg bis dorthin). Ihre Richtung am anderen Ende der Kreuzung sagt nichts
         darüber, in welche die Pfeile zeigen."""
         m, n = self.nodes[i], self.nodes[o]
-        here = m.edge, -m.sign
+        here, far = (m.edge, -m.sign), 0.0
         for e, s in [*way, (n.edge, n.sign)]:
             ahead = -here[0].out(-here[1], 0.0)[1][0, [0, 2]]
             g = angle(ahead, e.out(s, min(AWAY, e.length))[1][0, [0, 2]])
             if e.street is not here[0].street and abs(g) > ONWARD:
-                return g, id(e.street)
-            here = e, s
-        return 0.0 if n.edge.street is m.edge.street else angle(-m.out, n.out), id(n.edge.street)
+                return g, id(e.street), far
+            here, far = (e, s), far + e.length
+        return 0.0 if n.edge.street is m.edge.street else angle(-m.out, n.out), id(n.edge.street), far
 
     def _connect(self) -> None:
         ways, n = Ways(self.shape), range(len(self.nodes))
@@ -541,7 +542,14 @@ class Traffic:
             lanes = self.turns(i)
             if lanes is not None and len(go) > 1:                # turn:lanes: jede Spur nur dorthin, wohin sie zeigt
                 leave = {o: self._departure(i, o, path[i, o]) for _, o in go}
-                to = exits(lanes, {o: g for o, (g, _) in leave.items()})
+                # Die Pfeile gelten dem ersten Abzweig einer Seite; wer erst dahinter abbiegt, fährt hier geradeaus
+                late = [o for o, (g, street, far) in leave.items() if any(x * g > 0 and min(abs(x), abs(g)) > ONWARD and near < far - LATER and other != street
+                                                                          for x, other, near in leave.values())]
+                on = [li for li, lane in enumerate(lanes) if leads(lane, 0.0)]
+                late = late if on else []
+                to = exits(lanes, {o: g for o, (g, *_) in leave.items() if o not in late})
+                to.update({o: on for o in late})
+                leave.update({o: (0.0, *leave[o][1:]) for o in late})
                 for o in [o for o in leave if o not in to]:      # wer auf derselben Straße abbiegt und erst dahinter woandershin fährt
                     to.update({o: to[x] for x in list(to) if leave[x][1] == leave[o][1]})
                 served = {li for v in to.values() for li in v}
