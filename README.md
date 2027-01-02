@@ -160,6 +160,8 @@ The same rules for all roads, without special cases:
   roads), `ger2`/`ger2a` (ramps and one-way roads of these classes with one lane), `ger9` (with two), `ger4` (all smaller ones),
   `blke27` (gravel) and `ger37` (earth and grass tracks, `grade5`). Two-way roads follow `lanes:forward` and
   `lanes:backward`: `ger25` (1+2), `ger24` (2+1) and `ger29` (2+2, also for `lanes=4`).
+  Left-turn lanes lie on the OSM line, the through lanes of both directions beside it, so they run straight through a junction even where the
+  left-turn lanes of both directions face each other. Right-turn lanes come outside. Without `turn:lanes` the line is the middle of the road.
   Roads with more lanes than any template consist of our own junction prefabs, whatever their number. `turn:lanes` decides which lane leads
   where and paints the arrows. Behind left-turn lanes and in the gores of ramps there is hatching. On bridges they get a concrete deck of their own, in tunnels a tube, each as wide as the road.
 - **Foot and cycle paths**: paved ones 3 m wide (`un11_sw`), others as an earth trail 1.2 m wide (`look29`); not on the map or in the

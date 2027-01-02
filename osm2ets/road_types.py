@@ -33,6 +33,7 @@ class RoadType:
     rim: float = 1.0                    # Breite des Banketts
     material: str = ""                  # Belag einer Vorlage alter Bauart (road_material.sii)
     deck: str = ""                      # Straßentyp auf Brücken, wenn die Vorlage keinen Überbau hat
+    divider: float = 0.0                # Lage der Grenze zwischen beiden Richtungen
 
     @property
     def drive(self) -> bool:
@@ -78,14 +79,19 @@ WIDE, MOST = 4.75, 12    # Breite eines Fahrstreifens mehrspuriger Straßen mit 
 _NUMBER = ("", "one", "two", *map(str, range(3, MOST + 1)))
 
 
-def _both(ahead: int, back: int, template: str = "") -> RoadType:
+def _both(ahead: int, back: int, middle: int, template: str = "") -> RoadType:
     """Mehr als zwei Spuren mit Gegenverkehr, gemessen an den Knoten der Kreuzungen mit „1 plus 2“ und „2 no offset“: Die Linie der Vorlage liegt
-    zwischen den Richtungen, zusätzliche Spuren kommen außen dazu. Ohne Vorlage liegen sie in der Mitte ihres Streifens."""
+    zwischen den Richtungen. Ohne Vorlage liegen die Spuren in der Mitte ihres Streifens. ``middle``: So viele Spuren (Linksabbieger) liegen zwischen den
+    durchgehenden beider Richtungen, die der Gegenrichtung zählen negativ. Ihre Mitte liegt auf der OSM-Linie, die durchgehenden bleiben daneben in ihrer
+    Flucht, auch wo ihnen hinter einer Kreuzung die Linksabbieger der anderen Richtung gegenüberliegen."""
+    shift = WIDE * middle / 2                # so weit links der OSM-Linie liegt die Grenze zwischen den Richtungen
+
     def centres(n):
         return tuple(4.5 * i + 2.25 if template else WIDE * (i + 0.5) for i in range(n))
     lines = ((0.0, 0.15, WARN), *((WIDE * i, 0.15, LANE) for i in range(1, ahead)), *((-WIDE * i, 0.15, LANE) for i in range(1, back)),
              (0.2 - WIDE * back, 0.3, SOLID), (WIDE * ahead - 0.2, 0.3, SOLID))
-    return RoadType(template, WIDE * back, WIDE * ahead, centres(ahead), tuple(-x for x in centres(back)), corner=12, variant="default", lines=lines)
+    return RoadType(template, WIDE * back + shift, WIDE * ahead - shift, tuple(x - shift for x in centres(ahead)), tuple(-x - shift for x in centres(back)),
+                    centre=shift if template else 0.0, corner=12, variant="default", lines=tuple((x - shift, w, d) for x, w, d in lines), divider=-shift)
 
 
 def _oneway(through: int, extra: int) -> RoadType:
@@ -96,18 +102,21 @@ def _oneway(through: int, extra: int) -> RoadType:
                     lines=(*((4.5 * i - 2.25 * through, 0.15, LANE) for i in range(1, n)), (0.2 - left, 0.3, SOLID), (right - 0.2, 0.3, SOLID)))
 
 
-# nach Spuren in und gegen die Richtung des Wegs; die Namen nennen wie die Vorlagen zuerst die linken
-BOTH = {(a, b): f"{_NUMBER[b]}_{_NUMBER[a]}" for a in range(1, MOST + 1) for b in range(1, MOST + 1) if a + b > 2}
+# nach Spuren in und gegen die Richtung des Wegs und denen in der Mitte (_both); die Namen nennen wie die Vorlagen zuerst die linken. Ohne Zusatz liegt
+# die OSM-Linie in der Mitte der Fahrbahn
+BOTH = {(a, b, m): f"{_NUMBER[b]}_{_NUMBER[a]}" + (f"_m{m}" if m != a - b else "")
+        for a in range(1, MOST + 1) for b in range(1, MOST + 1) if a + b > 2 for m in range(1 - b, a)}
+MANY = frozenset(BOTH.values())
 _TEMPLATES = {(2, 1): "ger25", (1, 2): "ger24", (2, 2): "ger29"}
-TYPES.update({name: _both(*n, _TEMPLATES.get(n, "")) for n, name in BOTH.items()})
+TYPES.update({name: _both(*n, _TEMPLATES.get(n[:2], "")) for n, name in BOTH.items()})
 ONEWAY = {(n, k): f"oneway{n}" + (f"x{k}" if k else "") for n in range(1, MOST + 1) for k in range(5) if n > 2 or k}
 TYPES.update({name: _oneway(*n) for n, name in ONEWAY.items()})
 # durchgehende Spuren und Ein- oder Ausfädelspuren rechts davon
 MOTORWAY = {(n, k): f"motorway{n}" + ("" if not k else "x" if k == 1 else f"x{k}") for n in range(2, MOST + 1) for k in range(5)}
 TYPES.update({name: _motorway(*n, "", 0.0) for n, name in MOTORWAY.items() if name not in TYPES})
-MIRROR = {name: BOTH[b, a] for (a, b), name in BOTH.items()}                        # dieselbe Straße in Gegenrichtung
+MIRROR = {name: BOTH[b, a, -m] for (a, b, m), name in BOTH.items()}                 # dieselbe Straße in Gegenrichtung
 # Ohne Vorlage bestehen Straßen ganz aus Kreuzungen (junctions.py), auf Brücken und in Tunneln siehe spans.py. Bleibt doch ein Stück übrig: die ähnlichste mit Vorlage
-NEAREST = {**{name: BOTH[min(a, 2), min(b, 2)] for (a, b), name in BOTH.items()}, **{name: "two_lanes" for name in ONEWAY.values()},
+NEAREST = {**{name: BOTH[min(a, 2), min(b, 2), min(max(m, 1 - min(b, 2)), min(a, 2) - 1)] for (a, b, m), name in BOTH.items()}, **{name: "two_lanes" for name in ONEWAY.values()},
            **{name: MOTORWAY[min(n, 3), min(k, 1)] for (n, k), name in MOTORWAY.items()}}
 
 CLASSIFIED = ("trunk", "primary", "secondary", "tertiary")

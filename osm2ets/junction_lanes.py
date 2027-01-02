@@ -28,6 +28,7 @@ from .turn_lanes import exits, lane_pairs
 STRAIGHT = 35.0                     # bis zu diesem Winkel (Grad) geht es geradeaus
 STUB = 1.0                          # gemeinsames Stück aller Wege an einem Knoten (m)
 NEXT_LANE = 3.4                     # so weit seitlich (m) darf die Spur liegen, auf der es geradeaus weitergeht
+ASTRAY = 50.0                       # wer stärker abbiegt (Grad), setzt keine Spur der anderen Straße fort
 SECOND_LANE = 5.5                   # ebenso, wenn es nur dort geradeaus weitergeht und dort mehr oder weniger Spuren sind
 MAX_LINKS, MAX_PARTS = 4, 7         # Nachfolger je Kurve; Kurven je Weg (eine Verbindung im Navi-Netz fasst acht, die letzte ist das Stück am Knoten)
 OFF, STEEP = 0.05, 0.04             # größte Abweichung einer Kurve von der Spurmitte und von der Fahrbahn (m)
@@ -295,14 +296,14 @@ class Traffic:
         return res
 
     def _drift(self, e, s: int, own: float):
-        """Seitliche Lage einer Spur hinter einer Linksabbiegespur (junctions._straight_on); None, wenn die Straße dort keine hat."""
-        taper = next((t for b in self.shape.bands if b.edge is e for t in (b.taper.get((b.number, s)),) if t and t.drift), None)
-        if taper is None:
+        """Seitliche Lage einer Spur in Richtung ``s``, die von einer Linksabbiegespur wegführt oder zu ihr hin (junctions._straight_on); None, wenn dort
+        keine liegt."""
+        tapers = [(way, t) for b in self.shape.bands if b.edge is e for way in (s, -s) for t in (b.taper.get((b.number, way)),) if t and t.drift]
+        if not tapers:
             return None
 
         def side(at):
-            u = np.clip((np.abs(at - (e.s0 if s > 0 else e.s1)) - taper[2]) / taper[1], 0, 1)
-            return own + taper[3] * (1 - u * u * (3 - 2 * u))
+            return own + sum(t.drift[way != s] * t.left(np.abs(at - (e.s0 if way > 0 else e.s1))) for way, t in tapers)
         return side
 
     def _lane(self, m: Mouth, own: float, other: float, n: Mouth, leaving: bool):
@@ -311,7 +312,9 @@ class Traffic:
         if taper is None:
             return own
         if taper.drift:
-            return self._drift(m.edge, m.sign, own) if leaving else own
+            return self._drift(m.edge, m.sign if leaving else -m.sign, own)
+        if abs(angle(-m.out, n.out)) > ASTRAY:                              # wer abbiegt, kommt auf seiner Spur
+            return own
         # Äste einer Gabelung beginnen am Knoten neben ihrem Stamm, schon auf dessen Spur: von dort aus zählen
         (p, d), q = m.edge.out(m.sign, 0.0), n.edge.out(n.sign, 0.0)[0]
         shift = (p[0, [0, 2]] - q[0, [0, 2]]) @ right_of(d[0, [0, 2]]) * (m.sign if m.edge.oneway else 1 if leaving else -1)

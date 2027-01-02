@@ -13,15 +13,16 @@ MORE, LAND, LANE = 8.0, 12.0, 50.0      # so weit (m) reichen sie über die Ende
                                         # Richtung mehr: Dort entsteht oder endet eine Spur erst auf dem breiteren Teil (junctions.LANE_TAPER)
 LEAST, NODE = 12.0, 15.0         # kürzeste Brücke dieser Art; so weit bleibt sie von einer Kreuzung weg, die auf ihr liegt (m)
 
-_FAMILIES = [({**BOTH, (1, 1): "country"}, ("country", "narrow")), ({**ONEWAY, (2, 0): "two_lanes", (1, 0): "ramp"}, ("two_lanes", "ramp", "one_lane")), (MOTORWAY, ())]
+_FAMILIES = [({**BOTH, (1, 1, 0): "country"}, ("country", "narrow")), ({**ONEWAY, (2, 0): "two_lanes", (1, 0): "ramp"}, ("two_lanes", "ramp", "one_lane")), (MOTORWAY, ())]
 
 
 def widest(names) -> str | None:
     """Typ, der alle Spuren der genannten hat; None, wenn sie nicht zusammenpassen."""
     for family, plain in _FAMILIES:
-        size = {name: n for n, name in family.items()} | {"narrow": (1, 1), "one_lane": (1, 0)}
+        size = {name: n for n, name in family.items()} | {"narrow": (1, 1, 0), "one_lane": (1, 0)}
         if all(n in size and (n in plain or n in family.values()) for n in names):
-            return family[max(size[n][0] for n in names), max(size[n][1] for n in names)]
+            first, second, *middle = zip(*(size[n] for n in names))
+            return family[(max(first), max(second), *(max(0, *m) + min(0, *m) for m in middle))]
     return None
 
 

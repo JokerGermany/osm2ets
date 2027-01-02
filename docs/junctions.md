@@ -40,7 +40,8 @@ The method and the first code for it (grouping, cutting, permitted movements, co
    Roads closed to motor vehicles join the surface in the same way, without driving lines.
    `turn:lanes` decides which lane leads where: each turn belongs to the exit closest to its direction, lanes that turn together stay in order. The tag counts
    at the junction where it ends, not at side roads before it. The junction then reaches 28 m further into that road and shows two rows of arrows.
-   Behind a lane that only turns left, the lane ahead runs straight on for up to 14 m and then returns over 32 m; the space beside the oncoming lane is hatched. The gore between
+   Left-turn lanes lie in the middle of the road, on the OSM line; the through lanes beside them keep their line across the junction.
+   Behind a lane that only turns left, both directions run straight for up to 14 m and then close up over 32 m; the space between them is hatched. The gore between
    two one-way roads that part or join is hatched too, up to the tip of the grass. Hatching covers what no driving line needs; stripes 1 m wide every 3.5 m at 28°, as in the prefabs of the game.
 8. **Map and GPS.** Each arm is drawn to its OSM node, inner roads between the nodes, so a roundabout is a ring on the map too.
 

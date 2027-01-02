@@ -15,8 +15,19 @@ from shapely.ops import unary_union
 
 ANGLES = {"sharp_left": -135, "left": -90, "slight_left": -35, "through": 0, "slight_right": 35, "right": 90, "sharp_right": 135, "reverse": -180,
           "merge_to_left": -35, "merge_to_right": 35}
+LEFTWARDS, RIGHTWARDS = {"left", "slight_left", "sharp_left", "reverse"}, {"right", "slight_right", "sharp_right"}
 AHEAD = 25.0                 # so weit weicht eine Ausfahrt höchstens ab, auf der es geradeaus weitergeht, wenn keine andere gerader liegt
 LENGTH, STEM, HEAD, HALF = 5.0, 0.1, 1.4, 0.42      # Pfeil: Länge, halbe Breite des Schafts, Länge und halbe Breite der Spitze
+
+
+def left_only(lanes: tuple | None) -> int:
+    """So viele Spuren führen nur nach links."""
+    return next((i for i, t in enumerate(lanes or ()) if not t or t - LEFTWARDS), len(lanes or ()))
+
+
+def right_only(lanes: tuple | None) -> int:
+    """So viele Spuren führen nur nach rechts."""
+    return next((i for i, t in enumerate((lanes or ())[::-1]) if not t or t - RIGHTWARDS), len(lanes or ()))
 
 
 def exits(lanes: tuple, angles: dict) -> dict:

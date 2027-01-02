@@ -367,7 +367,7 @@ def _hatched(j):
 
 
 def test_hatching_behind_a_left_turn_lane():
-    """Hinter der Linksabbiegespur geht es geradeaus weiter, zwischen Gegenverkehr und Spur liegt eine Sperrfläche, über die niemand fährt."""
+    """Hinter der Linksabbiegespur laufen beide Richtungen gerade weiter, dazwischen liegt eine Sperrfläche, über die niemand fährt."""
     def turning(lanes):
         s = street(1, [(-120, 0), (0, 0), (120, 0)], [1, 0, 2], "country")
         s.road["turns"] = [[0.0, 120.0, (lanes, None)]]
@@ -378,7 +378,7 @@ def test_hatching_behind_a_left_turn_lane():
     at, area = _hatched(j)
     behind = at[:, 0] > 2
     assert area[behind].sum() > 12
-    assert at[behind, 1].min() > -0.1 and at[behind, 1].max() < 5 and at[behind, 0].max() < 50
+    assert np.abs(at[behind, 1]).max() < 2.6 and at[behind, 1].min() < -1 and at[behind, 1].max() > 1 and at[behind, 0].max() < 50
     c = np.array(j["centre"])[[0, 2]]
     for q in j["curves"]:
         p = curve(*(np.array(q[k]) for k in ("p0", "d0", "p1", "d1")))[0][:, [0, 2]] + c
@@ -386,6 +386,35 @@ def test_hatching_behind_a_left_turn_lane():
     both = frozenset({"left", "through"})                                   # führt auch die linke Spur geradeaus, fehlt der Platz
     at, _ = _hatched(turning((both, frozenset({"through"}))))
     assert at[:, 0].max() < 2
+
+
+def _turn_lanes_back_to_back(*sides):
+    """Straße von West nach Ost: erst Linksabbieger nach Osten, ab der Mitte nach Westen; ``sides``: Straßen, die sie dort kreuzen."""
+    s = street(1, [(-150, 0), (0, 0), (150, 0)], [1, 0, 2], "country")
+    s.road["turns"] = [[0.0, 150.0, ((frozenset({"left"}), frozenset({"through"})), None)], [150.0, 300.0, (None, (frozenset({"left"}), frozenset({"through"})))]] if sides else []
+    _, (j,) = connect_streets([Street(s.road, s.p, [(1, 0.0), (0, 150.0), (2, 300.0)], [[0.0, 150.0, "one_two"], [150.0, 300.0, "two_one"]]), *sides], {})
+    c = np.array(j["centre"])[[0, 2]]
+    return j, c, [curve(*(np.array(q[k]) for k in ("p0", "d0", "p1", "d1")))[0][:, [0, 2]] + c for q in j["curves"]]
+
+
+def test_through_lanes_run_straight_where_left_turn_lanes_face_each_other():
+    j, c, paths = _turn_lanes_back_to_back(street(2, [(0, 0), (0, -120)], [0, 3], "country"), street(3, [(0, 120), (0, 0)], [4, 0], "country"))
+    v, _ = mesh(j, "asphalt")
+    x = v[:, [0, 2]] + c
+    assert x[:, 0].min() < -28 and x[:, 0].max() > 28
+    for side in (x[x[:, 0] < -25], x[x[:, 0] > 25]):                           # gleich breit und in einer Flucht
+        assert abs(side[:, 1].min() + 7.125) < 0.02 and abs(side[:, 1].max() - 7.125) < 0.02
+    straight = [p for p in paths if np.ptp(p[:, 0]) > 15 and np.ptp(p[:, 1]) < 1]
+    assert len(straight) > 1 and all(4.2 < abs(p[:, 1]).min() and abs(p[:, 1]).max() < 4.9 for p in straight if abs(p[:, 1]).min() > 2)
+    assert not any((np.abs(p[:, 0]).min() < 4) & (np.abs(p[:, 1]) < 3).all() & (np.ptp(p[:, 0]) > 8) for p in paths)      # niemand fährt geradeaus über den Linksabbieger gegenüber
+
+
+def test_new_lanes_in_the_middle_have_room_to_open():
+    j, c, paths = _turn_lanes_back_to_back()
+    at = np.array([n["position"] for n in j["nodes"]])
+    assert len(at) == 2 and 24 < np.ptp(at[:, 0]) < 30
+    d = np.concatenate([np.diff(p, axis=0) for p in paths])
+    assert np.degrees(np.arctan2(np.abs(d[:, 1]), np.abs(d[:, 0]))).max() < 25     # sanft auf die neue Spur
 
 
 def test_overlapping_loose_ends_keep_the_template():

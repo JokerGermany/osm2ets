@@ -43,11 +43,11 @@ def test_any_number_of_lanes():
         x = [a for a, _ in TILES[name][0]]
         assert x == sorted(x) and x[0] == pytest.approx(-t.left) and x[-1] == pytest.approx(t.right)
         assert all(-t.left < a < t.right for a in (*t.lanes, *t.back)) and list(t.lanes) == sorted(t.lanes)
-    for (a, b), name in BOTH.items():
+    for (a, b, _), name in BOTH.items():
         assert (len(TYPES[name].lanes), len(TYPES[name].back)) == (a, b)
 
 
-@pytest.mark.parametrize("main, tags", [("one_two", "left|through;right"), ("one_3", "left|through|right"), ("two_5", "left|left|through|through|right")])
+@pytest.mark.parametrize("main, tags", [("one_two", "left|through;right"), ("one_3_m1", "left|through|right"), ("two_5_m2", "left|left|through|through|right")])
 def test_lanes_lead_where_they_point(main, tags):
     lanes = turn_lanes(tags)
     way = street(1, [(-150, 0), (0, 0)], [1, 0], main)
@@ -68,4 +68,4 @@ def test_lanes_lead_where_they_point(main, tags):
         assert found == lane
     v, t = mesh(j, "arrow")
     x = v[t][:, :, [0, 2]].mean(axis=1) + np.array(j["centre"])[[0, 2]]
-    assert (x[:, 0] < 0).all() and (x[:, 1] > 0).all()                       # nur auf der rechten Seite, vor der Kreuzung
+    assert (x[:, 0] < 0).all() and (x[:, 1] > TYPES[main].divider).all()     # nur auf der rechten Seite, vor der Kreuzung

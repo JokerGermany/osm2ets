@@ -27,9 +27,10 @@ import shapely
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
-from .road_types import NEAREST, SOLID, TYPES, RoadType
+from .road_types import MANY, MIRROR, NEAREST, SOLID, TYPES, RoadType
 from .spans import clear_of
 from .street import Street, right_of
+from .turn_lanes import left_only, right_only
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +39,7 @@ MIN_ROAD = 5.0           # kürzeste Straße zwischen zwei Kreuzungen (Spielmete
 CLEAR, APART = 1.0, 0.2  # so weit liegen die Querschnitte an den Mündungen samt Bankett auseinander, und die Fahrbahnen beider Richtungen
 WHOLE = 90.0             # so lang sind Straßen ohne Vorlage höchstens zwischen zwei Kreuzungen, aus denen sie bestehen (m)
 APPROACH = 28.0          # so weit reichen Kreuzungen in Straßen mit Abbiegespuren hinein, damit deren Pfeile Platz haben (m)
+OPENING = 14.0           # so weit beiderseits des Knotens, an dem eine Spur entsteht, ohne dass die Fahrbahn breiter wird (m)
 STAYS = 4                # so viele Meter muss ein Querschnitt frei bleiben
 REACH, SIDE_BY_SIDE = 70.0, 260.0      # so weit wird ein Arm untersucht; Richtungsfahrbahnen und Rampen laufen lange nebeneinander
 ROUND = 12.0             # größter Halbmesser der Ecken; je Ecke gilt der kleinere ihrer beiden Straßen
@@ -334,7 +336,7 @@ class Taper(NamedTuple):
     start: tuple             # Ränder am Knoten
     length: float            # bis zur eigenen Breite
     hold: float              # Weg davor; negativ: hat schon auf dem Stück davor begonnen
-    drift: float = 0.0       # so weit rechts ihrer Lage beginnen die Spuren geradeaus (_straight_on)
+    drift: tuple = ()        # so weit rechts ihrer Lage (in Fahrtrichtung) liegen am Knoten die Spuren, die von ihm wegführen, und die zu ihm (_straight_on)
     other: str = ""          # Typ derselben Straße vor dem Wechsel: Linien und Belag gehen aus seinen über
     fork: tuple | None = None                  # an Gabelungen (:func:`_fork`): (Seite des äußeren Rands, −1 links, 1 rechts; so weit rechts des Stamms
     #                                            liegt der Ast; so viel weiter zählt der Stamm längs; Kante des anderen Asts, wenn sich beide eine Spur teilen), in Richtung der Straße
@@ -361,8 +363,8 @@ def _widens(thin: tuple, wide: tuple, length: float) -> bool:
 
 
 def _straight_on(j: Junction, edges: list) -> dict:
-    """Hinter einer Linksabbiegespur läuft die Spur geradeaus erst gerade weiter und dann langsam nach links; dazwischen bleibt Platz für eine Sperrfläche.
-    Je Straßenende bis dorthin wie :func:`_own_taper`, dazu so weit rechts ihrer Lage beginnen die Spuren (m). Der Weg davor kann negativ sein."""
+    """Hinter einer Linksabbiegespur laufen beide Richtungen erst gerade weiter und dann langsam zusammen; dazwischen bleibt Platz für eine Sperrfläche.
+    Je Straßenende bis dorthin wie :func:`_own_taper`, dazu so weit rechts ihrer Lage beginnen und enden die Spuren (m). Der Weg davor kann negativ sein."""
     res: dict = {}
     ends = [*j.arms, *((k, s) for k in j.inner for s in (1, -1))]
     if len(j.arms) < 3:
@@ -371,7 +373,7 @@ def _straight_on(j: Junction, edges: list) -> dict:
         e, turns = edges[k], turns_at(j, edges, (k, s))
         if turns is None or e.oneway:
             continue
-        left = next((i for i, t in enumerate(turns) if not t or t - {"left", "slight_left", "sharp_left", "reverse"}), len(turns))      # Spuren nur nach links
+        left = left_only(turns)
         chain, room, at, here = [], 0.0, e.s0 if s > 0 else e.s1, e.a if s > 0 else e.b
         while True:                                              # dieselbe Straße jenseits des Knotens, auch über innere Stücke
             n = next(((m, r) for m, r in ends if r == -s and edges[m].street is e.street and (edges[m].a if r > 0 else edges[m].b) == here
@@ -390,15 +392,23 @@ def _straight_on(j: Junction, edges: list) -> dict:
         f, r = edges[chain[0][0][0]], chain[0][0][1]
         into, out = [-x for x in e.type.back] if s > 0 else list(e.type.lanes), list(f.type.lanes) if r > 0 else [-x for x in f.type.back]
         extra = len(into) - len(out)
-        if f.type.kind != "asphalt" or not f.type.lines or not 0 < extra <= left or room < SHORT:
+        if f.type.kind != "asphalt" or not f.type.lines or not 0 < extra <= left < len(turns) or right_only(turns[left:left + 1]) or room < SHORT:
+            continue
+        drift = into[extra] - out[0], abs(e.type.divider) - abs(f.type.divider)
+        if drift[0] < 0.5:                                       # gegenüber liegen die Linksabbieger der anderen Richtung
             continue
         other = e.sides(s)[::-1]
         length = min(room, AFTER + SHIFT * extra)
         hold = min(AFTER, length / 3)
         for end, before in chain:
             if before < length:
-                res[end] = (other, length - hold, hold - before, into[extra] - out[0], e.name)
+                res[end] = (other, length - hold, hold - before, drift, e.name)
     return res
+
+
+def _seen(f: Edge, same: bool) -> str:
+    """Typ einer Straße aus der Richtung einer anderen: ``same``, wenn beide gleich gerichtet sind."""
+    return f.name if same else MIRROR.get(f.name, f.name)
 
 
 def _own_taper(j: Junction, edges: list) -> dict:
@@ -418,23 +428,26 @@ def _own_taper(j: Junction, edges: list) -> dict:
     gap = max(abs(wa[0] - wb[0]), abs(wa[1] - wb[1]))
     if gap < 0.05:
         return res
+    if {ea.name, eb.name} & MANY:
+        gap = max(gap, abs(sum(wa) - sum(wb)))       # was auf beiden Seiten dazukommt, zählt zusammen
+    seen = [_seen(f, sa != sb) for f in (ea, eb)]
     wide_a = sum(wa) > sum(wb)
     if ea.type.lanes and eb.type.lanes and len(ea.type.lanes) != len(eb.type.lanes) and ea.oneway and eb.oneway:
         # eine Spur mehr: Sie entsteht oder endet auf dem breiten Arm (an Gabelungen nimmt sie der andere Ast auf)
         if len(j.arms) == 2:
             wide = ea if wide_a else eb
-            res[j.arms[a if wide_a else b]] = ((wb if wide_a else wa[::-1]), min(LANE_TAPER, 0.9 * wide.length) if wide.last else LANE_TAPER, 0.0, 0.0, (eb if wide_a else ea).name)
+            res[j.arms[a if wide_a else b]] = ((wb if wide_a else wa[::-1]), min(LANE_TAPER, 0.9 * wide.length) if wide.last else LANE_TAPER, 0.0, (), seen[wide_a])
         return res
     length = min(30.0, max(8.0, TAPER * gap))
     wide, thin = (a, b) if wide_a else (b, a)
     (et, st), (ew, sw) = ((edges[j.arms[n][0]], j.arms[n][1]) for n in (thin, wide))
     if _widens((et, st), (ew, sw), length):
-        res[j.arms[wide]] = et.sides(st)[::-1], length, 0.0, 0.0, et.name
+        res[j.arms[wide]] = et.sides(st)[::-1], length, 0.0, (), seen[wide_a]
         return res
     hold = _hold(j, edges, wide, thin)
     if hold:
         length = max(SHORT_TAPER, min(length, edges[j.arms[thin][0]].length - ONWARD - hold))
-    res[j.arms[thin]] = (wa[::-1] if wide_a else wb), length, hold, 0.0, ew.name
+    res[j.arms[thin]] = (wa[::-1] if wide_a else wb), length, hold, (), seen[not wide_a]
     return res
 
 
@@ -449,18 +462,18 @@ def _steps(j: Junction, edges: list) -> dict:
             for m, r in ends:
                 e, f = edges[k], edges[m]
                 if r == -s and len(ends) == 2 and e.oneway and f.oneway and e.type.kind == f.type.kind and len(e.type.lanes) > len(f.type.lanes) > 0:
-                    res[k, s] = f.sides(r)[::-1], min(LANE_TAPER, 0.5 * e.length), 0.0, 0.0, f.name          # die zweite Spur entsteht oder endet erst hier
+                    res[k, s] = f.sides(r)[::-1], min(LANE_TAPER, 0.5 * e.length), 0.0, (), f.name           # die zweite Spur entsteht oder endet erst hier
                     continue
                 if r != -s or e.street is not f.street or e.oneway or e.type.kind != f.type.kind or abs((e.s0 if s > 0 else e.s1) - (f.s0 if r > 0 else f.s1)) > 0.05:
                     continue
                 own, other = e.sides(s), f.sides(r)[::-1]
-                gap = max(w - x for x, w in zip(own, other))
-                if gap > 0.5 and sum(other) > sum(own):
-                    size = min(30.0, max(8.0, TAPER * gap))
+                gap, more = max(w - x for x, w in zip(own, other)), sum(other) - sum(own)
+                if gap > 0.5 and (more > 0.05 or more > -0.05 and k > m):
+                    size = min(30.0, max(8.0, TAPER * (max(gap, more) if {e.name, f.name} & MANY else gap)))
                     if _widens((e, s), (f, r), size):
-                        res[m, r] = own[::-1], size, 0.0, 0.0, e.name
+                        res[m, r] = own[::-1], size, 0.0, (), e.name
                     else:
-                        res[k, s] = other, min(size, 0.9 * e.length), 0.0, 0.0, f.name
+                        res[k, s] = other, min(size, 0.9 * e.length), 0.0, (), f.name
     return res
 
 
@@ -469,7 +482,7 @@ def _hold(j: Junction, edges: list, wide: int, thin: int) -> float:
     Einmündungen vorbei. Sonst wechselte sie mitten in der Kreuzung, und eine unwichtigere liefe über sie hinweg."""
     (ew, _), (et, st) = ((edges[k], s) for k, s in (j.arms[wide], j.arms[thin]))
     others = [(edges[k], s) for k, s in j.arms if k not in (j.arms[wide][0], j.arms[thin][0])]
-    if not others or ew.number != min(edges[k].number for k, _ in j.arms) or ew.type.left != ew.type.right or ew.type.kind != et.type.kind or et.oneway:
+    if not others or ew.number != min(edges[k].number for k, _ in j.arms) or ew.type.left != ew.type.right or ew.type.divider or ew.type.kind != et.type.kind or et.oneway:
         return 0.0
     d = et.out(st, 2.0)[1][0, [0, 2]]
     d = d / np.hypot(*d)
@@ -517,7 +530,7 @@ def _fork(j: Junction, edges: list) -> dict:
             gap = max(abs(start[side] - own[side]), abs(lines[0] - lines[1]) if None not in lines else 0.0)
             if gap > 0.05 or (e.street.road["highway"] == "motorway") != (f.street.road["highway"] == "motorway"):
                 fork = (1 if side else -1) * r, at[q][0] * r, (e.s0 if s > 0 else e.s1) - (f.s0 if r > 0 else f.s1), branches[1 - q][0][0] if both else None
-                res[i] = tuple(start), min(40.0, max(15.0, 2 * TAPER * gap), f.length), 0.0, 0.0, e.name, fork
+                res[i] = tuple(start), min(40.0, max(15.0, 2 * TAPER * gap), f.length), 0.0, (), e.name, fork
     return res
 
 
@@ -530,15 +543,16 @@ def _facing(arms: list) -> dict:
         return {}
     p, d = e.out(s, 0.0)
     d = -d[0, [0, 2]]
+    divider = -e.type.divider * s                                                      # Mittellinie des Stamms, zu den Ästen gesehen
     res = {}
     for i, f, r in branches:
         q, g = f.out(r, 0.0)
-        at = float((q[0, [0, 2]] - p[0, [0, 2]]) @ right_of(d)) * r                       # rechts der Mittellinie, in Fahrtrichtung
+        at = (float((q[0, [0, 2]] - p[0, [0, 2]]) @ right_of(d)) - divider) * r            # rechts der Mittellinie, in Fahrtrichtung
         if at < 1 or g[0, [0, 2]] @ d < math.cos(math.radians(BEND)) * np.hypot(*d):
             return {}
         start = list(f.sides(r))
         side = 1 if r > 0 else 0
-        gap = start[side] - (e.sides(s)[0 if r > 0 else 1] - at)
+        gap = start[side] - (e.sides(s)[0 if r > 0 else 1] - divider * r - at)
         start[side], start[1 - side] = start[side] - gap, min(start[1 - side], at)
         res[i] = (tuple(start), min(40.0, max(15.0, 2 * TAPER * abs(gap)), f.length), 0.0)
     return res
@@ -675,6 +689,15 @@ def _measure(j: Junction, edges: list, ends: dict) -> None:
             break
 
 
+def _swaps(j: Junction, edges: list) -> bool:
+    """Wechselt eine Straße hier nur ihre Spuren? Liegen zwischen zwei Kreuzungen deren Linksabbieger hintereinander, entsteht hier für jede Richtung eine
+    neue Spur; der Weg auf sie braucht Platz."""
+    if len(j.arms) != 2 or j.inner:
+        return False
+    (e, s), (f, r) = ((edges[k], s) for k, s in j.arms)
+    return e.name in MANY and f.name in MANY and _seen(f, s != r) != e.name
+
+
 def find_junctions(edges: list, links: dict) -> list[Junction]:
     """Knoten gruppieren, bis sich keine zwei Kreuzungen mehr überschneiden."""
     owner = {n: n for e in edges for n in (e.a, e.b)}
@@ -736,14 +759,15 @@ def find_junctions(edges: list, links: dict) -> list[Junction]:
         j.stop = list(j.cuts)
     for (k, s), (j, i) in at.items():
         e = edges[k]
-        if turns_at(j, edges, (k, s)) is None:
+        want = APPROACH if turns_at(j, edges, (k, s)) is not None else OPENING - j.cuts[i] if _swaps(j, edges) else 0.0
+        if want <= 0:
             continue
         other = at.get((k, -s))
         room = e.length - j.cuts[i] - (other[0].cuts[other[1]] if other else 0.0) - MIN_ROAD
-        q = np.arange(j.cuts[i], j.cuts[i] + max(0.0, min(APPROACH, room)) + 1.0)
+        q = np.arange(j.cuts[i], j.cuts[i] + max(0.0, min(want, room)) + 1.0)
         flat = e.street.level[np.clip(((e.s0 + q if s > 0 else e.s1 - q) / e.street.total * (len(e.street.level) - 1)).astype(int), 0, len(e.street.level) - 1)] == 0
         more = len(q) if flat.all() else int(np.argmin(flat))                  # nicht auf Brücken und in Tunnel
-        j.cuts[i] += max(0.0, min(APPROACH, room, more - 2.0))
+        j.cuts[i] += max(0.0, min(want, room, more - 2.0))
     for k, e in enumerate(edges):
         for s in (1, -1):
             if not e.type.template and (k, s) in at and (k, -s) not in at:      # bis zum freien Ende

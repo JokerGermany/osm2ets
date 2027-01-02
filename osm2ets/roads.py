@@ -35,11 +35,12 @@ import shapely
 from .bridges import BODY, GRADE, add_crossings, clearance, hits
 from .junctions import turn_rules
 from .network import connect_streets
-from .road_types import BOTH, FOOTWAYS, MIRROR, MOST, TYPES, type_of
+from .road_types import BOTH, FOOTWAYS, MIRROR, MOST, TYPES, WIDE, type_of
 from .sight import Sight, eyes_on
 from .spans import plan
 from .street import SAMPLE, Area, Curve, Street, length as _length, right_of
 from .tunnels import EARTH, LONGEST, REACH as TUNNEL_REACH, cover, place_portals, way_at
+from .turn_lanes import left_only, right_only
 
 log = logging.getLogger(__name__)
 
@@ -134,6 +135,14 @@ def split_lanes(t) -> tuple[int, int]:
     return max(1, ahead), max(1, back)
 
 
+def middle_lanes(ahead: int, back: int, turns: tuple) -> int:
+    """So viele Spuren liegen zwischen den durchgehenden beider Richtungen (road_types._both): die Linksabbieger, die der Gegenrichtung negativ. Eine
+    bleibt immer als durchgehende übrig, auch von „left|right“. Ohne ``turn:lanes`` liegt die OSM-Linie in der Mitte der Fahrbahn."""
+    turns = [t if t and len(t) == n else None for t, n in zip(turns, (ahead, back))]
+    left, right = (max(0, min(left_only(t), n - right_only(t) - 1)) for t, n in zip(turns, (ahead, back)))
+    return left - right if any(turns) else ahead - back
+
+
 def turn_lanes(value) -> tuple | None:
     """``turn:lanes`` als Richtungen je Spur, von links nach rechts; None, wenn nichts drinsteht."""
     lanes = tuple(frozenset(v.strip() for v in lane.split(";") if v.strip() not in ("", "none")) for lane in (value or "").split("|"))
@@ -176,10 +185,11 @@ class _Reader(osmium.SimpleHandler):
         # Straßen verbinden sich nach ihrem Grundtyp, an Abschnitten mit mehr Spuren gilt der breitere
         kind = type_of(hw, lanes, oneway, paved, ground)
         wide = type_of(hw, count if oneway and not ring else lanes, oneway, paved, ground, extra)
-        if not oneway and paved and hw not in FOOTWAYS:
-            wide = BOTH.get(tuple(min(n, MOST) for n in split_lanes(t)), kind)
         turns = (turn_lanes(t.get("turn:lanes") or t.get("turn:lanes:forward")), None) if oneway \
             else (turn_lanes(t.get("turn:lanes:forward")), turn_lanes(t.get("turn:lanes:backward")))
+        if not oneway and paved and hw not in FOOTWAYS:
+            ahead, back = (min(n, MOST) for n in split_lanes(t))
+            wide = BOTH.get((ahead, back, middle_lanes(ahead, back, turns)), kind)
         if t.get("oneway") == "-1":
             pts.reverse()
             refs.reverse()
@@ -903,16 +913,19 @@ def _lane_offsets(chains: list) -> dict:
         both = [a for a in arms if not a[2]["oneway"]]
         if len(arms) == 3 and len(both) == 1:
             (trunk,), (come,), (go,) = both, *([[a for a in arms if a[2]["oneway"] and a[1] == into] or [None]][0][:1] for into in (True, False))
-            if come is None or go is None or come[0] == go[0] or not TYPES[trunk[2]["type"]].lines:
+            if come is None or go is None or come[0] == go[0] or not TYPES[trunk[2]["wide"]].lines:
                 continue
             v = -away(trunk, 20.0)
             v /= max(np.hypot(*v), 1e-9)
             to = [away(a) for a in (come, go)]
             if any(o @ v < np.cos(np.radians(FORK)) * np.hypot(*o) for o in to) or (to[1] - to[0]) @ right_of(v) <= 0:
                 continue
+            wide = TYPES[trunk[2]["wide"]]
             for c, into, w, _ in (come, go):
                 t = TYPES[w["type"]]
-                res[ref, c, into] = TYPES[trunk[2]["type"]].lanes[0] - t.lanes[0]
+                # Spuren des Stamms in dieser Richtung; hat er mehr, beginnt sie auf der ersten neben den Linksabbiegern
+                lanes, left = (wide.lanes, -2 * wide.divider / WIDE) if into != trunk[1] else ([-x for x in wide.back], 2 * wide.divider / WIDE)
+                res[ref, c, into] = lanes[max(0, min(round(left), len(lanes) - len(t.lanes)))] - t.lanes[0]
             res[ref, trunk[0], trunk[1]] = 0.0
             continue
         if len(arms) < 3 or both:

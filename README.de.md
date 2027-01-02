@@ -159,6 +159,8 @@ Dieselben Regeln für alle Straßen, ohne Sonderfälle:
   (Bundes-, Staats-, Kreisstraßen), `ger2`/`ger2a` (Rampen und Einbahnstraßen dieser Klassen mit einer Spur), `ger9` (mit zwei),
   `ger4` (alle kleineren), `blke27` (Schotter) und `ger37` (Erd- und Graswege, `grade5`). Straßen mit Gegenverkehr richten sich nach
   `lanes:forward` und `lanes:backward`: `ger25` (1+2), `ger24` (2+1) und `ger29` (2+2, auch bei `lanes=4`).
+  Linksabbiegespuren liegen auf der OSM-Linie, die durchgehenden Spuren beider Richtungen daneben; so laufen sie gerade über eine Kreuzung, auch wo sich
+  die Linksabbieger beider Richtungen gegenüberliegen. Rechtsabbiegespuren kommen außen dazu. Ohne `turn:lanes` ist die Linie die Mitte der Fahrbahn.
   Straßen mit mehr Spuren, als eine Vorlage hat, bestehen aus den eigenen Kreuzungs-Prefabs, egal wie viele es sind. `turn:lanes` bestimmt, welche
   Spur wohin führt, und malt die Pfeile. Hinter Linksabbiegespuren und im Keil an Aus- und Einfahrten liegen Sperrflächen. Auf Brücken bekommen sie einen eigenen Überbau aus Beton in ihrer Breite, in Tunneln eine ebenso breite Röhre.
 - **Fuß- und Radwege**: befestigt 3 m breit (`un11_sw`), sonst als 1,2 m breiter Erdpfad (`look29`); nicht auf Karte und Navi. Über

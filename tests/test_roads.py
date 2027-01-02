@@ -437,8 +437,17 @@ def test_lanes_turn_with_the_way():
     assert [w["wide"] for w in chain] == (["country", "two_one"] if chain[0]["id"] == 1 else ["one_two", "country"])
 
 
-def test_extra_lane_lies_on_the_side_of_its_direction():
-    for (ahead, back), name in BOTH.items():
+def test_through_lanes_keep_their_line():
+    """Linksabbieger liegen auf der OSM-Linie, die durchgehenden Spuren beider Richtungen gleich weit daneben, auch gegenüber, wo die andere Richtung abbiegt."""
+    for (ahead, back, middle), name in BOTH.items():
         t = TYPES[name]
-        assert len(t.lanes) == ahead and len(t.back) == back and all(x > 0 for x in t.lanes) and all(x < 0 for x in t.back)
-        assert (t.right > t.left) == (ahead > back) and (t.right < t.left) == (ahead < back)
+        assert len(t.lanes) == ahead and len(t.back) == back and max(t.back) < t.divider < min(t.lanes)
+        through, oncoming = t.lanes[max(0, middle)], -t.back[max(0, -middle)]
+        assert abs(through - oncoming) < 0.3 and abs(through - 2.375 * (abs(middle) + 1)) < 0.4
+        assert abs(t.right - t.divider - 4.75 * ahead) < 0.01 and abs(t.left + t.divider - 4.75 * back) < 0.01
+    for tags, want in ((("left|through", None), 1), ((None, "left|through;right"), -1), (("none|merge_to_left", "left|through;right"), -1), (("through|right", None), 0),
+                       ((None, "left|through|right"), -1), ((None, None), None), (("left|left", None), 1), (("left|right", None), 0), (("left|left|right", None), 1)):
+        turns = tuple(roads.turn_lanes(v) for v in tags)
+        ahead, back = (len(v.split("|")) if v else 1 for v in tags)
+        assert roads.middle_lanes(ahead, back, turns) == (ahead - back if want is None else want), tags
+    assert roads.middle_lanes(3, 1, (None, None)) == 2                          # ohne Angabe: Mitte der Fahrbahn
