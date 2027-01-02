@@ -288,30 +288,39 @@ class Traffic:
         x, y = lanes_of(m)[0][li], lanes_of(n)[1][lo]
         cut = self._cut(m)
         res.append(Rail(m.edge, *((m.edge.s0 + cut, m.edge.s0) if m.sign > 0 else (m.edge.s1 - cut, m.edge.s1)), self._lane(m, x, y, n, False)))
+        shown = turns_on(m.edge, -m.sign)
+        arrow = shown[li] if shown and len(shown) == len(lanes_of(m)[0]) else None
         for z, (e, s) in enumerate(way):
+            if e.street is not m.edge.street:
+                arrow = None
             if e.length < shortest:          # kurze Verbindungen schneidet der Bogen
                 continue
-            own = self._inner_lane(e, s, [*way[z + 1:], (n.edge, n.sign)], lo)
+            own = self._inner_lane(e, s, [*way[z + 1:], (n.edge, n.sign)], lo, arrow)
             res.append(Rail(e, *((e.s0, e.s1) if s > 0 else (e.s1, e.s0)), self._drift(e, s, own) or own))
         cut = self._cut(n)
         res.append(Rail(n.edge, *((n.edge.s0, n.edge.s0 + cut) if n.sign > 0 else (n.edge.s1, n.edge.s1 - cut)), self._lane(n, y, x, m, True)))
         return res
 
     @staticmethod
-    def _inner_lane(e, s: int, rest: list, lo: int) -> float:
+    def _inner_lane(e, s: int, rest: list, lo: int, arrow=None) -> float:
         """Spur, auf der ein Weg eine innere Straße entlangläuft: dieselbe Nummer wie auf dem letzten Arm oder die nächste, die in seine Richtung führt
-        (``turn:lanes``). ``rest``: die Straßen danach [(Straße, Richtung)]."""
+        (``turn:lanes``). ``rest``: die Straßen danach [(Straße, Richtung)], ``arrow``: die Pfeile der Spur, auf der er auf dieser Straße ankommt; führen sie
+        geradeaus, bleibt er unter ihnen, auch wenn er hinter der Kreuzung abbiegt."""
         side = (e.type.lanes if s > 0 else [-x for x in e.type.back]) or (0.0,)
         k, lanes = min(len(side) - 1, lo), turns_on(e, s)
         if lanes and len(lanes) == len(side):
-            last = e, s
-            for f, r in rest:
-                if f.street is e.street and turns_on(f, r, False) == lanes:          # die Angabe gilt erst weiter vorn
-                    last = f, r
-                    continue
-                turn = angle(-last[0].out(-last[1], 0.0)[1][0, [0, 2]], f.out(r, 0.0)[1][0, [0, 2]])
-                k = min((i for i, lane in enumerate(lanes) if leads(lane, turn)), key=lambda i: abs(i - k), default=k)
-                break
+            here, turn = (e, s), 0.0
+            for f, r in rest:                # bis der Weg die Straße verlässt (:func:`_departure`) oder dort schon die nächste Angabe gilt
+                ahead = -here[0].out(-here[1], 0.0)[1][0, [0, 2]]
+                g = angle(ahead, f.out(r, min(AWAY, f.length))[1][0, [0, 2]])
+                if f.street is not e.street and abs(g) > ONWARD:
+                    turn = g
+                    break
+                if f.street is e.street and turns_on(f, r, False) not in (None, lanes):
+                    break
+                here = f, r
+            same = [i for i, lane in enumerate(lanes) if lane and lane & arrow] if arrow and leads(arrow, 0.0) else []
+            k = min([i for i in same or range(len(lanes)) if leads(lanes[i], turn)] or same, key=lambda i: abs(i - k), default=k)
         return side[k]
 
     def _drift(self, e, s: int, own: float):

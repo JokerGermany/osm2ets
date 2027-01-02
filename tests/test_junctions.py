@@ -7,13 +7,14 @@ https://github.com/ffcro3/osm2ets/commit/e9a317a1abc7784142e494ff4cfb94a76f43b07
 import json
 import math
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import shapely
 
 from osm2ets import walks
-from osm2ets.junction_lanes import curve
+from osm2ets.junction_lanes import Traffic, curve
 from osm2ets.junctions import turn_rules
 from osm2ets.network import connect_streets
 from osm2ets.pipeline import FORMAT_NAME, FORMAT_VERSION
@@ -426,6 +427,25 @@ def test_centre_line_runs_through_where_left_turn_lanes_begin():
     assert all(len(y) == 1 for y in at) and np.abs(np.diff([y[0] for y in at])).max() < 0.2
 
 
+def test_inner_lane_follows_the_arrows():
+    """Zwischen zwei Knoten einer Kreuzung: Nach links geht es von der linken Spur, auch wenn die Querstraße erst schräg beginnt, und wer unter dem Pfeil
+    geradeaus ankommt, bleibt unter ihm, auch wenn er hinter der Kreuzung links abbiegt."""
+    left, on = (frozenset({k}) for k in ("left", "through"))
+
+    def piece(road, s0, s1, *bearings):                                    # Richtungen am Anfang und danach, Grad links von Osten
+        def out(s, t):
+            g = math.radians(bearings[0] if s < 0 or t < 5 else bearings[-1])
+            return np.zeros((1, 3)), np.array([[math.cos(g), 0.0, -math.sin(g)]]) * s
+        return SimpleNamespace(street=road, s0=s0, s1=s1, length=s1 - s0, type=TYPES["one_two"], out=out)
+    main, side = (SimpleNamespace(road={"turns": turns}) for turns in ([[0.0, 40.0, ((left, on), None)]], []))
+    here, behind, across = piece(main, 0.0, 40.0, 0), piece(main, 40.0, 62.0, 0), piece(side, 0.0, 50.0, 5, 80)
+    a, b = TYPES["one_two"].lanes
+    assert Traffic._inner_lane(here, 1, [(across, 1)], 1) == a
+    assert Traffic._inner_lane(here, 1, [(behind, 1)], 0) == b
+    assert Traffic._inner_lane(here, 1, [(behind, 1), (across, 1)], 0, on) == b
+    assert Traffic._inner_lane(here, 1, [(behind, 1)], 0, left) == b       # kein Weg nach links: auf die Spur, die weiterführt
+
+
 def test_traffic_turns_round_on_a_loop():
     """Am Ende der Zufahrt liegt eine Schleife in einer Richtung: Der Verkehr fährt um sie herum, statt an ihr zu wenden."""
     loop = [(18 * math.sin(a), 22 + 18 * math.cos(a)) for a in np.linspace(0, 2 * math.pi, 40)]
@@ -493,7 +513,7 @@ def test_left_turn_lane_leads_to_the_road_on_the_left():
 
 def test_lights_at_stop_lines_belong_to_the_next_junction():
     from osm2ets.signals import signal_nodes
-    ways = [{"type": "country", "refs": refs, "p": np.array(p, float)} for refs, p in (([1, 2, 3, 4], [(-90, 0), (-12, 0), (0, 0), (90, 0)]), ([3, 5], [(0, 0), (0, 80)]))]
+    ways = [{"type": "country", "refs": refs, "p": np.array(p, float)} for refs, p in (([1, 2, 3, 4], [(-90, 0), (-12, 0), (0, 0), (62, 0)]), ([3, 5], [(0, 0), (0, 80)]))]
     assert signal_nodes(ways, {3: True}, 1) == signal_nodes(ways, {2: False}, 1) == {3}
     assert signal_nodes(ways, {1: False, 77: False}, 1) == signal_nodes(ways, {2: True}, 1) == set()           # zu weit weg, nur ein Überweg
 
