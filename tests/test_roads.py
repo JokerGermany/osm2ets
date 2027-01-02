@@ -117,6 +117,14 @@ def test_roads_meet_in_a_junction(tmp_path, profile):
         assert bool(_by(m, 3)) == (gap > 2) and (gap == 2 or len(beside) > 80 and np.abs(beside[:, 2] + beside[:, 0] / 30).min() > 8.9)
 
 
+def test_short_link_joins_two_roads(tmp_path, profile):
+    nodes = {1: pt(-200, 0), 2: pt(0, 0), 3: pt(200, 0), 4: pt(-200, 9), 5: pt(0, 9), 6: pt(200, 9), 7: pt(100, 0), 8: pt(100, -9)}
+    service = {"highway": "service"}
+    m = _build(tmp_path, profile, nodes, [(1, [1, 2, 7, 3], service), (2, [4, 5, 6], service), (3, [2, 5], service), (4, [7, 8], service)])
+    j, = m["junctions"]                         # das Stück zwischen beiden Straßen zählt, so kurz es ist; ein ebenso kurzer Stummel nicht
+    assert j["osm"] == [2, 5] and len(j["nodes"]) == 4
+
+
 def test_close_carriageways_move_apart(tmp_path, profile):
     nodes = {1: pt(-400, 0), 2: pt(400, 0), 3: pt(-400, 7.5), 4: pt(400, 7.5)}
     road = {"highway": "secondary", "oneway": "yes", "lanes": "2"}

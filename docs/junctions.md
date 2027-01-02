@@ -18,7 +18,7 @@ The method and the first code for it (grouping, cutting, permitted movements, co
    the template of the game can (the inner edge would fold over).
 2. **Group.** If two junctions overlap they become one, and the roads between them become inner roads. Repeated until nothing changes. Dual
    carriageways, staggered junctions, roundabouts and slip roads come out of this step without a rule of their own. If less than 5 m of road would be left between
-   two junctions, the prefabs join directly.
+   two junctions, the prefabs join directly. A road that links two others counts however short it is; any other piece under 10 m is left out.
 3. **Cut.** Each arm ends at the first cross section that lies clear of all others, shoulder included, and stays clear for 4 m. The prefab node goes
    there, on the line of the road and in its direction, slope included, so the road continues without a kink.
 4. **Surface.** Every road keeps its cross section, texture and markings inside the junction, the more important one on top. The corners between them

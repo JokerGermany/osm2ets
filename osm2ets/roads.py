@@ -24,6 +24,7 @@ man von ihm aus sieht (sight.py). Was ``skip`` ausnimmt, wird nur unter Autobahn
 """
 from __future__ import annotations
 
+import collections
 import logging
 import re
 
@@ -60,7 +61,7 @@ LOOK, GAP, ROUND, SHORTEST, BEHIND = 10.0, 150.0, 100.0, 50.0, 20.0
 WAVES = {"motorway": (100.0, 150.0), "trunk": (60.0, 120.0), "primary": (40.0, 100.0), "secondary": (40.0, 100.0), "tertiary": (40.0, 80.0), **{k: (30.0, 80.0) for k in LINKS}, "else": (15.0, 50.0)}
 UNPAVED = ("track", "path", "bridleway")   # ohne Angabe unbefestigt
 GROUND = ("grass", "ground", "dirt", "earth", "mud", "sand", "woodchips")
-MIN_ROAD = 10.0          # kürzere Reste zwischen zwei Kreuzungen entfallen (Spielmeter)
+MIN_ROAD = 10.0          # kürzere Reste einer Straße entfallen (Spielmeter)
 # So weit hinter einer Kreuzung dürfen sich zwei Straßen noch berühren, sonst entfällt die unwichtigere dort; dasselbe für Einbahnstraßen, die sich
 # teilen (Spielmeter)
 PARALLEL, SPLIT = 45.0, 200.0
@@ -606,14 +607,14 @@ def _snapped(p: np.ndarray, refs: np.ndarray, way: dict, built: list) -> np.ndar
     return p
 
 
-def _pieces(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: list) -> list:
+def _pieces(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: list, least: float = MIN_ROAD) -> list:
     """Teile einer Straße neben den Flächen der schon gebauten (wichtigeren): (Punkte, Abschnitte, OSM-Knoten, Höhen an beiden
     Enden, und ob ein Weg dort auf eine Fahrbahn trifft).
 
     Wo sie sich in einer Kreuzung treffen (:func:`_meets`), läuft sie durch; nur wo sie dahinter lange dicht neben der anderen bleibt, entfällt sie.
     Sonst endet sie an einem gemeinsamen OSM-Knoten dort, wo ihre Fläche die andere samt Bankett berührt. Ohne gemeinsamen
     Knoten liegt eine von beiden auf einer Brücke oder im Tunnel, oder sie sind sich in OSM näher als ihre Vorlagen breit sind: Dann
-    entfällt sie, wo sich die Fahrbahnen außerhalb einer Kreuzung überdecken."""
+    entfällt sie, wo sich die Fahrbahnen außerhalb einer Kreuzung überdecken. Teile unter ``least`` Metern entfallen."""
     s = _length(p)
     at = np.linspace(0, s[-1], max(2, int(s[-1] / SAMPLE) + 1))
     x = np.column_stack([np.interp(at, s, p[:, k]) for k in (0, 1)])
@@ -708,7 +709,7 @@ def _pieces(p: np.ndarray, seg: np.ndarray, refs: np.ndarray, way: dict, built: 
                     cut[i:j] = k
     res = []
     for a, b in _runs(cut < 0):
-        if (b - 1 - a) * step < MIN_ROAD:
+        if (b - 1 - a) * step < least:
             continue
         ends, meet, onto = [], [], []
         for i, by in ((a, cut[a - 1] if a else -1), (b - 1, cut[b] if b < len(cut) else -1)):
@@ -1232,6 +1233,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
     others = _straight_chains([w for w in ways if w["highway"] not in DIVIDED and not w["ring"]] + rest)
     count = np.unique(np.concatenate([w["refs"] for w in ways] or [[0]]), return_counts=True)
     joints = set(count[0][count[1] > 1].tolist())
+    arms = collections.Counter(int(r) for w in ways if TYPES[w["type"]].drive for k in (slice(1, None), slice(None, -1)) for r in w["refs"][k])
     # befestigte und wichtige zuerst, Zubringer mit Gegenverkehr vor ihren Rampen: Die übrigen richten sich in Lage und Höhe nach ihnen
     others.sort(key=lambda c: (not TYPES[c[0]["type"]].drive, ORDER.index(c[0]["highway"]), c[0]["highway"] in LINKS and c[0]["oneway"], -sum(_length(w["p"])[-1] for w in c)))
     every = chains + rings + others
@@ -1357,9 +1359,11 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
                 p, seg, refs = _on_lane(p, seg, refs, number, offsets, built)
             if TYPES[w["type"]].drive:
                 p, seg, refs = _spread(p, seg, refs, w, built)
-            for q0, part0, ids0, y, onto in _pieces(p, seg, refs, w, built[:done]):
+            # ein Stück zwischen zwei anderen Straßen bleibt ganz, so kurz es auch ist
+            least = min(MIN_ROAD, _length(p)[-1] - 0.1) if TYPES[w["type"]].drive and min(arms[int(refs[0])], arms[int(refs[-1])]) > 1 else MIN_ROAD
+            for q0, part0, ids0, y, onto in _pieces(p, seg, refs, w, built[:done], least):
                 for q, part, ids in _clip(q0, part0, ids0, bounds):
-                    if _length(q)[-1] < MIN_ROAD:
+                    if _length(q)[-1] < least:
                         continue
                     ends = tuple(e if np.hypot(*(q[k] - q0[k])) < 0.1 else None for k, e in zip((0, -1), y))
 
