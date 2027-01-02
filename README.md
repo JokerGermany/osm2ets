@@ -168,7 +168,7 @@ The same rules for all roads, without special cases:
   GPS. Across bridges they use the narrow road `ger4`, there is no superstructure for paths. Where such a bridge goes on from a road, both are joined.
 - **Closed roads**: where OSM excludes motor vehicles (`motorcar`, `motor_vehicle`, `vehicle` or `access` set to `no`, `agricultural`, `forestry`; always on foot and cycle paths)
   there is no AI traffic, the GPS avoids the road, and no driving line leads into it at junctions. `private` does not count.
-- **Construction sites** (`highway=construction`): a gravel strip without traffic or navigation that ends just short of every other road. A red and white concrete barrier with
+- **Construction sites** (`highway=construction`): a gravel strip without traffic or navigation that swings in and ends flush at the edge of the road it joins. A red and white concrete barrier with
   the game's invisible wall stands across each end, machines and material behind it. Other roads keep their shape and markings as if the site were not there.
 - **Change of surface**: where asphalt, gravel and earth meet there is a prefab with a broken edge, also between junctions.
 - **Junctions**: one rule for all of them, see [docs/junctions.md](docs/junctions.md). Every junction becomes its own prefab, shaped by the roads that meet

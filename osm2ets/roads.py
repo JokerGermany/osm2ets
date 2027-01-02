@@ -1528,7 +1528,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
                         h = _beside(line, h, bridges, road["tunnels"], half, levels, others_, profile,
                                     [abutments.get(int(refs[k]), w["id"]) not in own for k in (0, -1)])
                         return h if TYPES[w["type"]].drive else _under(line, h, refs, on, others_)
-                    square = () if TYPES[w["type"]].drive else [s and e is not None for s, e in zip(onto, ends)]
+                    square = (False, False) if w["works"] else () if TYPES[w["type"]].drive else [s and e is not None for s, e in zip(onto, ends)]
                     add(number, q, part, ids, wave, height, mouths={k: passing[k] for k in ends_on & {int(ids[0]), int(ids[-1])}}, square=square, moves=[s or ids[k] not in joints for s, k in zip(square, (0, -1))])
                     if w["works"]:
                         sites.append(built.pop())
