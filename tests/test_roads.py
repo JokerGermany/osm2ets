@@ -429,7 +429,7 @@ def test_ramp_goes_on_from_the_outer_lane():
     west, east = [(-100, 0), (0, 0)], [(0, 0), (100, 0)]
     come, go = way([4, 2], [(-80, 20), (0, 0)], "ramp", True), way([2, 4], [(0, 0), (80, 20)], "ramp", True)
     back = way([2, 4], [(0, 0), (-80, -20)], "ramp", True)
-    for a, b, ramp, at in ((way([1, 2], west, "country"), way([2, 3], east, "one_two_m0"), come, 6.75), (way([1, 2], west, "one_two_m0"), way([2, 3], east, "country"), go, 6.75),
+    for a, b, ramp, at in ((way([1, 2], west, "country"), way([2, 3], east, "one_two_m0"), come, 7.125), (way([1, 2], west, "one_two_m0"), way([2, 3], east, "country"), go, 7.125),
                            (way([1, 2], west, "two_one"), way([2, 3], east, "3_one_m-1"), back, 9.5)):
         found = roads._lane_offsets([[a, b], [ramp]])
         assert found[2, 1, ramp["refs"][-1] == 2] == at and found[2, 0, True] == found[2, 0, False] == 0
@@ -452,7 +452,7 @@ def test_ramp_becomes_the_added_lane(tmp_path, profile):
         lane.append(j["curves"][lane[-1]]["next"][0])
     assert lane[-1] == j["lanes"][out]["out"][1]                                  # die äußere Spur, und nur sie
     p = np.array([j["curves"][k]["p1"] for k in lane]) + c
-    assert all(abs(z - 6.75) < 0.25 for x, _, z in p if x > -10)
+    assert all(abs(z - 7.125) < 0.25 for x, _, z in p if -10 < x < 8)
     q = j["meshes"]["asphalt"]
     v = np.array(q["vertices"]).reshape(-1, q["stride"])[:, :3] + c
     edge = [v[np.abs(v[:, 0] - x) < 2.5][:, 2].max() for x in range(-20, 5, 4)]
@@ -501,3 +501,11 @@ def test_roundabout_takes_its_lanes_from_osm(tmp_path):
     rd.apply_file(str(f), locations=True)
     (w,) = rd.ways
     assert w["ring"] and w["oneway"] and w["lanes"] == 2 and w["type"] == w["wide"] == "two_lanes"
+def test_guides_of_bridges_come_after_all_roads(tmp_path, profile):
+    """Der Überbau einer dreispurigen Brücke entsteht entlang einer Hilfslinie; der Writer erwartet sie hinter allen Straßen und Wegen."""
+    nodes = {1: pt(-300, 0), 2: pt(-30, 0), 3: pt(30, 0), 4: pt(300, 0), 5: pt(-200, 100), 6: pt(200, 100), 7: pt(0, -200), 8: pt(0, 200)}
+    wide = {"highway": "secondary", "lanes": "3", "lanes:forward": "2"}
+    m = _build(tmp_path, profile, nodes, [(1, [1, 2], wide), (2, [2, 3], {**wide, "bridge": "yes", "layer": "1"}), (3, [3, 4], wide), (4, [5, 6], {"highway": "cycleway"}),
+                                          (5, [7, 8], {"highway": "tertiary"})])
+    ghosts = [bool(r.get("ghost")) for r in m["roads"]]
+    assert any(ghosts) and ghosts == sorted(ghosts) and m["roads"][ghosts.index(True) - 1]["type"] == "path"

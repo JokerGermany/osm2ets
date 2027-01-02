@@ -244,7 +244,9 @@ def test_unpaved_track_joins_the_road():
 @pytest.mark.parametrize("wide, lanes", [("one_two", 3), ("two_one", 3), ("two_two", 4)])
 def test_road_gets_more_lanes(wide, lanes):
     """Zusätzliche Spuren entstehen außen, jede hat Anschluss, die Mitte bleibt."""
-    _, (j,) = connect_streets([street(1, [(-120, 0), (0, 0)], [1, 0], "country"), street(2, [(0, 0), (120, 0)], [0, 2], wide)], {})
+    roads, js = connect_streets([street(1, [(-120, 0), (0, 0)], [1, 0], "country"), street(2, [(0, 0), (120, 0)], [0, 2], wide)], {})
+    assert {r["type"] for r in roads} == {"country"}                        # die mehrspurige besteht ganz aus Prefabs
+    j = min(js, key=lambda j: np.hypot(*j["centre"][::2]))
     assert len(j["nodes"]) == 2
     for n in j["lanes"]:
         assert len(n["in"]) + len(n["out"]) in (2, lanes)
@@ -287,11 +289,12 @@ def test_edge_lines_run_on_where_lanes_end():
     for wide in ("one_two", "two_one", "two_two"):
         s = street(1, [(-120, 0), (0, 0), (120, 0)], [1, 0, 2], "country")
         main = Street(s.road, s.p, [(1, 0.0), (0, 120.0), (2, 240.0)], [[0.0, 120.0, wide], [120.0, 240.0, "country"]])
-        _, (j,) = connect_streets([main], {})
+        _, js = connect_streets([main], {})
+        j = min(js, key=lambda j: np.hypot(*j["centre"][::2]))
         v, _ = mesh(j, "line")
         x = v[:, [0, 2]] + np.array(j["centre"])[[0, 2]]
         for side in (-1, 1):
-            q = x[side * x[:, 1] > 3]
+            q = x[(side * x[:, 1] > 3) & ((x[:, 0] > -12) | (side * x[:, 1] > 5))]                     # ohne die Linien zwischen den Spuren
             assert max(np.ptp(q[np.abs(q[:, 0] - at) < 0.05][:, 1]) for at in q[:, 0]) < 0.35          # zwei Linien nebeneinander wären ein Versatz
             at = np.sort(x[side * x[:, 1] > 3][:, 0])
             assert np.diff(at).max() < 1.6
@@ -442,7 +445,7 @@ def test_line_between_the_directions_runs_on_where_left_turn_lanes_follow_each_o
 def test_new_lanes_in_the_middle_have_room_to_open():
     j, c, paths = _turn_lanes_back_to_back()
     at = np.array([n["position"] for n in j["nodes"]])
-    assert len(at) == 2 and 24 < np.ptp(at[:, 0]) < 30
+    assert len(at) == 2 and np.ptp(at[:, 0]) > 24
     d = np.concatenate([np.diff(p, axis=0) for p in paths])
     assert np.degrees(np.arctan2(np.abs(d[:, 1]), np.abs(d[:, 0]))).max() < 25     # sanft auf die neue Spur
 

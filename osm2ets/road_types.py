@@ -107,17 +107,21 @@ def _oneway(through: int, extra: int) -> RoadType:
 # die OSM-Linie in der Mitte der Fahrbahn
 BOTH = {(a, b, m): f"{_NUMBER[b]}_{_NUMBER[a]}" + (f"_m{m}" if m != a - b else "")
         for a in range(1, MOST + 1) for b in range(1, MOST + 1) if a + b > 2 for m in range(1 - b, a)}
-MANY = frozenset(BOTH.values())
 _TEMPLATES = {(2, 1): "ger25", (1, 2): "ger24", (2, 2): "ger29"}
-TYPES.update({name: _both(*n, _TEMPLATES.get(n[:2], "")) for n, name in BOTH.items()})
+# Sie bestehen ganz aus eigenen Prefabs, auch wo das Spiel eine Vorlage hat: Zwischen Kreuzungen blieben davon nur kurze Stücke mit anderer Mittellinie und
+# anderem Rand. Die Vorlagen dienen als Ersatz (NEAREST)
+TYPES.update({name: _both(*n) for n, name in BOTH.items()})
+GER = {n: name + "_ger" for n, name in BOTH.items() if n[:2] in _TEMPLATES}
+TYPES.update({name: _both(*n, _TEMPLATES[n[:2]]) for n, name in GER.items()})
+MANY = frozenset([*BOTH.values(), *GER.values()])
 ONEWAY = {(n, k): f"oneway{n}" + (f"x{k}" if k else "") for n in range(1, MOST + 1) for k in range(5) if n > 2 or k}
 TYPES.update({name: _oneway(*n) for n, name in ONEWAY.items()})
 # durchgehende Spuren und Ein- oder Ausfädelspuren rechts davon
 MOTORWAY = {(n, k): f"motorway{n}" + ("" if not k else "x" if k == 1 else f"x{k}") for n in range(2, MOST + 1) for k in range(5)}
 TYPES.update({name: _motorway(*n, "", 0.0) for n, name in MOTORWAY.items() if name not in TYPES})
-MIRROR = {name: BOTH[b, a, -m] for (a, b, m), name in BOTH.items()}                 # dieselbe Straße in Gegenrichtung
+MIRROR = {name: names[b, a, -m] for names in (BOTH, GER) for (a, b, m), name in names.items()}                 # dieselbe Straße in Gegenrichtung
 # Ohne Vorlage bestehen Straßen ganz aus Kreuzungen (junctions.py), auf Brücken und in Tunneln siehe spans.py. Bleibt doch ein Stück übrig: die ähnlichste mit Vorlage
-NEAREST = {**{name: BOTH[min(a, 2), min(b, 2), min(max(m, 1 - min(b, 2)), min(a, 2) - 1)] for (a, b, m), name in BOTH.items()}, **{name: "two_lanes" for name in ONEWAY.values()},
+NEAREST = {**{name: GER[min(a, 2), min(b, 2), min(max(m, 1 - min(b, 2)), min(a, 2) - 1)] for (a, b, m), name in BOTH.items()}, **{name: "two_lanes" for name in ONEWAY.values()},
            **{name: MOTORWAY[min(n, 3), min(k, 1)] for (n, k), name in MOTORWAY.items()}}
 
 CLASSIFIED = ("trunk", "primary", "secondary", "tertiary")

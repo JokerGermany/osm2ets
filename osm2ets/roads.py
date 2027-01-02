@@ -1427,7 +1427,7 @@ def road_entries(input_path: str, profile, projector, bounds, dem=None, grid=Non
             del j["area"]
     paths = [r.entry(0.0, r.total) for r in built[known:]]
     _smooth_joints(paths)
-    out += paths
+    out = sorted(out + paths, key=lambda r: bool(r.get("ghost")))        # der Writer erwartet die Hilfslinien am Ende
     stats["ways"] = len({i for r in out for i in r["osm"]})
     for r in out:
         if r.get("ghost"):

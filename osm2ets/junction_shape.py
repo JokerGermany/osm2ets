@@ -18,7 +18,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 from .junctions import ISLAND, OPENS, Edge, Junction, _taper, band, barred, _swaps, caps, line_margin, parts, split, turns_at, widths
-from .road_types import BOTH, EXIT, MANY, MOTORWAY, ONEWAY, SOLID, TYPES, WARN, WIDE
+from .road_types import BOTH, EXIT, GER, MANY, MOTORWAY, ONEWAY, SOLID, TYPES, WARN, WIDE
 from .street import right_of
 from .turn_lanes import arrow
 
@@ -53,7 +53,7 @@ TILES = {
     "earth": (((-2.4, 0.759), (0.0, 0.6), (2.4, 0.759)), 1 / 15),
 }
 TILES["one_lane"] = TILES["ramp"]
-TILES |= {name: (tuple((WIDE * (i - m / 2), 0.32 if i % 2 else 0.644) for i in range(-b, a + 1)), 1 / 18) for (a, b, m), name in BOTH.items()}
+TILES |= {name: (tuple((WIDE * (i - m / 2), 0.32 if i % 2 else 0.644) for i in range(-b, a + 1)), 1 / 18) for names in (BOTH, GER) for (a, b, m), name in names.items()}
 # dieselben Bilder für jede Spurzahl: Fahrstreifen abwechselnd gespiegelt, an der Autobahn rechts der letzte und der Seitenstreifen
 TILES |= {name: (tuple((x, 0.32 if i % 2 else 0.644) for i, x in enumerate([-TYPES[name].left, *(4.5 * i - 2.25 * n for i in range(1, n + k)), TYPES[name].right])), 1 / 18)
           for (n, k), name in ONEWAY.items()}

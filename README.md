@@ -159,7 +159,7 @@ The same rules for all roads, without special cases:
 - **Other roads**: at every node they continue in the straightest way of the same class, number and type. Templates `ger1` (classified
   roads), `ger2`/`ger2a` (ramps and one-way roads of these classes with one lane), `ger9` (with two), `ger4` (all smaller ones),
   `blke27` (gravel) and `ger37` (earth and grass tracks, `grade5`). Two-way roads follow `lanes:forward` and
-  `lanes:backward`: `ger25` (1+2), `ger24` (2+1) and `ger29` (2+2, also for `lanes=4`).
+  `lanes:backward`. With more than one lane in a direction the road consists entirely of own prefabs.
   Left-turn lanes lie on the OSM line, the through lanes of both directions beside it, so they run straight through a junction even where the
   left-turn lanes of both directions face each other. Right-turn lanes come outside and go on as the slip road where there is one. Without `turn:lanes` the line is the middle of the road.
   Roads with more lanes than any template consist of our own junction prefabs, whatever their number. `turn:lanes` decides which lane leads
