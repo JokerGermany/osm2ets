@@ -73,7 +73,7 @@ public static class Junctions
             string name = s.Entry.Name;
             ModelFile.Save(Path.Combine(dir, name), Model(s, materials));
             Descriptor(s).Save(Path.Combine(dir, name + ".ppd"));
-            sii.Append($"prefab_model : prefab.{s.Unit}\n{{\n\tname: \"osm2ets {name}\"\n\tmodel_desc: \"/{Folder}/{name}.pmd\"\n\tprefab_desc: \"/{Folder}/{name}.ppd\"\n\tcategory: \"osm2ets\"\n{(s.Entry.Lights.Count > 0 ? $"\tuse_semaphores: true\n\tsemaphore_profile[]: {Signals.Profile}\n" : "")}}}\n\n");
+            sii.Append($"prefab_model : prefab.{s.Unit}\n{{\n\tname: \"osm2ets {name}\"\n\tmodel_desc: \"/{Folder}/{name}.pmd\"\n\tprefab_desc: \"/{Folder}/{name}.ppd\"\n\tcategory: \"osm2ets\"\n{(s.Entry.Lights.Count > 0 ? $"\tuse_semaphores: true\n\tsemaphore_profile[]: {Signals.Profile(s.Entry)}\n" : "")}}}\n\n");
         }
         File.WriteAllText(def, sii.Append("}\n").ToString(), new UTF8Encoding(false));
     }

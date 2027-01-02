@@ -918,6 +918,23 @@ static void WiderForSidewalks()
     Check(MathF.Abs(b.WallRight - a.WallRight - 3) < 0.01f && b.WallLeft == a.WallLeft, "Breite der Röhre");
 }
 
+/// <summary>Kann das Spiel die Datei lesen? Ein einziger falscher Wert, und es verwirft alle Einträge.</summary>
+static void CheckDefinition(string file)
+{
+    var lines = File.ReadAllText(file).Split('\n');
+    var value = new System.Text.RegularExpressions.Regex(@"^\t\w+(\[\d*\])?: (""[^""]*""|[a-z0-9_.]+|-?[\d.]+|\([-\d., ]+\))$");
+    var unit = new System.Text.RegularExpressions.Regex(@"^\w+ : [a-z_]+(\.[a-z0-9_]{1,12}){1,2}$");
+    int depth = 0;
+    Check(lines[0] == "SiiNunit", $"{file}: Kopf");
+    foreach (var line in lines.Skip(1))
+    {
+        if (line == "{") depth++;
+        else if (line == "}") depth--;
+        else Check(line.Trim() == "" || line.StartsWith('#') || (depth == 2 ? value : unit).IsMatch(line), $"{Path.GetFileName(file)}: {line}");
+    }
+    Check(depth == 0, $"{file}: Klammern");
+}
+
 static void JunctionFiles()
 {
     var sites = Example().Junctions.Select(j => new Junctions.Site(j)).ToList(); var m = Materials.BuiltIn;
@@ -928,6 +945,12 @@ static void JunctionFiles()
         Junctions.Write(root, sites, m);
         Check(Directory.GetFiles(dir).Length == 3 * sites.Count && !File.Exists(Path.Combine(dir, "alt.pmd")), "Dateien");
         var def = File.ReadAllText(Path.Combine(root, "def", "world", "prefab.osm2ets.sii"));
+        foreach (var file in Directory.GetFiles(Path.Combine(root, "def", "world"))) CheckDefinition(file);
+        // jedes genannte Ampelprofil gibt es, und es ist das der Kreuzung
+        var profiles = File.ReadAllText(Path.Combine(root, Signals.ProfileFile));
+        var named = System.Text.RegularExpressions.Regex.Matches(def, @"semaphore_profile\[\]: (.*)").Select(q => q.Groups[1].Value).ToList();
+        Check(named.Count == sites.Count(s => s.Entry.Lights.Count > 0) && named.All(n => profiles.Contains($"tr_sem_prof.{n}\n")) &&
+              named.SequenceEqual(sites.Where(s => s.Entry.Lights.Count > 0).Select(s => Signals.Profile(s.Entry).ToString())), $"Ampelprofile: {string.Join(", ", named)}");
         foreach (var s in sites)
         {
             string path = Path.Combine(dir, s.Entry.Name);
