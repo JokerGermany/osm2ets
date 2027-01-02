@@ -392,7 +392,8 @@ def _turn_lanes_back_to_back(*sides):
     """Straße von West nach Ost: erst Linksabbieger nach Osten, ab der Mitte nach Westen; ``sides``: Straßen, die sie dort kreuzen."""
     s = street(1, [(-150, 0), (0, 0), (150, 0)], [1, 0, 2], "country")
     s.road["turns"] = [[0.0, 150.0, ((frozenset({"left"}), frozenset({"through"})), None)], [150.0, 300.0, (None, (frozenset({"left"}), frozenset({"through"})))]] if sides else []
-    _, (j,) = connect_streets([Street(s.road, s.p, [(1, 0.0), (0, 150.0), (2, 300.0)], [[0.0, 150.0, "one_two"], [150.0, 300.0, "two_one"]]), *sides], {})
+    _, js = connect_streets([Street(s.road, s.p, [(1, 0.0), (0, 150.0), (2, 300.0)], [[0.0, 150.0, "one_two"], [150.0, 300.0, "two_one"]]), *sides], {})
+    j = min(js, key=lambda j: np.hypot(*j["centre"][::2]))
     c = np.array(j["centre"])[[0, 2]]
     return j, c, [curve(*(np.array(q[k]) for k in ("p0", "d0", "p1", "d1")))[0][:, [0, 2]] + c for q in j["curves"]]
 
@@ -419,6 +420,23 @@ def test_solid_line_between_the_directions_opens_for_turning_traffic():
         assert 0.2 < shapely.contains_xy(white, x, np.full(len(x), side)).mean() < 0.9
     crossing = [p for p in paths for side in (-2.375, 2.375) if (p[:, 1].min() < side - 0.1) and (p[:, 1].max() > side + 0.1)]
     assert crossing
+
+
+def test_line_between_lanes_with_different_arrows_is_solid():
+    j, c, _ = _turn_lanes_back_to_back(street(2, [(0, 0), (0, -120)], [0, 3], "country"), street(3, [(0, 120), (0, 0)], [4, 0], "country"))
+    v, t = mesh(j, "line")
+    white = shapely.union_all(shapely.polygons((v[:, [0, 2]] + c)[t]))
+    for side, x in ((2.375, np.arange(-34.0, -22.0, 0.25)), (-2.375, np.arange(22.0, 34.0, 0.25))):
+        assert shapely.contains_xy(white, x, np.full(len(x), side)).all()
+
+
+def test_line_between_the_directions_runs_on_where_left_turn_lanes_follow_each_other():
+    j, c, paths = _turn_lanes_back_to_back()
+    v, t = mesh(j, "line")
+    white = shapely.union_all(shapely.polygons((v[:, [0, 2]] + c)[t]))
+    middle = max(shapely.get_parts(white.intersection(shapely.box(-13, -4, 13, 4))), key=lambda g: g.length)
+    assert np.ptp(np.array(middle.bounds)[[0, 2]]) > 24 and np.ptp(np.array(middle.bounds)[[1, 3]]) > 4          # in einem Zug von der einen Seite auf die andere
+    assert all(shapely.distance(shapely.LineString(p), middle) > 1 for p in paths)
 
 
 def test_new_lanes_in_the_middle_have_room_to_open():

@@ -17,7 +17,7 @@ from scipy.spatial import cKDTree
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
-from .junctions import ISLAND, OPENS, Edge, Junction, _taper, band, barred, caps, line_margin, parts, split, turns_at, widths
+from .junctions import ISLAND, OPENS, Edge, Junction, _taper, band, barred, _swaps, caps, line_margin, parts, split, turns_at, widths
 from .road_types import BOTH, EXIT, MANY, MOTORWAY, ONEWAY, SOLID, TYPES, WARN, WIDE
 from .street import right_of
 from .turn_lanes import arrow
@@ -34,6 +34,7 @@ NEAR, CORNER = 3.0, 40.0  # so weit liegen Randlinien höchstens vom Rand; so la
 # an „ger r2-1 no offset to r2 no offset x r2 t“; Keil nur zwischen Fahrbahnen, deren Richtung so wenig abweicht (Kosinus)
 LANE, LEAST, BAR, PERIOD, SLANT, WEDGE = 2.2, 10.0, 1.0, 3.5, 28.0, 0.85
 GORE = 5.0               # so breit ist die Fahrbahn an der Spitze zwischen den Ästen einer Gabelung höchstens (m)
+SWAY = 12.0              # so weit vor und hinter dem Knoten läuft sie schräg, wo Linksabbieger hintereinander liegen (m)
 OPEN = 4.0               # so weit beiderseits der Abbieger ist die Linie zwischen den Richtungen unterbrochen (m)
 PARTED = 1.0             # so weit neben der breiten Strichlinie einer Gabelung beginnt die Leitlinie des anderen Asts (m)
 ARROWS = (4.5, 20.0)     # so weit vor der Kreuzung liegt die Mitte der Abbiegepfeile (m)
@@ -899,7 +900,7 @@ class Shape:
                 solid = dash == SOLID and not centre
                 # verzieht sich die Breite, wandern die Randlinien mit
                 came = b.before(s)
-                x = np.full(n, x0) + b.drawn_apart(x0, came) if not solid else right - (b.edge.type.right - x0) if x0 > 0 else -left + (b.edge.type.left + x0)
+                x = np.full(n, x0) + b.drawn_apart(x0, came) + (self._over(b, s) if centre else 0.0) if not solid else right - (b.edge.type.right - x0) if x0 > 0 else -left + (b.edge.type.left + x0)
                 if solid:                                    # wechselt die Spurzahl, geht auch ihr Abstand vom Rand stetig aus dem davor über
                     for other, share, side in came:
                         gap = line_margin(other, x0 > 0)
@@ -995,6 +996,11 @@ class Shape:
                     opened = self._crossed(q, s)
                     show &= closed is None or ~shapely.contains_xy(closed, q[:, 0], q[:, 1])
                     styles = [(show & ~opened, SOLID, width), (show & opened, WARN, width)]
+                if not solid and not centre and b.arm is not None:       # zwischen Spuren mit verschiedenen Pfeilen wechselt niemand mehr
+                    firm = show & self._arrowed(b, x0, s)
+                    if firm.any():
+                        firm &= ~self._crossed(q, s)
+                        styles = [(firm, SOLID, width), (show & ~firm, dash, width)]
                 if middle and closed is not None:            # neben der Sperrfläche ist deren Rand die Linie
                     styles = [(m & ~shapely.contains_xy(closed, q[:, 0], q[:, 1]), p, w) for m, p, w in styles]
                 trunk = next((TYPES[t.other] for (k, _), t in b.taper.items() if k == b.number and t.fork and t.other), None)
@@ -1039,6 +1045,26 @@ class Shape:
             n = np.vstack([n, n[:1]])
             draw([ring - n, ring + n], np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(ring, axis=0).T))]))
         return (np.array(verts), np.array(tris, int)) if tris else None
+
+    def _arrowed(self, b: Band, x0: float, s: np.ndarray) -> np.ndarray:
+        """Wo die Linie bei x0 vor einer Kreuzung zwei Spuren trennt, deren Pfeile in verschiedene Richtungen zeigen."""
+        k, sign = self.junction.arms[b.arm]
+        turns = turns_at(self.junction, self.edges_, (k, sign))
+        lanes = b.edge.type.back if sign > 0 else b.edge.type.lanes
+        if turns is None or not any(min(a, c) < x0 < max(a, c) and t != u for a, c, t, u in zip(lanes, lanes[1:], turns, turns[1:])):
+            return np.zeros(len(s), bool)
+        return np.abs(s - (b.edge.s0 if sign > 0 else b.edge.s1)) >= self.junction.stop[b.arm]
+
+    def _over(self, b: Band, s: np.ndarray) -> np.ndarray | float:
+        """Liegen die Linksabbieger zweier Kreuzungen hintereinander (junctions._swaps), läuft die Linie zwischen den Richtungen schräg von der einen Seite
+        ihrer Spuren auf die andere: Versatz gegen ihre Lage auf dieser Straße."""
+        if b.arm is None or not _swaps(self.junction, self.edges_):
+            return 0.0
+        (k, sign), (m, r) = self.junction.arms[b.arm], self.junction.arms[1 - b.arm]
+        there = TYPES[self.edges_[m].name].divider * (1 if sign != r else -1)
+        size = min(SWAY, *self.junction.cuts)
+        u = np.clip((size - np.abs(s - (b.edge.s0 if sign > 0 else b.edge.s1))) / (2 * size), 0, 1)
+        return (there - b.edge.type.divider) * u * u * (3 - 2 * u)
 
     def _crossed(self, q: np.ndarray, s: np.ndarray) -> np.ndarray:
         """Wo ein Weg des Verkehrs die Linie q (Stellen s) kreuzt, und ein Stück davor und dahinter."""
