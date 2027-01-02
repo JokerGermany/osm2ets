@@ -93,15 +93,15 @@ class Ways:
                     return False
         return True
 
-    def find(self, mi: Mouth, mo: Mouth, rules: bool = True, oneway: bool = True):
-        """Innere Straßen zwischen zwei Armen [(Straße, Richtung)]; None: kein (erlaubter) Weg. Auch gegen Verbote und Einbahnstraßen: ``rules``,
-        ``oneway`` falsch."""
+    def find(self, mi: Mouth, mo: Mouth, rules: bool = True, oneway: bool = True, least: int = 0):
+        """Innere Straßen zwischen zwei Armen [(Straße, Richtung)], mindestens ``least``; None: kein (erlaubter) Weg. Auch gegen Verbote und Einbahnstraßen:
+        ``rules``, ``oneway`` falsch."""
         goal, heap, seen, n = (mo.edge, mo.sign), [(0.0, 0, ((mi.edge, -mi.sign),))], set(), 0
         rules = rules and self.ruled
         while heap:
             size, _, way = heapq.heappop(heap)
             here = self.last(*way[-1])[1]
-            if here == self.first(*goal)[0] and not barred(way[-1][0], mo.edge) and (not rules or self.allowed(way, goal)):
+            if len(way) > least and here == self.first(*goal)[0] and not barred(way[-1][0], mo.edge) and (not rules or self.allowed(way, goal)):
                 return list(way[1:])
             key = (id(way[-1][0]), way[-1][1])
             if key in seen and len(way) > 1:
@@ -515,7 +515,8 @@ class Traffic:
 
         def serve(go) -> None:
             """Für eine Spur ohne Verbindung die beste nehmen, möglichst eine auf der Fahrbahn."""
-            any(self._link(i, li, way(i, o), o, lo, turn[i, o] if i != o else -180.0, needed) for needed in (False, True) for *_, i, li, o, lo in sorted(go))
+            any(self._link(i, li, along, o, lo, turn[i, o] if i != o else -180.0, needed) for needed in (False, True) for *_, i, li, o, lo in sorted(go)
+                for along in ([q for q in [ways.find(self.nodes[i], self.nodes[o], least=1)] if q] if i == o else []) + [way(i, o)])       # wer wendet, fährt um die Schleife, wo es eine gibt
         fill(False)
         # eine Spur, auf die keiner führt, hielte den Verkehr dahinter an, und eine, auf der es nicht weitergeht, ebenso
         for o in n:

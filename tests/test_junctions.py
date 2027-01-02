@@ -413,6 +413,16 @@ def test_through_lanes_run_straight_where_left_turn_lanes_face_each_other():
     assert not any((np.abs(p[:, 0]).min() < 4) & (np.abs(p[:, 1]) < 3).all() & (np.ptp(p[:, 0]) > 8) for p in paths)      # niemand fährt geradeaus über den Linksabbieger gegenüber
 
 
+def test_traffic_turns_round_on_a_loop():
+    """Am Ende der Zufahrt liegt eine Schleife in einer Richtung: Der Verkehr fährt um sie herum, statt an ihr zu wenden."""
+    loop = [(18 * math.sin(a), 22 + 18 * math.cos(a)) for a in np.linspace(0, 2 * math.pi, 40)]
+    _, js = connect_streets([street(1, [(0, 160), (0, 40)], [1, 0], "narrow"), street(2, loop, [0, *range(10, 48), 0], "narrow", True)], {})
+    (j,) = [j for j in js if len(j["nodes"]) == 1]
+    p = np.vstack([curve(*(np.array(q[k]) for k in ("p0", "d0", "p1", "d1")))[0][:, [0, 2]] for q in j["curves"]]) + np.array(j["centre"])[[0, 2]]
+    assert p[:, 1].min() < 8 and p[:, 0].max() > 15 and p[:, 0].min() < -15
+
+
+
 def test_solid_line_between_the_directions_opens_for_turning_traffic():
     j, c, paths = _turn_lanes_back_to_back(street(2, [(0, 0), (0, -120)], [0, 3], "country"))
     v, t = mesh(j, "line")
